@@ -1,4 +1,4 @@
-/* r1-mod - injected client extension for the CoD Online 3.3.3.3 QA build (formerly codolx).
+/* r1-mod - injected client extension for the CoD Online 3.3.3.3 QA build.
  *
  * DllMain installs the loopback redirects (they must precede Demonware start-up) and starts main_thread, which
  * waits for the engine's commands, then installs every component in a fixed order. Addresses are in game/game.h

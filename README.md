@@ -3,7 +3,7 @@
 <img src="branding/antimony-logo.svg" alt="Antimony" width="110" align="right">
 
 A client mod and launcher for the Call of Duty Online **3.3.3.3 QA build** (2015-06-15), for playing on private and
-LAN servers without Tencent's services. Formerly *codolx*.
+LAN servers without Tencent's services.
 
 > [!IMPORTANT]
 > r1-mod works **only** with the Call of Duty Online **3.3.3.3 QA build**. No other build, retail or test, is
