@@ -9,12 +9,12 @@ How the parts fit, for someone extending the mod. For the command and hook refer
 r1-mod.exe  (launcher)   starts the backend, launches the game, injects r1-mod.dll
 r1-mod.dll  (client mod)  runs inside the QA client: console, UI, gameplay settings, joining
 backend/    (local Demonware)  auth, lobby, STUN, rooms, publisher files, server list master
-codol-qa-server (separate repo)  the native dedicated server a match runs on
+r1-server (separate repo)  the native dedicated server a match runs on
 ```
 
 The QA client normally talks to Tencent's Demonware services. Those are gone, so `backend/` stands in for them
 on loopback: the launcher points the game's Demonware endpoints at `127.0.0.1`, the backend answers auth and the
-lobby, and a match is played on a local `codol-qa-server`. r1-mod ships none of the game's own files — you supply
+lobby, and a match is played on a local `r1-server`. r1-mod ships none of the game's own files — you supply
 an unpacked QA 3.3.3.3 build (see the README).
 
 ## Start-up and join, at a glance
@@ -48,7 +48,7 @@ fault-tolerant memory reads (`memory.c`). `src/launcher/` is the exe; `src/commo
 ## Tools and data
 
 `tools/data` generates the tables in `data/` (most read a running client with Frida), `tools/net` decodes and
-sends packets, `tools/dev` holds the test loops (including `run_native.ps1`, which starts `codol-qa-server`).
+sends packets, `tools/dev` holds the test loops (including `run_native.ps1`, which starts `r1-server`).
 
 ## What is game-derived and stays out
 

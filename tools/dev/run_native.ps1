@@ -1,12 +1,12 @@
 param([string]$Map = 'mp_killhouse_sh', [string]$GameType = 'dm', [int]$Bots = 0, [switch]$Build,
       [string]$Native = '', [switch]$Iw4SpawnRaise, [string]$C1Install = '', [string]$QaGame = '', [string]$Backend = '',
       [string]$RconPassword = $(if ($env:R1MOD_RCON_PASSWORD) { $env:R1MOD_RCON_PASSWORD } else { 'r1modlocal' }))
-# Start the native QA server (codol-qa-server; plaintext, no DTLS key) on port 28960; log to build\native.log
+# Start the native QA server (r1-server; plaintext, no DTLS key) on port 28960; log to build\native.log
 # Server data comes from this repository's data\ folder (tools\data\setup_data.ps1 fills it).
 # -Build: relink bin\codol_dedrun.exe after the old server stops (the running exe is locked); the previous exe
 # is kept in bin\rollback and restored if the link fails, so a server always comes back up.
 # Only the native QA build: a 2.6.9.7 server (bin2697) has the same process name.
-# -Native: the server checkout (codol-qa-server), default the folder next to this repository
+# -Native: the server checkout (r1-server), default the folder next to this repository
 # -Iw4SpawnRaise: codol_iw4SpawnRaise 1, the IW4 first raise on spawn instead of C1's ready gun (players only)
 # -C1Install: your CoD Online 1.1.1.13 install (CODOL_Client, CODOL_Server\dedicated); default c1_install in r1-mod.ini
 # (build\bin\Win32\Release), else $env:R1MOD_C1_INSTALL
@@ -21,7 +21,7 @@ function IniValue([string]$key) {
     $m = Select-String -Path $ini -Pattern "^$key=(.+)$" | Select-Object -First 1
     if ($m) { $m.Matches[0].Groups[1].Value.Trim() } else { '' }
 }
-if (-not $Native) { $Native = Join-Path (Split-Path $root) 'codol-qa-server' }
+if (-not $Native) { $Native = Join-Path (Split-Path $root) 'r1-server' }
 if (-not $C1Install) { $C1Install = IniValue 'c1_install' }
 if (-not $C1Install) { $C1Install = $env:R1MOD_C1_INSTALL }
 if (-not $QaGame) { $QaGame = IniValue 'game_dir' }

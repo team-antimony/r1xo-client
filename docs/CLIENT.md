@@ -138,7 +138,7 @@ classes. Not the cause of the resets above (the trace never saw it run), but r1-
 
 ## GSC mods
 
-GSC runs only on the native server (`codol-qa-server`), which compiles each script from the first source root that
+GSC runs only on the native server (`r1-server`), which compiles each script from the first source root that
 has it (`codol_script_source.c`): `codol_scriptNativeOverlay`, then `codol_scriptOverlay`, then `codol_scriptPath`
 (`tools\dev\run_native.ps1` sets all three to the collated 1.1.1.13 set, `...\home\codol_rawfiles`). The dvars are
 read on every script load, and a full `map_restart` reloads the level (`SV_LoadLevel`), so pointing the native overlay
@@ -166,7 +166,7 @@ countdowns belong in `setTimer`/`setValue`. A path with a space may be split by 
 
 iw4x's movement dvars, with iw4x's names, values and defaults. The server decides movement (the native server runs
 its own C1 pmove) and the client predicts it, so each rule exists twice: in the server's pmove
-(`codol-qa-server\src\codol\player\codol_movement_dvars.c`) and in the QA client's prediction
+(`r1-server\src\codol\player\codol_movement_dvars.c`) and in the QA client's prediction
 (`src\client\component\movement.c`). The server sends each client its values (`s <name> "<value>"`) when the client
 joins and whenever one changes; set them on the server (`cx_rcon set bg_bounces 1`). Back in the lobby the client
 returns to the defaults. `cx_movement` prints what the client has.
@@ -233,7 +233,7 @@ window and a stack. That found the announcer flood of 2026-11-03: on mp_rust_lon
 `UK_1mc_boost`) ~950 times a second. Window 3 is sound subtitles: QA prints an alias' subtitle each time the sound
 starts (sub_444430, from the sound update `sub_70C660`), and it restarts an entity's loop sound every frame (cgame
 frame 0x529114: `if (ent->loopSound /* +0x17C */) sub_5019B0`). The native server sent loop sounds as C1 sound
-slots, which named the announcer line in QA's table; it now translates them (`codol-qa-server\src\sv_snapshot.c`).
+slots, which named the announcer line in QA's table; it now translates them (`r1-server\src\sv_snapshot.c`).
 
 The browser asks the master in `[r1-mod] master=` (default `127.0.0.1:20810`, the backend's
 `local_auth.master`) for `getservers`, then each listed server for `getinfo`, and shows host name, map,

@@ -26,4 +26,4 @@ First release.
 
 ### Tools
 - `tools\data` generates the tables in `data\`, `tools\net` decodes and sends packets, and `tools\dev` holds the
-  test loops, including `run_native.ps1`, which starts codol-qa-server.
+  test loops, including `run_native.ps1`, which starts r1-server.

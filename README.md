@@ -39,7 +39,7 @@ All commands, settings and engine hooks are described in [docs/CLIENT.md](docs/C
 ## Requirements
 
 - Your own copy of the CoD Online 3.3.3.3 QA build, unpacked (see [Prepare the game](#prepare-the-game)).
-- For the server: your own CoD Online 1.1.1.13 install and [codol-qa-server](#related-repository).
+- For the server: your own CoD Online 1.1.1.13 install and [r1-server](#related-repository).
 - Visual Studio 2022 or its Build Tools with the C++ x86 tools, to build.
 - Python 3 with [uv](https://github.com/astral-sh/uv), for the backend and the tools.
 
@@ -53,7 +53,7 @@ and its publisher files.
 
 ## Related repository
 
-**codol-qa-server** is the native dedicated server these clients play on: the sh1x / CoD4x fork that runs CoD
+**r1-server** is the native dedicated server these clients play on: the sh1x / CoD4x fork that runs CoD
 Online 1.1.1.13 game logic and speaks the QA 3.3.3.3 wire format. It is released separately (AGPL-3.0). This
 repository's `tools\dev\run_native.ps1` builds and starts it, and passes it the tables in `data\`:
 
@@ -64,7 +64,7 @@ tools\dev\run_native.ps1 -Map mp_seatown -GameType war -Bots 6 [-Build]
 The server listens on `127.0.0.1:28960` with rcon password `-RconPassword` (default `$env:R1MOD_RCON_PASSWORD`,
 else `r1modlocal`); `rcon_password` in `r1-mod.ini` must match it for `cx_rcon` and `cx_mod`. Change it before
 binding a server to an address others can reach. `run_native.ps1` takes the server checkout from `-Native` (default:
-`codol-qa-server` next to this repository), your 1.1.1.13 install from `-C1Install` (or `c1_install` in
+`r1-server` next to this repository), your 1.1.1.13 install from `-C1Install` (or `c1_install` in
 `r1-mod.ini`), and the game folder and backend from `game_dir` and `backend_dir` in `r1-mod.ini`.
 
 ## Build
@@ -114,7 +114,7 @@ Engine addresses are QA 3.3.3.3 IDA addresses (base 0x400000), rebased at runtim
 ## Credits
 
 - [iw4x](https://github.com/iw4x/iw4x-client) - research, and the movement dvars (a port of its `PlayerMovement`)
-- [CoD4x](https://github.com/callofduty4x/CoD4x_Server) - the server codebase codol-qa-server is built on
+- [CoD4x](https://github.com/callofduty4x/CoD4x_Server) - the server codebase r1-server is built on
 - [Hide 'n Seek](https://github.com/KristofMorva/hns) by Kristóf Morva - the `mods\hns` game mode
 - [Dear ImGui](https://github.com/ocornut/imgui) - the console and server browser
 - [JPEXS FFDec](https://github.com/jindrapetrik/jpexs-decompiler) - Scaleform frontend research

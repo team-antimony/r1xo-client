@@ -1,7 +1,7 @@
 /* ---- movement dvars (iw4x PlayerMovement) ----
  * The server decides movement (the native server runs its own C1 pmove); the client only predicts it. These dvars
  * change the QA client's prediction the same way the server's copies change its pmove, and the native server sends
- * its values to each client (`s <name> "<value>"`, codol_movement_dvars.c in codol-qa-server), so the two agree.
+ * its values to each client (`s <name> "<value>"`, codol_movement_dvars.c in r1-server), so the two agree.
  * Values a server sets stay until the client is back in the lobby, then the defaults return (movement_keep).
  *
  *   bg_bounces 0/1/2            jump steps may land on a non-walkable slope (1); 2 also keeps the jump state when
