@@ -1,0 +1,49 @@
+# build output and generated solution
+/build/
+
+# game-derived data (data\README.md); only the README is tracked
+/data/*
+!/data/README.md
+
+# runtime files written next to the DLL/exe when run from elsewhere
+r1-mod.ini
+r1-mod.log
+r1-mod_*.txt
+r1-mod_*.bin
+playerdata_backups/
+backend.log
+launch.out
+launch.err
+
+# tooling
+__pycache__/
+*.pyc
+.vs/
+*.user
+
+# game files and dumps, reverse-engineering databases, keys
+*.ff
+*.iwd
+*.gfx
+*.i64
+*.idb
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+*.dmp
+securitykey.bin
+c1_keys.bin
+codol_sessions.txt
+
+# made locally by the backend's setup and runs (backend/README.md)
+/backend/pki/
+/backend/publisher/
+/backend/data/
+/backend/state/
+/backend/logs/
+/backend/startgame.trigger
+
+/docs/*
+!/docs/CLIENT.md

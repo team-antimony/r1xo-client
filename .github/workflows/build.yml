@@ -1,0 +1,29 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      matrix:
+        configuration: [Release, Debug]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Generate solution
+        run: tools\premake5.exe vs2022
+
+      - name: Build
+        run: msbuild build\r1-mod.sln /m /p:Configuration=${{ matrix.configuration }} /p:Platform=Win32
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r1-mod-${{ matrix.configuration }}
+          path: |
+            build/bin/Win32/${{ matrix.configuration }}/r1-mod.dll
+            build/bin/Win32/${{ matrix.configuration }}/r1-mod.exe
