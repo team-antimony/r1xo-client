@@ -13,7 +13,6 @@ From this folder, with your unpacked QA game folder and CoD Online 1.1.1.13 inst
 ```
 uv run --with cryptography python make_ca.py <game_dir>
 uv run python make_playlists.py <1.1.1.13 install>
-uv run --with cryptography python -I ..\tools\data\publisher_config.py encode ..\tools\data\configs_s.ini publisher\configs_s.info <game_dir>\codoMP_client_shipRetail.exe
 ```
 
 1. `make_ca.py` makes a local CA and the HTTPS certificate (`pki\`) and copies the CA over the game's `cacert.pem`
@@ -21,7 +20,8 @@ uv run --with cryptography python -I ..\tools\data\publisher_config.py encode ..
 2. `make_playlists.py` builds the QA playlist publisher file from the 1.1.1.13 reference playlist
    (`publisher\mp_playlists_shipRetail_release.info`); `--solo` lets one player start a room, `--maps` keeps only
    maps both builds ship.
-3. `publisher_config.py` encodes the menu locks (`configs_s.ini`, MP only) with the client's own key.
+3. The menu-lock publisher file (`publisher\configs_s.info`, which greys out the PvE/co-op/store entry points) is
+   served as-is when you place one there; r1-mod does not generate it.
 
 `pki\`, `publisher\`, `data\` (profiles), `state\` (the native server's home) and `logs\` are made locally and are
 never committed.

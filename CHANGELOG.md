@@ -25,6 +25,5 @@ First release.
 - `backend\` is the local Demonware backend: auth, lobby, STUN, rooms, publisher files and a server list master.
 
 ### Tools
-- `tools\game\make_loosefs_exe.py` makes the loose-file client exe.
 - `tools\data` generates the tables in `data\`, `tools\net` decodes and sends packets, and `tools\dev` holds the
   test loops, including `run_native.ps1`, which starts codol-qa-server.

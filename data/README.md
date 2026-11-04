@@ -28,7 +28,7 @@ The client DLL reads only `qa_playerdata.bin`. Everything else is read by the na
 | `qa_parts.tsv`, `qa_weapon_camos.tsv`, `qa_weapon_defaults.tsv`, `qa_player_anims.tsv` | server tables | generator not kept; copy with `setup_data.ps1` |
 | `stats_obj_blob.bin` | a stats object sample (research) | — |
 | `tables\*.csv` | StringTable assets, e.g. `mp_coMarketplaceItems.csv`, `mp_splashTable.csv` | `dump_stringtable.py <asset name>` |
-| `ui\scaleform_default_codo.gfx` (+ `.strings.txt`, `.symbols.txt`) | the frontend Scaleform movie and its AS3 strings | `extract_gfx.py` on a zone decrypted with `codol-qa-server\tools\codol_qa_fastfile.py` |
+| `ui\scaleform_default_codo.gfx` (+ `.strings.txt`, `.symbols.txt`) | the frontend Scaleform movie and its AS3 strings | `extract_gfx.py` on an inflated zone you supply |
 | `ui\codo_as3\` | the movie's 2,477 AS3 classes, decompiled | FFDec `-export script` |
 | `server\*.json` | client field tables (playerstate, entities, configstring types) and the gamestate template | exported during the server port |
 

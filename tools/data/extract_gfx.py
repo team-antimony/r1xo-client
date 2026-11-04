@@ -1,8 +1,8 @@
 """Extract the Scaleform movies (rawfiles scaleform/*.gfx) from an inflated QA zone and list their AS3 strings.
 
-    uv run --with cryptography python -I <codol-qa-server>\\tools\\codol_qa_fastfile.py ^
-        <game>\\client_shipRetail\\chinese\\ui_mp.ff <game>\\codoMP_client_shipRetail.exe %TEMP%\\ui_mp.zone
-    uv run python -I tools\\data\\extract_gfx.py %TEMP%\\ui_mp.zone data\\ui
+    uv run python -I tools\\data\\extract_gfx.py <inflated ui_mp.zone> data\\ui
+
+Takes an already-inflated zone that you supply (ui_mp holds the frontend); producing it is not covered here.
 
 Writes <out>\\<name with / -> _> for every movie (ui_mp holds scaleform/default/codo.gfx, the whole frontend),
 and next to each one <movie>.strings.txt (the AS3 constant-pool strings of every DoABC tag: class, method and

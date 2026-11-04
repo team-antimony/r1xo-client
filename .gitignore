@@ -47,3 +47,4 @@ codol_sessions.txt
 
 /docs/*
 !/docs/CLIENT.md
+!/docs/ARCHITECTURE.md

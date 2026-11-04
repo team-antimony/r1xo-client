@@ -2,8 +2,8 @@
 Usage: uv run --with frida python dump_stringtable.py mp/botClassTable.csv [out.csv]
 """
 import csv, frida, sys
-DATA = Path(__file__).resolve().parents[2] / 'data'  # repository data folder
 from pathlib import Path
+DATA = Path(__file__).resolve().parents[2] / 'data'  # repository data folder
 name = sys.argv[1]
 out = sys.argv[2] if len(sys.argv) > 2 else str(DATA / 'tables' / name.replace('/', '_'))
 import os; os.makedirs(os.path.dirname(out), exist_ok=True)

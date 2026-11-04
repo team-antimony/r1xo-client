@@ -7,6 +7,7 @@
 #define R1_GAME_H
 
 #include "std_include.h"
+#include "engine_map.h" /* researched engine API as named reference constants */
 
 #define IDA_BASE 0x400000u
 

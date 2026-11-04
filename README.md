@@ -1,5 +1,7 @@
 # r1-mod
 
+<img src="branding/antimony-logo.svg" alt="Antimony" width="110" align="right">
+
 A client mod and launcher for the Call of Duty Online **3.3.3.3 QA build** (2015-06-15), for playing on private and
 LAN servers without Tencent's services. Formerly *codolx*.
 
@@ -43,11 +45,8 @@ All commands, settings and engine hooks are described in [docs/CLIENT.md](docs/C
 
 ## Prepare the game
 
-With your unpacked build, make the loose-file client exe in its folder (your `game_dir`):
-
-```
-py -3 -I tools\game\make_loosefs_exe.py <game_dir>
-```
+r1-mod runs against an **unpacked** QA 3.3.3.3 build (see the note above), started through a loose-file-capable
+client exe (`game_exe` in `r1-mod.ini`). Unpacking the build and producing that exe are not covered here.
 
 Then set up the local Demonware backend once (`backend\README.md`): its certificate, which the game must trust,
 and its publisher files.
@@ -104,11 +103,10 @@ src/common/            version
 deps/imgui/            Dear ImGui 1.92.7 (MIT) with the DX9 and Win32 backends
 data/                  QA-derived tables and seeds; not in git (data\README.md)
 backend/               the local Demonware backend (auth, lobby, STUN, rooms, publisher files, server master)
-tools/game/            make the loose-file client exe
 tools/data/            generators for data\ (most read a running client with frida)
 tools/net/             packet and snapshot decoders, rcon, UDP listener
 tools/dev/             test loops (run_native, relaunch, restart_all, native_test), injectors
-docs/                  client reference
+docs/                  client reference (CLIENT.md) and architecture (ARCHITECTURE.md)
 ```
 
 Engine addresses are QA 3.3.3.3 IDA addresses (base 0x400000), rebased at runtime.

@@ -6,8 +6,8 @@ fields at the same absolute offsets as 2.6.9.7 (class stride 114 bytes, notifica
 (`dump_stringtable.py`). Output: data\\qa_playerdata.bin (32,764 bytes, the live buffer size).
 """
 import csv, json, struct, sys
-DATA = Path(__file__).resolve().parents[2] / 'data'  # repository data folder
 from pathlib import Path
+DATA = Path(__file__).resolve().parents[2] / 'data'  # repository data folder
 
 BUF = 32764
 OUT = str(DATA / 'qa_playerdata.bin')
