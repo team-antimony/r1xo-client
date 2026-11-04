@@ -34,5 +34,3 @@ The client DLL reads only `qa_playerdata.bin`. Everything else is read by the na
 | `ui\scaleform_default_codo.gfx` (+ `.strings.txt`, `.symbols.txt`) | the frontend Scaleform movie and its AS3 strings | `extract_gfx.py` on an inflated zone you supply |
 | `ui\codo_as3\` | the movie's 2,477 AS3 classes, decompiled | FFDec `-export script` |
 | `server\*.json` | client field tables (playerstate, entities, configstring types) and the gamestate template | exported during the server port |
-
-The 3.19 exe dump used for IDA (`data\dump319`, 153 MB) is not copied.
