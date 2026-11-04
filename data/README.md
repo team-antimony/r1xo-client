@@ -25,7 +25,10 @@ The client DLL reads only `qa_playerdata.bin`. Everything else is read by the na
 | `qa_gun_bases.tsv` | composed gun bases | `qaguns.py` |
 | `qa_replicated_dvars.tsv` | replicated dvars (configstrings 24+ / 344+) | from `repldvars.py` output |
 | `qa_gametypes.tsv` | `mp/coGameTypesTable.csv` rows | a scratch script (not kept); `dump_stringtable.py mp/coGameTypesTable.csv` dumps the same rows as CSV |
-| `qa_parts.tsv`, `qa_weapon_camos.tsv`, `qa_weapon_defaults.tsv`, `qa_player_anims.tsv` | server tables | generator not kept; copy with `setup_data.ps1` |
+| `qa_parts.tsv` | weapon-part id -> name | `dump_qa_parts.py` (loadout screen loaded) |
+| `qa_player_anims.tsv` | player-animation index -> name | `dump_qa_player_anims.py` (join a match first; the table is null at the menu) |
+| `qa_weapon_camos.tsv` | camo item -> weapon, camo index | `dump_qa_weapon_camos.py` |
+| `qa_weapon_defaults.tsv` | default items per weapon | generator not kept (the per-category defaults come from more than `coweapitemswea.csv`); copy with `setup_data.ps1` |
 | `stats_obj_blob.bin` | a stats object sample (research) | — |
 | `tables\*.csv` | StringTable assets, e.g. `mp_coMarketplaceItems.csv`, `mp_splashTable.csv` | `dump_stringtable.py <asset name>` |
 | `ui\scaleform_default_codo.gfx` (+ `.strings.txt`, `.symbols.txt`) | the frontend Scaleform movie and its AS3 strings | `extract_gfx.py` on an inflated zone you supply |
