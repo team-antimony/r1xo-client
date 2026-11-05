@@ -53,7 +53,7 @@ $a=@('+set','codol_qaGamestateProbe','1','+set','codol_qaSnapshotProbe','1','+se
 '+set','codol_qaTypesPath',"$state\qa_cs_types.bin",'+set','codol_qaConstChecksum','3852334052',
 '+set','codol_qaDumpSnapshots',"$root\build\qa_snapdump.txt",'+set','codol_qaWeaponKeysPath',"$data\qa_client_weapon_keys.tsv",'+set','codol_pushSecureProfile','0','+set','codol_qaNcsPath',"$data\qa_ncs.tsv",'+set','codol_qaAnimsPath',"$data\qa_player_anims.tsv",'+set','codol_qaGunBasesPath',"$data\qa_gun_bases.tsv",'+set','codol_qaPartsPath',"$data\qa_parts.tsv",'+set','codol_qaReplicatedPath',"$data\qa_replicated_dvars.tsv",'+set','codol_qaEntityTypes','1','+set','codol_qaWeaponTimesPath',"$data\qa_weapon_times.tsv",'+set','codol_qaWeaponPartsPath',"$data\qa_weapon_parts.tsv",'+set','codol_qaWeaponCamosPath',"$data\qa_weapon_camos.tsv",'+set','codol_qaWeaponDefaultsPath',"$data\qa_weapon_defaults.tsv",'+set','codol_qaHud','1','+set','codol_scriptErrorsFatal','0',
 '+set','codol_dtlsQa','1','+set','rcon_password',$RconPassword,'+set','dedicated','1','+set','fs_basepath',$install,'+set','fs_homepath',"$state\sh1x_home",
-'+set','codol_zonePath',"$install\client_shipRetail\chinese",'+set','codol_clientExe',"$install\c1_keys.bin",
+'+set','codol_zonePath',"$install\client_shipRetail\chinese",
 '+set','codol_qaZonePath',"$QaGame\client_shipRetail\chinese",
 '+set','net_enabled','1','+set','net_ip','127.0.0.1','+set','net_port','28960','+set','sv_master1','127.0.0.1:20810','+set','logfile','2','+set','developer','1','+set','sv_fps','60',
 '+set','codol_scriptPath',$scripts,'+set','codol_scriptOverlay',$scripts,'+set','codol_scriptNativeOverlay',$scripts,
