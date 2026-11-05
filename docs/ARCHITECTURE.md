@@ -14,8 +14,8 @@ r1-server (separate repo)  the native dedicated server a match runs on
 
 The QA client normally talks to Tencent's Demonware services. Those are gone, so `backend/` stands in for them
 on loopback: the launcher points the game's Demonware endpoints at `127.0.0.1`, the backend answers auth and the
-lobby, and a match is played on a local `r1-server`. r1-mod ships none of the game's own files — you supply
-an unpacked QA 3.3.3.3 build (see the README).
+lobby, and a match is played on an `r1-server`, on this PC or another one. r1-mod ships none of the game's own
+files — you supply an unpacked QA 3.3.3.3 build (see the README).
 
 ## Start-up and join, at a glance
 
@@ -23,8 +23,10 @@ an unpacked QA 3.3.3.3 build (see the README).
    launches the client, and injects `r1-mod.dll` before the game's code runs.
 2. `r1-mod.dll` applies the offline profile (playerdata, unlock, stats overlay), skips onboarding, and draws the
    console and server browser.
-3. `cx_match` / `cx_room` / `cx_start` drive the lobby's own StartGame path; the client then connects to a local
-   server (`127.0.0.1:28960` by default) and the match is ordinary gameplay.
+3. `cx_match` / `cx_room` / `cx_start` drive the lobby's own StartGame path. The backend first asks the target
+   r1-server for its match key (`getmatchkey`, `backend/local_auth/matchkey.py`) and puts it in the StartGame; the
+   client then opens its bdDTLS association to that server (`127.0.0.1:28960` by default) and the match is
+   ordinary gameplay.
 
 ## Research as code
 

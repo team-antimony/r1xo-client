@@ -1,5 +1,12 @@
 # QA replicated dvars (sub_579250): names CS 24+i, values CS 344+i; shows each value's source and the dvar's live value.
+#   uv run --with frida python tools\data\repldvars.py            print every slot
+#   uv run --with frida python tools\data\repldvars.py --tsv [out] write data\qa_replicated_dvars.tsv for r1-server
+#                                                                  (slot, name, client net-const default; join a match first)
+import sys
+from pathlib import Path
 import frida, json
+TSV = '--tsv' in sys.argv
+OUT = Path(next((a for a in sys.argv[1:] if a != '--tsv'), Path(__file__).resolve().parents[2] / 'data' / 'qa_replicated_dvars.tsv'))
 dev = frida.get_local_device()
 pid = max(p.pid for p in dev.enumerate_processes() if 'codomp_client_shipretail' in p.name.lower())
 s = dev.attach(pid)
@@ -18,6 +25,16 @@ rpc.exports={ r(){ const out=[]; for(let i=0;i<320;i++){ const n=cs(24+i); if(!n
    out.push({i, name:n, value:cs(344+i), server:raw(344+i).readCString(), ncs:ncs(344+i)}); } return out; }};
 """)
     sc.load()
-    for e in sc.exports_sync.r(): print(e)
+    rows = sc.exports_sync.r()
 finally:
     s.detach()
+if not TSV:
+    for e in rows: print(e)
+else:
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    with open(OUT, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('# QA 3.3.3.3 replicated dvars: slot<TAB>name<TAB>default (names CS 24+slot, values CS 344+slot; '
+                'client net-consts via tools/data/repldvars.py)\n')
+        for e in rows:
+            f.write('%d\t%s\t%s\n' % (e['i'], e['name'], e['ncs'] if e['ncs'] is not None else ''))
+    print('wrote', OUT, len(rows), 'replicated dvars')

@@ -13,6 +13,10 @@ if /i "%~1"=="dll" (
     if not "%~2"=="" set PREMAKE_ARGS=--dll-prefix=%~2
 )
 "%~dp0tools\premake5.exe" --file="%~dp0premake5.lua" %PREMAKE_ARGS% vs2022 >nul || exit /b 1
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" x86 >nul || exit /b 1
+rem The VS 2022 Build Tools, else any Visual Studio with the C++ tools (vswhere: Community, Enterprise, CI runners).
+set "VCVARS=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VCVARS%" if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VCVARS=%%i\VC\Auxiliary\Build\vcvarsall.bat"
+call "%VCVARS%" x86 >nul || exit /b 1
 msbuild "%~dp0build\r1-mod.sln" /nologo /v:minimal /m %TARGETS% /p:Configuration=%CONFIG% /p:Platform=Win32
 exit /b %errorlevel%

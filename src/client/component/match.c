@@ -1,7 +1,8 @@
 /* cx_room                create a room (no start timer runs: see apply_room_settings in onboarding.c), so classes can be
  *                        edited in the room's loadout panel for as long as needed
- * cx_start [ip [port]]   ask the local lobby backend to push StartGame for this server now, with no countdown
- * cx_match [ip [port]]   both: create a room, then start 3 s later
+ * cx_start [ip[:port] [port] [password]]   ask the local lobby backend to push StartGame for this server now
+ * cx_match [ip[:port] [port] [password]]   both: create a room, then start 3 s later (joins any r1-server: the
+ *                        backend fetches its match key first; password = the server's join password)
  * The backend sends the push once <backend_dir>\startgame.trigger exists ([r1-mod] backend_dir in r1-mod.ini, else
  * R1MOD_BACKEND_DIR, the repository's backend\ folder the launcher found); the client only routes it while in a room. Class edits in the room
  * are written straight to playerdata (everything is owned, so nothing is a preview) and reach the server with the
@@ -48,11 +49,33 @@ static void trigger_path(char *path, size_t n)
     path[n - 1] = 0;
 }
 
-/* target from the command's arguments: [ip [port]], default 127.0.0.1 28960 */
+static char g_match_password[64];
+
+/* target from the command's arguments: [ip[:port] [port] [password]], default 127.0.0.1 28960. The password is
+ * the server's join password (r1_joinPassword); without one, [r1-mod] join_password in r1-mod.ini. The backend
+ * asks that server for its match key with it before it starts the join. */
 static void set_target(void)
 {
-    const char *ip = Cmd_Argc() >= 2 ? Cmd_Argv(1) : "127.0.0.1";
-    const char *port = Cmd_Argc() >= 3 ? Cmd_Argv(2) : "28960";
+    char ip[48], ini[MAX_PATH];
+    const char *port = "28960", *colon;
+    int next = 2;
+    _snprintf(ip, sizeof ip - 1, "%s", Cmd_Argc() >= 2 ? Cmd_Argv(1) : "127.0.0.1");
+    ip[sizeof ip - 1] = 0;
+    colon = strchr(ip, ':');
+    if (colon) {
+        port = Cmd_Argv(1) + (colon - ip) + 1;
+        ip[colon - ip] = 0;
+    } else if (Cmd_Argc() >= 3) {
+        port = Cmd_Argv(2);
+        next = 3;
+    }
+    if (Cmd_Argc() > next) {
+        _snprintf(g_match_password, sizeof g_match_password - 1, "%s", Cmd_Argv(next));
+    } else {
+        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        GetPrivateProfileStringA("r1-mod", "join_password", "", g_match_password, sizeof g_match_password, ini);
+    }
+    g_match_password[sizeof g_match_password - 1] = 0;
     _snprintf(g_match_target, sizeof g_match_target - 1, "%s %s", ip, port);
 }
 
@@ -67,8 +90,12 @@ static void request_start(const char *who)
         return;
     }
     fputs(g_match_target, f);
+    if (g_match_password[0]) {
+        fputc(' ', f);
+        fputs(g_match_password, f);
+    }
     fclose(f);
-    out("%s: StartGame requested for %s\n", who, g_match_target);
+    out("%s: StartGame requested for %s%s\n", who, g_match_target, g_match_password[0] ? " (with join password)" : "");
 }
 
 /* param: 1 = start the match once the room exists (cx_match), 0 = only the room (cx_room) */

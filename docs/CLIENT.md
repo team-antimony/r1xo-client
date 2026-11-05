@@ -77,7 +77,7 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_unlock [0\|1]` | mark every item owned (default on; create `r1-mod_nounlock.txt` to start with it off) |
 | `cx_operator [name [1-12]]` | without arguments, list your 12 characters and all 27 operators. With a name (`cx_operator ghost`, `cx_operator cha_soap 3`), put that operator on a character, by default the current one. QA has only 12 character slots and the menu adds an owned operator only to a free one, so with all 12 taken the other operators never appear. The server dresses each player from `data\qa_operators.tsv` (`tools\data\gen_qa_operators.py`) |
 | `cx_stats [0\|1]` / `cx_stats level N prestige N flags N weaponxp N` | secure stats overlay: player level (default 70), prestige, unlock-flag level for every gate flag (maps, modes, challenges, per-weapon attachment/camo tiers), weapon XP for items owned through `cx_unlock` (default max). Saved to `r1-mod_stats.txt`; `r1-mod_nostats.txt` starts it off |
-| `cx_match [ip [port]]` | join a server through the real bdDTLS path without the lobby menu: runs `room.create`, then writes `startgame.trigger` in the backend folder (`backend_dir`, default the repository's `backend\`) so the local backend pushes StartGame (default 127.0.0.1 28960) |
+| `cx_match [ip[:port] [port] [password]]` | join a server through the real bdDTLS path without the lobby menu: runs `room.create`, then writes `startgame.trigger` in the backend folder (`backend_dir`, default the repository's `backend\`) so the local backend pushes StartGame (default 127.0.0.1 28960) |
 | `cx_room` | only the `room.create` half of `cx_match`: no start timer runs (r1-mod keeps `dw_autoStartGame` off), so classes can be edited under Inventory for as long as needed. The console room has no screen of its own |
 | `cx_start [ip [port]]` | only the start half: StartGame is pushed at once, with no countdown. See "Rooms and starting a match" |
 | `cx_browser` | open or close the in-game server browser (see below) |
@@ -238,8 +238,10 @@ slots, which named the announcer line in QA's table; it now translates them (`r1
 The browser asks the master in `[r1-mod] master=` (default `127.0.0.1:20810`, the backend's
 `local_auth.master`) for `getservers`, then each listed server for `getinfo`, and shows host name, map,
 mode, humans/slots (+bots) and ping. The native server heartbeats to that master when started with
-`+set sv_master1 127.0.0.1:20810` (`tools\dev\run_native.ps1` does). Joining uses the lobby's StartGame path,
-whose security key the backend writes for the local server, so it reaches servers that share that state.
+`+set sv_master1 127.0.0.1:20810` (`tools\dev\run_native.ps1` does; r1-server's `server.ini` has `master`). Joining
+uses the lobby's StartGame path: the backend first asks the server for its match key (`getmatchkey`, with
+`join_password` from `r1-mod.ini`) and puts it in the StartGame, so any reachable r1-server can be joined. A server on
+this PC that does not answer gets the older local key file instead.
 
 `r1-mod.ini` keys: `console_key` and `browser_key` (Windows virtual-key codes, defaults 0xC0 and 0x75),
 `master`.

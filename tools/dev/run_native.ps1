@@ -1,9 +1,10 @@
 param([string]$Map = 'mp_killhouse_sh', [string]$GameType = 'dm', [int]$Bots = 0, [switch]$Build,
       [string]$Native = '', [switch]$Iw4SpawnRaise, [string]$C1Install = '', [string]$QaGame = '', [string]$Backend = '',
       [string]$RconPassword = $(if ($env:R1MOD_RCON_PASSWORD) { $env:R1MOD_RCON_PASSWORD } else { 'r1modlocal' }))
-# Start the native QA server (r1-server; plaintext, no DTLS key) on port 28960; log to build\native.log
-# Server data comes from this repository's data\ folder (tools\data\setup_data.ps1 fills it).
-# -Build: relink bin\codol_dedrun.exe after the old server stops (the running exe is locked); the previous exe
+# Dev loop: start the native QA server (r1-server) on 127.0.0.1:28960 next to a client on this PC, with debug
+# probes; log to build\native.log. To host for other players use r1-server's start-server.cmd instead.
+# Server data comes from this repository's data\ folder (tools\data\make_all.ps1 or setup_data.ps1 fills it).
+# -Build: relink bin\r1-server.exe (older checkouts: codol_dedrun.exe) after the old server stops (the running exe is locked); the previous exe
 # is kept in bin\rollback and restored if the link fails, so a server always comes back up.
 # Only the native QA build: a 2.6.9.7 server (bin2697) has the same process name.
 # -Native: the server checkout (r1-server), default the folder next to this repository
@@ -33,13 +34,14 @@ if (-not $C1Install -or -not $QaGame) {
 }
 $data = "$root\data"
 $nat=$Native.TrimEnd('\')
-$exe="$nat\bin\codol_dedrun.exe"
+$exe="$nat\bin\r1-server.exe"
+if (-not (Test-Path $exe) -and (Test-Path "$nat\bin\codol_dedrun.exe")) { $exe="$nat\bin\codol_dedrun.exe" }
 if ($Build) {
     New-Item -ItemType Directory -Force "$nat\bin\rollback" | Out-Null
-    $backup = "$nat\bin\rollback\codol_dedrun_$(Get-Date -Format 'yyyyMMdd_HHmmss').exe"
+    $backup = "$nat\bin\rollback\$([IO.Path]::GetFileNameWithoutExtension($exe))_$(Get-Date -Format 'yyyyMMdd_HHmmss').exe"
     Copy-Item $exe $backup
 }
-Get-Process codol_dedrun -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$nat\*" } | Stop-Process -Force
+Get-Process r1-server, codol_dedrun -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$nat\*" } | Stop-Process -Force
 if ($Build) {
     Start-Sleep 2
     powershell -ExecutionPolicy Bypass -File "$nat\tools\BUILD-CODOL.ps1" -Jobs 8 2>&1 | Select-String -Pattern ' error|undefined reference' | ForEach-Object Line
@@ -47,6 +49,8 @@ if ($Build) {
 }
 $sh1x="$C1Install\CODOL_Server\dedicated\bin"; $install="$C1Install\CODOL_Client"
 $state="$Backend\state"; $scripts="$sh1x\home\codol_rawfiles"
+# r1-server's own GSC (scripts\codol) over the base scripts, as its tools\start-server.ps1 runs them
+$native = if (Test-Path "$nat\scripts\codol") { "$nat\scripts\codol" } else { $scripts }
 Remove-Item "$state\sh1x_home\codol_sessions.txt" -ErrorAction SilentlyContinue
 Set-Location $sh1x
 $a=@('+set','codol_qaGamestateProbe','1','+set','codol_qaSnapshotProbe','1','+set','codol_qaUsermoveProbe','1',
@@ -56,7 +60,7 @@ $a=@('+set','codol_qaGamestateProbe','1','+set','codol_qaSnapshotProbe','1','+se
 '+set','codol_zonePath',"$install\client_shipRetail\chinese",
 '+set','codol_qaZonePath',"$QaGame\client_shipRetail\chinese",
 '+set','net_enabled','1','+set','net_ip','127.0.0.1','+set','net_port','28960','+set','sv_master1','127.0.0.1:20810','+set','logfile','2','+set','developer','1','+set','sv_fps','60',
-'+set','codol_scriptPath',$scripts,'+set','codol_scriptOverlay',$scripts,'+set','codol_scriptNativeOverlay',$scripts,
+'+set','codol_scriptPath',$scripts,'+set','codol_scriptOverlay',$scripts,'+set','codol_scriptNativeOverlay',$native,
 '+set','codol_securityKeyPath',"$state\securitykey.bin",'+set','codol_admissionPath',"$state\game_admissions.txt",'+set','codol_admissionRequired','0','+set','codol_profilePath',"$state\profiles",
 '+set','codol_zoneType','mp','+set','codol_sessionMap',$Map,'+set','g_gametype',$GameType,'+set','scr_codol_bots',"$Bots",'+set','codol_qaComposeWeapons','all','+set','codol_qaWeaponParts','5:3048','+set','codol_qaDefaultArms','fja_redsnake_ss_f_vmchar','+set','codol_qaAppearance','"1 0 0 1 1 71 54 1 0 0 0 0 0 0"','+set','scr_dm_timelimit','0','+set','scr_dm_scorelimit','0','+set','scr_war_timelimit','0','+set','scr_war_scorelimit','0',
 '+set','scr_game_playerwaittime','0','+set','scr_game_matchstarttime','0','+set','codol_iw4SpawnRaise',$(if ($Iw4SpawnRaise) { '1' } else { '0' }),

@@ -92,9 +92,14 @@ def main():
     parser.add_argument('--game-server', default='127.0.0.1:28960',
                         help='ip:port a room joins when its host starts the match (Ready, or the enter-room '
                              'countdown); "none" leaves starts to startgame.trigger')
+    parser.add_argument('--join-password', default='',
+                        help='Password sent to a game server (getmatchkey) when a join names none')
     parser.add_argument('--master-port', type=int, default=20810,
-                        help='Loopback UDP port of the server list master the r1-mod server browser reads '
+                        help='UDP port of the server list master the r1-mod server browser reads '
                              '(game servers heartbeat to it through sv_master1; use 0 to disable)')
+    parser.add_argument('--master-bind', default='127.0.0.1',
+                        help='Address the master listens on; 0.0.0.0 lets servers and players on other '
+                             'machines use it (a host running a public server list)')
     parser.add_argument('--database', type=Path, default=root / 'data' / 'profiles.sqlite3')
     parser.add_argument('--certificate', type=Path, default=root / 'pki' / 'server.pem')
     args = parser.parse_args()
@@ -117,7 +122,7 @@ def main():
         if args.master_port:
             from .master import make_master_server
             try:
-                master = make_master_server(port=args.master_port, log=event)
+                master = make_master_server(bind=args.master_bind, port=args.master_port, log=event)
             except OSError as exc:
                 # a standalone `python -m local_auth.master` may already hold the port
                 event('master_unavailable', port=args.master_port, reason=str(exc))
@@ -130,7 +135,8 @@ def main():
             if args.game_server.lower() != 'none':
                 host, _, game_port = args.game_server.rpartition(':')
                 game_server = (host, int(game_port))
-            lobby = make_lobby_server(server, port=args.lobby_port, event=event, game_server=game_server)
+            lobby = make_lobby_server(server, port=args.lobby_port, event=event, game_server=game_server,
+                                      join_password=args.join_password)
             lobby_thread = threading.Thread(target=lobby.serve_forever, daemon=True)
             lobby_thread.start()
             event('lobby_listening', endpoint=f'127.0.0.1:{args.lobby_port}')

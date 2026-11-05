@@ -3,6 +3,20 @@
 Versions are release dates: `YYYY.MM.DD`, tagged `vYYYY.MM.DD` (a second release that day adds `.2`, `.3`, ...).
 Between releases `src/common/version.h` holds the last release's date with `-dev`.
 
+## Unreleased
+
+- Join servers on other machines: before a join the backend asks the r1-server for its match key
+  (`getmatchkey`) and puts it in the StartGame, so no key file has to be shared. `cx_match <ip>[:port] [port]
+  [password]` takes the server's join password; `join_password` in `r1-mod.ini` covers the server browser.
+- The backend's `--master-bind` lets a host run a server list for other machines; `--join-password` sets the
+  default join password for room starts.
+- `tools\data\make_all.ps1` makes every data table from your own running client, including the new
+  `qa_cs_types.bin` (`dump_qa_cs_types.py`) and `qa_replicated_dvars.tsv` (`repldvars.py --tsv`).
+- `run_native.ps1` runs `r1-server.exe` (the renamed server binary) with r1-server's `scripts\codol` over the base
+  scripts, and no longer passes a key-file path.
+- `build.bat` finds any Visual Studio 2022 with the C++ tools, not only the Build Tools. CI packages the Release
+  build with the backend; a version tag makes a draft release.
+
 ## 2026.11.03
 
 First release.

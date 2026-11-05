@@ -1,12 +1,13 @@
 # data
 
 Tables and seeds derived from the QA 3.3.3.3 client. They are not in git: everything here comes from the game's own
-files or memory. Fill the folder with `tools\data\setup_data.ps1` (copies from another r1-mod checkout that has one), or
-regenerate a file with the tool listed below. Most tools attach to a running client with frida
-(`uv run --with frida python tools\data\<tool>.py`).
+files or memory. Make the whole folder from your own running client with `tools\data\make_all.ps1` (start the client
+with r1-mod and join a match first, since a few tables only exist then), copy it from another checkout with
+`tools\data\setup_data.ps1`, or regenerate one file with the tool listed below. Most tools attach to a running client
+with frida (`uv run --with frida python tools\data\<tool>.py`).
 
-The client DLL reads only `qa_playerdata.bin`. Everything else is read by the native server
-(`tools\dev\run_native.ps1` passes the paths) or by other tools.
+The client DLL reads only `qa_playerdata.bin`. Everything else is read by r1-server (its `start-server.ps1` and
+`tools\dev\run_native.ps1` pass the paths) or by other tools.
 
 | File | Contents | Made by |
 |---|---|---|
@@ -17,13 +18,14 @@ The client DLL reads only `qa_playerdata.bin`. Everything else is read by the na
 | `qa_weapon_classes.tsv` | class layout in the playerdata buffer | `dump_qa_class_layout.py` (from the schema) |
 | `qa_client_weapons.tsv` | weapon index -> internal name | `dump_client_weapons.py` |
 | `qa_client_weapon_keys.tsv` | ammo/clip pool indices per weapon | `dump_client_weapon_keys.py` |
-| `qa_ncs.tsv` | net-const configstrings | `dump_ncs.py` |
+| `qa_ncs.tsv` | net-const configstrings | `dump_ncs.py` (join a match first: the strings depend on what the client loaded) |
 | `qa_operators.tsv` | default outfit per operator | `gen_qa_operators.py` (from `tables\`) |
 | `qa_base_parts.tsv` | allowed part ids per weapon | `baseparts.py` |
 | `qa_weapon_parts.tsv` | part models and tags per weapon | `dumpparts.py` |
 | `qa_weapon_times.tsv` | WeaponDef timings | `dumptimes.py` |
 | `qa_gun_bases.tsv` | composed gun bases | `qaguns.py` |
-| `qa_replicated_dvars.tsv` | replicated dvars (configstrings 24+ / 344+) | from `repldvars.py` output |
+| `qa_replicated_dvars.tsv` | replicated dvars (configstrings 24+ / 344+) | `repldvars.py --tsv` (join a match first) |
+| `qa_cs_types.bin` | the client's configstring type map (7058 bytes), which r1-server needs to build a gamestate | `dump_qa_cs_types.py` (join a match first) |
 | `qa_gametypes.tsv` | `mp/coGameTypesTable.csv` rows | a scratch script (not kept); `dump_stringtable.py mp/coGameTypesTable.csv` dumps the same rows as CSV |
 | `qa_parts.tsv` | weapon-part id -> name | `dump_qa_parts.py` (loadout screen loaded) |
 | `qa_player_anims.tsv` | player-animation index -> name | `dump_qa_player_anims.py` (join a match first; the table is null at the menu) |

@@ -23,6 +23,42 @@ SECURITY_KEY_FILE = Path(__file__).resolve().parent.parent / 'state' / 'security
 TICK_SECONDS = 2
 
 
+def _is_loopback(ip):
+    return ip.startswith('127.') or ip in ('localhost', '::1')
+
+
+def match_session(ip, port, password, event, *, fetch=None):
+    """The (security id, security key) a StartGame to ip:port carries, or None when the join cannot go ahead.
+
+    r1-server hands out its own match key (getmatchkey), which is what makes a server on another machine
+    joinable. A loopback server that does not answer (an older build) gets today's local key instead: a fresh
+    random key written to state/securitykey.bin, which that server reads through codol_securityKeyPath."""
+    from .matchkey import MatchKeyRefused, fetch_match_key
+    fetch = fetch or fetch_match_key
+    try:
+        reply = fetch(ip, port, password)
+    except MatchKeyRefused as exc:
+        event('startgame_refused', host=f'{ip}:{port}', reason=str(exc))
+        print(f'r1-mod backend: {ip}:{port} refused the join: {exc}', flush=True)
+        return None
+    except OSError as exc:
+        reply = None
+        event('matchkey_unreachable', host=f'{ip}:{port}', reason=str(exc))
+    if reply is not None:
+        key, session_id = reply
+        event('matchkey_received', host=f'{ip}:{port}')
+        return session_id, key
+    if not _is_loopback(ip):
+        event('startgame_no_matchkey', host=f'{ip}:{port}')
+        print(f'r1-mod backend: {ip}:{port} did not answer getmatchkey (not an r1-server, or not reachable); '
+              'join not started', flush=True)
+        return None
+    security_key = secrets.token_bytes(16)
+    SECURITY_KEY_FILE.parent.mkdir(exist_ok=True)
+    SECURITY_KEY_FILE.write_bytes(security_key)
+    return STARTGAME_SESSION_ID, security_key
+
+
 @dataclass(frozen=True)
 class Keys:
     c2s_mac: bytes = field(repr=False)
@@ -211,12 +247,15 @@ class LobbyHandler(socketserver.BaseRequestHandler):
 
     def _send_queued_startgame(self, keys, send_counter, player, event):
         """Send a StartGame room push when the room's start countdown has ended (to --game-server) or
-        STARTGAME_TRIGGER exists ("ip port", default 127.0.0.1 28960; the file is consumed).
+        STARTGAME_TRIGGER exists ("ip port [password]", default 127.0.0.1 28960; the file is consumed).
         -> next send counter."""
+        password = getattr(self.server, 'join_password', '')
         if STARTGAME_TRIGGER.exists():
-            target = STARTGAME_TRIGGER.read_text(encoding='utf-8').split()
+            target = STARTGAME_TRIGGER.read_text(encoding='utf-8').split(maxsplit=2)
             STARTGAME_TRIGGER.unlink()
             ip, port = (target[0], int(target[1])) if len(target) >= 2 else ('127.0.0.1', 28960)
+            if len(target) == 3:
+                password = target[2].strip()
         elif self.start_at is not None and time.monotonic() >= self.start_at:
             ip, port = self.server.game_server
         else:
@@ -224,11 +263,10 @@ class LobbyHandler(socketserver.BaseRequestHandler):
         self.start_at = None
         from .frames import encode_server_data
         from .rooms import build_room_push, build_startgame_record
-        session_id, security_key = STARTGAME_SESSION_ID, secrets.token_bytes(16)
-        # The game server authenticates the client's bdDTLS handshake with this key
-        # (sh1x reads codol_securityKeyPath; its codol_securityId default is 4600...).
-        SECURITY_KEY_FILE.parent.mkdir(exist_ok=True)
-        SECURITY_KEY_FILE.write_bytes(security_key)
+        session = match_session(ip, port, password, event)
+        if session is None:
+            return send_counter
+        session_id, security_key = session
         record = build_startgame_record(ip, port, session_id, security_key)
         inner_type, application = build_room_push(record, sender_id=STARTGAME_SENDER_ID,
                                                   sender_name='CODOL', room_id=self.channel_id)
@@ -245,12 +283,13 @@ class LobbyServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
-def make_lobby_server(auth, *, port=3074, event=None, game_server=('127.0.0.1', 28960)):
+def make_lobby_server(auth, *, port=3074, event=None, game_server=('127.0.0.1', 28960), join_password=''):
     """game_server: (ip, port) a room is sent to when its host starts the match; None = only
-    startgame.trigger starts one."""
+    startgame.trigger starts one. join_password: sent with getmatchkey when the trigger names none."""
     server = LobbyServer(('127.0.0.1', port), LobbyHandler)
     server.auth = auth
     server.game_server = game_server
+    server.join_password = join_password
     server.event = event or (lambda *args, **kwargs: None)
     return server
 
