@@ -4,7 +4,8 @@ Tables and seeds derived from the QA 3.3.3.3 client. They are not in git: everyt
 files or memory. Make the whole folder from your own running client with `tools\data\make_all.ps1` (start the client
 with r1-mod and join a match first, since a few tables only exist then), copy it from another checkout with
 `tools\data\setup_data.ps1`, or regenerate one file with the tool listed below. Most tools attach to a running client
-with frida (`uv run --with frida python tools\data\<tool>.py`).
+with frida (`uv run --with frida python tools\data\<tool>.py`). A new frida tool must import `tools\fridatmp.py` before
+`frida`, as the existing ones do: without it every run leaves a `frida-*` folder in `%TEMP%`.
 
 The client DLL reads only `qa_playerdata.bin`. Everything else is read by r1-server (its `start-server.ps1` and
 `tools\dev\run_native.ps1` pass the paths) or by other tools.

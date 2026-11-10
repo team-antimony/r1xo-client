@@ -1,5 +1,7 @@
 """Read-only: per QA weapon id 1..288, the allowed part ids (word_17F8248[128*id] pairs part,model;
 count byte_17F5848[id]) -> data/qa_base_parts.tsv (id<TAB>part,part,...)."""
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida leaves behind
 import frida
 from pathlib import Path
 DATA = Path(__file__).resolve().parents[2] / 'data'  # repository data folder

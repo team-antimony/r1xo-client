@@ -1,3 +1,5 @@
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida leaves behind
 import frida
 dev = frida.get_local_device()
 pid = next(p.pid for p in dev.enumerate_processes() if 'codomp_client_shipretail' in p.name.lower())

@@ -3,6 +3,8 @@
 Without a process, the running QA client (codoMP_client_shipRetail*.exe). Name matching ignores case and
 accepts a part of the name.
 """
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida leaves behind
 import sys, frida
 from pathlib import Path
 

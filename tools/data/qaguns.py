@@ -3,6 +3,8 @@ bases the client builds as composed guns. Writes data\\qa_gun_bases.tsv (id, nam
 Leaves out bases whose def names an alternate weapon (def dword 840): composing one makes the
 client register a composed alt weapon in the next slot, which shifts every later composed id
 ("181 %s %d %d" disconnect)."""
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida leaves behind
 import frida
 from pathlib import Path
 DATA = Path(__file__).resolve().parents[2] / 'data'  # repository data folder

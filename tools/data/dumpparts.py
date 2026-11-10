@@ -1,5 +1,7 @@
 """Read-only: dump the client's weapon part tables (mp/coweapitems/<cat>.csv, index-0 rows) to
 data/qa_weapon_parts.tsv as weapon<TAB>item<TAB>tag<TAB>viewmodel."""
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida leaves behind
 import frida, sys
 from pathlib import Path
 DATA = Path(__file__).resolve().parents[2] / 'data'  # repository data folder

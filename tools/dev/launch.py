@@ -8,6 +8,8 @@ replaces them natively. The local Demonware backend (backend/) must already be r
 import argparse, json, threading, time
 from pathlib import Path
 
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida leaves behind
 import frida
 
 HERE = Path(__file__).resolve().parents[2]
@@ -59,7 +61,8 @@ def main():
 
     device = frida.get_local_device()
     pid = device.spawn([str(args.game / args.exe), '-q', '0', '-src=tgp', '-game_id', '29',
-                        '-zone_id', '83886082'], cwd=str(args.game))
+                        '-zone_id', '83886082'], cwd=str(args.game),
+                       env=fridatmp.ENV)    # the game must not inherit the temp folder fridatmp removes
     session = device.attach(pid)
     session.on('detached', lambda *a: done.set())
     script = session.create_script(AGENT)

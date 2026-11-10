@@ -7,6 +7,8 @@ Usage: uv run --with frida python tools/dump_client_weapons.py [out.tsv]
 """
 import sys
 from pathlib import Path
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida leaves behind
 import frida
 DATA = Path(__file__).resolve().parents[2] / 'data'  # repository data folder
 

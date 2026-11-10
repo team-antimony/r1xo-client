@@ -1,5 +1,7 @@
 """Find the loaded map's entity string in the QA client and print spawn origins (read-only frida scan)."""
 import re
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida leaves behind
 import frida
 
 dev = frida.get_local_device()

@@ -8,6 +8,8 @@ rank=70,experience=0,rankVersion=4 (rankVersion = maxrank row column 3). r1-mod 
 Usage: uv run --with frida python tools/read_securedata.py [--set rank=70,experience=0,rankVersion=4]
 """
 import sys
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida leaves behind
 import frida
 
 SECURE = 0xC95BD80 + 0x91B8   # 37304 bytes; CL_BinCmd_PlayerStats: base + 9326 dwords
