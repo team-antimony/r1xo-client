@@ -2,7 +2,10 @@
  *
  * DllMain installs the loopback redirects (they must precede Demonware start-up) and starts main_thread, which
  * waits for the engine's commands, then installs every component in a fixed order. Addresses are in game/game.h
- * and in each component (IDA base 0x400000, rebased from the loaded module). */
+ * and in each component (IDA base 0x400000, rebased from the loaded module).
+ *
+ * In a 3.19.26.22 client only the console and the commands that need nothing but the command and dvar layer
+ * start (main_thread, BUILD_RETAIL_319): the other components hold QA addresses. */
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
@@ -27,10 +30,50 @@ static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-/* Cbuf_AddText starts with push ebx / push esi / push edi / push imm32 */
-static int right_build(void)
+/* A QA exe is recognised at once. A packed 3.19 exe unpacks its code after its modules load, so a DLL
+ * that is in before that has to look again for a while. */
+static int wait_for_build(void)
 {
-    return memcmp((void *)A(VA_CBUF_ADDTEXT), "\x53\x56\x57\x68", 4) == 0;
+    int tries;
+    for (tries = 0; tries < 240; tries++) {
+        if (g_engine || engine_detect())
+            return 1;
+        Sleep(250);
+    }
+    return 0;
+}
+
+static void wait_for_commands(int *count_out)
+{
+    int stable = 0, last = -1;
+    for (;;) {
+        int count = command_engine_count();
+        if (count == last && count > 100) {
+            if (++stable >= 5)
+                break;
+        } else {
+            stable = 0;
+            last = count;
+        }
+        Sleep(500);
+    }
+    *count_out = last;
+}
+
+/* 3.19.26.22: the console window, r1-mod_in.txt and the commands of console.c. Nothing is hooked or patched. */
+static DWORD run_retail_319(void)
+{
+    int count;
+    wait_for_commands(&count);
+    AddVectoredExceptionHandler(1, crash_logger);
+    console_register();
+    command_register_all();
+    out("r1-mod ready on %s: %d engine commands, base 0x%08x. Console and dvars only (type 'help');\n"
+        "the QA components (overlay, connect, playerdata, ...) are not ported to this build.\n",
+        g_engine->label, count, (unsigned)A(IDA_BASE));
+    CreateThread(NULL, 0, console_file_thread, NULL, 0, NULL);
+    console_input_thread(NULL);
+    return 0;
 }
 
 static void register_commands(void)
@@ -57,32 +100,24 @@ static void register_commands(void)
 
 static DWORD WINAPI main_thread(LPVOID unused)
 {
-    int stable = 0, last = -1;
+    int last;
     (void)unused;
     console_open_log();
 
     /* the loosefs exe declares a different ImageBase than the IDB, so rebase from IDA_BASE */
     g_delta = (uintptr_t)GetModuleHandleA(NULL) - IDA_BASE;
-    if (!right_build()) {
+    if (!wait_for_build()) {
         AllocConsole();
         freopen("CONOUT$", "w", stdout);
-        out("r1-mod: Cbuf_AddText signature mismatch, wrong build; refusing to hook\n");
+        out("r1-mod: this exe is neither QA 3.3.3.3 nor 3.19.26.22 (code signatures differ); refusing to hook\n");
         return 1;
     }
     console_open_window();
+    if (g_engine->build == BUILD_RETAIL_319)
+        return run_retail_319();
 
     /* wait for the engine to finish registering its commands */
-    for (;;) {
-        int count = command_engine_count();
-        if (count == last && count > 100) {
-            if (++stable >= 5)
-                break;
-        } else {
-            stable = 0;
-            last = count;
-        }
-        Sleep(500);
-    }
+    wait_for_commands(&last);
 
     AddVectoredExceptionHandler(1, crash_logger);
     if (!direct_connect_install())
@@ -127,7 +162,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(inst);
         /* only memory patches here (no loader calls beyond GetModuleHandle/GetProcAddress of loaded modules) */
         g_delta = (uintptr_t)GetModuleHandleA(NULL) - IDA_BASE;
-        if (right_build()) {
+        if (engine_detect() && g_engine->build == BUILD_QA_3333) {
             g_redirects = redirects_install();
             g_scaleform = scaleform_install();
             g_onboarding = onboarding_install();

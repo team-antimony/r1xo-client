@@ -107,7 +107,7 @@ static void print_dvar(const char *name)
 
 static void list_commands(const char *filter)
 {
-    unsigned *n = *(unsigned **)A(VA_CMD_HEAD);
+    unsigned *n = *(unsigned **)A(g_engine->cmd_head);
     int count = 0;
     while (n && count < 4096) {
         const char *nm = (const char *)n[1];
@@ -122,7 +122,8 @@ static void list_commands(const char *filter)
 
 static void __cdecl cmd_r1mod(void)
 {
-    out("r1-mod: module base 0x%08x, delta 0x%x\n", (unsigned)(A(IDA_BASE)), (unsigned)g_delta);
+    out("r1-mod: %s, module base 0x%08x, delta 0x%x\n", g_engine->label, (unsigned)(A(IDA_BASE)),
+        (unsigned)g_delta);
 }
 
 static void __cdecl cmd_cx_dvar(void)
@@ -158,8 +159,12 @@ void console_run_line(char *line, int echo)
     } else if (!strncmp(line, "cmdlist", 7)) {
         list_commands(line[7] == ' ' ? line + 8 : NULL);
     } else if (!strcmp(line, "help")) {
-        out("r1-mod console: 'dvar <name>', 'cmdlist [filter]', anything else goes to the game command buffer\n"
-            "in game: ` opens the console (Shift+` taller, Tab completes), F6 or cx_browser the server browser\n");
+        out("r1-mod console: 'dvar <name>', 'cmdlist [filter]', anything else goes to the game command buffer\n");
+        if (g_engine->build == BUILD_QA_3333)
+            out("in game: ` opens the console (Shift+` taller, Tab completes), F6 or cx_browser the server browser\n");
+        else
+            out("on %s only this window and r1-mod_in.txt take lines; '<dvar> <value>' sets a dvar\n",
+                g_engine->label);
     } else {
         /* the engine buffers text until a newline; without one, queued lines run together */
         char text[1100];
@@ -258,7 +263,7 @@ int r1_complete(const char *prefix, int max, void (*cb)(const char *, const char
 {
     size_t n = strlen(prefix);
     int found = 0, count = 0, b;
-    unsigned *node = *(unsigned **)A(VA_CMD_HEAD);
+    unsigned *node = *(unsigned **)A(g_engine->cmd_head);
     char nm[128], val[320];
     while (node && count++ < 4096 && found < max) {
         if (safe_str((const void *)node[1], nm, sizeof nm) && !_strnicmp(nm, prefix, n)) {
@@ -268,7 +273,7 @@ int r1_complete(const char *prefix, int max, void (*cb)(const char *, const char
         node = (unsigned *)node[0];
     }
     for (b = 0; b < 1024 && found < max; b++) {
-        unsigned char *d = ((unsigned char **)A(VA_DVAR_HASH))[b];
+        unsigned char *d = ((unsigned char **)A(g_engine->dvar_hash))[b];
         for (count = 0; d && count < 256 && found < max; count++) {
             if (format_dvar(d, nm, sizeof nm, val, sizeof val) && !_strnicmp(nm, prefix, n)) {
                 cb(nm, val, ctx);

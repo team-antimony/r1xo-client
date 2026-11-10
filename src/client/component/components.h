@@ -8,8 +8,8 @@
 /* command.c: commands registered into the game's own command lists */
 typedef void(__cdecl *command_fn)(void);
 void command_add(const char *name, command_fn fn);
-void command_register_all(void);       /* links every added command into both engine lists */
-int command_engine_count(void);        /* commands in the engine list (VA_CMD_HEAD) */
+void command_register_all(void);       /* links every added command into the engine's command lists */
+int command_engine_count(void);        /* commands in the engine list (g_engine->cmd_head) */
 
 /* console.c: log, console window, line runner, game message mirror */
 void out(const char *fmt, ...);

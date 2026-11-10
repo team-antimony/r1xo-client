@@ -16,6 +16,11 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
   scripts, and no longer passes a key-file path.
 - `build.bat` finds any Visual Studio 2022 with the C++ tools, not only the Build Tools. CI packages the Release
   build with the backend; a version tag makes a draft release.
+- First step of a 3.19.26.22 port: `r1-mod.dll` recognises that client and starts its console there (`dvar`,
+  `cmdlist`, engine commands, `<dvar> <value>`); every other component stays QA 3.3.3.3 only. The command and
+  dvar addresses of both builds are behind one profile (`g_engine`), and `engine_map_319.h` holds the 3.19 map.
+  Not run in a live 3.19 client yet. See "3.19.26.22: console only" in `docs\CLIENT.md`.
+- `tools\dev\inject.py` takes the process to inject into as a second argument (name or pid).
 
 ## 2026.11.03
 

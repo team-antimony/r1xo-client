@@ -1,15 +1,27 @@
-"""Inject r1-mod.dll into the running QA client: python inject.py [dll]"""
+"""Inject r1-mod.dll into a running client: python inject.py [dll] [process name or pid]
+
+Without a process, the running QA client (codoMP_client_shipRetail*.exe). Name matching ignores case and
+accepts a part of the name.
+"""
 import sys, frida
 from pathlib import Path
 
 dll = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / 'build' / 'bin' / 'Win32' / 'Release' / 'r1-mod.dll')
+target = sys.argv[2] if len(sys.argv) > 2 else 'codomp_client_shipretail'
 dev = frida.get_local_device()
-pid = next(p.pid for p in dev.enumerate_processes() if 'codomp_client_shipretail' in p.name.lower())
+if target.isdigit():
+    pid = int(target)
+else:
+    found = [p for p in dev.enumerate_processes() if target.lower() in p.name.lower()]
+    if len(found) != 1:
+        sys.exit(f'{len(found)} processes match "{target}": ' + ', '.join(f'{p.name} ({p.pid})' for p in found))
+    pid = found[0].pid
 sess = dev.attach(pid)
 sc = sess.create_script(r'''
-const LoadLibraryA = new NativeFunction(Process.getModuleByName('kernel32.dll').getExportByName('LoadLibraryA'), 'pointer', ['pointer']);
+// 'propagate': a fault inside DllMain belongs to the DLL's own handlers (frida would take it by default)
+const LoadLibraryA = new NativeFunction(Process.getModuleByName('kernel32.dll').getExportByName('LoadLibraryA'), 'pointer', ['pointer'], { exceptions: 'propagate' });
 rpc.exports = { load(path) { return LoadLibraryA(Memory.allocAnsiString(path)).toString(); } };
 ''')
 sc.load()
-print('LoadLibrary ->', sc.exports_sync.load(str(dll)))
+print('LoadLibrary ->', sc.exports_sync.load(str(dll.resolve())))
 sess.detach()

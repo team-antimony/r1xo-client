@@ -277,6 +277,37 @@ The handle must be out of range for both signed (`< 157`) and unsigned (`<= 0x9C
 
 Test loop: `tools\net\udp_listen.py 28969 udp_listen.log [--reply]` answers or logs what the client sends.
 
+## 3.19.26.22: console only
+
+`r1-mod.dll` also recognises the 3.19.26.22 retail client (file version 1649370). There it starts the console
+and nothing else, as a first step of a port:
+
+- the console window and `r1-mod_in.txt` take lines; `dvar <name>`, `cmdlist [filter]`, `cx_dvar`, `r1mod`;
+- any other line goes to the game's command buffer, so engine commands run and `<dvar> <value>` sets a dvar
+  (the engine's own `Dvar_Command`);
+- nothing in the client is hooked or patched.
+
+Everything else in this file (overlay, server browser, `connect`, `cx_match`, playerdata, stats, onboarding,
+intro skip, UI files, movement dvars, the kept settings) is QA 3.3.3.3 only: those components hold QA addresses
+and are not started.
+
+How it attaches (`src\client\game\game.c`, addresses in `engine_map_319.h`):
+
+- `engine_detect` tells the builds apart by code: QA by the first bytes of `Cbuf_AddText`, 3.19 by `Cmd_Argv`
+  (0x443F60), whose bytes hold the addresses of the command level and argc table. The exe has no relocations.
+- 3.19 has no `Cbuf_AddText` function (it is inlined at about 49 sites), so r1-mod appends to `cmd_text[0]`
+  (0x76595A4: `{data, maxsize, cmdsize}`) itself, under the engine's lock (0x81A55A0).
+- One command list (0x33303B0) instead of QA's two; the executor moves the command it runs to the front, so
+  r1-mod checks that its nodes stayed in after linking them.
+- Dvars are laid out as in QA where the console reads them: name +0, type +8, value +0xC, hash chain +0x48.
+
+r1-mod does not start this client and does nothing about its start-up requirements: `r1-mod.exe` is for QA.
+The client has to be running already, in a state that lets a DLL load, with its code unpacked (r1-mod waits up
+to a minute for that). Then: `uv run --with frida python tools\dev\inject.py <dll> <process name or pid>`.
+
+State 2026-11-10: builds, and the detection and every address in `engine_map_319.h` were checked against the
+unpacked 3.19 exe and the QA exe on disk. Not run in a live 3.19 client yet.
+
 ## Notes
 
 - Commands need a node in both lists: `0x2E0111C` (walked by the executor `0x58D910`) and `0x2E01224`
