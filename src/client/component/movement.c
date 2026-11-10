@@ -16,6 +16,11 @@
  *   player_proneSpeedScale      PM_CmdScaleForStance prone scale (0.15)
  *   cg_noclip_scaler            noclip speed scale (3)
  *   cg_ufo_scaler               ufo speed scale (6)
+ *   bg_elevators 0/1/2          PM_CorrectAllSolid 0x418240 (iw4x Elevators): 1 takes a corrected spot even when the
+ *                               trace down from it starts solid (IW4's elevators), 2 also a spot that is itself
+ *                               solid; 0 keeps both tests (C1/QA stock). Easy mode's stand-up rule is server-only
+ *   player_sprintUnlimited      PM_UpdateSprint 0x4160F0 never times out (the jl at 0x4161C7) and the sprint-left
+ *                               query 0x415D40 always answers 0x3FFF, the engine's own "unlimited"
  *
  * QA sites (IDA): PM_StepSlideMove 0x421680, PM_ProjectVelocity 0x415BC0, Jump_ApplySlowdown 0x40E5D0, Jump_Check
  * 0x40EAC0, PM_CrashLand 0x417E30, PM_CheckLadderMove 0x41C200, PM_CmdScaleForStance 0x416960, the move scales
@@ -43,12 +48,15 @@ typedef unsigned char *(__cdecl *dvar_register_int_t)(const char *, int, int, in
 typedef unsigned char *(__cdecl *dvar_register_float_t)(const char *, float, float, float, int, const char *);
 
 static unsigned char *g_bounces, *g_all_angles, *g_no_landing, *g_bhop, *g_collision, *g_climb;
-static unsigned char *g_ducked, *g_prone, *g_noclip, *g_ufo;
+static unsigned char *g_ducked, *g_prone, *g_noclip, *g_ufo, *g_elevators, *g_sprint_unlimited;
 static int g_installed;
+
+#define MOVEMENT_SITES 24
 
 /* jump targets inside the patched functions, rebased at install */
 static uintptr_t g_step_normal, g_step_accept, g_step_reject, g_project_apply, g_slowdown_resume;
 static uintptr_t g_bhop_held, g_bhop_jump, g_crashland, g_player_trace, g_clip_entity;
+static uintptr_t g_elev_take, g_elev_next, g_elev_accept, g_sprint_expire, g_sprint_continue, g_sprint_left_body;
 
 static int write_code(unsigned va, const void *bytes, size_t n)
 {
@@ -269,6 +277,81 @@ static __declspec(naked) void clip_stub(void)
     }
 }
 
+/* PM_CorrectAllSolid 0x4182B2: `if (trace.startsolid) next spot` after the trace at a corrected spot (eax =
+ * trace). bg_elevators 2 takes the spot anyway. */
+static __declspec(naked) void elevator_spot_stub(void)
+{
+    __asm {
+        push edx
+        mov edx, g_elevators
+        cmp dword ptr [edx + DVAR_VALUE], 2
+        pop edx
+        jge l_take
+        cmp byte ptr [eax + 0x25], 0
+        jnz l_next
+    l_take:
+        jmp dword ptr [g_elev_take]
+    l_next:
+        jmp dword ptr [g_elev_next]
+    }
+}
+
+/* PM_CorrectAllSolid 0x4182FF: the trace down from the spot must not start solid either. bg_elevators 1 and 2
+ * accept the spot without that test (IW4's elevators). */
+static __declspec(naked) void elevator_down_stub(void)
+{
+    __asm {
+        push edx
+        mov edx, g_elevators
+        cmp dword ptr [edx + DVAR_VALUE], 1
+        pop edx
+        jge l_accept
+        cmp byte ptr [eax + 0x25], 0
+        jz l_accept
+        jmp dword ptr [g_elev_next]
+    l_accept:
+        jmp dword ptr [g_elev_accept]
+    }
+}
+
+/* PM_UpdateSprint 0x4161C1: `if (time - lastSprintStart < sprintStartMaxLength) keep sprinting` (edx = elapsed,
+ * esi = playerState). player_sprintUnlimited keeps sprinting. */
+static __declspec(naked) void sprint_timeout_stub(void)
+{
+    __asm {
+        push eax
+        mov eax, g_sprint_unlimited
+        cmp byte ptr [eax + DVAR_VALUE], 0
+        pop eax
+        jne l_continue
+        cmp edx, [esi + 0x24C]
+        jl l_continue
+        jmp dword ptr [g_sprint_expire]
+    l_continue:
+        jmp dword ptr [g_sprint_continue]
+    }
+}
+
+/* the sprint-left query 0x415D40 (usercall: eax = playerState, one stack argument the caller pops): with
+ * player_sprintUnlimited it answers 0x3FFF, as the engine does for an unlimited sprint time */
+static __declspec(naked) void sprint_left_stub(void)
+{
+    __asm {
+        push eax
+        mov eax, g_sprint_unlimited
+        cmp byte ptr [eax + DVAR_VALUE], 0
+        pop eax
+        je l_original
+        mov eax, 0x3FFF
+        ret
+    l_original:
+        push ebp
+        mov ebp, esp
+        sub esp, 8
+        jmp dword ptr [g_sprint_left_body]
+    }
+}
+
 static void register_dvars(void)
 {
     dvar_register_bool_t reg_bool = (dvar_register_bool_t)A(VA_DVAR_REGISTER_BOOL);
@@ -289,9 +372,11 @@ static void register_dvars(void)
                          "The speed at which noclip camera moves (set by the server)");
     g_ufo = reg_float("cg_ufo_scaler", 6.0f, 0.001f, 1000.0f, 0,
                       "The speed at which ufo camera moves (set by the server)");
+    g_elevators = reg_int("bg_elevators", 0, 0, 2, 0, "Elevators: 0 off, 1 normal, 2 easy (set by the server)");
+    g_sprint_unlimited = reg_bool("player_sprintUnlimited", 0, 0, "Sprint never runs out (set by the server)");
 }
 
-/* returns the number of sites patched (of 20) */
+/* returns the number of sites patched (of MOVEMENT_SITES) */
 static int install_patches(void)
 {
     static const struct { unsigned va, constant_va; unsigned char opcode, modrm; unsigned char **dvar; } ops[] = {
@@ -310,6 +395,16 @@ static int install_patches(void)
     g_slowdown_resume = A(0x40E5F2u);
     g_bhop_held = A(0x40EB16u);
     g_bhop_jump = A(0x40EB26u);
+    g_elev_take = A(0x4182B8u);
+    g_elev_next = A(0x418305u);
+    g_elev_accept = A(0x418356u);
+    g_sprint_expire = A(0x4161C9u);
+    g_sprint_continue = A(0x4161E9u);
+    g_sprint_left_body = A(0x415D46u);
+    n += patch_jmp(0x4182B2u, "\x80\x78\x25\x00\x75\x4D", 6, elevator_spot_stub);
+    n += patch_jmp(0x4182FFu, "\x80\x78\x25\x00\x74\x51", 6, elevator_down_stub);
+    n += patch_jmp(0x4161C1u, "\x3B\x96\x4C\x02\x00\x00\x7C\x20", 8, sprint_timeout_stub);
+    n += patch_jmp(0x415D40u, "\x55\x8B\xEC\x83\xEC\x08", 6, sprint_left_stub);
     n += patch_jmp(0x4219D8u, "\x83\xBD\x78\xFF\xFF\xFF\x00\x75\x10", 9, step_reject_stub);
     n += patch_jmp(0x415C94u, "\xDD\xD8\x5B\x8B\xE5\x5D\xC3", 7, project_stub);
     n += patch_jmp(0x40E5E3u, "\xD9\xEE\x81\x61\x0C\xFF\xDF\xFF\xFF\xD9\x99\xC0\x00\x00\x00", 15, slowdown_clear_stub);
@@ -348,6 +443,8 @@ static void reset_defaults(void)
     set_float(g_prone, 0.15f);
     set_float(g_noclip, 3.0f);
     set_float(g_ufo, 6.0f);
+    set_int(g_elevators, 0);
+    g_sprint_unlimited[DVAR_VALUE] = g_sprint_unlimited[DVAR_LATCHED] = 0;
 }
 
 /* called by the timescale guard every 50 ms */
@@ -380,6 +477,8 @@ static void print_values(void)
         (double)*(float *)(g_prone + DVAR_VALUE));
     out("cg_noclip_scaler %g  cg_ufo_scaler %g\n", (double)*(float *)(g_noclip + DVAR_VALUE),
         (double)*(float *)(g_ufo + DVAR_VALUE));
+    out("bg_elevators %d  player_sprintUnlimited %d\n", *(int *)(g_elevators + DVAR_VALUE),
+        g_sprint_unlimited[DVAR_VALUE]);
 }
 
 /* cx_movement            show the movement dvars (the server sets them; see the header)
@@ -393,17 +492,18 @@ static void __cdecl cmd_cx_movement(void)
             return;
         register_dvars();
         if (!g_bounces || !g_all_angles || !g_no_landing || !g_bhop || !g_collision || !g_climb || !g_ducked ||
-            !g_prone || !g_noclip || !g_ufo) {
+            !g_prone || !g_noclip || !g_ufo || !g_elevators || !g_sprint_unlimited) {
             g_installed = -1;
             out("r1-mod: movement dvars could not be registered; movement patches not installed\n");
             return;
         }
         n = install_patches();
         g_installed = 1;
-        if (n == 20)
-            out("r1-mod: movement dvars registered, 20 pmove sites patched\n");
+        if (n == MOVEMENT_SITES)
+            out("r1-mod: movement dvars registered, %d pmove sites patched\n", n);
         else
-            out("r1-mod: movement dvars registered, but only %d of 20 pmove sites matched (wrong build?)\n", n);
+            out("r1-mod: movement dvars registered, but only %d of %d pmove sites matched (wrong build?)\n", n,
+                MOVEMENT_SITES);
         return;
     }
     if (g_installed <= 0) {
