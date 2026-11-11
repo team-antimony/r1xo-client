@@ -90,7 +90,7 @@ void textcolor_set_custom(const char *text)
 
 /* ---- colour codes in Scaleform text ----
  * The Scaleform UI (the TAB scoreboard, the match results, menus) draws its text itself and shows a colour code as
- * the characters it is made of ("^<yu^:lia" on the scoreboard, 2026-11-11). Every string the game hands to it goes
+ * the characters it is made of ("^<pla^:yer" on the scoreboard, 2026-11-11). Every string the game hands to it goes
  * through MultiByteToWideChar with the game's code page 936 (the scoreboard rows: 0x5C4520), and the engine's own
  * text renderer does not, so the exe's import of MultiByteToWideChar is pointed at a wrapper that removes colour
  * codes (^0..^9, ^:, ^;, ^<) from code-page-936 text first. */

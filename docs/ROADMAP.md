@@ -276,7 +276,7 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
   killcam, where it stayed 0 before.
 - *Playercard.* `setCardDisplaySlot( attacker, 7 )` is the server command `L <client> <slot>`; the QA client's case
   76 copies that client's card into slot 7, which its `HUD_PlayerCardView` state 3 (in a killcam, `sub_5D3E70`) shows.
-  r1-server's QA layer dropped `L` (`QA reliable drop -> yulia: L 1 7`); it passes now.
+  r1-server's QA layer dropped `L` (`QA reliable drop -> player: L 1 7`); it passes now.
 - *Colour.* The round end sets the grey `mpOutro` vision for everyone and the final killcam resets it per player with
   `N "<map>" 0`. QA's cases 78..82 are its five per-player vision slots `N O P Q R`, and only `P` passed, so the final
   killcam was black and white. All five pass now.
@@ -312,8 +312,8 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
      match the text goes to the game server as the engine's own `say "<text>"` / `say_team "<text>"`; outside a
      match the lobby channel gets it as before. `chat_to_server=0` in `r1-mod.ini` turns it off; `cx_chat` reports,
      `cx_chat test <text>` sends a line through the same function.
-   Verified live: `cx_chat test` arrived as `clientCommand: yulia : say "hello from the chat box path"` and was
-   broadcast as `yulia: hello from the chat box path`; a line typed in the in-game team chat box arrived as
+   Verified live: `cx_chat test` arrived as `clientCommand: player : say "hello from the chat box path"` and was
+   broadcast as `player: hello from the chat box path`; a line typed in the in-game team chat box arrived as
    `say_team "hi"`. Left: draw received chat in the QA chat box itself (it shows in the game message feed and in
    r1-mod's console).
 3. **XUID generation for playerdata.** *State 2026-11-10:* a player already has a persistent id. The local backend

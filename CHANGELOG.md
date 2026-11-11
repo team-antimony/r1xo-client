@@ -14,7 +14,7 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
   (`sv_customTextColor`, read when a join starts). They work in player names, chat, the message of the day and the
   rest of the game's text; `^0`..`^9` are unchanged. A name cannot hold `;`, so r1-server turns a name's `^;` into
   `^<`, which r1-mod draws the same way.
-- Fixed: the scoreboard and the rest of the Scaleform UI showed colour codes as characters (`^<yu^:lia`); they are
+- Fixed: the scoreboard and the rest of the Scaleform UI showed colour codes as characters (`^<pla^:yer`); they are
   removed from the text it draws.
 - Fixed: with the stats overlay on, the lobby header showed level 1 while everything else showed 70. The overlay
   now applies as soon as the profile arrives, before the header reads the level.
