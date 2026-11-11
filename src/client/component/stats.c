@@ -488,19 +488,23 @@ DWORD WINAPI stats_thread(LPVOID unused)
 {
     int i, first = 1;
     (void)unused;
-    for (i = 0; i < 480 && dw_live_state() != 2; i++)
-        Sleep(250);
-    Sleep(2000);
+    /* The lobby header asks for the level once, when it is built (Scaleform GetPlayerLevel -> 0x590720, the secure
+     * "rank"), right after the profile arrives. Waiting 2 s after Demonware came up and then applying every 2 s let
+     * it read the profile's own rank first: the header showed level 1 "Recruit" while everything else had 70
+     * (2026-11-11). So the overlay goes in as soon as the profile is there, and is checked every 100 ms for the
+     * first 20 s, when the profile can still be replaced by a download, then every 2 s. */
+    for (i = 0; i < 2400 && dw_live_state() != 2; i++)
+        Sleep(50);
     stats_load_tables();
     stats_read_config(); /* again, now that the table limits are known */
-    for (;;) {
+    for (i = 0;; i++) {
         int n = stats_apply();
         if (n > 0 && g_stats_on)
             out("r1-mod: stats %s (level %d, prestige %d, flags >= %d, %d overrides, %d values)\n",
                 first ? "applied" : "re-applied", g_level, g_prestige, g_flag_level, g_ov_n, n);
         if (n >= 0)
             first = 0;
-        Sleep(2000);
+        Sleep(i < 200 ? 100 : 2000);
     }
 }
 
