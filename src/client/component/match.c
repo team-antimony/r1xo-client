@@ -145,11 +145,91 @@ static void __cdecl cmd_cx_match(void)
     create_room(1);
 }
 
+/* ---- the server's message of the day as the loading-screen tip ----
+ * The loading screen shows up to three tips from dvars loadHintEnable_N / loadHintIcon_N / loadHintName_N /
+ * loadHintDesc_N, which the UI script command setLoadingHint (0x617740, entry at 0xC52404 in the UI command table)
+ * fills from mp/loadingScreenHints.csv. Its table entry is pointed at a wrapper: after the game has picked its tips,
+ * tip 0 becomes the server's name and sv_motd (overlay_motd_query asked the server when the join started). The text
+ * is the server's, so it is reduced to plain printable text before it reaches the UI: colour codes and control
+ * characters go, and a leading '@' (which the UI would take as a localization key) is dropped. */
+#define VA_UI_CMD_SET_LOADING_HINT 0xC52404u /* {name, function} pair: the function pointer */
+#define VA_DVAR_SET_STRING         0x6343A0u /* usercall: esi = dvar, cdecl (const char *value) */
+#define MOTD_HINT_MAX              240
+
+typedef void(__cdecl *ui_command_fn)(int, int, int);
+static ui_command_fn g_set_loading_hint;
+
+static void set_dvar_string(unsigned char *dvar, const char *value)
+{
+    uintptr_t fn = A(VA_DVAR_SET_STRING);
+    __asm {
+        push esi
+        mov esi, dvar
+        push value
+        call fn
+        add esp, 4
+        pop esi
+    }
+}
+
+static void plain_text(char *out, size_t size, const char *in)
+{
+    size_t n = 0;
+    while (*in == '@' || *in == ' ')
+        in++;
+    for (; *in && n + 1 < size; in++) {
+        if (in[0] == '^' && in[1] >= '0' && in[1] <= '9') {
+            in++;
+            continue;
+        }
+        if ((unsigned char)*in < 32 || *in == '^')
+            continue;
+        out[n++] = *in;
+    }
+    out[n] = 0;
+}
+
+static void __cdecl set_loading_hint(int a, int b, int c)
+{
+    char host[128], motd[MOTD_HINT_MAX], name[128], text[MOTD_HINT_MAX];
+    unsigned char *dvar;
+    g_set_loading_hint(a, b, c);
+    if (!overlay_motd_get(host, sizeof host, motd, sizeof motd) || !motd[0])
+        return;
+    plain_text(name, sizeof name, host[0] ? host : "Message of the day");
+    plain_text(text, sizeof text, motd);
+    if (!text[0])
+        return;
+    __try {
+        if ((dvar = Dvar_FindVar("loadHintEnable_0")) != NULL)
+            set_dvar_string(dvar, "1");
+        if ((dvar = Dvar_FindVar("loadHintName_0")) != NULL)
+            set_dvar_string(dvar, name[0] ? name : "Message of the day");
+        if ((dvar = Dvar_FindVar("loadHintDesc_0")) != NULL)
+            set_dvar_string(dvar, text);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+static void install_motd_hint(void)
+{
+    ui_command_fn *slot = (ui_command_fn *)A(VA_UI_CMD_SET_LOADING_HINT);
+    DWORD old;
+    if (*slot != (ui_command_fn)A(0x617740u) || !VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) {
+        out("r1-mod: loading tip not hooked (setLoadingHint not where expected)\n");
+        return;
+    }
+    g_set_loading_hint = *slot;
+    *slot = set_loading_hint;
+    VirtualProtect(slot, sizeof *slot, old, &old);
+}
+
 void match_register(void)
 {
     command_add("cx_room", cmd_cx_room);
     command_add("cx_start", cmd_cx_start);
     command_add("cx_match", cmd_cx_match);
+    install_motd_hint();
 }
 
 /* "ip port" of the last cx_match / cx_start target, "" before the first (fsmod.c rejoins with it) */

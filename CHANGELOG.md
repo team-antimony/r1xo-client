@@ -6,8 +6,9 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 ## Unreleased
 
 - Message of the day: when a join starts (`cx_match`, the server browser) r1-mod asks the server for its name and
-  `sv_motd` and shows both, with colour codes, at the bottom of the screen while the map loads and for 6 seconds
-  after (Plutonium / TeknoMW3 style). The message also goes to the console.
+  `sv_motd`, and the loading screen's first tip shows them instead of a tip from the game's list (Plutonium /
+  TeknoMW3 style). The server's text reaches the UI as plain text (colour codes, control characters and a leading
+  `@` removed). The message also goes to the console.
 - `tools\dev\run_native.ps1 -ServerCfg <file>` starts the server with a dedicated host's configuration (r1-server's
   `tools\server.cfg.example`) as `server.cfg`, run with `+exec`; the rcon password stays the script's.
 

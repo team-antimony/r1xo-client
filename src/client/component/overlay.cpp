@@ -788,11 +788,10 @@ static void start_refresh(void)
 
 /* ---- message of the day (Plutonium / TeknoMW3 style) ----
  * r1-server reports sv_motd and its hostname in its getinfo reply. When a join starts (cx_match / cx_start, so the
- * browser too) the server is asked once; while the map loads (connection state 1..8) and for a few seconds after,
- * the name and the message are drawn at the bottom of the screen with their colour codes. Drawn without input:
- * the panels stay closed and keep their own rules while loading. */
+ * browser too) the server is asked once; match.c puts the answer into the game's own loading-screen tip (the
+ * setLoadingHint UI command), so nothing is drawn by r1-mod. The text is kept as the server sent it (the game's
+ * character set, not UTF-8); match.c reduces it to plain text before the UI sees it. */
 static std::string g_motd_host, g_motd_text;  /* under g_browser */
-static ULONGLONG g_motd_until;                 /* set when the match is reached */
 static volatile LONG g_motd_seq;
 
 struct MotdQuery {
@@ -822,16 +821,15 @@ static DWORD WINAPI motd_thread(LPVOID param)
                 continue;
             buf[n] = 0;
             const char *nl = strchr(buf, '\n');
-            std::string info = to_utf8(nl ? nl + 1 : "");
+            std::string info = nl ? nl + 1 : "";
             std::string host = info_value(info, "hostname"), motd = info_value(info, "sv_motd");
             if (q->seq == g_motd_seq) {
                 EnterCriticalSection(&g_browser.cs);
                 g_motd_host = host;
                 g_motd_text = motd;
-                g_motd_until = 0;
                 LeaveCriticalSection(&g_browser.cs);
                 if (!motd.empty())
-                    r1_log("%s^7: %s\n", host.c_str(), motd.c_str());
+                    r1_log("%s^7: %s\n", to_utf8(host.c_str()).c_str(), to_utf8(motd.c_str()).c_str());
             }
             break;
         }
@@ -851,7 +849,6 @@ extern "C" void overlay_motd_query(const char *ip, unsigned short port)
     EnterCriticalSection(&g_browser.cs);
     g_motd_host.clear();
     g_motd_text.clear();
-    g_motd_until = 0;
     LeaveCriticalSection(&g_browser.cs);
     if (!parse_hostport(addr, &q->to, port)) {
         delete q;
@@ -864,52 +861,17 @@ extern "C" void overlay_motd_query(const char *ip, unsigned short port)
         delete q;
 }
 
-/* while loading, then 6 s into the match */
-static bool motd_visible(void)
+extern "C" int overlay_motd_get(char *host, int host_size, char *motd, int motd_size)
 {
-    unsigned state = *(volatile unsigned *)r1_addr(VA_CONNSTATE);
-    bool show = false;
+    int have;
     EnterCriticalSection(&g_browser.cs);
-    if (!g_motd_text.empty()) {
-        if (state >= 1 && state <= 8) {
-            show = true;
-        } else if (state >= 9) {
-            if (!g_motd_until)
-                g_motd_until = GetTickCount64() + 6000;
-            show = GetTickCount64() < g_motd_until;
-        }
-    }
+    have = !g_motd_text.empty();
+    _snprintf(host, host_size - 1, "%s", g_motd_host.c_str());
+    host[host_size - 1] = 0;
+    _snprintf(motd, motd_size - 1, "%s", g_motd_text.c_str());
+    motd[motd_size - 1] = 0;
     LeaveCriticalSection(&g_browser.cs);
-    return show;
-}
-
-static void draw_motd(void)
-{
-    std::string host, text;
-    EnterCriticalSection(&g_browser.cs);
-    host = g_motd_host;
-    text = g_motd_text;
-    LeaveCriticalSection(&g_browser.cs);
-    ImGuiViewport *vp = ImGui::GetMainViewport();
-    float width = std::min(760.0f, vp->Size.x - 40);
-    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 96), ImGuiCond_Always,
-                            ImVec2(0.5f, 1.0f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(width * 0.5f, 0), ImVec2(width, vp->Size.y * 0.4f));
-    ImGui::SetNextWindowBgAlpha(0.55f);
-    ImGui::Begin("##motd", NULL,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-    if (!host.empty())
-        draw_colored(host);
-    ImGui::Separator();
-    if (strip_colors(text).size() <= 90) {
-        draw_colored(text);
-    } else { /* colour segments do not wrap: a long message is wrapped in one colour */
-        ImGui::PushTextWrapPos(width - 16);
-        ImGui::TextWrapped("%s", strip_colors(text).c_str());
-        ImGui::PopTextWrapPos();
-    }
-    ImGui::End();
+    return have;
 }
 
 static std::string pretty_map(const std::string &map)
@@ -1187,8 +1149,7 @@ static bool os_cursor_visible(void)
  * when it returns true. */
 static bool build_frame(IDirect3DDevice9 *dev)
 {
-    bool panels = any_open(), motd = motd_visible();
-    if (!panels && !motd)
+    if (!any_open())
         return false;
     EnterCriticalSection(&g_imgui.cs);
     if (!g_imgui_ready && !init_imgui(dev)) {
@@ -1209,22 +1170,18 @@ static bool build_frame(IDirect3DDevice9 *dev)
         g_imgui_hwnd = g_hwnd;
         r1_log("overlay: ImGui moved to window 0x%p\n", (void *)g_hwnd);
     }
-    ImGui::GetIO().MouseDrawCursor = panels && !os_cursor_visible();
+    ImGui::GetIO().MouseDrawCursor = !os_cursor_visible();
     ImGui_ImplDX9_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
-    if (panels) {
-        if (g_browser_open && !g_refreshing && GetTickCount64() - g_last_refresh > 30000)
-            start_refresh();
-        if (g_console_open)
-            draw_console();
-        if (g_browser_open)
-            draw_browser();
-        if (g_stats_open)
-            draw_stats();
-    }
-    if (motd)
-        draw_motd();
+    if (g_browser_open && !g_refreshing && GetTickCount64() - g_last_refresh > 30000)
+        start_refresh();
+    if (g_console_open)
+        draw_console();
+    if (g_browser_open)
+        draw_browser();
+    if (g_stats_open)
+        draw_stats();
     ImGui::Render();
     return true;
 }
@@ -1297,7 +1254,7 @@ extern "C" void overlay_render_scene(void)
     IDirect3DDevice9 *dev = *(IDirect3DDevice9 **)r1_addr(VA_DEVICE);
     bool open;
     frame_tick();
-    open = any_open() || motd_visible();
+    open = any_open();
     if (!open || !dev) {
         if (was_open) {
             /* default-pool buffers would block a later Reset of a non-Ex device */
