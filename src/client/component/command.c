@@ -6,7 +6,9 @@
 #include "game/game.h"
 #include "component/components.h"
 
-#define MAX_COMMANDS 32
+/* 2026.11.11 shipped with 32, fewer than it registers: the last five (cx_swapstyle, cx_movement, cx_operator,
+ * cx_yawspeed, cx_pitchspeed) were dropped, and with cx_swapstyle the swap style and reload fix never installed. */
+#define MAX_COMMANDS 96
 
 static struct { const char *name; command_fn fn; } g_defs[MAX_COMMANDS];
 static int g_count;
