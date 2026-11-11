@@ -316,7 +316,7 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
    match host through server commands.
 5. **IW4M-Admin compatibility** (https://github.com/RaidMax/IW4M-Admin). *Done 2026-11-10 on the server, not yet
    run under a live IW4M-Admin:* a parser plugin (`r1-server tools/iw4madmin/ParserR1Server.cs`, setup in its
-   `docs/IW4MADMIN.md`), `status` showing the same guid as the game log, `tempbanclient`, `sv_sayname` and `_website`.
+   `tools/iw4madmin/README.md`), `status` showing the same guid as the game log, `tempbanclient`, `sv_sayname` and `_website`.
    The parser's patterns match every `status` row of a live server and over 99.9 % of a 53 MB game log.
 6. **mp_boomtown in Search and Destroy.** Its S&D spawn points sit far outside the map (-9472 8576 -192, no ground),
    so players fall and the round restarts in a loop; treat spawn points with no floor as missing (section 6 fallback).
