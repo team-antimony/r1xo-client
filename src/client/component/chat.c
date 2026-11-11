@@ -110,6 +110,11 @@ static void __cdecl cmd_cx_chat(void)
     /* cx_chat test <text>: call the room's send through its vftable, exactly as the chat box and message mode do,
      * to check the reroute without typing in the box */
     if (Cmd_Argc() >= 3 && !strcmp(Cmd_Argv(1), "test")) {
+        if (g_installed <= 0 || !in_match()) {
+            /* outside a match the room's own send would run, and it faults without a joined room */
+            out("cx_chat test: only in a match with the reroute on\n");
+            return;
+        }
         __try {
             void **room = *(void ***)A(0x78B0708u);
             if (!room) {

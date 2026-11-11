@@ -331,10 +331,18 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
    `r1-mod.ini`. Checked over rcon: each toggle answers `GAME_..._ON/OFF` for the slot, a missing or bad slot prints
    the usage, and `endgame` on a test server logged `r1 admin: endgame requested` and put players in the
    intermission. The r1-mod commands build; not yet used in a match.
-5. **IW4M-Admin compatibility** (https://github.com/RaidMax/IW4M-Admin). *Done 2026-11-10 on the server, not yet
-   run under a live IW4M-Admin:* a parser plugin (`r1-server tools/iw4madmin/ParserR1Server.cs`, setup in its
-   `tools/iw4madmin/README.md`), `status` showing the same guid as the game log, `tempbanclient`, `sv_sayname` and `_website`.
-   The parser's patterns match every `status` row of a live server and over 99.9 % of a 53 MB game log.
+5. **IW4M-Admin compatibility** (https://github.com/RaidMax/IW4M-Admin). *Done and run live 2026-11-10* with
+   IW4M-Admin 2026.2.4.1 against the local server (files and notes: r1-server `tools/iw4madmin/`).
+   - Parser plugin (`ParserR1Server.js`): `status` with the game log's guid, the dvar format, composed gun names in
+     kill lines. IW4M-Admin monitored the server, found the player as `NetworkId=5E571AEED6E7739A` and the bots,
+     read `!owner` / `!help` from the game log and answered with `tell`.
+   - Game Interface (`_integration_r1.gsc` with IW4M-Admin's base and shared scripts, started by `_r1_admin.gsc`):
+     `gsc integration is enabled`; `!alert`, `!kill`, `!takeweapons`, `!switchteam`, `!playertome`, `!lockcontrols`,
+     `!setspectator` and `!giveweapon` ran over the dvar bus without script errors, and the game log shows their
+     effect. `!hide` / `!noclip` were accepted but the player was a spectator, so their effect is unconfirmed.
+   - Server changes it needed: `tempbanclient`, `sv_sayname`, `_website`, the guid in `status`, chat lines and bold
+     game messages (`c`, `g`) passed to QA clients, synchronous game log (`+set g_logsync 1` at start).
+   - Left: a `fast_restart` no longer doubling the bots is fixed in the bot script but not yet tested live.
 6. **mp_boomtown in Search and Destroy.** *Done 2026-11-10.* Its S&D spawns are placeholders in a holding box far
    outside the map (-9472 8576 -192) with a kill trigger, so players died on spawning and the round restarted in a
    loop. A spawn point more than 2048 units outside the box around the map's team and free-for-all spawns is now
