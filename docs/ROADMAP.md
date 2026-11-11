@@ -288,9 +288,11 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
   killcam, as IW4 does (`_killcam.gsc`).
 
 **Open.**
-- A name drawn in the friendly colour on an enemy during a killcam (reported once, not in the next killcam): find out
-  which name (overhead, crosshair or the card) and whose team the client compares against while it views the killer.
-- Smoothness at 125 / 250 / 333 fps. QA's `CL_AdjustTimeDelta` (0x4FA5B0) keeps the client clock 16 ms behind the
+- An overhead name in the friendly colour on the killer's victim (seen in a final killcam where an enemy killed a
+  teammate; not in the next one, the player's own kill). The client drew that name by the watching player's team
+  rather than the killer's; the head-icon code (`sub_4DA750`) compares against the viewed client (`cg+324`), so
+  the name path differs. Find the overhead-name function and its team reference.
+- Smoothness: confirmed smooth by the player at their frame rate with `sv_fps 60` (2026-11-10). QA's `CL_AdjustTimeDelta` (0x4FA5B0) keeps the client clock 16 ms behind the
   newest snapshot, so at `sv_fps 20` (50 ms spacing) it extrapolates most of each interval and a replayed view steps;
   the archive is recorded at `sv_fps` too. `run_native.ps1` defaults to `sv_fps 60`; measure the killcam view with
   `cx_frametime` at each cap and, if it still steps, widen the client's interpolation delay as a match variable.
@@ -303,12 +305,19 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
 1. **Fire sound lost after a quick double switch.** With the gold CheyTac M200 (`海之翼`): firing straight after a
    double weapon switch plays no fire sound. Compare the client's shot with the server's weapon state at that moment
    (`CoDOL QA wstate` lines) and the fire event the server sends back.
-2. **Chat under the player's name.**
+2. **Chat under the player's name.** *Server half done 2026-11-10.* QA reuses IW4's chat letters and its chat box
+   talks to the lobby's chat channels (`chat.room`, served by each player's own local backend), so no chat line from
+   the game server reached a QA client. r1-server now sends every chat line as a game message with the sender's name
+   (`codol_qaChatMode` 1; `V "...yulia^7: hello" => f "..."` seen in its log), and a `say` typed in r1-mod's console
+   reaches the server as that player. Left: send the QA chat box's text as `say` (hook `SendChatMessage`), and
+   confirm on screen where the QA HUD draws the line (r1-mod's console shows it).
 3. **XUID generation for playerdata.** May follow iw4x; if code is taken, credit and licence text go in the README.
 4. **Console and host commands.** `devmap` from the client console; noclip, god mode and ending the game for the
    match host through server commands.
-5. **IW4M-Admin compatibility** (https://github.com/RaidMax/IW4M-Admin): the rcon commands, `status` output and game
-   log lines it expects, so a QA server can be run under it.
+5. **IW4M-Admin compatibility** (https://github.com/RaidMax/IW4M-Admin). *Done 2026-11-10 on the server, not yet
+   run under a live IW4M-Admin:* a parser plugin (`r1-server tools/iw4madmin/ParserR1Server.cs`, setup in its
+   `docs/IW4MADMIN.md`), `status` showing the same guid as the game log, `tempbanclient`, `sv_sayname` and `_website`.
+   The parser's patterns match every `status` row of a live server and over 99.9 % of a 53 MB game log.
 6. **mp_boomtown in Search and Destroy.** Its S&D spawn points sit far outside the map (-9472 8576 -192, no ground),
    so players fall and the round restarts in a loop; treat spawn points with no floor as missing (section 6 fallback).
 
