@@ -305,12 +305,18 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
 1. **Fire sound lost after a quick double switch.** With the gold CheyTac M200 (`海之翼`): firing straight after a
    double weapon switch plays no fire sound. Compare the client's shot with the server's weapon state at that moment
    (`CoDOL QA wstate` lines) and the fire event the server sends back.
-2. **Chat under the player's name.** *Server half done 2026-11-10.* QA reuses IW4's chat letters and its chat box
-   talks to the lobby's chat channels (`chat.room`, served by each player's own local backend), so no chat line from
-   the game server reached a QA client. r1-server now sends every chat line as a game message with the sender's name
-   (`codol_qaChatMode` 1; `V "...yulia^7: hello" => f "..."` seen in its log), and a `say` typed in r1-mod's console
-   reaches the server as that player. Left: send the QA chat box's text as `say` (hook `SendChatMessage`), and
-   confirm on screen where the QA HUD draws the line (r1-mod's console shows it).
+2. **Chat under the player's name.** *Done 2026-11-10.* QA reuses IW4's chat letters and both of its chat inputs
+   (the engine's message mode and the Scaleform chat box) send through the lobby's room object to the chat channels
+   `chat.room` / `chat.roomteam`, which with r1-mod are each player's own local backend, so a line reached nobody.
+   - r1-server sends every chat line as a game message with the sender's name (`codol_qaChatMode` 1).
+   - r1-mod replaces the room's two send functions (`component/chat.c`; `dwRoomImp` vftable slots 16 and 17): in a
+     match the text goes to the game server as the engine's own `say "<text>"` / `say_team "<text>"`; outside a
+     match the lobby channel gets it as before. `chat_to_server=0` in `r1-mod.ini` turns it off; `cx_chat` reports,
+     `cx_chat test <text>` sends a line through the same function.
+   Verified live: `cx_chat test` arrived as `clientCommand: yulia : say "hello from the chat box path"` and was
+   broadcast as `yulia: hello from the chat box path`; a line typed in the in-game team chat box arrived as
+   `say_team "hi"`. Left: draw received chat in the QA chat box itself (it shows in the game message feed and in
+   r1-mod's console).
 3. **XUID generation for playerdata.** *State 2026-11-10:* a player already has a persistent id. The local backend
    makes a random 63-bit `user_id` the first time a name is used and keeps it in its profile store
    (`backend/local_auth/profiles.py`); the client connects with it, and r1-server uses it as the player's guid in

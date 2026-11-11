@@ -109,6 +109,7 @@ DWORD WINAPI timescale_guard(LPVOID unused);
 /* rcon.c: cx_rcon */
 int rcon_exec(const char *line, char *reply, size_t reply_size); /* blocking; 1 = the server answered */
 void rcon_register(void);
+void chat_register(void); /* chat.c: the chat box and message mode send say to the game server in a match */
 
 /* weapon_anims.c: bg_weaponSwapStyle, IW4 quick drop/raise clips (set by the server) */
 void weapon_anims_register(void);
