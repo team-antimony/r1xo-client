@@ -18,7 +18,7 @@ LAN servers without Tencent's services.
 The QA build is the base because, once unpacked, its models and images are loose files. Later retail builds such as
 3.19 pack everything into Tencent IIPS archives, so a mod that adds assets would have to re-pack them.
 
-**Status: work in progress, release 2026.11.03** (versions are release dates, see `CHANGELOG.md`). It reaches the
+**Status: work in progress, release 2026.11.11.3** (versions are release dates, see `CHANGELOG.md`). It reaches the
 lobby, joins a local server through the lobby's own path, keeps loadouts, operators and stats offline, loads GSC
 mods on the local server (`cx_mod`) and has iw4x's movement dvars. Checking finer gameplay and UI details against the
 live game (veteran players, videos, screenshots) is ongoing.
@@ -32,6 +32,8 @@ live game (veteran players, videos, screenshots) is ongoing.
 - **In-game console** (`` ` ``) with completion and history, and a **server browser** (F6), drawn with Dear ImGui.
 - **Joining servers**: `cx_match <ip> [port] [password]` joins any r1-server, on this PC or another, through the
   lobby's own StartGame path; the server browser (F6) lists servers from a master. Plus `cx_rcon`.
+- **Server text**: the server's message of the day on the loading screen, and IW4x-style colours (`^:` rainbow,
+  `^;` the server's colour) in names, chat and messages.
 - **Settings the QA build lacks**: frame rate cap up to 1000 (`cx_fps`), turn speed (`cx_yawspeed`,
   `cx_pitchspeed`), player name (`cx_name`), operator swap (`cx_operator`).
 

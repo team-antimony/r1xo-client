@@ -3,15 +3,28 @@
 Versions are release dates: `YYYY.MM.DD`, tagged `vYYYY.MM.DD` (a second release that day adds `.2`, `.3`, ...).
 Between releases `src/common/version.h` holds the last release's date with `-dev`.
 
-## Unreleased
+## 2026.11.11.3
 
 - Message of the day: when a join starts (`cx_match`, the server browser) r1-mod asks the server for its name and
   `sv_motd`: the message replaces the loading screen's "did you know" line above the loading bar, and the name and
-  message fill the first tip of its intel panel (F1), Plutonium / TeknoMW3 style. Colour codes `^0`..`^9` show as
-  colours; every other `^` sequence (which could embed an icon), control characters and a leading `@` are removed
-  before the text reaches the UI. The message also goes to the console.
+  message fill the first tip of its intel panel (F1), Plutonium / TeknoMW3 style. Colour codes show as colours;
+  every other `^` sequence (which could embed an icon), control characters and a leading `@` are removed before the
+  text reaches the UI. The message also goes to the console. Nothing the server sends is drawn by r1-mod itself.
+- IW4x-style text colours: `^:` is a rainbow (one turn every 3 seconds) and `^;` is the server's colour
+  (`sv_customTextColor`, read when a join starts). They work in player names, chat, the message of the day and the
+  rest of the game's text; `^0`..`^9` are unchanged. A name cannot hold `;`, so r1-server turns a name's `^;` into
+  `^<`, which r1-mod draws the same way.
+- Fixed: the scoreboard and the rest of the Scaleform UI showed colour codes as characters (`^<yu^:lia`); they are
+  removed from the text it draws.
+- Fixed: with the stats overlay on, the lobby header showed level 1 while everything else showed 70. The overlay
+  now applies as soon as the profile arrives, before the header reads the level.
+- `cx_loc`: your own translation of the game's text. Put `r1_english.txt` (`KEY<TAB>text` lines, `\n` escapes, `#`
+  comments) in the client mod's folder or next to `r1-mod.dll`, and each string the game loads takes its text,
+  again whenever a map brings new strings. `cx_loc reload`, `cx_loc apply`, `cx_loc <KEY>` shows one string.
+  r1-mod ships no game text and no translation.
 - `tools\dev\run_native.ps1 -ServerCfg <file>` starts the server with a dedicated host's configuration (r1-server's
   `tools\server.cfg.example`) as `server.cfg`, run with `+exec`; the rcon password stays the script's.
+- Known issue: renaming a class in the loadout menu does not keep the new name.
 
 ## 2026.11.11.2
 
