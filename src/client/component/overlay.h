@@ -43,6 +43,8 @@ void overlay_toggle_browser(void);                  /* cx_browser */
 void overlay_toggle_stats(void);                    /* cx_statspanel */
 int overlay_frame_times(float *out, int max);       /* last drawn-frame intervals in ms, oldest first (cx_frametime) */
 void overlay_frame_times_reset(void);
+/* asks the server being joined for its name and message of the day (sv_motd), shown on the loading screen */
+void overlay_motd_query(const char *ip, unsigned short port);
 
 #ifdef __cplusplus
 }

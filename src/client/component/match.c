@@ -11,6 +11,7 @@
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
+#include "component/overlay.h"
 
 static char g_match_target[64];
 
@@ -77,6 +78,7 @@ static void set_target(void)
     }
     g_match_password[sizeof g_match_password - 1] = 0;
     _snprintf(g_match_target, sizeof g_match_target - 1, "%s %s", ip, port);
+    overlay_motd_query(ip, (unsigned short)atoi(port)); /* server name and message of the day for the loading screen */
 }
 
 static void request_start(const char *who)

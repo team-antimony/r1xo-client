@@ -1,7 +1,7 @@
 param([string]$Map = 'mp_killhouse_sh', [string]$GameType = 'dm', [int]$Bots = 0, [switch]$Build,
       [string]$Native = '', [switch]$Iw4SpawnRaise, [string]$C1Install = '', [string]$QaGame = '', [string]$Backend = '',
       [int]$SvFps = 60, [int]$Port = 28960, [string]$HomeDir = '', [switch]$KeepOthers, [switch]$NoMaster,
-      [string]$LogName = 'native',
+      [string]$LogName = 'native', [string]$ServerCfg = '',
       [string]$RconPassword = $(if ($env:R1MOD_RCON_PASSWORD) { $env:R1MOD_RCON_PASSWORD } else { 'r1modlocal' }))
 # Dev loop: start the native QA server (r1-server) on 127.0.0.1:28960 next to a client on this PC, with debug
 # probes; log to build\native.log. To host for other players use r1-server's start-server.cmd instead.
@@ -21,6 +21,9 @@ param([string]$Map = 'mp_killhouse_sh', [string]$GameType = 'dm', [int]$Bots = 0
 # -Backend: the Demonware backend, whose state\ holds the server home; default backend_dir in r1-mod.ini, else backend\
 # -RconPassword: default $env:R1MOD_RCON_PASSWORD, else r1modlocal (r1-mod.ini rcon_password must match). The server
 # listens on 127.0.0.1 only; set another password before binding it to a reachable address.
+# -ServerCfg: a server configuration (r1-server tools\server.cfg.example) run after these settings, as a dedicated
+# host's server.cfg is: copied to <home>\main\server.cfg and run with +exec, so its name, message of the day, limits,
+# developer and logfile win. rcon_password stays -RconPassword so r1-mod and the admin tools keep their access.
 $root = Split-Path (Split-Path $PSScriptRoot)
 $ini = "$root\build\bin\Win32\Release\r1-mod.ini"
 function IniValue([string]$key) {
@@ -74,8 +77,15 @@ $a=@('+set','codol_qaGamestateProbe','1','+set','codol_qaSnapshotProbe','1','+se
 '+set','codol_securityKeyPath',"$state\securitykey.bin",'+set','codol_admissionPath',"$state\game_admissions.txt",'+set','codol_admissionRequired','0','+set','codol_profilePath',"$state\profiles",
 '+set','codol_zoneType','mp','+set','codol_sessionMap',$Map,'+set','g_gametype',$GameType,'+set','scr_codol_bots',"$Bots",'+set','codol_qaComposeWeapons','all','+set','codol_qaWeaponParts','5:3048','+set','codol_qaDefaultArms','fja_redsnake_ss_f_vmchar','+set','codol_qaAppearance','"1 0 0 1 1 71 54 1 0 0 0 0 0 0"','+set','scr_dm_timelimit','0','+set','scr_dm_scorelimit','0','+set','scr_war_timelimit','0','+set','scr_war_scorelimit','0',
 '+set','scr_game_playerwaittime','0','+set','scr_game_matchstarttime','0','+set','codol_iw4SpawnRaise',$(if ($Iw4SpawnRaise) { '1' } else { '0' }),
-'+set','codol_qaClassLayoutPath',"$data\qa_weapon_classes.tsv",'+set','codol_qaMarketplacePath',"$data\tables\mp_coMarketplaceItems.csv",'+set','codol_qaSplashTablePath',"$data\tables\mp_splashTable.csv",'+set','codol_qaOperatorsPath',"$data\qa_operators.tsv",
-'+map',$Map)
+'+set','codol_qaClassLayoutPath',"$data\qa_weapon_classes.tsv",'+set','codol_qaMarketplacePath',"$data\tables\mp_coMarketplaceItems.csv",'+set','codol_qaSplashTablePath',"$data\tables\mp_splashTable.csv",'+set','codol_qaOperatorsPath',"$data\qa_operators.tsv")
+if ($ServerCfg) {
+    if (-not (Test-Path $ServerCfg)) { "no server config at $ServerCfg"; exit 1 }
+    New-Item -ItemType Directory -Force "$HomeDir\main" | Out-Null
+    # every +set runs before any other startup command, so the password is kept by the config's own last line
+    (Get-Content $ServerCfg) + "set rcon_password `"$RconPassword`"" | Set-Content "$HomeDir\main\server.cfg" -Encoding ascii
+    $a = @('+exec','server.cfg') + $a
+}
+$a += @('+map',$Map)
 $p = Start-Process $exe -ArgumentList $a -WorkingDirectory $sh1x -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput "$root\build\$LogName.log" -RedirectStandardError "$root\build\$LogName.err"
 "pid=$($p.Id)"

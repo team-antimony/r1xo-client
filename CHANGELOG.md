@@ -5,6 +5,12 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 
 ## Unreleased
 
+- Message of the day: when a join starts (`cx_match`, the server browser) r1-mod asks the server for its name and
+  `sv_motd` and shows both, with colour codes, at the bottom of the screen while the map loads and for 6 seconds
+  after (Plutonium / TeknoMW3 style). The message also goes to the console.
+- `tools\dev\run_native.ps1 -ServerCfg <file>` starts the server with a dedicated host's configuration (r1-server's
+  `tools\server.cfg.example`) as `server.cfg`, run with `+exec`; the rcon password stays the script's.
+
 ## 2026.11.11.2
 
 - Fixed: 2026.11.11 dropped five console commands at start (`cx_swapstyle`, `cx_movement`, `cx_operator`,
