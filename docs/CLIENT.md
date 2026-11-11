@@ -76,12 +76,20 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_playerdata [reset\|list\|restore [n]]` | re-apply the saved playerdata (classes, tutorial flags); `reset` drops the saved file and reloads the seed. Every launch backs the file up to `playerdata_backups\` first (newest 20 kept); `list` shows them (1 = newest), `restore n` puts one back after backing up the current file. Class and character ints in the buffer are stored as `key ^ rotr(value, 8)` with a key the game picks every launch (stats object +37156, flag +37160); the file keeps that key and flag after the buffer (12-byte `R1PK` trailer) and r1-mod puts them back on load. Files saved without it decode to garbage item ids, which crashed the class item lookup or reset every class |
 | `cx_unlock [0\|1]` | mark every item owned (default on; create `r1-mod_nounlock.txt` to start with it off) |
 | `cx_operator [name [1-12]]` | without arguments, list your 12 characters and all 27 operators. With a name (`cx_operator ghost`, `cx_operator cha_soap 3`), put that operator on a character, by default the current one. QA has only 12 character slots and the menu adds an owned operator only to a free one, so with all 12 taken the other operators never appear. The server dresses each player from `data\qa_operators.tsv` (`tools\data\gen_qa_operators.py`) |
-| `cx_stats [0\|1]` / `cx_stats level N prestige N flags N weaponxp N` | secure stats overlay: player level (default 70), prestige, unlock-flag level for every gate flag (maps, modes, challenges, per-weapon attachment/camo tiers), weapon XP for items owned through `cx_unlock` (default max). Saved to `r1-mod_stats.txt`; `r1-mod_nostats.txt` starts it off |
+| `cx_stats [0\|1]` / `cx_stats level N prestige N xp N flags N weaponxp N` | secure stats overlay, non-destructive: player level (default 70), prestige, XP within the rank, unlock-flag level for every gate flag (maps, modes, challenges, per-weapon attachment/camo tiers), weapon XP for items owned through `cx_unlock` (default max). `0` puts the profile's own values back. Saved to `r1-mod_stats.txt`; `r1-mod_nostats.txt` starts it off. See "Stats overlay" |
+| `cx_stats flag <name\|index> <v>` / `weapon <name\|id> <xp>` / `raw <offset> <1\|2\|4> <v>` | one override: any unlock flag (state flags too), one weapon's XP, any field of the secure buffer by byte offset; `clear` as the value removes it, `clearall` removes all |
+| `cx_stats show [flag X \| raw O B]` / `cx_stats find <text>` | settings and overrides, or a live value with the profile's own value; `find` lists the unlock flags whose name contains the text, with values |
+| `cx_clientmod [<name>\|off]` | client mod: list the mods, or load or unload `<mods_dir>\<name>` on top of the game's files (saved as `client_mod` in `r1-mod.ini`). See "Client mods" |
+| `cx_fspath` / `cx_fsfind <file>` | the file system's search paths, first wins; open a file the way the game does and say which path serves it |
+| `cx_statspanel` (F7) | stats panel: overlay on/off, level, prestige, XP, gate-flag level, weapon XP, and a searchable list of every unlock flag with its live value, the profile's value and an override to set or clear (each change is a `cx_stats` line). `stats_key` in `r1-mod.ini` |
+| `cx_swapstyle reloads` | for the current map's view models: each staged-reload stage whose clip family differs from the start clip's, and the clip `bg_weaponAnimFix` puts in (reads only) |
+| `cx_swapstyle` | weapon swap style (`bg_weaponSwapStyle`) and reload clip fix (`bg_weaponAnimFix`), both set by the server, and the clips they replaced. See "Weapon swap style" and "Reload clip families" |
 | `cx_match [ip[:port] [port] [password]]` | join a server through the real bdDTLS path without the lobby menu: runs `room.create`, then writes `startgame.trigger` in the backend folder (`backend_dir`, default the repository's `backend\`) so the local backend pushes StartGame (default 127.0.0.1 28960) |
 | `cx_room` | only the `room.create` half of `cx_match`: no start timer runs (r1-mod keeps `dw_autoStartGame` off), so classes can be edited under Inventory for as long as needed. The console room has no screen of its own |
 | `cx_start [ip [port]]` | only the start half: StartGame is pushed at once, with no countdown. See "Rooms and starting a match" |
 | `cx_browser` | open or close the in-game server browser (see below) |
 | `cx_fps [n\|off]` | show or set the frame rate cap: dvar `1848` (IW4 `com_maxfps`, default 85, 0 = no cap). The game limits it to 100; r1-mod raises the range to 1000, keeps the value if something resets it and saves it as `max_fps` in `r1-mod.ini`. `off` hands it back to the game. While connecting (connection state neither 0 nor 10) the game's limiter (0x59D840) still holds 30 |
+| `cx_frametime [reset]` | drawn-frame times over the last 4096 frames (or since `reset`): average and frame rate, median, 99th percentile, worst, and frames over twice the median (hitches), with the connection state (10 = in a match). Timed once per frame where the overlay draws, so it covers the whole frame |
 | `cx_yawspeed [n\|off]` / `cx_pitchspeed [n\|off]` | show or set how fast `+left`/`+right` and `+lookup`/`+lookdown` turn the view, in degrees per second: dvars `965` and `966` (IW4 `cl_yawspeed`, `cl_pitchspeed`, default 140; `+speed` multiplies them by dvar `967`, 1.5). r1-mod keeps the value and saves it as `yaw_speed` / `pitch_speed` in `r1-mod.ini`; `off` hands it back to the game |
 | `cx_rcon <command>` | send a command to the game server over rcon and print its reply, e.g. `cx_rcon map mp_seatown`, `cx_rcon status`. The QA client has no rcon of its own. Server and password come from `rcon_address` (default `127.0.0.1:28960`) and `rcon_password` (default `r1modlocal`, as `tools\dev\run_native.ps1` sets) in `r1-mod.ini` |
 | `cx_mod [<name>\|off]` | load a GSC mod on the local server (`cx_mod hns`: hide and seek), go back to its own scripts (`off`), or with no argument list the mods and show which one runs. Over rcon, then `map_restart`. See "GSC mods" |
@@ -162,6 +170,84 @@ countdowns belong in `setTimer`/`setValue`. A path with a space may be split by 
 |---|---|
 | `hns` | Hide and seek (prop hunt), replaces Team Deathmatch: `mods\hns\README.md`. Port of the round of iCore's CoD4 Hide 'n Seek (github.com/KristofMorva/hns, MIT); hiders become props of the current map, seekers wait blinded, then hunt |
 
+## Client mods
+
+A client mod is a folder under `mods_dir` (default `<dll dir>\mods`, the same folders `cx_mod` uses for GSC) that
+holds files laid out like the game's `main\` folder: `images\*.iwi`, `models\...`, `sound\...`, and `ui\...` for
+Scaleform movies. `client_mod=<name>` in `r1-mod.ini` loads it at start; `cx_clientmod <name>` / `off` switches in the
+lobby. One `mods\<name>` can carry a GSC mod for the server and the client files together.
+
+How it attaches: the QA build kept IW4's file system. Its search-path builder (`sub_627D30`) is called from
+`FS_InitFilesystem` (0x62815F) and `FS_Restart` (0x62821A); both calls are hooked, and after the engine's paths
+r1-mod adds the mod folder through the engine's own `sub_627430` (ecx = folder, one stack argument = base path), so it
+is searched first. Every file read walks those paths (`sub_626230`) and the loose-file exe opens them with `fopen`, so
+a file in the mod replaces the game's. `cx_clientmod` in the lobby runs `FS_Restart` (`sub_628210`) on the game
+thread and then `vid_restart`; `vid_restart` alone does not rebuild the paths (it restarts the file system only while
+0x1A2A578 > 0). IW4's own `fs_game` (dvar `1006`) is not used, because the engine also keeps the player's config in
+that folder. UI files are looked for in `mods\<name>\ui\` before `<dll dir>\ui\`.
+
+Limits: assets inside the fastfiles (rawfiles, string tables, weapon definitions, `.cfg` files run by `exec`, which
+reads rawfiles only) do not go through the file system, and QA has no `mod.ff`.
+
+**A server's mod.** r1-server sends `r1_clientMod` with the movement dvars. When it names a mod other than the loaded
+one while the client is in a match and `mods_dir` has that folder, r1-mod disconnects, loads it in the lobby (not saved
+to `r1-mod.ini`) and rejoins the same server; without the folder it says so once and plays on. Back in the lobby the
+dvar is cleared. On the server, `reset r1_clientMod` clears it (over rcon an empty `set` loses its quotes). Verified 2026-11-10: with `set r1_clientMod r1test` on the server, joining loaded `mods\r1test` and
+rejoined by itself, and the mod's file was served from it.
+
+Verified 2026-11-10 in a running client: a mod-only `images\r1test_only.iwi` and an overriding `images\$black.iwi`
+were opened by the game's own `FS_FOpenFileRead` from the mod (search path 0) while `$white.iwi` still came from
+`main`; `cx_clientmod off` and back rebuilt the paths both ways in the lobby without a restart.
+
+## Stats overlay
+
+The secure playerdata (`mp/playersecuredata.def`) holds rank, prestige and the unlock flags; the local backend serves
+none, so r1-mod writes the values it is asked for into the buffer (offsets in `component/stats.c`). Every value it
+replaces keeps the value that was there (when the engine or backend changes a value behind the overlay, that becomes
+the profile's value), and each pass every 2 s writes what the settings want and puts back every value no setting wants
+any more: lowering a setting, removing an override or `cx_stats 0` restores the profile's own values. The overlay's
+values reach the server with the stats the client sends on connect; neither r1-mod nor the backend stores them.
+Weapon XP is not written to the buffer: the item-info stub answers it per weapon (`weapon <name> <xp>`, else
+`weaponxp`). Verified 2026-11-10: off restored rank 0, `uf_ak47_mp_rank` 0 and a raw field; `weapon ak47_mp 5000`
+gave 5000 through the game's own item info (`sub_695BC0`) while other weapons kept the blanket value.
+
+## Weapon swap style
+
+`bg_weaponSwapStyle` is a match variable: the server sends it like the movement dvars, and it returns to 0 in the
+lobby. 0 is QA. 1 asks for IW4's quick drop and raise: a switch from a primary to a pistol is a quick drop, and IW4
+played separate `_quick` clips there (the gun goes away below the hip), where every QA weapon definition puts its
+regular putaway (the over-the-shoulder flip).
+
+How it attaches: `sub_556760` (plays view-model clip slot N, scaled to the weapon's time for that slot) is detoured
+at its entry; for slots 22 (quick raise) and 23 (quick drop) it points the view model's anim set at
+`<clip>_quick` when the asset table holds a loaded clip of that name with frames and bones. The timing stays the
+weapon's, so prediction and server agree.
+
+**Where the clips come from.** QA's zones do not contain the IW4 quick clips: the names exist in the client only as
+placeholders (0 frames, no bones), and an early build that played them exploded the arms. The 1.1.1.13 zones have
+them, and they animate the same bones as QA's own clips (QA's `viewmodel_cheytac_putaway` is 1.1.1.13's 35-frame clip
+with the sleeve bones stripped). `tools\data\make_quick_xanims.ps1` exports them from your 1.1.1.13 install with
+r1-server's `codol_xanim_export` into `iw4_quick_xanims.bin` (R1XA: each clip's serialized zone bytes plus its bone and
+notify names as text). At start the client rebuilds each clip as an `XAnimParts`: arrays copied to aligned memory,
+names turned into its own script strings with `SL_GetStringOfSize` (0x5F73A0, as the zone loader `sub_485710` does);
+a clip with a back-referenced array or a delta part is refused. The bundle is looked for in the client mod folder,
+then next to the DLL; without it style 1 changes nothing.
+
+Verified 2026-11-10 on Seatown: 42 clips built; with style 1 the Intervention's quick drop to the M9 played
+`viewmodel_cheytac_putaway_quick` (the gun goes below the hip) and looked right in game; no errors. Pistols have no quick
+pullout in either build, so the pistol's own raise follows.
+
+## Reload clip families
+
+`bg_weaponAnimFix` (default 1; a server can send 0 for stock QA): a part can swap a gun's clips for its own set (the
+vertical grip: `viewmodel_m1014_grip_*`), and QA ships some sets incomplete. The gripped M1014 has `grip_reload_loop`
+but no grip intro or outro, so a reload went base intro (hand on the pump), grip loop (hand on the grip), base outro.
+With the fix a staged reload keeps the family of its start clip: when the reload, reload-empty or the two other stage
+slots (9-12) name another family than the start clip (slot 13, else the end clip 14), the same stage of the start's
+family is used if loaded (`viewmodel_m1014_reload_loop` for the grip loop). Timing is unchanged. `cx_swapstyle` lists
+what it replaced. Slot numbers come from the clip timing table (`dword_CDD6E0`: 9 `iReloadTime`, 11
+`iReloadEmptyTime`, 13 `iReloadStartTime`, 14 `iReloadEndTime`).
+
 ## Movement dvars
 
 iw4x's movement dvars, with iw4x's names, values and defaults. The server decides movement (the native server runs
@@ -169,7 +255,10 @@ its own C1 pmove) and the client predicts it, so each rule exists twice: in the 
 (`r1-server\src\codol\player\codol_movement_dvars.c`) and in the QA client's prediction
 (`src\client\component\movement.c`). The server sends each client its values (`s <name> "<value>"`) when the client
 joins and whenever one changes; set them on the server (`cx_rcon set bg_bounces 1`). Back in the lobby the client
-returns to the defaults. `cx_movement` prints what the client has.
+returns to the defaults. `cx_movement` prints what the client has. The server sends them to every active client from
+its per-frame client loop (`SV_SendClientMessages`), spawned or not; until 2026-11-10 it sent them only from
+`ClientEndFrame`'s playing path, so a player on the class screen or spectating got nothing until it spawned, which is
+why the swap style once looked broken after a rejoin.
 
 | Dvar | Default | Effect | Client site (IDA) |
 |---|---|---|---|
@@ -314,4 +403,4 @@ unpacked 3.19 exe and the QA exe on disk. Not run in a live 3.19 client yet.
   (`Cmd_FindCommand`). A node in only one list is found but never run, or run but not found.
 - Commands sent while the client is busy (e.g. `vid_restart`) can be delayed or lost; wait a few seconds.
 - Not done yet: answering the challenge (needs a QA-compatible game server), `disconnect`, Com_Error output
-  mirroring, client-side mod assets (GSC mods: see "GSC mods").
+  mirroring, mod fastfiles (client mods replace loose files only: see "Client mods").

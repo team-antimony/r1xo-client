@@ -3,7 +3,8 @@
  * through the game's FileOpener: vtable 0xC7C4C8, slot 1 = 0x6B94A0, thiscall File *(this, path, flags, mode). It
  * takes the file from its rawfile asset (DB_RequestAsset 36), inflates it into a static buffer and wraps that in a
  * Scaleform MemoryFile (28 bytes from the Scaleform global heap, constructor 0x5EB6A0). The slot is replaced so
- * that <dll dir>\ui\<path> (e.g. ui\scaleform\default\codo.gfx) is served the same way when it exists. A file is
+ * that <dll dir>\ui\<path> (e.g. ui\scaleform\default\codo.gfx) is served the same way when it exists; the client
+ * mod's ui\ folder (fsmod.c) is looked at first. A file is
  * read once and kept for the rest of the session, because the MemoryFile does not own its data. Installed from
  * DllMain: the frontend movie loads before main_thread is ready. */
 #include "std_include.h"
@@ -48,12 +49,23 @@ static struct loose_file *loose_lookup(const char *path)
         return NULL;
     f = &g_files[g_file_count++];
     strcpy(f->path, path);
-    if (strstr(path, "..") || _snprintf(disk, sizeof disk, "%sui\\%s", g_dir, path) < 0)
+    if (strstr(path, ".."))
         return f;
-    for (p = disk; *p; p++)
-        if (*p == '/')
-            *p = '\\';
-    fp = fopen(disk, "rb");
+    fp = NULL;
+    if (fsmod_dir() && _snprintf(disk, sizeof disk, "%s\\ui\\%s", fsmod_dir(), path) > 0) {
+        for (p = disk; *p; p++)
+            if (*p == '/')
+                *p = '\\';
+        fp = fopen(disk, "rb"); /* the client mod's ui\ first */
+    }
+    if (!fp) {
+        if (_snprintf(disk, sizeof disk, "%sui\\%s", g_dir, path) < 0)
+            return f;
+        for (p = disk; *p; p++)
+            if (*p == '/')
+                *p = '\\';
+        fp = fopen(disk, "rb");
+    }
     if (!fp)
         return f;
     fseek(fp, 0, SEEK_END);

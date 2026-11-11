@@ -177,11 +177,12 @@ static bool g_imgui_ready;
 static IDirect3DDevice9 *g_imgui_dev;
 static HWND g_imgui_hwnd;
 static volatile LONG g_console_open, g_console_tall, g_browser_open, g_focus_console;
+static volatile LONG g_stats_open;
 static volatile LONG g_game_frames;
 static HWND g_hwnd;
 static WNDPROC g_orig_wndproc;
 static bool g_eat_char, g_catcher_set, g_unicode;
-static UINT g_console_key = VK_OEM_3, g_browser_key = VK_F6;
+static UINT g_console_key = VK_OEM_3, g_browser_key = VK_F6, g_stats_key = VK_F7;
 static char g_master[128] = "127.0.0.1:20810";
 
 /* Panels stay hidden (input goes to the game, no console key catcher) while a match connects and
@@ -195,7 +196,7 @@ static bool loading(void)
 
 static bool any_open(void)
 {
-    return (g_console_open || g_browser_open) && !loading();
+    return (g_console_open || g_browser_open || g_stats_open) && !loading();
 }
 
 /* ---- console panel (render thread, under g_imgui) ---- */
@@ -344,6 +345,134 @@ static int input_callback(ImGuiInputTextCallbackData *data)
         data->InsertChars(0, line.c_str());
     }
     return 0;
+}
+
+/* ---- stats panel (F7 / cx_statspanel) ----
+ * The stats overlay's settings and per-flag overrides (stats.c). Every change is a cx_stats line run on the game
+ * thread after the frame, the same command a player can type, so the panel holds no state of its own beyond the
+ * edit fields. Values come from stats_get_view / stats_find_flags, which read only memory stats.c owns and the
+ * secure buffer (no asset lookups on the render thread). */
+static void stats_exec(const char *fmt, ...)
+{
+    char line[192];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnprintf(line, sizeof line - 1, fmt, ap);
+    va_end(ap);
+    line[sizeof line - 1] = 0;
+    g_pending_exec.push_back(line);
+}
+
+static void draw_stats(void)
+{
+    static stats_view edit;
+    static bool edit_loaded;
+    static char search[64] = "_rank";
+    static stats_flag_row rows[100];
+    static int flag_edit[2048];  /* by flag index */
+    static bool flag_edited[2048];
+    stats_view v;
+    bool open = true;
+    int n, i;
+    stats_get_view(&v);
+    ImGui::SetNextWindowSize(ImVec2(620 * (ImGui::GetFontSize() / 13.0f), 560 * (ImGui::GetFontSize() / 13.0f)), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("r1-mod stats (F7)", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::End();
+        if (!open)
+            g_stats_open = 0;
+        return;
+    }
+    if (!open)
+        g_stats_open = 0;
+    if (!edit_loaded || ImGui::IsWindowAppearing()) {
+        stats_flag_row probe[1];
+        edit = v;
+        edit_loaded = true;
+        r1_log("overlay: stats panel open (overlay %s, level %d, %d replaced values, tables %s, flag search %s)\n",
+               v.on ? "on" : "off", v.level, v.replaced, v.tables ? "loaded" : "not loaded",
+               stats_find_flags("", probe, 1) ? "ready" : "empty");
+    }
+    if (!v.tables) {
+        ImGui::TextDisabled("Waiting for the rank and unlock tables (they load once Demonware is up).");
+        ImGui::End();
+        return;
+    }
+    bool on = v.on != 0;
+    if (ImGui::Checkbox("Overlay on", &on))
+        stats_exec("cx_stats %d", on ? 1 : 0);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%d values replaced, %d overrides; off puts the profile's own values back", v.replaced,
+                        v.overrides);
+    ImGui::Separator();
+    ImGui::PushItemWidth(140 * (ImGui::GetFontSize() / 13.0f));
+    ImGui::SliderInt("Level", &edit.level, 1, v.max_level);
+    ImGui::SameLine();
+    ImGui::SliderInt("Prestige", &edit.prestige, 0, v.max_prestige);
+    ImGui::InputInt("XP in rank (-1 = keep)", &edit.xp);
+    ImGui::InputInt("Gate flag level", &edit.flags);
+    ImGui::SameLine();
+    ImGui::InputInt("Weapon XP", &edit.weapon_xp);
+    ImGui::PopItemWidth();
+    if (ImGui::Button("Apply"))
+        stats_exec("cx_stats level %d prestige %d xp %d flags %d weaponxp %d", edit.level, edit.prestige, edit.xp,
+                   edit.flags, edit.weapon_xp);
+    ImGui::SameLine();
+    if (ImGui::Button("Revert fields"))
+        edit = v;
+    ImGui::SameLine();
+    if (ImGui::Button("Clear all overrides"))
+        stats_exec("cx_stats clearall");
+    ImGui::Separator();
+    ImGui::SetNextItemWidth(260 * (ImGui::GetFontSize() / 13.0f));
+    ImGui::InputText("Find unlock flags", search, sizeof search);
+    n = stats_find_flags(search, rows, 100);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%d%s shown", n, n == 100 ? "+" : "");
+    if (ImGui::BeginTable("##flags", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
+                          ImVec2(0, ImGui::GetContentRegionAvail().y))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Flag", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Live", ImGuiTableColumnFlags_WidthFixed, 50 * (ImGui::GetFontSize() / 13.0f));
+        ImGui::TableSetupColumn("Profile", ImGuiTableColumnFlags_WidthFixed, 55 * (ImGui::GetFontSize() / 13.0f));
+        ImGui::TableSetupColumn("Override", ImGuiTableColumnFlags_WidthFixed, 110 * (ImGui::GetFontSize() / 13.0f));
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 90 * (ImGui::GetFontSize() / 13.0f));
+        ImGui::TableHeadersRow();
+        for (i = 0; i < n; i++) {
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(rows[i].name);
+            ImGui::TableNextColumn();
+            ImGui::Text("%d", rows[i].live);
+            ImGui::TableNextColumn();
+            if (rows[i].profile >= 0)
+                ImGui::Text("%d", rows[i].profile);
+            else
+                ImGui::TextDisabled("-");
+            ImGui::TableNextColumn();
+            int fi = rows[i].index & 2047;
+            if (!flag_edited[fi])
+                flag_edit[fi] = rows[i].override >= 0 ? rows[i].override : rows[i].live;
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::InputInt("##v", &flag_edit[fi], 1, 10))
+                flag_edited[fi] = true;
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("Set")) {
+                stats_exec("cx_stats flag %s %d", rows[i].name, flag_edit[fi]);
+                flag_edited[fi] = false;
+            }
+            if (rows[i].override >= 0) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Clear")) {
+                    stats_exec("cx_stats flag %s clear", rows[i].name);
+                    flag_edited[fi] = false;
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::End();
 }
 
 static void draw_console(void)
@@ -963,6 +1092,8 @@ static bool build_frame(IDirect3DDevice9 *dev)
         draw_console();
     if (g_browser_open)
         draw_browser();
+    if (g_stats_open)
+        draw_stats();
     ImGui::Render();
     return true;
 }
@@ -988,11 +1119,54 @@ static void release_device_objects(void)
         ImGui_ImplDX9_InvalidateDeviceObjects();
 }
 
+/* frame times for cx_frametime: the interval between two calls of overlay_render_scene (once per drawn frame), the
+ * last FT_RING of them, in milliseconds */
+#define FT_RING 4096
+static float g_ft_ms[FT_RING];
+static volatile LONG g_ft_n;
+static LONGLONG g_ft_last, g_ft_freq;
+
+static void frame_tick(void)
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (!g_ft_freq) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        g_ft_freq = f.QuadPart;
+    }
+    if (g_ft_last) {
+        g_ft_ms[g_ft_n & (FT_RING - 1)] = (float)((now.QuadPart - g_ft_last) * 1000.0 / (double)g_ft_freq);
+        InterlockedIncrement(&g_ft_n);
+    }
+    g_ft_last = now.QuadPart;
+}
+
+/* the most recent frame intervals (ms), oldest first; returns how many were copied */
+extern "C" int overlay_frame_times(float *out, int max)
+{
+    LONG n = g_ft_n;
+    int count = n < FT_RING ? (int)n : FT_RING, i;
+    if (count > max)
+        count = max;
+    for (i = 0; i < count; i++)
+        out[i] = g_ft_ms[(n - count + i) & (FT_RING - 1)];
+    return count;
+}
+
+/* forget the samples so far (a new measurement starts) */
+extern "C" void overlay_frame_times_reset(void)
+{
+    g_ft_n = 0;
+}
+
 extern "C" void overlay_render_scene(void)
 {
     static bool was_open;
     IDirect3DDevice9 *dev = *(IDirect3DDevice9 **)r1_addr(VA_DEVICE);
-    bool open = any_open();
+    bool open;
+    frame_tick();
+    open = any_open();
     if (!open || !dev) {
         if (was_open) {
             /* default-pool buffers would block a later Reset of a non-Ex device */
@@ -1035,6 +1209,7 @@ static void close_all(void)
 {
     g_console_open = 0;
     g_browser_open = 0;
+    g_stats_open = 0;
 }
 
 static bool is_input_message(UINT m)
@@ -1069,6 +1244,10 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (w == g_browser_key) {
             g_browser_open = !g_browser_open;
+            goto toggled;
+        }
+        if (w == g_stats_key) {
+            g_stats_open = !g_stats_open;
             goto toggled;
         }
         if (w == VK_ESCAPE && was_open) {
@@ -1137,12 +1316,18 @@ extern "C" void overlay_toggle_browser(void)
     g_browser_open = !g_browser_open;
 }
 
+extern "C" void overlay_toggle_stats(void)
+{
+    g_stats_open = !g_stats_open;
+}
+
 extern "C" void overlay_start(void)
 {
     char ini[MAX_PATH];
     _snprintf(ini, sizeof ini, "%sr1-mod.ini", r1_dir());
     g_console_key = GetPrivateProfileIntA("r1-mod", "console_key", VK_OEM_3, ini);
     g_browser_key = GetPrivateProfileIntA("r1-mod", "browser_key", VK_F6, ini);
+    g_stats_key = GetPrivateProfileIntA("r1-mod", "stats_key", VK_F7, ini);
     GetPrivateProfileStringA("r1-mod", "master", "127.0.0.1:20810", g_master, sizeof g_master, ini);
     load_history();
     r1_log("overlay: console key 0x%02X, browser key 0x%02X, master %s\n", g_console_key, g_browser_key, g_master);

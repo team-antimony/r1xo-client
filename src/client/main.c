@@ -13,7 +13,7 @@
 
 HMODULE g_self;
 char g_dir[MAX_PATH];
-static int g_redirects, g_scaleform, g_onboarding, g_intro;
+static int g_redirects, g_scaleform, g_onboarding, g_intro, g_fsmod;
 
 /* log fatal exceptions with IDA-relative addresses, then let the process die as usual */
 static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
@@ -92,6 +92,8 @@ static void register_commands(void)
     fps_register();
     rcon_register();
     mod_register();
+    fsmod_register();
+    weapon_anims_register();
     movement_register();
     operators_register();
     turn_speed_register();
@@ -124,6 +126,7 @@ static DWORD WINAPI main_thread(LPVOID unused)
         out("r1-mod: net hook install failed, connect unavailable\n");
     redirects_report(g_redirects);
     scaleform_report(g_scaleform);
+    fsmod_report(g_fsmod);
     onboarding_report(g_onboarding);
     intro_report(g_intro);
     unlock_startup();
@@ -140,6 +143,8 @@ static DWORD WINAPI main_thread(LPVOID unused)
         out("r1-mod: end-of-frame call not recognised, the in-game console and browser cannot draw\n");
     register_commands();
     movement_start();
+    weapon_anims_start();
+    fsmod_start();
     out("r1-mod ready: %d engine commands, base 0x%08x (type 'help')\n", last,
         (unsigned)A(IDA_BASE));
     CreateThread(NULL, 0, console_file_thread, NULL, 0, NULL);
@@ -165,6 +170,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         if (engine_detect() && g_engine->build == BUILD_QA_3333) {
             g_redirects = redirects_install();
             g_scaleform = scaleform_install();
+            g_fsmod = fsmod_install();
             g_onboarding = onboarding_install();
             g_intro = intro_install();
         }

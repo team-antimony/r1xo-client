@@ -48,6 +48,14 @@ void redirects_report(int installed_at_load);
 int scaleform_install(void);
 void scaleform_report(int installed_at_load);
 
+/* fsmod.c: client mods, <mods_dir>\<client_mod> on top of the file system's search paths (DllMain) */
+int fsmod_install(void);                   /* call sites hooked (2 when recognised) */
+void fsmod_report(int sites);
+const char *fsmod_dir(void);               /* the loaded client mod's folder, NULL when none */
+void fsmod_register(void);
+void fsmod_start(void);                    /* queues the r1_clientMod dvar registration on the game thread */
+void fsmod_keep(void);                     /* timescale guard: follow the server's r1_clientMod */
+
 /* intro.c: start-up logo videos (DllMain; -1 = not asked for, else sites patched) */
 int intro_install(void);
 void intro_report(int patched);
@@ -85,6 +93,7 @@ void checksum_register(void);
 
 /* match.c: cx_match */
 void match_register(void);
+const char *match_last_target(void);       /* "ip port" of the last join, "" before one */
 
 /* fps.c / turn_speed.c: kept dvar values, re-applied by timescale.c */
 void fps_load_config(void);
@@ -100,6 +109,11 @@ DWORD WINAPI timescale_guard(LPVOID unused);
 /* rcon.c: cx_rcon */
 int rcon_exec(const char *line, char *reply, size_t reply_size); /* blocking; 1 = the server answered */
 void rcon_register(void);
+
+/* weapon_anims.c: bg_weaponSwapStyle, IW4 quick drop/raise clips (set by the server) */
+void weapon_anims_register(void);
+void weapon_anims_start(void);             /* queues the install on the game thread */
+void weapon_anims_keep(void);              /* timescale guard: style 0 again in the lobby */
 
 /* mod.c: cx_mod (GSC mods on the local server) */
 void mod_register(void);

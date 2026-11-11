@@ -5,6 +5,29 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 
 ## Unreleased
 
+- Client mods: `client_mod=<name>` in `r1-mod.ini` or `cx_clientmod <name>|off` puts `mods\<name>` first in the
+  game's file search paths, so its loose files (images, models, sounds, UI movies) replace the game's. `cx_fspath`
+  lists the search paths and `cx_fsfind <file>` says which one serves a file. A server can name its mod
+  (`r1_clientMod`): the client loads it and rejoins.
+- `cx_frametime [reset]` reports frame times (average, median, 99th percentile, worst, hitches) for measuring a
+  map's cost on the client.
+- `cx_swapstyle reloads` lists the mixed staged-reload clips of the current map and what `bg_weaponAnimFix`
+  replaces them with.
+- Stats panel in the overlay (F7 or `cx_statspanel`): settings and a searchable list of every unlock flag with
+  live and profile values and per-flag overrides.
+- The stats overlay is non-destructive: it keeps every value it replaces and puts it back when a setting no longer
+  asks for it or with `cx_stats 0`. New per-item overrides: any unlock flag by name (`cx_stats flag`), one weapon's
+  XP (`cx_stats weapon`), any secure field by offset (`cx_stats raw`), plus `cx_stats show` and `cx_stats find`.
+- `bg_weaponSwapStyle` (match variable, set by the server): 1 plays IW4's quick drop and raise clips, so a sniper
+  goes away below the hip instead of over the shoulder when switching to a pistol. QA's zones lack those clips;
+  `tools\data\make_quick_xanims.ps1` exports them from your 1.1.1.13 install into `iw4_quick_xanims.bin`, which the
+  client builds at start.
+- `bg_weaponAnimFix` (default 1): a staged reload keeps the clip family of its start, so a gripped M1014 no longer
+  moves the hand between pump and grip mid-reload (QA ships a grip loop without a grip intro or outro).
+- `tools\dev\map_check.ps1` loads every QA map on its own server beside a running one and writes
+  `build\map_check.tsv`: load time, missing models and animations, unbuilt assets, errors, whether bots moved, CPU and
+  memory. `run_native.ps1` gained `-Port`, `-HomeDir`, `-KeepOthers`, `-NoMaster`, `-LogName` and `-SvFps` for it.
+- `docs\ROADMAP.md`: what is left for client mods, stats, swap style, attachment animations, server assets and maps.
 - Join servers on other machines: before a join the backend asks the r1-server for its match key
   (`getmatchkey`) and puts it in the StartGame, so no key file has to be shared. `cx_match <ip>[:port] [port]
   [password]` takes the server's join password; `join_password` in `r1-mod.ini` covers the server browser.

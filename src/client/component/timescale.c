@@ -23,6 +23,8 @@ DWORD WINAPI timescale_guard(LPVOID unused)
         fps_keep();
         turn_speed_keep();
         movement_keep();
+        weapon_anims_keep();
+        fsmod_keep();
         volatile float *p = (volatile float *)A(VA_TIMESCALE);
         unsigned dvar = *(volatile unsigned *)A(VA_TIMESCALE_DVAR);
         float v = *p;

@@ -7,6 +7,7 @@
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
+#include "component/overlay.h"
 
 #define VA_MAXFPS_DVAR 0x2E8CFE8u
 #define FPS_LIMIT 1000
@@ -90,7 +91,48 @@ static void __cdecl cmd_cx_fps(void)
         out("max fps dvar 1848 is not registered yet\n");
 }
 
+static int cmp_float(const void *a, const void *b)
+{
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* cx_frametime [reset]   drawn-frame times over the last 4096 frames (or since reset): average, median, 99th
+ * percentile, worst, frames over 2x the median (hitches), the frame rate and the connection state (10 in a match).
+ * Measured where the overlay draws (once per frame, before EndScene), so it is the whole frame, game and render. */
+static void __cdecl cmd_cx_frametime(void)
+{
+    static float ms[4096];
+    double sum = 0;
+    int n, i, hitches = 0, state = -1;
+    if (Cmd_Argc() >= 2 && !_stricmp(Cmd_Argv(1), "reset")) {
+        overlay_frame_times_reset();
+        out("cx_frametime: samples cleared\n");
+        return;
+    }
+    n = overlay_frame_times(ms, 4096);
+    if (n < 10) {
+        out("cx_frametime: %d frames so far\n", n);
+        return;
+    }
+    for (i = 0; i < n; i++)
+        sum += ms[i];
+    qsort(ms, (size_t)n, sizeof ms[0], cmp_float);
+    for (i = 0; i < n; i++)
+        if (ms[i] > 2.0f * ms[n / 2])
+            hitches++;
+    __try {
+        state = *(volatile int *)A(0x1A2E7ECu);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    out("cx_frametime: %d frames (connection state %d): avg %.2f ms (%.0f fps), median %.2f, p99 %.2f, worst %.2f, "
+        "%d over 2x median\n",
+        n, state, sum / n, 1000.0 * n / sum, ms[n / 2], ms[(n * 99) / 100], ms[n - 1],
+        hitches);
+}
+
 void fps_register(void)
 {
     command_add("cx_fps", cmd_cx_fps);
+    command_add("cx_frametime", cmd_cx_frametime);
 }

@@ -1,5 +1,7 @@
 param([string]$Map = 'mp_killhouse_sh', [string]$GameType = 'dm', [int]$Bots = 0, [switch]$Build,
       [string]$Native = '', [switch]$Iw4SpawnRaise, [string]$C1Install = '', [string]$QaGame = '', [string]$Backend = '',
+      [int]$SvFps = 60, [int]$Port = 28960, [string]$HomeDir = '', [switch]$KeepOthers, [switch]$NoMaster,
+      [string]$LogName = 'native',
       [string]$RconPassword = $(if ($env:R1MOD_RCON_PASSWORD) { $env:R1MOD_RCON_PASSWORD } else { 'r1modlocal' }))
 # Dev loop: start the native QA server (r1-server) on 127.0.0.1:28960 next to a client on this PC, with debug
 # probes; log to build\native.log. To host for other players use r1-server's start-server.cmd instead.
@@ -8,6 +10,10 @@ param([string]$Map = 'mp_killhouse_sh', [string]$GameType = 'dm', [int]$Bots = 0
 # is kept in bin\rollback and restored if the link fails, so a server always comes back up.
 # Only the native QA build: a 2.6.9.7 server (bin2697) has the same process name.
 # -Native: the server checkout (r1-server), default the folder next to this repository
+# -SvFps: server frames per second (default 60; the engine's and IW4's own rate is 20)
+# -Port / -HomeDir / -LogName: a second server beside a running one (tools\dev\map_check.ps1): another UDP port, its
+# own home folder (qconsole.log, missingasset.csv) and build\<LogName>.log; -KeepOthers leaves running servers alone,
+# -NoMaster keeps it off the server list. The started server's pid is printed as pid=<n>.
 # -Iw4SpawnRaise: codol_iw4SpawnRaise 1, the IW4 first raise on spawn instead of C1's ready gun (players only)
 # -C1Install: your CoD Online 1.1.1.13 install (CODOL_Client, CODOL_Server\dedicated); default c1_install in r1-mod.ini
 # (build\bin\Win32\Release), else $env:R1MOD_C1_INSTALL
@@ -41,7 +47,9 @@ if ($Build) {
     $backup = "$nat\bin\rollback\$([IO.Path]::GetFileNameWithoutExtension($exe))_$(Get-Date -Format 'yyyyMMdd_HHmmss').exe"
     Copy-Item $exe $backup
 }
-Get-Process r1-server, codol_dedrun -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$nat\*" } | Stop-Process -Force
+if (-not $KeepOthers) {
+    Get-Process r1-server, codol_dedrun -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$nat\*" } | Stop-Process -Force
+}
 if ($Build) {
     Start-Sleep 2
     powershell -ExecutionPolicy Bypass -File "$nat\tools\BUILD-CODOL.ps1" -Jobs 8 2>&1 | Select-String -Pattern ' error|undefined reference' | ForEach-Object Line
@@ -51,19 +59,23 @@ $sh1x="$C1Install\CODOL_Server\dedicated\bin"; $install="$C1Install\CODOL_Client
 $state="$Backend\state"; $scripts="$sh1x\home\codol_rawfiles"
 # r1-server's own GSC (scripts\codol) over the base scripts, as its tools\start-server.ps1 runs them
 $native = if (Test-Path "$nat\scripts\codol") { "$nat\scripts\codol" } else { $scripts }
-Remove-Item "$state\sh1x_home\codol_sessions.txt" -ErrorAction SilentlyContinue
+if (-not $HomeDir) { $HomeDir = "$state\sh1x_home" }
+Remove-Item "$HomeDir\codol_sessions.txt" -ErrorAction SilentlyContinue
+$master = if ($NoMaster) { '""' } else { '127.0.0.1:20810' }
 Set-Location $sh1x
 $a=@('+set','codol_qaGamestateProbe','1','+set','codol_qaSnapshotProbe','1','+set','codol_qaUsermoveProbe','1',
 '+set','codol_qaTypesPath',"$state\qa_cs_types.bin",'+set','codol_qaConstChecksum','3852334052',
 '+set','codol_qaDumpSnapshots',"$root\build\qa_snapdump.txt",'+set','codol_qaWeaponKeysPath',"$data\qa_client_weapon_keys.tsv",'+set','codol_pushSecureProfile','0','+set','codol_qaNcsPath',"$data\qa_ncs.tsv",'+set','codol_qaAnimsPath',"$data\qa_player_anims.tsv",'+set','codol_qaGunBasesPath',"$data\qa_gun_bases.tsv",'+set','codol_qaPartsPath',"$data\qa_parts.tsv",'+set','codol_qaReplicatedPath',"$data\qa_replicated_dvars.tsv",'+set','codol_qaEntityTypes','1','+set','codol_qaWeaponTimesPath',"$data\qa_weapon_times.tsv",'+set','codol_qaWeaponPartsPath',"$data\qa_weapon_parts.tsv",'+set','codol_qaWeaponCamosPath',"$data\qa_weapon_camos.tsv",'+set','codol_qaWeaponDefaultsPath',"$data\qa_weapon_defaults.tsv",'+set','codol_qaHud','1','+set','codol_scriptErrorsFatal','0',
-'+set','codol_dtlsQa','1','+set','rcon_password',$RconPassword,'+set','dedicated','1','+set','fs_basepath',$install,'+set','fs_homepath',"$state\sh1x_home",
+'+set','codol_dtlsQa','1','+set','rcon_password',$RconPassword,'+set','dedicated','1','+set','fs_basepath',$install,'+set','fs_homepath',$HomeDir,
 '+set','codol_zonePath',"$install\client_shipRetail\chinese",
 '+set','codol_qaZonePath',"$QaGame\client_shipRetail\chinese",
-'+set','net_enabled','1','+set','net_ip','127.0.0.1','+set','net_port','28960','+set','sv_master1','127.0.0.1:20810','+set','logfile','2','+set','developer','1','+set','sv_fps','60',
+'+set','net_enabled','1','+set','net_ip','127.0.0.1','+set','net_port',"$Port",'+set','sv_master1',$master,'+set','logfile','2','+set','developer','1','+set','sv_fps',"$SvFps",
 '+set','codol_scriptPath',$scripts,'+set','codol_scriptOverlay',$scripts,'+set','codol_scriptNativeOverlay',$native,
 '+set','codol_securityKeyPath',"$state\securitykey.bin",'+set','codol_admissionPath',"$state\game_admissions.txt",'+set','codol_admissionRequired','0','+set','codol_profilePath',"$state\profiles",
 '+set','codol_zoneType','mp','+set','codol_sessionMap',$Map,'+set','g_gametype',$GameType,'+set','scr_codol_bots',"$Bots",'+set','codol_qaComposeWeapons','all','+set','codol_qaWeaponParts','5:3048','+set','codol_qaDefaultArms','fja_redsnake_ss_f_vmchar','+set','codol_qaAppearance','"1 0 0 1 1 71 54 1 0 0 0 0 0 0"','+set','scr_dm_timelimit','0','+set','scr_dm_scorelimit','0','+set','scr_war_timelimit','0','+set','scr_war_scorelimit','0',
 '+set','scr_game_playerwaittime','0','+set','scr_game_matchstarttime','0','+set','codol_iw4SpawnRaise',$(if ($Iw4SpawnRaise) { '1' } else { '0' }),
 '+set','codol_qaClassLayoutPath',"$data\qa_weapon_classes.tsv",'+set','codol_qaMarketplacePath',"$data\tables\mp_coMarketplaceItems.csv",'+set','codol_qaSplashTablePath',"$data\tables\mp_splashTable.csv",'+set','codol_qaOperatorsPath',"$data\qa_operators.tsv",
 '+map',$Map)
-Start-Process $exe -ArgumentList $a -WorkingDirectory $sh1x -WindowStyle Hidden -RedirectStandardOutput "$root\build\native.log" -RedirectStandardError "$root\build\native.err"
+$p = Start-Process $exe -ArgumentList $a -WorkingDirectory $sh1x -WindowStyle Hidden -PassThru `
+    -RedirectStandardOutput "$root\build\$LogName.log" -RedirectStandardError "$root\build\$LogName.err"
+"pid=$($p.Id)"

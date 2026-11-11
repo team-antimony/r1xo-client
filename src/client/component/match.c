@@ -149,3 +149,9 @@ void match_register(void)
     command_add("cx_start", cmd_cx_start);
     command_add("cx_match", cmd_cx_match);
 }
+
+/* "ip port" of the last cx_match / cx_start target, "" before the first (fsmod.c rejoins with it) */
+const char *match_last_target(void)
+{
+    return g_match_target;
+}

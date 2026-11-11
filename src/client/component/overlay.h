@@ -23,12 +23,26 @@ const char *r1_dir(void);                           /* folder of r1-mod.dll, end
 int r1_complete(const char *prefix, int max, void (*cb)(const char *name, const char *value, void *ctx),
                 void *ctx);
 
+/* provided by stats.c: a read-only view for the stats panel (safe on the render thread) */
+struct stats_view {
+    int on, level, max_level, prestige, max_prestige, xp, flags, weapon_xp, gate_flags, overrides, replaced, tables;
+};
+struct stats_flag_row {
+    char name[64];
+    int index, live, profile, override; /* profile / override: -1 when the overlay has none */
+};
+void stats_get_view(struct stats_view *v);
+int stats_find_flags(const char *text, struct stats_flag_row *rows, int max);
+
 /* provided by overlay.cpp */
 void overlay_start(void);                           /* reads r1-mod.ini */
 void overlay_render_scene(void);                    /* render thread, inside the frame's last scene */
 void overlay_print(const char *text);               /* appends text (may hold several lines) to the console */
 void overlay_game_frame(void);                      /* main thread, once per frame: input focus upkeep */
 void overlay_toggle_browser(void);                  /* cx_browser */
+void overlay_toggle_stats(void);                    /* cx_statspanel */
+int overlay_frame_times(float *out, int max);       /* last drawn-frame intervals in ms, oldest first (cx_frametime) */
+void overlay_frame_times_reset(void);
 
 #ifdef __cplusplus
 }

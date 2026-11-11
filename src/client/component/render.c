@@ -86,8 +86,14 @@ static void __cdecl cmd_cx_browser(void)
     overlay_toggle_browser();
 }
 
+static void __cdecl cmd_cx_statspanel(void)
+{
+    overlay_toggle_stats();
+}
+
 void render_register(void)
 {
     command_add("cx_version", cmd_cx_version);
     command_add("cx_browser", cmd_cx_browser);
+    command_add("cx_statspanel", cmd_cx_statspanel);
 }

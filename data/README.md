@@ -7,7 +7,7 @@ with r1-mod and join a match first, since a few tables only exist then), copy it
 with frida (`uv run --with frida python tools\data\<tool>.py`). A new frida tool must import `tools\fridatmp.py` before
 `frida`, as the existing ones do: without it every run leaves a `frida-*` folder in `%TEMP%`.
 
-The client DLL reads only `qa_playerdata.bin`. Everything else is read by r1-server (its `start-server.ps1` and
+The client DLL reads `qa_playerdata.bin` and, from next to the DLL, `iw4_quick_xanims.bin`. Everything else is read by r1-server (its `start-server.ps1` and
 `tools\dev\run_native.ps1` pass the paths) or by other tools.
 
 | File | Contents | Made by |
@@ -26,6 +26,7 @@ The client DLL reads only `qa_playerdata.bin`. Everything else is read by r1-ser
 | `qa_weapon_times.tsv` | WeaponDef timings | `dumptimes.py` |
 | `qa_gun_bases.tsv` | composed gun bases | `qaguns.py` |
 | `qa_replicated_dvars.tsv` | replicated dvars (configstrings 24+ / 344+) | `repldvars.py --tsv` (join a match first) |
+| `iw4_quick_xanims.bin` | IW4's quick drop/raise clips from your 1.1.1.13 zones (42 clips), for `bg_weaponSwapStyle 1`; also copied next to the DLL, which reads it | `make_quick_xanims.ps1` (builds r1-server's `codol_xanim_export`) |
 | `qa_cs_types.bin` | the client's configstring type map (7058 bytes), which r1-server needs to build a gamestate | `dump_qa_cs_types.py` (join a match first) |
 | `qa_gametypes.tsv` | `mp/coGameTypesTable.csv` rows | a scratch script (not kept); `dump_stringtable.py mp/coGameTypesTable.csv` dumps the same rows as CSV |
 | `qa_parts.tsv` | weapon-part id -> name | `dump_qa_parts.py` (loadout screen loaded) |
