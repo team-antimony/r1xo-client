@@ -191,7 +191,7 @@ static void safe_text(char *out, size_t size, const char *in)
 }
 
 /* the value field of a loaded LocalizeEntry, NULL when the key is not loaded */
-static const char **localize_value(const char *key)
+const char **localize_slot(const char *key)
 {
     const unsigned *buckets = (const unsigned *)A(VA_DB_BUCKETS);
     const unsigned *entries = (const unsigned *)A(VA_DB_ENTRIES);
@@ -246,7 +246,7 @@ static void hint_apply(const char *name, const char *desc)
                 continue;
             _snprintf(key, sizeof key - 1, "%s", value[0] == '@' ? value + 1 : value);
             key[sizeof key - 1] = 0;
-            if (!(slot = localize_value(key)))
+            if (!(slot = localize_slot(key)))
                 continue;
             g_loc_patch[i].slot = slot;
             g_loc_patch[i].orig = *slot;

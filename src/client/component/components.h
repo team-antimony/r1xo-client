@@ -117,6 +117,10 @@ void textcolor_set_custom(const char *rgb); /* "r g b" 0..1, the server's sv_cus
 void weapon_anims_register(void);
 void weapon_anims_start(void);             /* queues the install on the game thread */
 void weapon_anims_keep(void);              /* timescale guard: style 0 again in the lobby */
+/* match.c: the value slot of a loaded localized string (LocalizeEntry, asset type 27), NULL when not loaded */
+const char **localize_slot(const char *key);
+void localize_register(void);              /* localize.c: r1_english.txt over the game's Chinese strings */
+void localize_keep(void);                  /* timescale guard: queue a re-apply when the connection state changes */
 
 /* mod.c: cx_mod (GSC mods on the local server) */
 void mod_register(void);
