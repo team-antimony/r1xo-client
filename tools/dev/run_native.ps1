@@ -70,7 +70,7 @@ $a=@('+set','codol_qaGamestateProbe','1','+set','codol_qaSnapshotProbe','1','+se
 '+set','codol_zonePath',"$install\client_shipRetail\chinese",
 '+set','codol_qaZonePath',"$QaGame\client_shipRetail\chinese",
 '+set','net_enabled','1','+set','net_ip','127.0.0.1','+set','net_port',"$Port",'+set','sv_master1',$master,'+set','logfile','2','+set','developer','1','+set','sv_fps',"$SvFps",
-'+set','codol_scriptPath',$scripts,'+set','codol_scriptOverlay',$scripts,'+set','codol_scriptNativeOverlay',$native,
+'+set','codol_scriptPath',$scripts,'+set','codol_scriptOverlay',$scripts,'+set','codol_scriptNativeOverlay',$native,'+set','codol_scriptR1Path',"$nat\scripts\r1",
 '+set','codol_securityKeyPath',"$state\securitykey.bin",'+set','codol_admissionPath',"$state\game_admissions.txt",'+set','codol_admissionRequired','0','+set','codol_profilePath',"$state\profiles",
 '+set','codol_zoneType','mp','+set','codol_sessionMap',$Map,'+set','g_gametype',$GameType,'+set','scr_codol_bots',"$Bots",'+set','codol_qaComposeWeapons','all','+set','codol_qaWeaponParts','5:3048','+set','codol_qaDefaultArms','fja_redsnake_ss_f_vmchar','+set','codol_qaAppearance','"1 0 0 1 1 71 54 1 0 0 0 0 0 0"','+set','scr_dm_timelimit','0','+set','scr_dm_scorelimit','0','+set','scr_war_timelimit','0','+set','scr_war_scorelimit','0',
 '+set','scr_game_playerwaittime','0','+set','scr_game_matchstarttime','0','+set','codol_iw4SpawnRaise',$(if ($Iw4SpawnRaise) { '1' } else { '0' }),
