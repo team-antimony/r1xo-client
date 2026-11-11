@@ -189,17 +189,70 @@ static void plain_text(char *out, size_t size, const char *in)
     out[n] = 0;
 }
 
+/* The black bar above the loading bar is the loadscreen menu's "did you know" line: one random row of
+ * mp/didyouknow.csv (one column of "@PLATFORM_DYK_..." keys; the coop, zombies and other modes have their own
+ * tables). With a message of the day every row of those tables points at it (plain text, which the menu shows as it
+ * is, where a '@' key is localized); the rows get their own text back for a server without one. */
+static const char *const g_dyk_tables[] = {
+    "mp/didyouknow.csv", "mp/didyouknowcoop.csv", "mp/didyouknowzm.csv", "mp/didyouknowevac.csv",
+    "mp/didyouknowsurvival.csv", "mp/didyouknowgunship.csv", "mp/didyouknowasym.csv", "mp/didyouknowborg.csv",
+};
+#define DYK_MAX_ROWS 128
+static struct {
+    const unsigned char *table;
+    const char *orig[DYK_MAX_ROWS];
+    int rows;
+} g_dyk[sizeof g_dyk_tables / sizeof g_dyk_tables[0]];
+static char g_dyk_text[MOTD_HINT_MAX];
+
+static void dyk_apply(const char *text)
+{
+    size_t t;
+    int r;
+    if (text)
+        strcpy(g_dyk_text, text);
+    for (t = 0; t < sizeof g_dyk_tables / sizeof g_dyk_tables[0]; t++) {
+        __try {
+            const unsigned char *table = find_table(g_dyk_tables[t]);
+            int cols, rows;
+            const char **cells;
+            if (!table)
+                continue;
+            cols = *(const int *)(table + 4);
+            rows = *(const int *)(table + 8);
+            cells = *(const char ***)(table + 12);
+            if (cols < 1 || rows < 1 || rows > DYK_MAX_ROWS || !cells)
+                continue;
+            if (g_dyk[t].table != table) { /* first use (or a reloaded table): keep the table's own text */
+                g_dyk[t].table = table;
+                g_dyk[t].rows = rows;
+                for (r = 0; r < rows; r++)
+                    g_dyk[t].orig[r] = cells[2 * (r * cols)];
+            }
+            for (r = 0; r < g_dyk[t].rows && r < rows; r++)
+                cells[2 * (r * cols)] = text ? g_dyk_text : g_dyk[t].orig[r];
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            g_dyk[t].table = NULL;
+        }
+    }
+}
+
 static void __cdecl set_loading_hint(int a, int b, int c)
 {
     char host[128], motd[MOTD_HINT_MAX], name[128], text[MOTD_HINT_MAX];
     unsigned char *dvar;
     g_set_loading_hint(a, b, c);
-    if (!overlay_motd_get(host, sizeof host, motd, sizeof motd) || !motd[0])
+    if (!overlay_motd_get(host, sizeof host, motd, sizeof motd) || !motd[0]) {
+        dyk_apply(NULL);
         return;
+    }
     plain_text(name, sizeof name, host[0] ? host : "Message of the day");
     plain_text(text, sizeof text, motd);
-    if (!text[0])
+    if (!text[0]) {
+        dyk_apply(NULL);
         return;
+    }
+    dyk_apply(text);
     __try {
         if ((dvar = Dvar_FindVar("loadHintEnable_0")) != NULL)
             set_dvar_string(dvar, "1");
