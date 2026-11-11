@@ -110,7 +110,7 @@ static int usable_clip(const unsigned char *parts)
  * pointer set, names turned into this client's script strings (SL_GetStringOfSize 0x5F73A0, as the zone loader
  * sub_485710 does). A clip with a back-referenced array or a delta part is refused rather than guessed. */
 #define VA_SL_GET_STRING_OF_SIZE 0x5F73A0u /* cdecl unsigned (const char *, int user, size_t size with NUL) */
-#define MAX_BUNDLE_CLIPS 256
+#define MAX_BUNDLE_CLIPS 512
 #define XA_INLINE 0xFFFFFFFFu
 
 struct bundle_clip {
@@ -279,6 +279,11 @@ static int load_bundle(const char *file)
     out("r1-mod: %d clip(s) built from %s\n", g_bundle_n - before, path);
     return g_bundle_n - before;
 }
+
+static int install_inspect_key(void);
+static int install_dispatch_hook(void);
+static void inspect_watch(void);
+static volatile LONG g_inspecting; /* 1 while cx_inspect's clip is the view model's clip */
 
 static void *bundle_clip(const char *name)
 {
@@ -495,6 +500,7 @@ static void __cdecl before_play(int view_model, int weapon, int slot)
     int style;
     g_last_vm = view_model;
     g_last_weapon = weapon;
+    g_inspecting = 0; /* the game (or cx_inspect itself, which sets it again after) plays another clip */
     if (!g_style)
         return;
     if (g_fix) {
@@ -595,6 +601,7 @@ void weapon_anims_keep(void)
     }
     if (state > 0) {
         was_connected = 1;
+        inspect_watch();
     } else if (was_connected) {
         was_connected = 0;
         *(int *)(g_style + DVAR_VALUE) = *(int *)(g_style + DVAR_LATCHED) = 0;
@@ -627,7 +634,12 @@ static void __cdecl cmd_cx_swapstyle(void)
         }
         g_installed = 1;
         load_bundle("iw4_quick_xanims.bin");
-        load_bundle("r1_xanims_319.bin");
+        if (load_bundle("r1_xanims_319.bin")) {
+            if (!install_dispatch_hook())
+                out("r1-mod: inspect off (view-weapon anim dispatcher not recognised)\n");
+            else if (!install_inspect_key())
+                out("r1-mod: inspect key not hooked (bind handler not recognised); use cx_inspect\n");
+        }
         out("r1-mod: weapon swap style ready (bg_weaponSwapStyle)\n");
         return;
     }
@@ -660,9 +672,63 @@ static void __cdecl cmd_cx_swapstyle(void)
  * (viewmodel_cheytac_inspect ...). r1_xanims_319.bin brings them in as built clips. cx_inspect takes the held gun's
  * idle clip name, "viewmodel_<gun>_idle" -> "viewmodel_<gun>_inspect", puts that clip (bundle first, else a zone's
  * loaded clip) into view-model slot 50 and plays it. Slot 50 is weapon anim 0x29 in the dispatcher 0x557390 and has no
- * timing field (dword_CDD6E0[50] = -1), so the clip plays at its own rate. Client side only: the next weapon anim the
- * game plays (fire, reload, sprint, ADS) ends it, and other players do not see it. */
+ * timing field (dword_CDD6E0[50] = -1), so the clip plays at its own rate. Client side only: other players do not see
+ * it.
+ *
+ * Rules, as Modern Warfare Remastered plays an inspect: it starts only with the gun ready (weapon state 0, which also
+ * rules out firing, reloading, raising, dropping and sprinting) and not aimed (fWeaponPosFrac 0); a press while one
+ * plays does nothing; aiming down the sights ends it at once (the game draws no clip for ADS, so without this the
+ * inspect kept playing in the scope); any clip the game plays itself (fire, reload, sprint, switch) ends it too.
+ * Predicted player state = cg (0x1A19510[*0x7817BA8] ^ 0xFBB2C97A): weapState[0] at +620 (weapAnim +620, state
+ * +636), weapCommon.fWeaponPosFrac +844 (r1-server's QA netfield table, CODOL-QA-analysis NETFIELDS.md). */
 #define SLOT_INSPECT 50
+#define SLOT_IDLE 1
+#define VA_CG_TABLE 0x1A19510u
+#define VA_CG_KEY 0x7817BA8u
+#define CG_XOR 0xFBB2C97Au
+#define PS_WEAPON_STATE 636
+#define PS_WEAPON_POS_FRAC 844
+
+static volatile DWORD g_inspect_until;  /* GetTickCount when it ends by itself */
+
+/* The clip player 0x556760 may only run inside the cgame frame: it reads the viewed entity's client info through a
+ * base pointer (0x7817B80) that is set only while cgame draws a frame, and from a console command it was null
+ * ("EXCEPTION at 0x5569E1, fault addr 0x979F0" = 952 * client + 618016 from base 0, 2026-11-11). So cx_inspect only
+ * asks; the view-weapon anim dispatcher 0x557390 (cdecl, called each frame from 0x55C5F0) is detoured at its entry
+ * and plays or stops the inspect there, and checks the ADS / weapon-state rules every frame. */
+#define VA_ANIM_DISPATCH 0x557390u
+static const unsigned char g_dispatch_prologue[6] = {0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x2C};
+static uintptr_t g_dispatch_resume;     /* VA_ANIM_DISPATCH + 6 */
+static struct {
+    volatile LONG play, stop;
+    int vm, weapon, forced;
+    unsigned char *anims;
+    void *clip;
+    char name[160];
+} g_req;
+
+/* 1 and the values when the predicted player state can be read */
+static int weapon_ready(int *state, float *ads)
+{
+    __try {
+        uintptr_t cg = ((volatile unsigned *)A(VA_CG_TABLE))[*(volatile unsigned *)A(VA_CG_KEY)] ^ CG_XOR;
+        *state = *(volatile int *)(cg + PS_WEAPON_STATE);
+        *ads = *(volatile float *)(cg + PS_WEAPON_POS_FRAC);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+static int inspect_playing(void)
+{
+    return g_inspecting && (LONG)(g_inspect_until - GetTickCount()) > 0;
+}
+
+/* called from weapon_anims_keep (50 ms); the frame hook below does the checking now */
+static void inspect_watch(void)
+{
+}
 
 static void play_slot(int view_model, int weapon, int slot, float blend)
 {
@@ -677,17 +743,43 @@ static void play_slot(int view_model, int weapon, int slot, float blend)
     }
 }
 
+/* cx_inspect          inspect the held gun (MWR rules above); quiet when a rule says no
+ * cx_inspect <clip>   play that clip in the inspect slot, rules ignored (testing)
+ * cx_inspect stop     end the inspect now
+ * cx_inspect state    the weapon state and ADS fraction the rules read */
 static void __cdecl cmd_cx_inspect(void)
 {
     char name[160];
     const char *idle;
     unsigned char *anims;
+    const unsigned char *parts;
     void *clip;
     size_t n;
-    int vm = g_last_vm, weapon = g_last_weapon;
+    int vm = g_last_vm, weapon = g_last_weapon, state = -1, forced = 0;
+    float ads = -1.0f, rate;
+    if (Cmd_Argc() >= 2 && !strcmp(Cmd_Argv(1), "state")) {
+        weapon_ready(&state, &ads);
+        out("cx_inspect: weapon state %d, ADS %.2f, inspecting %d (%ld ms left)\n", state, ads, inspect_playing(),
+            inspect_playing() ? (long)(g_inspect_until - GetTickCount()) : 0L);
+        return;
+    }
+    if (Cmd_Argc() >= 2 && !strcmp(Cmd_Argv(1), "stop")) {
+        if (inspect_playing())
+            g_req.stop = 1;
+        return;
+    }
     if (g_installed <= 0 || vm < 0) {
         out("cx_inspect: no weapon clip played yet (join a match and raise a gun)\n");
         return;
+    }
+    forced = Cmd_Argc() >= 2;
+    if (g_req.play)
+        return; /* one already asked for, played on the next frame */
+    if (!forced) {
+        if (inspect_playing())
+            return; /* one at a time: a press while it plays does nothing */
+        if (!weapon_ready(&state, &ads) || state != 0 || ads > 0.0f)
+            return; /* not ready, or aimed */
     }
     __try {
         unsigned key = *(volatile unsigned *)A(VA_VM_TABLE_KEY);
@@ -713,18 +805,171 @@ static void __cdecl cmd_cx_inspect(void)
     if (!clip)
         clip = loaded_xanim(name);
     if (!clip || !usable_clip((const unsigned char *)clip)) {
-        out("cx_inspect: %s is not loaded (add it to r1_xanims_319.bin)\n", name);
+        static char last_missing[160];
+        if (forced || strcmp(last_missing, name)) /* once per gun, not once per press */
+            out("cx_inspect: %s is not loaded (add it to r1_xanims_319.bin)\n", name);
+        strcpy(last_missing, name);
         return;
     }
-    __try {
-        *(void **)(anims + 8 + 8 * SLOT_INSPECT) = clip;
-        play_slot(vm, weapon, SLOT_INSPECT, 0.2f);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        out("cx_inspect: playing %s failed\n", name);
+    (void)parts;
+    (void)rate;
+    g_req.vm = vm;
+    g_req.weapon = weapon;
+    g_req.forced = forced;
+    g_req.anims = anims;
+    g_req.clip = clip;
+    strcpy(g_req.name, name);
+    g_req.stop = 0;
+    g_req.play = 1; /* played by the frame hook */
+}
+
+/* inside the cgame frame, before the view weapon's anims are dispatched */
+static void __cdecl on_dispatch(void)
+{
+    int state, ok;
+    float ads;
+    if (g_req.play) {
+        const unsigned char *parts = (const unsigned char *)g_req.clip;
+        float rate = *(const float *)(parts + 40); /* XAnimParts framerate */
+        g_req.play = 0;
+        ok = weapon_ready(&state, &ads);
+        if (!g_req.forced && (!ok || state != 0 || ads > 0.0f))
+            return; /* the gun changed between the press and this frame */
+        __try {
+            *(void **)(g_req.anims + 8 + 8 * SLOT_INSPECT) = g_req.clip;
+            play_slot(g_req.vm, g_req.weapon, SLOT_INSPECT, 0.2f);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            out("cx_inspect: playing %s failed\n", g_req.name);
+            return;
+        }
+        /* after the play: the clip player's detour clears g_inspecting for every clip, ours included */
+        g_inspect_until = GetTickCount() +
+            (DWORD)(rate > 1.0f ? 1000.0f * (float)(*(const unsigned short *)(parts + 14)) / rate : 3000.0f);
+        g_inspecting = 1;
+        if (g_req.forced)
+            out("cx_inspect: %s (%u frames) on view model %d, weapon %d\n", g_req.name,
+                *(const unsigned short *)(parts + 14), g_req.vm, g_req.weapon);
         return;
     }
-    out("cx_inspect: %s (%u frames) on view model %d, weapon %d\n", name,
-        *(const unsigned short *)((const unsigned char *)clip + 14), vm, weapon);
+    if (!inspect_playing())
+        return;
+    if (g_req.stop || (weapon_ready(&state, &ads) && (ads > 0.0f || state != 0))) {
+        g_req.stop = 0;
+        g_inspecting = 0;
+        __try {
+            play_slot(g_last_vm, g_last_weapon, SLOT_IDLE, 0.1f);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+}
+
+static __declspec(naked) void dispatch_detour(void)
+{
+    __asm {
+        pushad
+        pushfd
+        call on_dispatch
+        popfd
+        popad
+        push ebp
+        mov ebp, esp
+        sub esp, 2Ch
+        jmp dword ptr [g_dispatch_resume]
+    }
+}
+
+static int install_dispatch_hook(void)
+{
+    unsigned char *p = (unsigned char *)A(VA_ANIM_DISPATCH);
+    unsigned char code[6];
+    DWORD old;
+    if (memcmp(p, g_dispatch_prologue, sizeof g_dispatch_prologue) != 0)
+        return 0;
+    g_dispatch_resume = A(VA_ANIM_DISPATCH) + sizeof g_dispatch_prologue;
+    code[0] = 0xE9;
+    *(int *)(code + 1) = (int)((uintptr_t)dispatch_detour - ((uintptr_t)p + 5));
+    code[5] = 0x90;
+    if (!VirtualProtect(p, sizeof code, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    memcpy(p, code, sizeof code);
+    VirtualProtect(p, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, sizeof code);
+    return 1;
+}
+
+/* ---- QA's own inspect key ----
+ * A key bound to +inspectWeapon (bind table 0xCE1CC0, index 73 down / 74 up) goes to the bind-action handler 0x460870
+ * (cdecl: action, key; ecx = local client), which only presses a key button (case 73: 0x45E890). QA has nothing behind
+ * that button for its guns, so a press showed nothing. The handler's entry is detoured: a 73 queues cx_inspect. The
+ * first 11 bytes (push ebp; mov ebp, esp; push ecx; cmp byte ptr [connected flag], 0) run in a trampoline that jumps
+ * back to +11; the cmp is last there because the handler's jz after it uses its flags. */
+#define VA_BIND_ACTION 0x460870u
+#define BIND_INSPECT_DOWN 73
+
+static const unsigned char g_bind_prologue[5] = {0x55, 0x8B, 0xEC, 0x51, 0x80};
+static unsigned char *g_bind_tramp;
+static volatile LONG g_inspect_presses;
+
+/* 1 = the action is ours and the game's handler is skipped. The inspect key's own button (kbutton at
+ * 0x1A27250 + 680 * client + 640) becomes usercmd button 0x1000000 (CL_CmdButtons 0x45F660), which the QA client's
+ * prediction and r1-server (C1 game logic, where the bit means something else) both acted on: a press from the key
+ * misbehaved where cx_inspect from the console did not (2026-11-11). So the key's press and release never reach the
+ * game; only cx_inspect runs. */
+static int __cdecl on_bind_action(int action)
+{
+    if (action == BIND_INSPECT_DOWN) {
+        InterlockedIncrement(&g_inspect_presses);
+        Cbuf_AddText("cx_inspect\n");
+        return 1;
+    }
+    return action == BIND_INSPECT_DOWN + 1;
+}
+
+static __declspec(naked) void bind_action_detour(void)
+{
+    __asm {
+        pushad
+        pushfd
+        push dword ptr [esp + 40]  /* action (36 saved + return address) */
+        call on_bind_action
+        add esp, 4
+        test eax, eax
+        jnz swallow
+        popfd
+        popad
+        jmp dword ptr [g_bind_tramp]
+    swallow:
+        popfd
+        popad
+        xor eax, eax
+        ret                        /* cdecl: the caller removes its arguments */
+    }
+}
+
+static int install_inspect_key(void)
+{
+    unsigned char *p = (unsigned char *)A(VA_BIND_ACTION);
+    unsigned char code[11];
+    DWORD old;
+    int i;
+    if (memcmp(p, g_bind_prologue, sizeof g_bind_prologue) != 0 || p[5] != 0x3D || p[10] != 0x00)
+        return 0;
+    g_bind_tramp = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!g_bind_tramp)
+        return 0;
+    memcpy(g_bind_tramp, p, 11);                              /* the cmp keeps its (already relocated) address */
+    g_bind_tramp[11] = 0xE9;
+    *(int *)(g_bind_tramp + 12) = (int)((uintptr_t)(p + 11) - ((uintptr_t)g_bind_tramp + 16));
+    code[0] = 0xE9;
+    *(int *)(code + 1) = (int)((uintptr_t)bind_action_detour - ((uintptr_t)p + 5));
+    for (i = 5; i < 11; i++)
+        code[i] = 0x90;
+    if (!VirtualProtect(p, sizeof code, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    memcpy(p, code, sizeof code);
+    VirtualProtect(p, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, sizeof code);
+    return 1;
 }
 
 void weapon_anims_register(void)
