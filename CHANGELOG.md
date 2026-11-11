@@ -7,9 +7,9 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 
 - Message of the day: when a join starts (`cx_match`, the server browser) r1-mod asks the server for its name and
   `sv_motd`: the message replaces the loading screen's "did you know" line above the loading bar, and the name and
-  message fill its first tip (Plutonium /
-  TeknoMW3 style). The server's text reaches the UI as plain text (colour codes, control characters and a leading
-  `@` removed). The message also goes to the console.
+  message fill the first tip of its intel panel (F1), Plutonium / TeknoMW3 style. Colour codes `^0`..`^9` show as
+  colours; every other `^` sequence (which could embed an icon), control characters and a leading `@` are removed
+  before the text reaches the UI. The message also goes to the console.
 - `tools\dev\run_native.ps1 -ServerCfg <file>` starts the server with a dedicated host's configuration (r1-server's
   `tools\server.cfg.example`) as `server.cfg`, run with `+exec`; the rcon password stays the script's.
 

@@ -9,6 +9,7 @@
  * stats the client sends when it connects. Pressing the room's own start button alone in the room also starts at
  * once: the host's all-Ready path, which the backend answers with StartGame. */
 #include "std_include.h"
+#include <ctype.h>
 #include "game/game.h"
 #include "component/components.h"
 #include "component/overlay.h"
@@ -145,48 +146,114 @@ static void __cdecl cmd_cx_match(void)
     create_room(1);
 }
 
-/* ---- the server's message of the day as the loading-screen tip ----
- * The loading screen shows up to three tips from dvars loadHintEnable_N / loadHintIcon_N / loadHintName_N /
- * loadHintDesc_N, which the UI script command setLoadingHint (0x617740, entry at 0xC52404 in the UI command table)
- * fills from mp/loadingScreenHints.csv. Its table entry is pointed at a wrapper: after the game has picked its tips,
- * tip 0 becomes the server's name and sv_motd (overlay_motd_query asked the server when the join started). The text
- * is the server's, so it is reduced to plain printable text before it reaches the UI: colour codes and control
- * characters go, and a leading '@' (which the UI would take as a localization key) is dropped. */
+/* ---- the server's message of the day on the loading screen ----
+ * The loading screen's intel panel (F1) shows up to three tips: dvars loadHintEnable_N / loadHintIcon_N /
+ * loadHintName_N / loadHintDesc_N, which the UI script command setLoadingHint (0x617740, entry at 0xC52404 in the UI
+ * command table) fills with localization keys from mp/loadingScreenHints.csv ("LOAD_HINT_TDM_HINT_DESC_0"); the
+ * menu shows "@" + key, localized. Its table entry is pointed at a wrapper: after the game has picked its tips, the
+ * localized strings of tip 0's two keys (LocalizeEntry assets, type 27: {value, name}) point at the server's name and
+ * sv_motd, so the panel shows them through the game's own path (a plain dvar value came out as "@Welcome!..."). They
+ * get their own text back on the next join. overlay_motd_query asked the server when the join started.
+ *
+ * The text is the server's, so only this reaches the UI: printable characters, and colour codes ^0..^9 (the text
+ * renderer draws them as colours). Every other '^' sequence is dropped: '^' followed by a control character embeds a
+ * material (button icons) in this renderer. Control characters and a leading '@' (a localization key) go too. */
 #define VA_UI_CMD_SET_LOADING_HINT 0xC52404u /* {name, function} pair: the function pointer */
-#define VA_DVAR_SET_STRING         0x6343A0u /* usercall: esi = dvar, cdecl (const char *value) */
+#define VA_DB_BUCKETS              0x1BC9F20u
+#define VA_DB_ENTRIES              0x1FC4E28u
+#define DB_HASH_SIZE               0x13880u
+#define ASSET_LOCALIZE             27
 #define MOTD_HINT_MAX              240
 
 typedef void(__cdecl *ui_command_fn)(int, int, int);
 static ui_command_fn g_set_loading_hint;
 
-static void set_dvar_string(unsigned char *dvar, const char *value)
-{
-    uintptr_t fn = A(VA_DVAR_SET_STRING);
-    __asm {
-        push esi
-        mov esi, dvar
-        push value
-        call fn
-        add esp, 4
-        pop esi
-    }
-}
-
-static void plain_text(char *out, size_t size, const char *in)
+static void safe_text(char *out, size_t size, const char *in)
 {
     size_t n = 0;
     while (*in == '@' || *in == ' ')
         in++;
     for (; *in && n + 1 < size; in++) {
-        if (in[0] == '^' && in[1] >= '0' && in[1] <= '9') {
-            in++;
+        if (in[0] == '^') {
+            if (in[1] >= '0' && in[1] <= '9' && n + 2 < size) {
+                out[n++] = '^';
+                out[n++] = in[1];
+            }
+            if (in[1])
+                in++;
             continue;
         }
-        if ((unsigned char)*in < 32 || *in == '^')
+        if ((unsigned char)*in < 32)
             continue;
         out[n++] = *in;
     }
     out[n] = 0;
+}
+
+/* the value field of a loaded LocalizeEntry, NULL when the key is not loaded */
+static const char **localize_value(const char *key)
+{
+    const unsigned *buckets = (const unsigned *)A(VA_DB_BUCKETS);
+    const unsigned *entries = (const unsigned *)A(VA_DB_ENTRIES);
+    unsigned h = ASSET_LOCALIZE, i, guard;
+    const char *c;
+    if (!key || !*key)
+        return NULL;
+    for (c = key; *c; c++)
+        h = (*c == '\\' ? '/' : (unsigned)tolower((unsigned char)*c)) + 31u * h;
+    for (i = buckets[h % DB_HASH_SIZE], guard = 0; i && guard < 4096; i = entries[7 * i + 5], guard++) {
+        const unsigned *e = &entries[7 * i];
+        const char **loc = (const char **)e[2];
+        if (e[0] == ASSET_LOCALIZE && loc && loc[1] && !_stricmp(loc[1], key))
+            return loc;
+    }
+    return NULL;
+}
+
+static struct {
+    const char **slot;
+    const char *orig;
+} g_loc_patch[2];
+static char g_hint_name[128], g_hint_desc[MOTD_HINT_MAX];
+
+static void hint_restore(void)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        __try {
+            if (g_loc_patch[i].slot)
+                *g_loc_patch[i].slot = g_loc_patch[i].orig;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        g_loc_patch[i].slot = NULL;
+    }
+}
+
+/* tip 0's localized name and description now read name and desc */
+static void hint_apply(const char *name, const char *desc)
+{
+    static const char *const dvars[2] = {"loadHintName_0", "loadHintDesc_0"};
+    char key[96];
+    int i;
+    strcpy(g_hint_name, name);
+    strcpy(g_hint_desc, desc);
+    for (i = 0; i < 2; i++) {
+        __try {
+            unsigned char *dvar = Dvar_FindVar(dvars[i]);
+            const char *value = dvar ? *(const char **)(dvar + 0x0C) : NULL;
+            const char **slot;
+            if (!value)
+                continue;
+            _snprintf(key, sizeof key - 1, "%s", value[0] == '@' ? value + 1 : value);
+            key[sizeof key - 1] = 0;
+            if (!(slot = localize_value(key)))
+                continue;
+            g_loc_patch[i].slot = slot;
+            g_loc_patch[i].orig = *slot;
+            *slot = i ? g_hint_desc : g_hint_name;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
 }
 
 /* The black bar above the loading bar is the loadscreen menu's "did you know" line: one random row of
@@ -240,28 +307,20 @@ static void dyk_apply(const char *text)
 static void __cdecl set_loading_hint(int a, int b, int c)
 {
     char host[128], motd[MOTD_HINT_MAX], name[128], text[MOTD_HINT_MAX];
-    unsigned char *dvar;
+    hint_restore(); /* the last join's patched strings get their own text back before the game reads them */
     g_set_loading_hint(a, b, c);
     if (!overlay_motd_get(host, sizeof host, motd, sizeof motd) || !motd[0]) {
         dyk_apply(NULL);
         return;
     }
-    plain_text(name, sizeof name, host[0] ? host : "Message of the day");
-    plain_text(text, sizeof text, motd);
+    safe_text(name, sizeof name, host[0] ? host : "Message of the day");
+    safe_text(text, sizeof text, motd);
     if (!text[0]) {
         dyk_apply(NULL);
         return;
     }
     dyk_apply(text);
-    __try {
-        if ((dvar = Dvar_FindVar("loadHintEnable_0")) != NULL)
-            set_dvar_string(dvar, "1");
-        if ((dvar = Dvar_FindVar("loadHintName_0")) != NULL)
-            set_dvar_string(dvar, name[0] ? name : "Message of the day");
-        if ((dvar = Dvar_FindVar("loadHintDesc_0")) != NULL)
-            set_dvar_string(dvar, text);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
+    hint_apply(name[0] ? name : "Message of the day", text);
 }
 
 static void install_motd_hint(void)
