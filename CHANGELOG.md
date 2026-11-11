@@ -23,8 +23,16 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
   again whenever a map brings new strings. `cx_loc reload`, `cx_loc apply`, `cx_loc <KEY>` shows one string.
   r1-mod ships no game text and no translation.
 - `tools\dev\run_native.ps1 -ServerCfg <file>` starts the server with a dedicated host's configuration (r1-server's
-  `tools\server.cfg.example`) as `server.cfg`, run with `+exec`; the rcon password stays the script's.
-- Known issue: renaming a class in the loadout menu does not keep the new name.
+  `tools\server.cfg.example`) as `server.cfg`, run with `+exec`; the rcon password stays the script's. The server
+  checkout can be set once as `server_dir` in `r1-mod.ini`, and the script says so when it finds none.
+- Compatibility number: `docs\COMPATIBILITY.md` lists everything r1-mod expects from a server, and `r1_compat` (1 in
+  this release) names that set. The client sends `r1_compat` and `r1_version` in its connect userinfo and reads the
+  server's `r1_compat` from its info reply before a join: a server on another number, or one that declares none,
+  gets a console line, and the browser marks it. `cx_compat` prints both.
+- Removed `tools\data\make_quick_xanims.ps1`, which drove r1-server's exporter over your 1.1.1.13 zones;
+  `iw4_quick_xanims.bin` comes from r1-server's tools. `NOTICE.md` lists the third-party code.
+- Known issues: renaming a class in the loadout menu does not keep the new name; while spectating before choosing a
+  class, the followed player's calling card shows only the rank emblem and title, without the name.
 
 ## 2026.11.11.2
 

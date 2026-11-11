@@ -57,7 +57,9 @@ and its publisher files.
 ## Related repository
 
 **r1-server** is the native dedicated server these clients play on: the sh1x / CoD4x fork that runs CoD
-Online 1.1.1.13 game logic and speaks the QA 3.3.3.3 wire format. It is released separately (AGPL-3.0).
+Online 1.1.1.13 game logic and speaks the QA 3.3.3.3 wire format. It is developed and released separately
+(AGPL-3.0) and is not public yet. What r1-mod expects from a server, and the compatibility number both sides
+declare, is in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ### Join a server
 
@@ -83,7 +85,8 @@ tools\dev\run_native.ps1 -Map mp_seatown -GameType war -Bots 6 [-Build]
 
 The server listens on `127.0.0.1:28960` with rcon password `-RconPassword` (default `$env:R1MOD_RCON_PASSWORD`,
 else `r1modlocal`); `rcon_password` in `r1-mod.ini` must match it for `cx_rcon` and `cx_mod`. `run_native.ps1` takes
-the server checkout from `-Native` (default: `r1-server` next to this repository), your 1.1.1.13 install from
+the server checkout from `-Native` (default: `server_dir` in `r1-mod.ini`, else `r1-server` next to this
+repository), your 1.1.1.13 install from
 `-C1Install` (or `c1_install` in `r1-mod.ini`), and the game folder and backend from `game_dir` and `backend_dir` in
 `r1-mod.ini`.
 
@@ -119,7 +122,7 @@ src/client/            r1-mod.dll
   game/                engine addresses and calls shared by the components
   utils/               call-site patching, fault-tolerant memory reads
 src/launcher/          r1-mod.exe
-src/common/            version
+src/common/            version and compatibility number
 deps/imgui/            Dear ImGui 1.92.7 (MIT) with the DX9 and Win32 backends
 data/                  QA-derived tables and seeds; not in git (data\README.md)
 backend/               the local Demonware backend (auth, lobby, STUN, rooms, publisher files, server master)

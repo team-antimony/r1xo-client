@@ -680,7 +680,7 @@ static void __cdecl cmd_cx_swapstyle(void)
  * plays does nothing; aiming down the sights ends it at once (the game draws no clip for ADS, so without this the
  * inspect kept playing in the scope); any clip the game plays itself (fire, reload, sprint, switch) ends it too.
  * Predicted player state = cg (0x1A19510[*0x7817BA8] ^ 0xFBB2C97A): weapState[0] at +620 (weapAnim +620, state
- * +636), weapCommon.fWeaponPosFrac +844 (r1-server's QA netfield table, CODOL-QA-analysis NETFIELDS.md). */
+ * +636), weapCommon.fWeaponPosFrac +844 (the QA netfield table, tools\net\qa_netfields_aligned.json). */
 #define SLOT_INSPECT 50
 #define SLOT_IDLE 1
 #define VA_CG_TABLE 0x1A19510u

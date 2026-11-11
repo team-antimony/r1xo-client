@@ -37,6 +37,10 @@ jobs:
       - uses: astral-sh/setup-uv@v3
         if: matrix.configuration == 'Release'
 
+      - name: Compatibility number
+        if: matrix.configuration == 'Release'
+        run: python tools/check_compat.py
+
       - name: Backend tests
         if: matrix.configuration == 'Release'
         working-directory: backend

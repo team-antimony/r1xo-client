@@ -597,7 +597,7 @@ struct Server {
     bool answered;
     bool password;
     int ping, clients, humans, maxclients;
-    std::string address, host, map, gametype;
+    std::string address, host, map, gametype, compat; /* compat: its r1_compat, "" when it declares none */
     ULONGLONG sent;
 };
 
@@ -749,6 +749,7 @@ static DWORD WINAPI refresh_thread(LPVOID unused)
                 sv.humans = humans.empty() ? sv.clients : atoi(humans.c_str());
                 sv.maxclients = atoi(info_value(info, "sv_maxclients").c_str());
                 sv.password = info_value(info, "pswrd") == "1";
+                sv.compat = info_value(info, "r1_compat");
                 ++answered;
                 break;
             }
@@ -826,6 +827,7 @@ static DWORD WINAPI motd_thread(LPVOID param)
             std::string color = info_value(info, "sv_customTextColor");
             if (q->seq == g_motd_seq) {
                 textcolor_set_custom(color.c_str()); /* ^; is this server's colour */
+                compat_server_answer(info_value(info, "r1_compat").c_str());
                 EnterCriticalSection(&g_browser.cs);
                 g_motd_host = host;
                 g_motd_text = motd;
@@ -1013,6 +1015,9 @@ static void draw_browser(void)
             std::string name = sv.answered ? (sv.host.empty() ? sv.address : sv.host) : sv.address + "  (no answer)";
             if (sv.password)
                 name = "[password] " + name;
+            /* a server on another compatibility number (one that declares none is not marked) */
+            if (sv.answered && !sv.compat.empty() && atoi(sv.compat.c_str()) != R1_COMPAT)
+                name = "[r1_compat " + sv.compat + "] " + name;
             if (ImGui::Selectable(name.c_str(), g_selected == rows[r],
                                   ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
                 g_selected = rows[r];
@@ -1020,7 +1025,8 @@ static void draw_browser(void)
                     join_server(sv);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s\n%s", sv.address.c_str(), sv.map.c_str());
+                ImGui::SetTooltip("%s\n%s\nr1_compat: %s (this client: %d)", sv.address.c_str(), sv.map.c_str(),
+                                  sv.compat.empty() ? "not declared" : sv.compat.c_str(), R1_COMPAT);
             ImGui::PopID();
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(pretty_map(sv.map).c_str());

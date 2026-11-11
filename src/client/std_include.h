@@ -12,5 +12,6 @@
 #include <stdlib.h>
 
 #include "version.h"
+#include "compat.h"
 
 #endif

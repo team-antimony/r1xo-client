@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "version.h"
+#include "compat.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,6 +37,8 @@ int stats_find_flags(const char *text, struct stats_flag_row *rows, int max);
 
 /* provided by textcolor.c */
 void textcolor_set_custom(const char *rgb);         /* "r g b" 0..1 for ^; text (the server's sv_customTextColor) */
+/* provided by compat.c */
+void compat_server_answer(const char *server_compat); /* the server's r1_compat from getinfo ("" = not declared) */
 
 /* provided by overlay.cpp */
 void overlay_start(void);                           /* reads r1-mod.ini */

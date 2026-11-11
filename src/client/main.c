@@ -80,6 +80,7 @@ static void register_commands(void)
 {
     console_register();
     direct_connect_register();
+    compat_register();
     trace_register();
     render_register();
     name_register();

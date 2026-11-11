@@ -9,7 +9,8 @@ param([string]$Map = 'mp_killhouse_sh', [string]$GameType = 'dm', [int]$Bots = 0
 # -Build: relink bin\r1-server.exe (older checkouts: codol_dedrun.exe) after the old server stops (the running exe is locked); the previous exe
 # is kept in bin\rollback and restored if the link fails, so a server always comes back up.
 # Only the native QA build: a 2.6.9.7 server (bin2697) has the same process name.
-# -Native: the server checkout (r1-server), default the folder next to this repository
+# -Native: the server checkout (r1-server, released separately); default server_dir in r1-mod.ini, else the folder
+# r1-server next to this repository
 # -SvFps: server frames per second (default 60; the engine's and IW4's own rate is 20)
 # -Port / -HomeDir / -LogName: a second server beside a running one (tools\dev\map_check.ps1): another UDP port, its
 # own home folder (qconsole.log, missingasset.csv) and build\<LogName>.log; -KeepOthers leaves running servers alone,
@@ -31,7 +32,13 @@ function IniValue([string]$key) {
     $m = Select-String -Path $ini -Pattern "^$key=(.+)$" | Select-Object -First 1
     if ($m) { $m.Matches[0].Groups[1].Value.Trim() } else { '' }
 }
+if (-not $Native) { $Native = IniValue 'server_dir' }
 if (-not $Native) { $Native = Join-Path (Split-Path $root) 'r1-server' }
+if (-not (Test-Path "$Native\bin\r1-server.exe") -and -not (Test-Path "$Native\bin\codol_dedrun.exe") -and
+    -not ($Build -and (Test-Path "$Native\tools\BUILD-CODOL.ps1"))) {
+    "no r1-server at ${Native}: give -Native (or server_dir in r1-mod.ini) an r1-server checkout. r1-server is released separately."
+    exit 1
+}
 if (-not $C1Install) { $C1Install = IniValue 'c1_install' }
 if (-not $C1Install) { $C1Install = $env:R1MOD_C1_INSTALL }
 if (-not $QaGame) { $QaGame = IniValue 'game_dir' }

@@ -106,8 +106,7 @@ backwards instead was considered and dropped: it needs per-frame XAnim time cont
 
 **Done 2026-11-10, second pass: the real clips.** The 1.1.1.13 zones have the quick clips (checked with an offline
 probe: `viewmodel_cheytac_putaway_quick` 25 frames, `pullout_quick` 20) and they animate the same bones as QA's clips.
-r1-server's `tools\codol_xanim_export.c` writes them to `iw4_quick_xanims.bin` (`tools\data\make_quick_xanims.ps1`,
-42 clips) and the client rebuilds them at start. In a match with style 1 the Intervention's quick drop played the IW4
+r1-server's `tools\codol_xanim_export.c` writes them to `iw4_quick_xanims.bin` (42 clips) and the client rebuilds them at start. In a match with style 1 the Intervention's quick drop played the IW4
 clip and the user confirmed it looks right.
 
 Fixed the same day: the server sent its match variables only to spawned players (from `ClientEndFrame`), so after a

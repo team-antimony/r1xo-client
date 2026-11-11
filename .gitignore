@@ -23,6 +23,7 @@ __pycache__/
 
 # game files and dumps, reverse-engineering databases, keys
 *.ff
+*.zone
 *.iwd
 *.gfx
 *.i64
@@ -37,6 +38,11 @@ securitykey.bin
 c1_keys.bin
 codol_sessions.txt
 
+# your own game text and animation files (NOTICE.md), wherever they are put
+r1_english.txt
+r1_xanims_319.bin
+iw4_quick_xanims.bin
+
 # made locally by the backend's setup and runs (backend/README.md)
 /backend/pki/
 /backend/publisher/
@@ -50,3 +56,4 @@ codol_sessions.txt
 !/docs/ARCHITECTURE.md
 !/docs/ROADMAP.md
 !/docs/NETCODE_AUDIT.md
+!/docs/COMPATIBILITY.md

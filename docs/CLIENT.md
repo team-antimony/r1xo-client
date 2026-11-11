@@ -100,6 +100,7 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_movement` | show the movement dvars the server sent (`bg_bounces` and the rest; see "Movement dvars") |
 | `cx_inspect` / `state` / `stop` | play the held gun's inspect animation (QA's inspect key does the same), with Modern Warfare Remastered's rules: gun ready, not aimed, one at a time. `state` prints the weapon state, ADS fraction and whether an inspect plays; `stop` ends it. The clips come from `r1_xanims_319.bin` next to the DLL or in the client mod's folder, which r1-mod does not include |
 | `cx_loc` / `reload` / `apply` / `<KEY>` | your own translation of the game's text from `r1_english.txt` (`KEY<TAB>text`, `\n` escapes, `#` comments) in the client mod's folder or next to the DLL: how many strings it holds and how many are in use, read the file again, apply it again, or show one string. Applied at start and whenever the connection state changes. r1-mod ships no game text |
+| `cx_compat` | this client's compatibility number (`r1_compat`, sent in the connect userinfo with `r1_version`) and the last server's, from its info reply before a join. See [COMPATIBILITY.md](COMPATIBILITY.md) |
 | `cx_cs [0\|1]` | configstring checksum check ignored (1, default) or enforced (0); prints the client's computed value. The value depends on the mode the client loaded, so a private server cannot know it in advance |
 
 Automatic on load: onboarding skip (disable with `r1-mod_noskip.txt`), playerdata seed/persistence (`r1-mod_playerdata.bin`, seeded from `data\qa_playerdata.bin`),
@@ -232,8 +233,8 @@ weapon's, so prediction and server agree.
 **Where the clips come from.** QA's zones do not contain the IW4 quick clips: the names exist in the client only as
 placeholders (0 frames, no bones), and an early build that played them exploded the arms. The 1.1.1.13 zones have
 them, and they animate the same bones as QA's own clips (QA's `viewmodel_cheytac_putaway` is 1.1.1.13's 35-frame clip
-with the sleeve bones stripped). `tools\data\make_quick_xanims.ps1` exports them from your 1.1.1.13 install with
-r1-server's `codol_xanim_export` into `iw4_quick_xanims.bin` (R1XA: each clip's serialized zone bytes plus its bone and
+with the sleeve bones stripped). r1-server's `codol_xanim_export` exports them from your 1.1.1.13 install
+into `iw4_quick_xanims.bin` (R1XA: each clip's serialized zone bytes plus its bone and
 notify names as text). At start the client rebuilds each clip as an `XAnimParts`: arrays copied to aligned memory,
 names turned into its own script strings with `SL_GetStringOfSize` (0x5F73A0, as the zone loader `sub_485710` does);
 a clip with a back-referenced array or a delta part is refused. The bundle is looked for in the client mod folder,
