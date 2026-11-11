@@ -211,20 +211,23 @@ fail:
     return NULL; /* allocations made so far are left: this only happens with a damaged bundle */
 }
 
-/* <client mod>\iw4_quick_xanims.bin, else <dll dir>\iw4_quick_xanims.bin. Returns clips built. */
-static int load_bundle(void)
+/* <client mod>\<file>, else <dll dir>\<file>. Returns clips built. Bundles: iw4_quick_xanims.bin (IW4 quick
+ * clips) and r1_xanims_319.bin (clips from your own 3.19.26.22 zones, such as weapon inspects; made with a local
+ * export tool that is not part of r1-mod). */
+static int load_bundle(const char *file)
 {
     char path[MAX_PATH], magic[4];
     unsigned char hdr[8], *data = NULL;
     FILE *f = NULL;
     unsigned count, c, i;
+    int before = g_bundle_n;
     if (fsmod_dir()) {
-        _snprintf(path, sizeof path, "%s\\iw4_quick_xanims.bin", fsmod_dir());
+        _snprintf(path, sizeof path, "%s\\%s", fsmod_dir(), file);
         path[sizeof path - 1] = 0;
         f = fopen(path, "rb");
     }
     if (!f) {
-        _snprintf(path, sizeof path, "%siw4_quick_xanims.bin", g_dir);
+        _snprintf(path, sizeof path, "%s%s", g_dir, file);
         path[sizeof path - 1] = 0;
         f = fopen(path, "rb");
     }
@@ -273,8 +276,8 @@ static int load_bundle(void)
     }
     free(data);
     fclose(f);
-    out("r1-mod: %d IW4 quick clip(s) built from %s\n", g_bundle_n, path);
-    return g_bundle_n;
+    out("r1-mod: %d clip(s) built from %s\n", g_bundle_n - before, path);
+    return g_bundle_n - before;
 }
 
 static void *bundle_clip(const char *name)
@@ -481,12 +484,17 @@ static void reload_report(void)
 }
 
 /* runs on the game thread before sub_556760 plays a slot */
+/* the view model and weapon the clip player was last called with (the local player's: only its view model has an
+ * anim set), for cx_inspect */
+static volatile int g_last_vm = -1, g_last_weapon;
+
 static void __cdecl before_play(int view_model, int weapon, int slot)
 {
     struct swap *s;
     void **entry, *parts, *quick;
     int style;
-    (void)weapon;
+    g_last_vm = view_model;
+    g_last_weapon = weapon;
     if (!g_style)
         return;
     if (g_fix) {
@@ -618,7 +626,8 @@ static void __cdecl cmd_cx_swapstyle(void)
             return;
         }
         g_installed = 1;
-        load_bundle();
+        load_bundle("iw4_quick_xanims.bin");
+        load_bundle("r1_xanims_319.bin");
         out("r1-mod: weapon swap style ready (bg_weaponSwapStyle)\n");
         return;
     }
@@ -646,9 +655,82 @@ static void __cdecl cmd_cx_swapstyle(void)
         }
 }
 
+/* ---- cx_inspect: play the held gun's inspect clip (test) ----
+ * QA ships no inspect clips for its guns (one unused viewmodel_m4a1tech_inspect); 3.19.26.22 has them per gun
+ * (viewmodel_cheytac_inspect ...). r1_xanims_319.bin brings them in as built clips. cx_inspect takes the held gun's
+ * idle clip name, "viewmodel_<gun>_idle" -> "viewmodel_<gun>_inspect", puts that clip (bundle first, else a zone's
+ * loaded clip) into view-model slot 50 and plays it. Slot 50 is weapon anim 0x29 in the dispatcher 0x557390 and has no
+ * timing field (dword_CDD6E0[50] = -1), so the clip plays at its own rate. Client side only: the next weapon anim the
+ * game plays (fire, reload, sprint, ADS) ends it, and other players do not see it. */
+#define SLOT_INSPECT 50
+
+static void play_slot(int view_model, int weapon, int slot, float blend)
+{
+    uintptr_t fn = A(VA_PLAY_SLOT);
+    __asm {
+        push blend
+        push slot
+        push weapon
+        mov eax, view_model
+        call fn
+        add esp, 12
+    }
+}
+
+static void __cdecl cmd_cx_inspect(void)
+{
+    char name[160];
+    const char *idle;
+    unsigned char *anims;
+    void *clip;
+    size_t n;
+    int vm = g_last_vm, weapon = g_last_weapon;
+    if (g_installed <= 0 || vm < 0) {
+        out("cx_inspect: no weapon clip played yet (join a match and raise a gun)\n");
+        return;
+    }
+    __try {
+        unsigned key = *(volatile unsigned *)A(VA_VM_TABLE_KEY);
+        uintptr_t info = (((volatile unsigned *)A(VA_VM_TABLE))[key] ^ VM_XOR) + 24u * (unsigned)vm;
+        anims = **(unsigned char ***)(info + 4);
+        idle = clip_name(*(void **)(anims + 8 + 8 * 1));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("cx_inspect: no anim set for view model %d\n", vm);
+        return;
+    }
+    n = idle ? strlen(idle) : 0;
+    if (Cmd_Argc() >= 2) {
+        _snprintf(name, sizeof name - 1, "%s", Cmd_Argv(1));
+        name[sizeof name - 1] = 0;
+    } else if (n > 5 && n + 4 < sizeof name && !strcmp(idle + n - 5, "_idle")) {
+        memcpy(name, idle, n - 5);
+        strcpy(name + n - 5, "_inspect");
+    } else {
+        out("cx_inspect: the held gun's idle clip (%s) does not name an inspect clip\n", idle ? idle : "none");
+        return;
+    }
+    clip = bundle_clip(name);
+    if (!clip)
+        clip = loaded_xanim(name);
+    if (!clip || !usable_clip((const unsigned char *)clip)) {
+        out("cx_inspect: %s is not loaded (add it to r1_xanims_319.bin)\n", name);
+        return;
+    }
+    __try {
+        *(void **)(anims + 8 + 8 * SLOT_INSPECT) = clip;
+        play_slot(vm, weapon, SLOT_INSPECT, 0.2f);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("cx_inspect: playing %s failed\n", name);
+        return;
+    }
+    out("cx_inspect: %s (%u frames) on view model %d, weapon %d\n", name,
+        *(const unsigned short *)((const unsigned char *)clip + 14), vm, weapon);
+}
+
 void weapon_anims_register(void)
 {
     command_add("cx_swapstyle", cmd_cx_swapstyle);
+    command_add("cx_inspect", cmd_cx_inspect);
 }
 
 void weapon_anims_start(void)
