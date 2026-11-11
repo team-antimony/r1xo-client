@@ -88,12 +88,84 @@ void textcolor_set_custom(const char *text)
     InterlockedExchange(&g_custom_rgba, (LONG)rgba(r, g, b));
 }
 
+/* ---- colour codes in Scaleform text ----
+ * The Scaleform UI (the TAB scoreboard, the match results, menus) draws its text itself and shows a colour code as
+ * the characters it is made of ("^<yu^:lia" on the scoreboard, 2026-11-11). Every string the game hands to it goes
+ * through MultiByteToWideChar with the game's code page 936 (the scoreboard rows: 0x5C4520), and the engine's own
+ * text renderer does not, so the exe's import of MultiByteToWideChar is pointed at a wrapper that removes colour
+ * codes (^0..^9, ^:, ^;, ^<) from code-page-936 text first. */
+typedef int(WINAPI *mbtwc_fn)(UINT, DWORD, LPCCH, int, LPWSTR, int);
+static mbtwc_fn g_mbtwc;
+
+static int is_code(const char *p, const char *end)
+{
+    return p + 1 < end && p[0] == '^' && ((p[1] >= '0' && p[1] <= '9') || p[1] == ':' || p[1] == ';' || p[1] == '<');
+}
+
+static int WINAPI mbtwc_hook(UINT cp, DWORD flags, LPCCH s, int n, LPWSTR w, int wn)
+{
+    char buf[2048];
+    const char *p, *end;
+    int len, k = 0, any = 0;
+    if (cp != 936 || !s)
+        return g_mbtwc(cp, flags, s, n, w, wn);
+    len = n < 0 ? (int)strnlen(s, sizeof buf) : n;
+    if (len >= (int)sizeof buf)
+        return g_mbtwc(cp, flags, s, n, w, wn);
+    end = s + len;
+    for (p = s; p < end; p++)
+        if (is_code(p, end)) {
+            any = 1;
+            break;
+        }
+    if (!any)
+        return g_mbtwc(cp, flags, s, n, w, wn);
+    for (p = s; p < end; p++) {
+        if (is_code(p, end)) {
+            p++;
+            continue;
+        }
+        buf[k++] = *p;
+    }
+    if (n < 0)
+        buf[k++] = 0; /* -1: the terminator counts */
+    return g_mbtwc(cp, flags, buf, k, w, wn);
+}
+
+/* the exe's import slot for kernel32!MultiByteToWideChar */
+static void hook_scaleform_text(void)
+{
+    unsigned char *base = (unsigned char *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress);
+    FARPROC target = GetProcAddress(GetModuleHandleA("kernel32.dll"), "MultiByteToWideChar");
+    if (!dir.VirtualAddress || !target)
+        return;
+    for (; imp->Name; imp++) {
+        IMAGE_THUNK_DATA *t = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
+        for (; t->u1.Function; t++) {
+            DWORD old;
+            if ((FARPROC)t->u1.Function != target)
+                continue;
+            if (VirtualProtect(&t->u1.Function, sizeof t->u1.Function, PAGE_READWRITE, &old)) {
+                g_mbtwc = (mbtwc_fn)target;
+                t->u1.Function = (DWORD)(uintptr_t)mbtwc_hook;
+                VirtualProtect(&t->u1.Function, sizeof t->u1.Function, old, &old);
+            }
+            return;
+        }
+    }
+    out("r1-mod: Scaleform text keeps colour codes (MultiByteToWideChar import not found)\n");
+}
+
 void textcolor_register(void)
 {
     unsigned char *fn = (unsigned char *)A(VA_COLOR_FROM_CODE);
     static const unsigned char prologue[4] = {0x53, 0x8B, 0x5C, 0x24}; /* push ebx; mov ebx, [esp+8] */
     DWORD old;
     size_t i;
+    hook_scaleform_text();
     for (i = 0; i < sizeof g_patches / sizeof g_patches[0]; i++)
         if (*(unsigned char *)A(g_patches[i].va) != g_patches[i].from) {
             out("r1-mod: text colours ^: and ^; off (byte at 0x%x is not 0x%02x)\n", g_patches[i].va, g_patches[i].from);
