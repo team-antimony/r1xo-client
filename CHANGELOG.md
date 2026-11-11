@@ -5,6 +5,21 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 
 ## Unreleased
 
+## 2026.11.11.2
+
+- Fixed: 2026.11.11 dropped five console commands at start (`cx_swapstyle`, `cx_movement`, `cx_operator`,
+  `cx_yawspeed`, `cx_pitchspeed`), because r1-mod's command table held 32 and it registers more. Without
+  `cx_swapstyle`, `bg_weaponSwapStyle`, `bg_weaponAnimFix` and the IW4 quick clips were never set up. The table now
+  holds 96.
+- Weapon inspect: QA's inspect key (or `cx_inspect`) plays the held gun's inspect animation, with Modern Warfare
+  Remastered's rules: only with the gun ready and not aimed, one at a time, ended by aiming or by any other gun
+  action. QA ships no inspect animations for its guns, so the clips come from `r1_xanims_319.bin` (next to the DLL or
+  in the client mod's folder): inspect animations from your own 3.19.26.22 install. r1-mod includes neither the
+  clips nor a tool to make them; without the file the key does nothing. Client side only: other players do not see
+  an inspect, and it has no sound yet.
+- `tools\dev\vm_slots.py` lists the clips in the view-model animation slots of the running client;
+  `tools\dev\find_weapon_anim.py` finds which animation of a weapon names a clip.
+
 ## 2026.11.11
 
 Goes with r1-server 2026.11.11, which adds killcams, chat, host commands, IW4M-Admin support and the net code fixes
