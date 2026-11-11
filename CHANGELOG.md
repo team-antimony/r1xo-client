@@ -5,6 +5,17 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 
 ## Unreleased
 
+## 2026.11.11
+
+Goes with r1-server 2026.11.11, which adds killcams, chat, host commands, IW4M-Admin support and the net code fixes
+on the server side.
+
+- Killcams: the client enters its killcam state (playercard, HUD, vision) from the state r1-server now sends, and the
+  round-winning killcam plays in slow motion. Mid-match killcams start without a countdown.
+- Net code audit (`docs\NETCODE_AUDIT.md`): what limited how smoothly and cheaply r1-server talks to QA clients, what
+  was fixed and how to measure it on another host. `tools\dev\snap_cadence.py` measures snapshot arrival at the
+  client, `tools\dev\sample_server.py` profiles the server, and `tools\dev\trace_delta.py` with
+  `tools\dev\compare_delta.py` check delta snapshots against what the client really decoded.
 - Client mods: `client_mod=<name>` in `r1-mod.ini` or `cx_clientmod <name>|off` puts `mods\<name>` first in the
   game's file search paths, so its loose files (images, models, sounds, UI movies) replace the game's. `cx_fspath`
   lists the search paths and `cx_fsfind <file>` says which one serves a file. A server can name its mod

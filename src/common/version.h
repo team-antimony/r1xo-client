@@ -4,6 +4,6 @@
 #ifndef R1_VERSION_H
 #define R1_VERSION_H
 
-#define R1_VERSION "2026.11.03"
+#define R1_VERSION "2026.11.11"
 
 #endif
