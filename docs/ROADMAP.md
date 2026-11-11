@@ -262,6 +262,56 @@ engine default and IW4's server rate is `sv_fps 20`; r1-server's sway study (`CO
 found the client's own `commandTime` reaching the server in ~35 ms lumps. Next: compare `sv_fps 20` and 60 on the same
 map, then measure snapshot `serverTime` steps and the entity positions in them (`codol_qaDumpSnapshots`).
 
+## 8. Killcams: IW4 / CoD Online style, and the slow-motion final killcam
+
+**State before 2026-11-10.** r1-server already replayed the killer's archived view to a QA client (IW4's
+`_killcam.gsc`, `doFinalKillcam` and `doFinalKillCamFX` are all in the script tree), but the client never knew it was
+watching a killcam, the killer's card was missing, and the final killcam stayed grey.
+
+**Done 2026-11-10 (r1-server).**
+- *Killcam state.* The QA client enters its killcam state when the playerstate's `deltaTime` (field 142, ps+2664)
+  becomes nonzero and leaves at zero (`sub_51B3F0`; it sets `cg+0xC6FE8`, which 70-odd places test: HUD, head icon
+  "you", sounds, the playercard view). The QA playerstate writer never sent it and always sent `killCamEntity` (136,
+  ps+2668) as none. Both are sent now while the client views an archived frame (`codol_qaKillcamState`, default 1; 0 is
+  the old archived view only). Read from the live client: `inKillCam` 0 -> 1 with `deltaTime` 6550 for the 7 s of each
+  killcam, where it stayed 0 before.
+- *Playercard.* `setCardDisplaySlot( attacker, 7 )` is the server command `L <client> <slot>`; the QA client's case
+  76 copies that client's card into slot 7, which its `HUD_PlayerCardView` state 3 (in a killcam, `sub_5D3E70`) shows.
+  r1-server's QA layer dropped `L` (`QA reliable drop -> yulia: L 1 7`); it passes now.
+- *Colour.* The round end sets the grey `mpOutro` vision for everyone and the final killcam resets it per player with
+  `N "<map>" 0`. QA's cases 78..82 are its five per-player vision slots `N O P Q R`, and only `P` passed, so the final
+  killcam was black and white. All five pass now.
+- *Slow motion.* `setSlowMotion( 1.0, 0.25, ... )` already reached the client (`d 6132 -> d 6415`); with the killcam
+  state in place the final killcam plays it: the client's script time scale ramped 1.0 -> 0.25 and back (read at 50 Hz
+  during a Search and Destroy round end on mp_afghan).
+- *Countdown.* The tenths timer shows on the round-winning killcam only; `scr_killcam_countdown 1` shows it on every
+  killcam, as IW4 does (`_killcam.gsc`).
+
+**Open.**
+- A name drawn in the friendly colour on an enemy during a killcam (reported once, not in the next killcam): find out
+  which name (overhead, crosshair or the card) and whose team the client compares against while it views the killer.
+- Smoothness at 125 / 250 / 333 fps. QA's `CL_AdjustTimeDelta` (0x4FA5B0) keeps the client clock 16 ms behind the
+  newest snapshot, so at `sv_fps 20` (50 ms spacing) it extrapolates most of each interval and a replayed view steps;
+  the archive is recorded at `sv_fps` too. `run_native.ps1` defaults to `sv_fps 60`; measure the killcam view with
+  `cx_frametime` at each cap and, if it still steps, widen the client's interpolation delay as a match variable.
+- Grenade and explosive killcams (`killCamEntity` is sent now; not yet seen in a match), the look-at entity (137) and
+  `killCamClientNum` (138).
+- The card's icon, title and background come from the client info of the killer; check they are the killer's own.
+
+## 9. Next for the public release (asked 2026-11-10)
+
+1. **Fire sound lost after a quick double switch.** With the gold CheyTac M200 (`海之翼`): firing straight after a
+   double weapon switch plays no fire sound. Compare the client's shot with the server's weapon state at that moment
+   (`CoDOL QA wstate` lines) and the fire event the server sends back.
+2. **Chat under the player's name.**
+3. **XUID generation for playerdata.** May follow iw4x; if code is taken, credit and licence text go in the README.
+4. **Console and host commands.** `devmap` from the client console; noclip, god mode and ending the game for the
+   match host through server commands.
+5. **IW4M-Admin compatibility** (https://github.com/RaidMax/IW4M-Admin): the rcon commands, `status` output and game
+   log lines it expects, so a QA server can be run under it.
+6. **mp_boomtown in Search and Destroy.** Its S&D spawn points sit far outside the map (-9472 8576 -192, no ground),
+   so players fall and the round restarts in a loop; treat spawn points with no floor as missing (section 6 fallback).
+
 ## Order of work
 
 1, 2 and 3 are in this repository and are done first (this pass). 4, 5 and 6 are r1-server work, tracked in its
