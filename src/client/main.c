@@ -92,6 +92,7 @@ static void register_commands(void)
     fps_register();
     rcon_register();
     chat_register();
+    textcolor_register();
     mod_register();
     fsmod_register();
     weapon_anims_register();

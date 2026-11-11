@@ -155,7 +155,7 @@ static void __cdecl cmd_cx_match(void)
  * sv_motd, so the panel shows them through the game's own path (a plain dvar value came out as "@Welcome!..."). They
  * get their own text back on the next join. overlay_motd_query asked the server when the join started.
  *
- * The text is the server's, so only this reaches the UI: printable characters, and colour codes ^0..^9 (the text
+ * The text is the server's, so only this reaches the UI: printable characters, and colour codes ^0..^9, ^: and ^; (the text
  * renderer draws them as colours). Every other '^' sequence is dropped: '^' followed by a control character embeds a
  * material (button icons) in this renderer. Control characters and a leading '@' (a localization key) go too. */
 #define VA_UI_CMD_SET_LOADING_HINT 0xC52404u /* {name, function} pair: the function pointer */
@@ -175,7 +175,7 @@ static void safe_text(char *out, size_t size, const char *in)
         in++;
     for (; *in && n + 1 < size; in++) {
         if (in[0] == '^') {
-            if (in[1] >= '0' && in[1] <= '9' && n + 2 < size) {
+            if (((in[1] >= '0' && in[1] <= '9') || in[1] == ':' || in[1] == ';' || in[1] == '<') && n + 2 < size) {
                 out[n++] = '^';
                 out[n++] = in[1];
             }

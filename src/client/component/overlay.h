@@ -34,6 +34,9 @@ struct stats_flag_row {
 void stats_get_view(struct stats_view *v);
 int stats_find_flags(const char *text, struct stats_flag_row *rows, int max);
 
+/* provided by textcolor.c */
+void textcolor_set_custom(const char *rgb);         /* "r g b" 0..1 for ^; text (the server's sv_customTextColor) */
+
 /* provided by overlay.cpp */
 void overlay_start(void);                           /* reads r1-mod.ini */
 void overlay_render_scene(void);                    /* render thread, inside the frame's last scene */

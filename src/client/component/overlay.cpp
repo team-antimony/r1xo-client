@@ -823,7 +823,9 @@ static DWORD WINAPI motd_thread(LPVOID param)
             const char *nl = strchr(buf, '\n');
             std::string info = nl ? nl + 1 : "";
             std::string host = info_value(info, "hostname"), motd = info_value(info, "sv_motd");
+            std::string color = info_value(info, "sv_customTextColor");
             if (q->seq == g_motd_seq) {
+                textcolor_set_custom(color.c_str()); /* ^; is this server's colour */
                 EnterCriticalSection(&g_browser.cs);
                 g_motd_host = host;
                 g_motd_text = motd;

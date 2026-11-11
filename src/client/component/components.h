@@ -110,6 +110,8 @@ DWORD WINAPI timescale_guard(LPVOID unused);
 int rcon_exec(const char *line, char *reply, size_t reply_size); /* blocking; 1 = the server answered */
 void rcon_register(void);
 void chat_register(void); /* chat.c: the chat box and message mode send say to the game server in a match */
+void textcolor_register(void);              /* textcolor.c: ^: rainbow and ^; server colour in text */
+void textcolor_set_custom(const char *rgb); /* "r g b" 0..1, the server's sv_customTextColor */
 
 /* weapon_anims.c: bg_weaponSwapStyle, IW4 quick drop/raise clips (set by the server) */
 void weapon_anims_register(void);
