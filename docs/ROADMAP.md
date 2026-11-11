@@ -311,15 +311,30 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
    (`codol_qaChatMode` 1; `V "...yulia^7: hello" => f "..."` seen in its log), and a `say` typed in r1-mod's console
    reaches the server as that player. Left: send the QA chat box's text as `say` (hook `SendChatMessage`), and
    confirm on screen where the QA HUD draws the line (r1-mod's console shows it).
-3. **XUID generation for playerdata.** May follow iw4x; if code is taken, credit and licence text go in the README.
-4. **Console and host commands.** `devmap` from the client console; noclip, god mode and ending the game for the
-   match host through server commands.
+3. **XUID generation for playerdata.** *State 2026-11-10:* a player already has a persistent id. The local backend
+   makes a random 63-bit `user_id` the first time a name is used and keeps it in its profile store
+   (`backend/local_auth/profiles.py`); the client connects with it, and r1-server uses it as the player's guid in
+   the game log, in `status` and for the saved profile (`5e571aeed6e7739a` for one player across every session
+   here). It is keyed by the player *name*: a new name is a new id. Open question for the owner: keep that, or make
+   the id per installation as iw4x does, so a renamed player keeps their stats. If iw4x code is used, credit and
+   licence text go in the README.
+4. **Console and host commands.** *Done 2026-11-10.* r1-server console (so rcon): `god <slot>`, `noclip <slot>`,
+   `ufo <slot>` toggle it for one player without cheats for everyone, and `endgame` ends the match through the
+   scripts' `forceEnd` (`_r1_admin.gsc`); `devmap <map>` was already there. r1-mod: `cx_devmap <map> [gametype]`,
+   `cx_god`, `cx_noclip`, `cx_ufo` (yourself by default) and `cx_endgame` send them with the rcon password of
+   `r1-mod.ini`. Checked over rcon: each toggle answers `GAME_..._ON/OFF` for the slot, a missing or bad slot prints
+   the usage, and `endgame` on a test server logged `r1 admin: endgame requested` and put players in the
+   intermission. The r1-mod commands build; not yet used in a match.
 5. **IW4M-Admin compatibility** (https://github.com/RaidMax/IW4M-Admin). *Done 2026-11-10 on the server, not yet
    run under a live IW4M-Admin:* a parser plugin (`r1-server tools/iw4madmin/ParserR1Server.cs`, setup in its
    `tools/iw4madmin/README.md`), `status` showing the same guid as the game log, `tempbanclient`, `sv_sayname` and `_website`.
    The parser's patterns match every `status` row of a live server and over 99.9 % of a 53 MB game log.
-6. **mp_boomtown in Search and Destroy.** Its S&D spawn points sit far outside the map (-9472 8576 -192, no ground),
-   so players fall and the round restarts in a loop; treat spawn points with no floor as missing (section 6 fallback).
+6. **mp_boomtown in Search and Destroy.** *Done 2026-11-10.* Its S&D spawns are placeholders in a holding box far
+   outside the map (-9472 8576 -192) with a kill trigger, so players died on spawning and the round restarted in a
+   loop. A spawn point more than 2048 units outside the box around the map's team and free-for-all spawns is now
+   ignored (`r1_spawnFallback`, section 6), and the class takes the map's other spawns. Test server, `sd`, 4 bots:
+   `1 of 1 mp_sd_spawn_attacker points ... outside the map; ignored`, players spawned inside the map from 93 other
+   points, no restart, no script errors. The map has no bomb sites, so a round there is decided by elimination.
 
 ## Order of work
 

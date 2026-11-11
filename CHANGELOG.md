@@ -9,6 +9,7 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
   game's file search paths, so its loose files (images, models, sounds, UI movies) replace the game's. `cx_fspath`
   lists the search paths and `cx_fsfind <file>` says which one serves a file. A server can name its mod
   (`r1_clientMod`): the client loads it and rejoins.
+- Host commands over rcon: `cx_devmap <map> [gametype]`, `cx_god`, `cx_noclip`, `cx_ufo` and `cx_endgame`.
 - `cx_frametime [reset]` reports frame times (average, median, 99th percentile, worst, hitches) for measuring a
   map's cost on the client.
 - `cx_swapstyle reloads` lists the mixed staged-reload clips of the current map and what `bg_weaponAnimFix`
