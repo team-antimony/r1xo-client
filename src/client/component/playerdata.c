@@ -473,12 +473,13 @@ static int attachment_id(const unsigned char *t, const char *weapon, const char 
     int id;
     if (!_stricmp(name, "akimbo"))
         return akimbo_part(t, weapon);
-    if ((id = market_id(t, name, "wat")))
-        return id;
+    /* the gun's own variant first: "red_rmr" is also a generic item, the M9's is red_rmrm9 */
     weapon_stem(weapon, stem, sizeof stem);
     _snprintf(full, sizeof full, "%s%s", name, stem);
     full[sizeof full - 1] = 0;
-    return market_id(t, full, "wat");
+    if ((id = market_id(t, full, "wat")))
+        return id;
+    return market_id(t, name, "wat");
 }
 
 static void show_class(const unsigned char *t, int character, int pack)
