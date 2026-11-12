@@ -3,6 +3,17 @@
 Versions are release dates: `YYYY.MM.DD`, tagged `vYYYY.MM.DD` (a second release that day adds `.2`, `.3`, ...).
 Between releases `src/common/version.h` holds the last release's date with `-dev`.
 
+## Unreleased
+
+- Akimbo skins: `cx_loadout <1-5> <primary|secondary> <weapon> akimbo` puts a gun's akimbo part on a class
+  (`cx_loadout akimbo` lists the 20 guns QA has one for: Desert Eagle and its Gold, Jade and T2 skins, M9, M93,
+  .44 Magnum, Mini-Uzi skins, Ranger, TMP, USP skins, the sport pistols). With an r1-server that has QA akimbo
+  both guns draw, fire on their own trigger, reload and swap as QA predicts them.
+- `cx_loadout` also sets any weapon and attachments by name and shows the current operator's classes.
+- Akimbo inspect: `cx_inspect` and the inspect key play the 3.19 clip of each hand
+  (`viewmodel_deserteagle_akimbo_inspect_r` and `_l` ...) on the gun's two view models together.
+- `cx_action <name>` runs a key action such as `weapnext`, which QA does not have as a console command.
+
 ## 2026.11.11.3
 
 - Message of the day: when a join starts (`cx_match`, the server browser) r1-mod asks the server for its name and
