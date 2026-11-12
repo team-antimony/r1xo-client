@@ -835,7 +835,22 @@ static void *inspect_clip_for(const char *idle, char *name, size_t n)
     }
     _snprintf(name, n, "%s_inspect_%c", base, hand);
     name[n - 1] = 0;
-    return usable_named_clip(name);
+    if ((clip = usable_named_clip(name)))
+        return clip;
+    {
+        /* Akimbo guns 3.19 has no akimbo inspect for may borrow a close relative's (same hand rig, bones by
+         * name): the sport pistol the 1911's. Not the .44 Magnum: the Desert Eagle's clip moves a bone the
+         * revolver's cylinder hangs on, and the cylinder flew out of the frame (seen 2026-11-12). */
+        static const char *const borrow[][2] = {{"viewmodel_sportpistol", "viewmodel_fa1911ncm"}};
+        size_t i;
+        for (i = 0; i < sizeof borrow / sizeof borrow[0]; i++)
+            if (!_stricmp(base, borrow[i][0])) {
+                _snprintf(name, n, "%s_akimbo_inspect_%c", borrow[i][1], hand);
+                name[n - 1] = 0;
+                return usable_named_clip(name);
+            }
+    }
+    return NULL;
 }
 
 /* cx_inspect          inspect the held gun (MWR rules above), both guns when akimbo; quiet when a rule says no
