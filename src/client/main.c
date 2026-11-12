@@ -26,6 +26,10 @@ static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
             (unsigned)(uintptr_t)ep->ExceptionRecord->ExceptionAddress,
             (unsigned)(ep->ExceptionRecord->NumberParameters > 1
                            ? ep->ExceptionRecord->ExceptionInformation[1] : 0));
+        out("  eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x\n",
+            (unsigned)ep->ContextRecord->Eax, (unsigned)ep->ContextRecord->Ebx, (unsigned)ep->ContextRecord->Ecx,
+            (unsigned)ep->ContextRecord->Edx, (unsigned)ep->ContextRecord->Esi, (unsigned)ep->ContextRecord->Edi,
+            (unsigned)ep->ContextRecord->Ebp, (unsigned)ep->ContextRecord->Esp);
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -98,7 +102,9 @@ static void register_commands(void)
     mod_register();
     fsmod_register();
     weapon_anims_register();
-    zone319_register();
+#ifdef R1_PRIVATE
+    private_register();
+#endif
     movement_register();
     operators_register();
     turn_speed_register();

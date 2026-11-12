@@ -13,12 +13,7 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 - Akimbo inspect: `cx_inspect` and the inspect key play the 3.19 clip of each hand
   (`viewmodel_deserteagle_akimbo_inspect_r` and `_l` ...) on the gun's two view models together.
 - `cx_action <name>` runs a key action such as `weapnext`, which QA does not have as a console command.
-- Experimental: `cx_zone319 <zone>` loads a zone from your own 3.19.26.22 install (`zones319_dir` in `r1-mod.ini`)
-  into the QA client. Version 461 zones are accepted and their techsets (49 technique slots, the new one at 46)
-  and materials (one more state-bits entry, counts one byte later) are converted while they stream; xmodels,
-  images, sounds and tables load unchanged. `common_marketplace_lite1` (the 3.19 skin library: 1,090 models)
-  streams through with every asset at its recorded offset. Its textures are not in QA's files: 3.19 keeps them in
-  its `.ifs` archives, so the load stops at the first missing `.iwi` until those images are available.
+- The crash log line (`EXCEPTION ... at ida ...`) is followed by the registers.
 
 ## 2026.11.11.3
 

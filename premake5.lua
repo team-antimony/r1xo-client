@@ -48,6 +48,11 @@ project "client"
 	files { "src/client/**.c", "src/client/**.cpp", "src/client/**.h", "src/common/**.h" }
 	includedirs { "src/client", "src/common", "deps/imgui" }
 	links { "imgui", "ws2_32", "user32" }
+	-- private\ is a separate repository (git-ignored, never exported); built in when it is there
+	if os.isdir("private/src") then
+		files { "private/src/**.c", "private/src/**.h" }
+		defines { "R1_PRIVATE" }
+	end
 	-- GSC mods for cx_mod (src\client\component\mod.c) go next to the DLL
 	postbuildcommands { '{COPYDIR} "%{wks.location}/../mods" "%{cfg.targetdir}/mods"' }
 
