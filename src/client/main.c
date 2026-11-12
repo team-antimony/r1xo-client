@@ -39,6 +39,29 @@ static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
             (unsigned)ep->ContextRecord->Eax, (unsigned)ep->ContextRecord->Ebx, (unsigned)ep->ContextRecord->Ecx,
             (unsigned)ep->ContextRecord->Edx, (unsigned)ep->ContextRecord->Esi, (unsigned)ep->ContextRecord->Edi,
             (unsigned)ep->ContextRecord->Ebp, (unsigned)ep->ContextRecord->Esp);
+        {
+            /* the exe's code addresses on the stack, nearest first: likely return addresses (the callers) */
+            HMODULE exe = GetModuleHandleA(NULL);
+            const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)((const unsigned char *)exe +
+                                                                    ((const IMAGE_DOS_HEADER *)exe)->e_lfanew);
+            uintptr_t lo = (uintptr_t)exe + nt->OptionalHeader.BaseOfCode;
+            uintptr_t hi = lo + nt->OptionalHeader.SizeOfCode;
+            const uintptr_t *sp = (const uintptr_t *)(uintptr_t)ep->ContextRecord->Esp;
+            MEMORY_BASIC_INFORMATION mbi;
+            int i, n = 0;
+            char line[256];
+            size_t len = 0;
+            if (VirtualQuery(sp, &mbi, sizeof mbi) && mbi.State == MEM_COMMIT) {
+                const uintptr_t *end = (const uintptr_t *)((uintptr_t)mbi.BaseAddress + mbi.RegionSize);
+                for (i = 0; i < 2048 && sp + i < end && n < 12; i++)
+                    if (sp[i] >= lo && sp[i] < hi) {
+                        len += _snprintf(line + len, sizeof line - len, " %06x", (unsigned)(sp[i] - g_delta));
+                        n++;
+                    }
+            }
+            if (n)
+                out("  stack (ida):%s\n", line);
+        }
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
