@@ -13,7 +13,7 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 - Akimbo inspect: `cx_inspect` and the inspect key play the 3.19 clip of each hand
   (`viewmodel_deserteagle_akimbo_inspect_r` and `_l` ...) on the gun's two view models together.
 - `cx_action <name>` runs a key action such as `weapnext`, which QA does not have as a console command.
-- The crash log line (`EXCEPTION ... at ida ...`) is followed by the registers.
+- The crash log line (`EXCEPTION ... at ida ...`) is followed by the module the fault is in and the registers.
 
 ## 2026.11.11.3
 

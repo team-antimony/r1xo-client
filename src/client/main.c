@@ -26,6 +26,15 @@ static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
             (unsigned)(uintptr_t)ep->ExceptionRecord->ExceptionAddress,
             (unsigned)(ep->ExceptionRecord->NumberParameters > 1
                            ? ep->ExceptionRecord->ExceptionInformation[1] : 0));
+        {
+            HMODULE mod = NULL;
+            char path[MAX_PATH] = "?";
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   (LPCSTR)ep->ExceptionRecord->ExceptionAddress, &mod) && mod)
+                GetModuleFileNameA(mod, path, sizeof path);
+            out("  in %s +0x%x\n", strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path,
+                mod ? (unsigned)((uintptr_t)ep->ExceptionRecord->ExceptionAddress - (uintptr_t)mod) : 0u);
+        }
         out("  eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x\n",
             (unsigned)ep->ContextRecord->Eax, (unsigned)ep->ContextRecord->Ebx, (unsigned)ep->ContextRecord->Ecx,
             (unsigned)ep->ContextRecord->Edx, (unsigned)ep->ContextRecord->Esi, (unsigned)ep->ContextRecord->Edi,
