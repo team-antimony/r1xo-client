@@ -324,6 +324,440 @@ static void *loaded_asset(unsigned type, const char *name)
     return NULL;
 }
 
+/* ---- 3.19's .ifs archives, read in place ----
+ * 3.19 keeps its loose files (the streamed .iwi images among them) in Tencent NIFS archives (IIPS\IIPSDownload\*.ifs,
+ * 974 of them). They are read through your own 3.19 install's IIPS\IFS2.dll (x86, loaded into this process); its
+ * archive entry points are not exported, so they are taken at fixed RVAs of that DLL, checked by a signature byte
+ * each: open archive +0x163E0 (stdcall: path, 0; the library interface's method 0), open file +0x1FED0 (stdcall:
+ * archive, name, 1, &file, 0), read +0x22570 (fastcall: file, buffer, size, &read), close file +0x210A0 (stdcall).
+ * An archive lists its files in "(listfile)". Nothing is written to disk. */
+#define IFS_OPEN_ARCHIVE 0x163E0u
+#define IFS_OPEN_FILE    0x1FED0u
+#define IFS_READ         0x22570u
+#define IFS_CLOSE_FILE   0x210A0u
+#define IFS_EXTRACT      0x25DF0u /* checked only (signature) */
+#define IFS_MAX_ARCHIVES 1024
+typedef int(__stdcall *ifs_open_archive_t)(const char *, int);
+typedef unsigned char(__stdcall *ifs_open_file_t)(int, const char *, int, unsigned *, int);
+/* read: fastcall (file, buffer, size, &read, flag 0); close: usercall, the file in esi (it frees it) */
+typedef int(__fastcall *ifs_read_t)(unsigned, void *, unsigned, unsigned *, int);
+typedef int(__stdcall *ifs_close_t)(unsigned);
+static ifs_open_archive_t g_ifs_open_archive;
+static ifs_open_file_t g_ifs_open_file;
+static ifs_read_t g_ifs_read;
+static ifs_close_t g_ifs_close;
+static int g_ifs_archive[IFS_MAX_ARCHIVES], g_ifs_archives;
+static char g_ifs_archive_name[IFS_MAX_ARCHIVES][96];
+struct ifs_entry { char *name; unsigned short archive; };
+static struct ifs_entry *g_ifs_index;
+static int g_ifs_entries, g_ifs_cap;
+
+/* <zones319_dir> is <root>\client_shipRetail\<language>: two folders up */
+static int root319(char *out, size_t n)
+{
+    char *s;
+    int up;
+    if (!g_dir319[0] || strlen(g_dir319) >= n)
+        return 0;
+    strcpy(out, g_dir319);
+    for (up = 0; up < 2; up++) {
+        size_t len = strlen(out);
+        while (len && (out[len - 1] == '\\' || out[len - 1] == '/'))
+            out[--len] = 0;
+        if (!(s = strrchr(out, '\\')))
+            return 0;
+        *s = 0;
+    }
+    return 1;
+}
+
+static int ifs_load(void)
+{
+    static int state; /* 0 untried, 1 ready, -1 failed */
+    char root[MAX_PATH], path[MAX_PATH];
+    unsigned char *b;
+    HMODULE m;
+    if (state)
+        return state > 0;
+    state = -1;
+    if (!root319(root, sizeof root))
+        return 0;
+    _snprintf(path, sizeof path, "%s\\IIPS\\IFS2.dll", root);
+    path[sizeof path - 1] = 0;
+    if (!(m = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH))) {
+        out("cx_ifs319: %s not loaded (%lu)\n", path, GetLastError());
+        return 0;
+    }
+    b = (unsigned char *)m;
+    if (b[IFS_OPEN_ARCHIVE] != 0x51 || b[IFS_EXTRACT] != 0x8B || b[IFS_CLOSE_FILE] != 0x81 || b[IFS_OPEN_FILE] != 0x55) {
+        out("cx_ifs319: %s is not the IFS2.dll of 3.19.26.22 (signature bytes differ)\n", path);
+        return 0;
+    }
+    g_ifs_open_archive = (ifs_open_archive_t)(b + IFS_OPEN_ARCHIVE);
+    g_ifs_open_file = (ifs_open_file_t)(b + IFS_OPEN_FILE);
+    g_ifs_read = (ifs_read_t)(b + IFS_READ);
+    g_ifs_close = (ifs_close_t)(b + IFS_CLOSE_FILE);
+    state = 1;
+    return 1;
+}
+
+/* a whole file of an open archive into a malloc'd buffer (size in *n), NULL when absent */
+static unsigned char *ifs_read_file(int archive, const char *name, unsigned *n)
+{
+    /* one large read, as the library's own callers do: smaller chunks were overrun (the read writes whole
+     * pieces) and corrupted the heap */
+    unsigned file = 0, got, cap = 32u << 20, len = 0;
+    unsigned char *buf;
+    if (!g_ifs_open_file(archive, name, 1, &file, 0) || !file)
+        return NULL;
+    buf = (unsigned char *)malloc(cap);
+    for (;;) {
+        if (!buf)
+            break;
+        if (len == cap) {
+            unsigned char *more = (unsigned char *)realloc(buf, cap *= 2);
+            if (!more) {
+                free(buf);
+                buf = NULL;
+                break;
+            }
+            buf = more;
+        }
+        got = 0;
+        g_ifs_read(file, buf + len, cap - len, &got, 0);
+        if (!got)
+            break;
+        len += got;
+    }
+    {
+        void *close = (void *)g_ifs_close;
+        __asm {
+            push esi
+            mov esi, file
+            call close
+            pop esi
+        }
+    }
+    *n = len;
+    return buf;
+}
+
+static void ifs_add(const char *name, int archive)
+{
+    if (g_ifs_entries == g_ifs_cap) {
+        int cap = g_ifs_cap ? 2 * g_ifs_cap : 65536;
+        struct ifs_entry *more = (struct ifs_entry *)realloc(g_ifs_index, (size_t)cap * sizeof *more);
+        if (!more)
+            return;
+        g_ifs_index = more;
+        g_ifs_cap = cap;
+    }
+    g_ifs_index[g_ifs_entries].name = _strdup(name);
+    g_ifs_index[g_ifs_entries].archive = (unsigned short)archive;
+    g_ifs_entries++;
+}
+
+/* open every archive and index its (listfile) */
+static int ifs_index(void)
+{
+    char root[MAX_PATH], pattern[MAX_PATH], path[MAX_PATH];
+    WIN32_FIND_DATAA fd;
+    HANDLE h;
+    if (g_ifs_archives)
+        return 1;
+    if (!ifs_load() || !root319(root, sizeof root))
+        return 0;
+    _snprintf(pattern, sizeof pattern, "%s\\IIPS\\IIPSDownload\\*.ifs", root);
+    pattern[sizeof pattern - 1] = 0;
+    if ((h = FindFirstFileA(pattern, &fd)) == INVALID_HANDLE_VALUE)
+        return 0;
+    do {
+        int a;
+        unsigned n = 0;
+        unsigned char *list;
+        char *line, *next;
+        if (g_ifs_archives == IFS_MAX_ARCHIVES)
+            break;
+        _snprintf(path, sizeof path, "%s\\IIPS\\IIPSDownload\\%s", root, fd.cFileName);
+        path[sizeof path - 1] = 0;
+        __try {
+            a = g_ifs_open_archive(path, 0);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            a = 0;
+        }
+        if (!a)
+            continue;
+        g_ifs_archive[g_ifs_archives] = a;
+        strncpy(g_ifs_archive_name[g_ifs_archives], fd.cFileName, sizeof g_ifs_archive_name[0] - 1);
+        list = ifs_read_file(a, "(listfile)", &n);
+        if (list) {
+            list = (unsigned char *)realloc(list, n + 1);
+            list[n] = 0;
+            for (line = (char *)list; line && *line; line = next) {
+                size_t len = strcspn(line, "\r\n;");
+                next = line[len] ? line + len + 1 : NULL;
+                line[len] = 0;
+                if (len)
+                    ifs_add(line, g_ifs_archives);
+            }
+            free(list);
+        }
+        g_ifs_archives++;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return g_ifs_archives > 0;
+}
+
+/* the index entry of a file: exact name, else one whose name ends with "\<name>" or "/<name>" */
+static const struct ifs_entry *ifs_find(const char *name)
+{
+    size_t n = strlen(name);
+    int i;
+    for (i = 0; i < g_ifs_entries; i++)
+        if (!_stricmp(g_ifs_index[i].name, name))
+            return &g_ifs_index[i];
+    for (i = 0; i < g_ifs_entries; i++) {
+        size_t m = strlen(g_ifs_index[i].name);
+        const char *tail = g_ifs_index[i].name + m - n;
+        if (m > n && (tail[-1] == '/' || tail[-1] == '\\') && !_stricmp(tail, name))
+            return &g_ifs_index[i];
+    }
+    return NULL;
+}
+
+/* ---- serving 3.19 images to QA from memory ----
+ * QA's streamed-image loader (sub_AD9010) opens "images/<name>.iwi" through FS_FOpenFileRead (sub_6264D0: name,
+ * &handle -> length), reads it sequentially (sub_626780) and closes it (sub_625FE0). A file handle is an entry of
+ * dword_35F2450 (69 dwords each) whose first dword is a stream object; QA's own (vtable 0xC75C8C) has 12 thiscall
+ * methods: +0 destructor(flags), +4 is open, +8 at end, +12 is closed, +16 length, +20 tell, +24 seek(offset,
+ * origin), +28 read(buffer, count), +32 write, +36 flush, +40 close, +44 nothing. When QA's open misses an
+ * images/*.iwi, the file is looked up in your 3.19 archives ("main\images\..."), read into memory and handed to
+ * QA as a memory stream in a free handle (sub_625CE0, edi = the calling thread's handle range, as sub_6264D0
+ * picks it). Nothing is written to disk.
+ * NOT WORKING YET, by design: a file in the archives is stored encoded (fire_aks74u_lava.iwi: 2,438 bytes that do
+ * not start with "IWi"). The game decodes such files with its own stream wrapper (QA sub_62F0B0: 4-byte trailer
+ * key, length - 4), which this does not use: r1-mod does not drive decryption. QA rejects the served bytes
+ * ("490 <image>"), so cx_ifs319 images stays off by default. */
+#define VA_FS_OPEN_READ   0x6264D0u
+#define VA_FS_ALLOC       0x625CE0u
+#define VA_FS_HANDLES     0x35F2450u
+#define VA_FS_NAMES       0x35F2464u
+#define VA_TID_MAIN       0x2F24558u
+#define VA_TID_STREAM2    0x2F24584u
+#define VA_TID_STREAM3    0x2F2455Cu
+static const unsigned char g_open_prologue[5] = {0x55, 0x8B, 0xEC, 0x51, 0x56};
+static unsigned char *g_open_tramp;
+static CRITICAL_SECTION g_ifs_lock;
+static volatile LONG g_images_served, g_images_missing;
+static int g_serve_images;
+
+struct mstream {
+    void **vt;
+    unsigned char *data;
+    unsigned size, pos;
+};
+
+static void *__fastcall ms_dtor(struct mstream *s, void *edx, int flags)
+{
+    (void)edx;
+    free(s->data);
+    s->data = NULL;
+    if (flags & 1)
+        free(s);
+    return s;
+}
+static int __fastcall ms_open(struct mstream *s) { return s->data != NULL; }
+static int __fastcall ms_eof(struct mstream *s) { return s->pos >= s->size; }
+static int __fastcall ms_closed(struct mstream *s) { return s->data == NULL; }
+static int __fastcall ms_length(struct mstream *s) { return (int)s->size; }
+static int __fastcall ms_tell(struct mstream *s) { return (int)s->pos; }
+static int __fastcall ms_seek(struct mstream *s, void *edx, int offset, int origin)
+{
+    long long to = origin == SEEK_SET ? offset : origin == SEEK_CUR ? (long long)s->pos + offset : (long long)s->size + offset;
+    (void)edx;
+    if (to < 0 || to > s->size)
+        return 0;
+    s->pos = (unsigned)to;
+    return 1;
+}
+static unsigned __fastcall ms_read(struct mstream *s, void *edx, void *buf, int count)
+{
+    unsigned n = count < 0 ? 0 : (unsigned)count;
+    (void)edx;
+    if (!s->data || s->pos >= s->size)
+        return 0;
+    if (n > s->size - s->pos)
+        n = s->size - s->pos;
+    memcpy(buf, s->data + s->pos, n);
+    s->pos += n;
+    return n;
+}
+static unsigned __fastcall ms_write(struct mstream *s, void *edx, const void *buf, int count)
+{
+    (void)s; (void)edx; (void)buf; (void)count;
+    return 0;
+}
+static int __fastcall ms_flush(struct mstream *s) { (void)s; return 0; }
+static int __fastcall ms_close(struct mstream *s)
+{
+    free(s->data);
+    s->data = NULL;
+    return 0;
+}
+static int __fastcall ms_nothing(struct mstream *s) { (void)s; return 0; }
+static void *g_ms_vtable[12] = {(void *)ms_dtor,  (void *)ms_open,  (void *)ms_eof,   (void *)ms_closed,
+                                (void *)ms_length, (void *)ms_tell, (void *)ms_seek,  (void *)ms_read,
+                                (void *)ms_write, (void *)ms_flush, (void *)ms_close, (void *)ms_nothing};
+
+static int fs_alloc_handle(int range)
+{
+    uintptr_t fn = A(VA_FS_ALLOC);
+    int h;
+    __asm {
+        push edi
+        mov edi, range
+        call fn
+        mov h, eax
+        pop edi
+    }
+    return h;
+}
+
+/* an images/*.iwi QA does not have, from the 3.19 archives: QA file handle and length, or -1 */
+static int serve_image(const char *name, int *handle)
+{
+    char want[160], *c;
+    const struct ifs_entry *e;
+    struct mstream *s;
+    unsigned char *data;
+    unsigned n = 0;
+    DWORD tid = GetCurrentThreadId();
+    int range, h;
+    if (_snprintf(want, sizeof want, "main\\%s", name) < 0)
+        return -1;
+    want[sizeof want - 1] = 0;
+    for (c = want; *c; c++)
+        if (*c == '/')
+            *c = '\\';
+    range = tid == *(DWORD *)A(VA_TID_MAIN) ? 0 : tid == *(DWORD *)A(VA_TID_STREAM2) ? 2 :
+            tid == *(DWORD *)A(VA_TID_STREAM3) ? 3 : -1;
+    if (range < 0)
+        return -1;
+    EnterCriticalSection(&g_ifs_lock);
+    e = ifs_index() ? ifs_find(want) : NULL;
+    data = e ? ifs_read_file(g_ifs_archive[e->archive], e->name, &n) : NULL;
+    LeaveCriticalSection(&g_ifs_lock);
+    if (!data || !n) {
+        free(data);
+        InterlockedIncrement(&g_images_missing);
+        return -1;
+    }
+    if (!(h = fs_alloc_handle(range)) || !(s = (struct mstream *)calloc(1, sizeof *s))) {
+        free(data);
+        return -1;
+    }
+    s->vt = g_ms_vtable;
+    s->data = data;
+    s->size = n;
+    ((void **)A(VA_FS_HANDLES))[69 * h] = s;
+    strncpy((char *)A(VA_FS_NAMES) + 276 * h, name, 255);
+    *handle = h;
+    InterlockedIncrement(&g_images_served);
+    return (int)n;
+}
+
+static int __cdecl fs_open_read_hook(const char *name, int *handle)
+{
+    int r = ((int(__cdecl *)(const char *, int *))g_open_tramp)(name, handle);
+    size_t n;
+    if (r >= 0 || !g_serve_images || !handle || !name || _strnicmp(name, "images/", 7) || (n = strlen(name)) < 12 ||
+        _stricmp(name + n - 4, ".iwi"))
+        return r;
+    {
+        int served = serve_image(name, handle);
+        return served >= 0 ? served : r;
+    }
+}
+
+static int install_image_bridge(void)
+{
+    unsigned char *p = (unsigned char *)A(VA_FS_OPEN_READ);
+    if (g_open_tramp)
+        return 1;
+    if (memcmp(p, g_open_prologue, sizeof g_open_prologue))
+        return 0;
+    InitializeCriticalSection(&g_ifs_lock);
+    g_open_tramp = (unsigned char *)VirtualAlloc(NULL, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!g_open_tramp)
+        return 0;
+    memcpy(g_open_tramp, p, 5);
+    g_open_tramp[5] = 0xE9;
+    *(int *)(g_open_tramp + 6) = (int)((uintptr_t)(p + 5) - ((uintptr_t)g_open_tramp + 10));
+    return patch_jmp(A(VA_FS_OPEN_READ), fs_open_read_hook, 5);
+}
+
+/* cx_ifs319 index         open your 3.19 .ifs archives and index the files they list
+ * cx_ifs319 images 1|0    serve images QA lacks from those archives (from memory)
+ * cx_ifs319 find <name>   which archive holds a file and its size (read into memory, nothing written) */
+static void __cdecl cmd_cx_ifs319(void)
+{
+    const char *arg = Cmd_Argc() >= 2 ? Cmd_Argv(1) : "";
+    if (!install())
+        return;
+    if (!ifs_index()) {
+        out("cx_ifs319: no archives indexed (zones319_dir set? IFS2.dll found?)\n");
+        return;
+    }
+    if (!strcmp(arg, "images")) {
+        if (Cmd_Argc() >= 3)
+            g_serve_images = atoi(Cmd_Argv(2)) && install_image_bridge();
+        out("cx_ifs319: images from the 3.19 archives %s; %ld served, %ld not found\n", g_serve_images ? "on" : "off",
+            g_images_served, g_images_missing);
+        return;
+    }
+    if (!strcmp(arg, "grep") && Cmd_Argc() >= 3) {
+        int i, shown = 0;
+        for (i = 0; i < g_ifs_entries && shown < 20; i++)
+            if (strstr(g_ifs_index[i].name, Cmd_Argv(2))) {
+                out("  %s  (%s)\n", g_ifs_index[i].name, g_ifs_archive_name[g_ifs_index[i].archive]);
+                shown++;
+            }
+        out("cx_ifs319: %d shown\n", shown);
+        return;
+    }
+    if (!strcmp(arg, "find") && Cmd_Argc() >= 3) {
+        char want[160], *c;
+        const struct ifs_entry *e;
+        unsigned n = 0;
+        unsigned char *data;
+        strncpy(want, Cmd_Argv(2), sizeof want - 1);
+        want[sizeof want - 1] = 0;
+        for (c = want; *c; c++)
+            if (*c == '/')
+                *c = '\\';
+        e = ifs_find(want);
+        if (e)
+            out("cx_ifs319: entry %d: %s (archive %u)\n", (int)(e - g_ifs_index), e->name, e->archive);
+        if (!e) {
+            out("cx_ifs319: %s is in none of the %d archives\n", Cmd_Argv(2), g_ifs_archives);
+            return;
+        }
+        data = ifs_read_file(g_ifs_archive[e->archive], e->name, &n);
+        out("cx_ifs319: %s in %s, %u bytes read%s\n", e->name, g_ifs_archive_name[e->archive], n,
+            data && n >= 3 && !memcmp(data, "IWi", 3) ? " (an IWi image)" : "");
+        if (data && n >= 32) {
+            unsigned k;
+            char hex[3 * 32 + 1];
+            for (k = 0; k < 32; k++)
+                sprintf(hex + 3 * k, "%02x ", data[k]);
+            out("  header %s\n", hex);
+        }
+        free(data);
+        return;
+    }
+    out("cx_ifs319: %d archives, %d files listed\n", g_ifs_archives, g_ifs_entries);
+}
+
 /* cx_zone319 <name>              load <zones319_dir>\<name>.ff (a zone without weapons, menus or map data)
  * cx_zone319 unload              free the zones loaded this way
  * cx_zone319 find <type> <name>  whether an asset is loaded (type number: 4 xmodel, 5 material, 10 image ...)
@@ -373,4 +807,5 @@ static void __cdecl cmd_cx_zone319(void)
 void zone319_register(void)
 {
     command_add("cx_zone319", cmd_cx_zone319);
+    command_add("cx_ifs319", cmd_cx_ifs319);
 }
