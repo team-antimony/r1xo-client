@@ -184,6 +184,9 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
             g_fsmod = fsmod_install();
             g_onboarding = onboarding_install();
             g_intro = intro_install();
+#ifdef R1_PRIVATE
+            private_early();
+#endif
         }
         CreateThread(NULL, 0, main_thread, NULL, 0, NULL);
     }

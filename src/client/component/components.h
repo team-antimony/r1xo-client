@@ -127,6 +127,7 @@ void localize_keep(void);                  /* timescale guard: queue a re-apply 
 /* private\src (its own repository, built only when present): the 3.19 bridge */
 #ifdef R1_PRIVATE
 void private_register(void);
+void private_early(void); /* DllMain, memory patches before the game runs */
 #endif
 
 /* mod.c: cx_mod (GSC mods on the local server) */
