@@ -124,6 +124,9 @@ const char **localize_slot(const char *key);
 void localize_register(void);              /* localize.c: r1_english.txt over the game's Chinese strings */
 void localize_keep(void);                  /* timescale guard: queue a re-apply when the connection state changes */
 
+/* zone319.c: cx_zone319, zones from your own 3.19 install (version 461) loaded by the QA client (experimental) */
+void zone319_register(void);
+
 /* mod.c: cx_mod (GSC mods on the local server) */
 void mod_register(void);
 

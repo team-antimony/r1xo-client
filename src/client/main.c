@@ -98,6 +98,7 @@ static void register_commands(void)
     mod_register();
     fsmod_register();
     weapon_anims_register();
+    zone319_register();
     movement_register();
     operators_register();
     turn_speed_register();
