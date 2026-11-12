@@ -41,10 +41,10 @@ class ProfileTests(unittest.TestCase):
         self.assertIsNotNone(ProfileStore, 'local profile store is not implemented')
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / 'profiles.sqlite3'
-            first = ProfileStore(db).get_or_create('pwny')
-            second = ProfileStore(db).get_or_create('pwny')
+            first = ProfileStore(db).get_or_create('player')
+            second = ProfileStore(db).get_or_create('player')
             self.assertEqual(first, second)
-            self.assertEqual(first.name, 'pwny')
+            self.assertEqual(first.name, 'player')
             self.assertGreater(first.user_id, 0)
             self.assertLess(first.user_id, 1 << 63)
             self.assertEqual(first.auth_key, second.auth_key)
