@@ -15,10 +15,46 @@ HMODULE g_self;
 char g_dir[MAX_PATH];
 static int g_redirects, g_scaleform, g_onboarding, g_intro, g_fsmod;
 
+/* p .. p+size readable committed memory (asked of the system: a read that faults inside the crash logger would
+ * enter it again) */
+static int readable(uintptr_t p, size_t size)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    if (p < 0x10000 || !VirtualQuery((const void *)p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+        !(mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                         PAGE_EXECUTE_WRITECOPY)))
+        return 0;
+    return p + size <= (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+}
+
+/* the name an object starts with (an asset header's first field), or NULL: a pointer to 3..80 printable chars */
+static const char *object_name(uintptr_t p, char *buf, size_t size)
+{
+    const char *s;
+    size_t n = 0;
+    if (!readable(p, 4))
+        return NULL;
+    s = *(const char *const *)p;
+    if (!readable((uintptr_t)s, 1))
+        return NULL;
+    while (n < 80 && n < size - 1 && readable((uintptr_t)s + n, 1) && s[n] >= 0x20 && s[n] < 0x7F) {
+        buf[n] = s[n];
+        n++;
+    }
+    if (n < 3 || !readable((uintptr_t)s + n, 1) || s[n] != 0)
+        return NULL;
+    buf[n] = 0;
+    return buf;
+}
+
 /* log fatal exceptions with IDA-relative addresses, then let the process die as usual */
 static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
 {
+    static volatile LONG busy;
     DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (InterlockedCompareExchange(&busy, 1, 0) != 0)
+        return EXCEPTION_CONTINUE_SEARCH; /* a fault while logging one */
     if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
         code == EXCEPTION_STACK_OVERFLOW || code == EXCEPTION_INT_DIVIDE_BY_ZERO) {
         out("EXCEPTION 0x%08x at ida 0x%08x (eip 0x%08x) fault addr 0x%08x\n", (unsigned)code,
@@ -62,7 +98,26 @@ static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
             if (n)
                 out("  stack (ida):%s\n", line);
         }
+        {
+            /* the objects registers and the nearest stack words point at, by the name they start with (an asset's
+             * header: which model or material a fault was walking) */
+            const CONTEXT *c = ep->ContextRecord;
+            const DWORD regs[] = {c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi};
+            static const char *const reg_names[] = {"eax", "ebx", "ecx", "edx", "esi", "edi"};
+            const uintptr_t *sp = (const uintptr_t *)(uintptr_t)c->Esp;
+            char name[96];
+            int i, shown = 0;
+            for (i = 0; i < 6; i++)
+                if (object_name(regs[i], name, sizeof name))
+                    out("  %s -> \"%s\"\n", reg_names[i], name);
+            for (i = 0; i < 64 && shown < 12 && readable((uintptr_t)(sp + i), 4); i++)
+                if (object_name(sp[i], name, sizeof name)) {
+                    out("  [esp+0x%02x] -> \"%s\"\n", 4 * i, name);
+                    shown++;
+                }
+        }
     }
+    InterlockedExchange(&busy, 0);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
