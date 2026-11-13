@@ -160,7 +160,6 @@ static void __cdecl cmd_cx_match(void)
  * material (button icons) in this renderer. Control characters and a leading '@' (a localization key) go too. */
 #define VA_UI_CMD_SET_LOADING_HINT 0xC52404u /* {name, function} pair: the function pointer */
 #define VA_DB_BUCKETS              0x1BC9F20u
-#define VA_DB_ENTRIES              0x1FC4E28u
 #define DB_HASH_SIZE               0x13880u
 #define ASSET_LOCALIZE             27
 #define MOTD_HINT_MAX              240
@@ -194,7 +193,7 @@ static void safe_text(char *out, size_t size, const char *in)
 const char **localize_slot(const char *key)
 {
     const unsigned *buckets = (const unsigned *)A(VA_DB_BUCKETS);
-    const unsigned *entries = (const unsigned *)A(VA_DB_ENTRIES);
+    const unsigned *entries = db_entries();
     unsigned h = ASSET_LOCALIZE, i, guard;
     const char *c;
     if (!key || !*key)

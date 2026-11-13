@@ -69,13 +69,12 @@ static volatile LONG g_substituted;
  * 0 for loaded assets. Bucket = DB hash (sub_49E170: seed = type, h = tolower(c) + 31h, '\' hashed as '/', mod
  * 0x13880) into 0x1BC9F20; entries of 7 dwords at 0x1FC4E28: [0] type, [2] header, byte +16 loaded, [5] next. */
 #define VA_DB_BUCKETS 0x1BC9F20u
-#define VA_DB_ENTRIES 0x1FC4E28u
 #define DB_HASH_SIZE  0x13880u
 
 static void *loaded_xanim(const char *name)
 {
     const unsigned *buckets = (const unsigned *)A(VA_DB_BUCKETS);
-    const unsigned *entries = (const unsigned *)A(VA_DB_ENTRIES);
+    const unsigned *entries = db_entries();
     unsigned h = ASSET_XANIM, i, guard;
     const char *c;
     for (c = name; *c; c++)

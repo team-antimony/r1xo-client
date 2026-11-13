@@ -57,6 +57,19 @@ extern char g_dir[MAX_PATH];   /* folder of r1-mod.dll, ends with a backslash */
 
 #define A(va) ((uintptr_t)(va) + g_delta)
 
+/* the asset database's entry table (28-byte entries: type, -, header, -, zone byte, hash next, override), read from
+ * the game's own lea esi, [esi*4 + table] at 0x4A0F14: the table may be moved to a larger one before the game runs,
+ * and then that instruction holds the new address */
+#define VA_DB_ENTRIES_LEA 0x4A0F14u
+#define VA_DB_ENTRIES     0x1FC4E28u
+static __inline const unsigned *db_entries(void)
+{
+    const unsigned char *p = (const unsigned char *)A(VA_DB_ENTRIES_LEA);
+    if (p[0] == 0x8D && p[1] == 0x34 && p[2] == 0xB5)
+        return (const unsigned *)(uintptr_t)*(const unsigned *)(p + 3);
+    return (const unsigned *)A(VA_DB_ENTRIES);
+}
+
 void Cbuf_AddText(const char *text);
 int Cmd_Argc(void);
 const char *Cmd_Argv(int i);
