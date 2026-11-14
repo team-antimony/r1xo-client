@@ -1118,7 +1118,17 @@ static void repair_new_sets(void)
             g_repair_pp_ok[vm] = (unsigned char)readable(pp, sizeof *pp);
             g_repair_seen[vm] = NULL;
         }
-        if (!g_repair_pp_ok[vm] || (anims = *pp) == g_repair_seen[vm])
+        if (!g_repair_pp_ok[vm])
+            continue;
+        /* the memory behind a pointer seen readable can be freed while the pointer stays (a map change): the game
+         * died here on such a read (2026-11-14); a faulting slot is skipped until its pointer changes */
+        __try {
+            anims = *pp;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            g_repair_pp_ok[vm] = 0;
+            continue;
+        }
+        if (anims == g_repair_seen[vm])
             continue;
         g_repair_seen[vm] = anims;
         if (readable(anims, 8 + 8 * REPAIR_SLOTS))
