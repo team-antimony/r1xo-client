@@ -487,6 +487,80 @@ static void reload_report(void)
     out("cx_swapstyle reloads: %d view models, %d mixed reload stages, %d fixable\n", models, mixed, fixable);
 }
 
+/* ---- an attachment's clip set the zones lack plays the gun's own clips ----
+ * A gun with an attachment plays that attachment's set (viewmodel_<gun>_grip_idle for a vertical grip). Where no zone
+ * has it, the name resolves to the engine's empty placeholder: no frames, no bones, the arms stand in their bind pose
+ * and the stretched hands fill the screen (a grip on a gun that never had one, 2026-11-14). Such a slot takes the clip
+ * whose name lacks one of the middle words (viewmodel_<gun>_idle), when that one is loaded and has frames. */
+#define REPAIR_SLOTS 56
+#define MAX_REPAIRED 256
+static volatile LONG g_repaired;
+static const void *g_repaired_clips[MAX_REPAIRED];
+static volatile DWORD g_replay_at;
+static int g_replaying;
+static int readable(const void *p, size_t n);
+
+static int is_repaired(const void *parts)
+{
+    int i, n = g_repaired > MAX_REPAIRED ? MAX_REPAIRED : (int)g_repaired;
+    for (i = 0; parts && i < n; i++)
+        if (g_repaired_clips[i] == parts)
+            return 1;
+    return 0;
+}
+
+/* 1 when the idle (slot 1) was among the repaired */
+static int repair_set(unsigned char *anims)
+{
+    int slot, idle = 0;
+    for (slot = 1; slot < REPAIR_SLOTS; slot++) { /* slot 0 holds no clip */
+        void **entry = (void **)(anims + 8 + 8 * slot), *parts = *entry, *fixed = NULL;
+        const char *have, *p;
+        char name[160];
+        int marks[16], n = 0, k;
+        if (!parts)
+            continue;
+        if (!readable(parts, 0x58) || !readable(*(const char *const *)parts, 1))
+            break; /* not a clip (an XAnimParts starts with its name): past the set's clips */
+        __try {
+            have = clip_name(parts);
+            if (usable_clip((const unsigned char *)parts) || !have || strlen(have) >= sizeof name)
+                continue;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            break; /* past the set's clips */
+        }
+        for (p = have; *p && n < 16; p++)
+            if (*p == '_')
+                marks[n++] = (int)(p - have);
+        /* drop the word between marks[k] and marks[k + 1], the last-but-one word first; never the first or last */
+        for (k = n - 2; k >= 1 && !fixed; k--) {
+            memcpy(name, have, (size_t)marks[k]);
+            strcpy(name + marks[k], have + marks[k + 1]);
+            fixed = loaded_xanim(name);
+            if (fixed && !usable_clip((const unsigned char *)fixed))
+                fixed = NULL;
+        }
+        /* the placeholder is the engine's empty clip copied under the missing name: it takes the found clip's header
+         * (88 bytes, the name kept), so every set the game fills by that name later plays it too */
+        if (fixed && fixed != parts && _stricmp(have, "void")) {
+            __try {
+                memcpy((unsigned char *)parts + 4, (const unsigned char *)fixed + 4, 0x58 - 4);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                *entry = fixed;
+            }
+            {
+                LONG at = InterlockedIncrement(&g_repaired);
+                if (at <= MAX_REPAIRED)
+                    g_repaired_clips[at - 1] = parts;
+                if (at <= 32)
+                    out("r1-mod: %s missing, plays %s\n", have, clip_name(fixed));
+            }
+            idle |= slot == 1;
+        }
+    }
+    return idle;
+}
+
 /* runs on the game thread before sub_556760 plays a slot */
 /* the view model and weapon the clip player was last called with (the local player's: only its view model has an
  * anim set), for cx_inspect */
@@ -500,6 +574,19 @@ static void __cdecl before_play(int view_model, int weapon, int slot)
     g_last_vm = view_model;
     g_last_weapon = weapon;
     g_inspecting = 0; /* the game (or cx_inspect itself, which sets it again after) plays another clip */
+    __try {
+        unsigned key = *(volatile unsigned *)A(VA_VM_TABLE_KEY);
+        uintptr_t info = (((volatile unsigned *)A(VA_VM_TABLE))[key] ^ VM_XOR) + 24u * (unsigned)view_model;
+        unsigned char **pp = *(unsigned char ***)(info + 4);
+        if (pp && *pp) {
+            repair_set(*pp);
+            /* an idle that was a placeholder: the arms keep the empty pose until a clip restarts them (a shot did);
+             * the frame hook plays the idle again, unblended, a moment later */
+            if (slot == 1 && !g_replaying && is_repaired(*(void **)(*pp + 8 + 8 * 1)))
+                g_replay_at = GetTickCount() + 300;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
     if (!g_style)
         return;
     if (g_fix) {
@@ -584,6 +671,39 @@ static int install_detour(void)
     VirtualProtect(p, sizeof code, old, &old);
     FlushInstructionCache(GetCurrentProcess(), p, sizeof code);
     return 1;
+}
+
+/* every placeholder clip of the asset database that a clip with one middle word less can stand for (repair_set, for
+ * the clips no anim set holds yet): a view model built while its idle was still the placeholder kept the empty pose
+ * until its first shot. Run on the game thread (a console command), after zones load. Returns how many. */
+int weapon_anims_repair_db(void)
+{
+    const unsigned *buckets = (const unsigned *)A(VA_DB_BUCKETS);
+    const unsigned *entries = db_entries();
+    unsigned b, i, guard;
+    int fixed = 0;
+    static unsigned char set[8 + 8 * REPAIR_SLOTS]; /* only slot 1 is ever filled */
+    for (b = 0; b < DB_HASH_SIZE; b++)
+        for (i = buckets[b], guard = 0; i && guard < 4096; i = entries[7 * i + 5], guard++) {
+            const unsigned *e = &entries[7 * i];
+            const unsigned char *parts = (const unsigned char *)e[2];
+            if (e[0] != ASSET_XANIM || !parts)
+                continue;
+            __try {
+                if (usable_clip(parts))
+                    continue;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                continue;
+            }
+            /* repair_set takes a set: a one-clip set in slot 1 */
+            *(const void **)(set + 8 + 8) = parts;
+            __try {
+                if (repair_set(set) || usable_clip(parts))
+                    fixed++;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+        }
+    return fixed;
 }
 
 /* timescale guard (50 ms): back in the lobby, style 0 and forget the anim sets of the last map */
@@ -963,11 +1083,84 @@ static void stop_inspect(void)
         }
 }
 
+/* every view model's clip set, repaired once (repair_set) the first frame it is there: a spawned gun's idle starts
+ * before any clip goes through the clip player, and it stayed the placeholder until the first fire or reload */
+#define REPAIR_VMS 2048
+static const void *g_repair_pp[REPAIR_VMS], *g_repair_seen[REPAIR_VMS];
+static unsigned char g_repair_pp_ok[REPAIR_VMS];
+
+/* committed, readable memory: the table's unused entries hold leftovers that are not pointers, and each fault would
+ * be logged; a pointer is checked once, when it changes */
+static int readable(const void *p, size_t n)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    if ((uintptr_t)p < 0x10000u || !VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !mbi.Protect)
+        return 0;
+    return (uintptr_t)p + n <= (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+}
+
+static void repair_new_sets(void)
+{
+    uintptr_t base;
+    int vm;
+    __try {
+        base = ((volatile unsigned *)A(VA_VM_TABLE))[*(volatile unsigned *)A(VA_VM_TABLE_KEY)] ^ VM_XOR;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    if (!readable((const void *)base, 24u * REPAIR_VMS))
+        return;
+    for (vm = 0; vm < REPAIR_VMS; vm++) {
+        unsigned char **pp = *(unsigned char ***)(base + 24u * (unsigned)vm + 4), *anims;
+        if (pp != g_repair_pp[vm]) {
+            g_repair_pp[vm] = pp;
+            g_repair_pp_ok[vm] = (unsigned char)readable(pp, sizeof *pp);
+            g_repair_seen[vm] = NULL;
+        }
+        if (!g_repair_pp_ok[vm] || (anims = *pp) == g_repair_seen[vm])
+            continue;
+        g_repair_seen[vm] = anims;
+        if (readable(anims, 8 + 8 * REPAIR_SLOTS))
+            __try {
+                repair_set(anims);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+    }
+}
+
 /* inside the cgame frame, before the view weapon's anims are dispatched */
 static void __cdecl on_dispatch(void)
 {
     int state, ok, h;
     float ads;
+    {
+        LONG before = g_repaired;
+        repair_new_sets();
+        if (g_repaired != before && !g_replay_at)
+            g_replay_at = GetTickCount() + 300;
+    }
+    /* a view model built on placeholder clips keeps their empty pose until a clip restarts it (a shot did): its raise
+     * is played again once the gun is idle (tried for 3 s) */
+    if (g_replay_at && (LONG)(GetTickCount() - g_replay_at) >= 0) {
+        static int tries;
+        int ready = weapon_ready(&state, &ads);
+        if (g_last_vm >= 0 && ready && state == 0 && !inspect_playing()) {
+            g_replay_at = 0;
+            tries = 0;
+            g_replaying = 1;
+            __try {
+                play_slot(g_last_vm, g_last_weapon, 16, 0.0f); /* the raise, which ends in the idle */
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+            g_replaying = 0;
+        } else if (++tries < 10) {
+            g_replay_at = GetTickCount() + 300;
+        } else {
+            g_replay_at = 0;
+            tries = 0;
+        }
+    }
     if (g_req.play) {
         DWORD longest = 0;
         g_req.play = 0;
