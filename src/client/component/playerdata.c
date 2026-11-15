@@ -319,6 +319,9 @@ DWORD WINAPI playerdata_thread(LPVOID unused)
                 last_key = *pd_key_ptr();
                 last_flag = *pd_flag_ptr();
                 have = 1;
+#ifdef R1_PRIVATE
+                private_profile_ready(); /* the profile came in this way (Demonware never went live) */
+#endif
             }
         } else if (ok) {
             if (pd_blank(cur)) {
