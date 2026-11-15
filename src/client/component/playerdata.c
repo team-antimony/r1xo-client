@@ -96,6 +96,9 @@ void pd_release(void)
 
 void pd_profile_ready(void)
 {
+#ifdef R1_PRIVATE
+    private_profile_before();
+#endif
     if (pd_load("profile ready", 1))
         InterlockedExchange(&g_pd_loaded, 1);
     InterlockedExchange(&g_pd_hold, 0);
