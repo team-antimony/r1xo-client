@@ -4,6 +4,7 @@
 #include "component/components.h"
 
 uintptr_t g_delta;
+volatile DWORD g_fault_expected_tid;
 const struct engine *g_engine;
 
 static const struct engine g_qa_3333 = {

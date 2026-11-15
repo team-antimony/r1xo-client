@@ -53,6 +53,8 @@ static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
 {
     static volatile LONG busy;
     DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (g_fault_expected_tid && g_fault_expected_tid == GetCurrentThreadId())
+        return EXCEPTION_CONTINUE_SEARCH; /* a guarded read's own __except takes it */
     if (InterlockedCompareExchange(&busy, 1, 0) != 0)
         return EXCEPTION_CONTINUE_SEARCH; /* a fault while logging one */
     if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||

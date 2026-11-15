@@ -1121,13 +1121,18 @@ static void repair_new_sets(void)
         if (!g_repair_pp_ok[vm])
             continue;
         /* the memory behind a pointer seen readable can be freed while the pointer stays (a map change): the game
-         * died here on such a read (2026-11-14); a faulting slot is skipped until its pointer changes */
+         * died here on such a read (2026-11-14); a faulting slot is skipped until its pointer changes. Such a fault is
+         * expected (it came up during inspects in the 607-gun sweep) and is kept out of the crash log. */
+        g_fault_expected_tid = GetCurrentThreadId();
         __try {
             anims = *pp;
         } __except (EXCEPTION_EXECUTE_HANDLER) {
+            anims = NULL;
             g_repair_pp_ok[vm] = 0;
-            continue;
         }
+        g_fault_expected_tid = 0;
+        if (!g_repair_pp_ok[vm])
+            continue;
         if (anims == g_repair_seen[vm])
             continue;
         g_repair_seen[vm] = anims;
