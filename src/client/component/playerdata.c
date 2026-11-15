@@ -99,6 +99,9 @@ void pd_profile_ready(void)
     if (pd_load("profile ready", 1))
         InterlockedExchange(&g_pd_loaded, 1);
     InterlockedExchange(&g_pd_hold, 0);
+#ifdef R1_PRIVATE
+    private_profile_ready();
+#endif
 }
 
 unsigned char *pd_buf(void)

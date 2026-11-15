@@ -1256,12 +1256,79 @@ extern "C" void overlay_frame_times_reset(void)
     g_ft_n = 0;
 }
 
+/* ---- cx_shot: the frame as the game drew it, to a file ----
+ * The back buffer at the end of a frame, written as a 32-bit BMP: a picture of the game for a test that needs no
+ * focus change and shows no window that happens to be in front of it (a screen copy does both). */
+extern "C" void out(const char *fmt, ...);
+static char g_shot_path[MAX_PATH];
+static volatile LONG g_shot_pending;
+
+extern "C" void overlay_shot(const char *path)
+{
+    strncpy(g_shot_path, path, sizeof g_shot_path - 1);
+    g_shot_path[sizeof g_shot_path - 1] = 0;
+    InterlockedExchange(&g_shot_pending, 1);
+}
+
+static void take_shot(IDirect3DDevice9 *dev)
+{
+    IDirect3DSurface9 *bb = NULL, *sys = NULL, *plain = NULL;
+    D3DSURFACE_DESC d;
+    D3DLOCKED_RECT lr;
+    HRESULT hr;
+    int ok = 0;
+    if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)))
+        return;
+    bb->GetDesc(&d);
+    if (SUCCEEDED(dev->CreateOffscreenPlainSurface(d.Width, d.Height, d.Format, D3DPOOL_SYSTEMMEM, &sys, NULL))) {
+        hr = dev->GetRenderTargetData(bb, sys);
+        /* a multisampled back buffer is resolved into a plain render target first */
+        if (FAILED(hr) && SUCCEEDED(dev->CreateRenderTarget(d.Width, d.Height, d.Format, D3DMULTISAMPLE_NONE, 0, FALSE,
+                                                            &plain, NULL))) {
+            if (SUCCEEDED(dev->StretchRect(bb, NULL, plain, NULL, D3DTEXF_NONE)))
+                hr = dev->GetRenderTargetData(plain, sys);
+            plain->Release();
+        }
+        if (SUCCEEDED(hr) && (d.Format == D3DFMT_X8R8G8B8 || d.Format == D3DFMT_A8R8G8B8) &&
+            SUCCEEDED(sys->LockRect(&lr, NULL, D3DLOCK_READONLY))) {
+            FILE *f = fopen(g_shot_path, "wb");
+            if (f) {
+                BITMAPFILEHEADER fh;
+                BITMAPINFOHEADER ih;
+                UINT y;
+                memset(&fh, 0, sizeof fh);
+                memset(&ih, 0, sizeof ih);
+                fh.bfType = 0x4D42;
+                fh.bfOffBits = sizeof fh + sizeof ih;
+                fh.bfSize = fh.bfOffBits + d.Width * d.Height * 4;
+                ih.biSize = sizeof ih;
+                ih.biWidth = (LONG)d.Width;
+                ih.biHeight = -(LONG)d.Height; /* top-down */
+                ih.biPlanes = 1;
+                ih.biBitCount = 32;
+                fwrite(&fh, sizeof fh, 1, f);
+                fwrite(&ih, sizeof ih, 1, f);
+                for (y = 0; y < d.Height; y++)
+                    fwrite((const unsigned char *)lr.pBits + (size_t)y * lr.Pitch, 4, d.Width, f);
+                fclose(f);
+                ok = 1;
+            }
+            sys->UnlockRect();
+        }
+        sys->Release();
+    }
+    bb->Release();
+    out("cx_shot: %s %s (%ux%u)\n", g_shot_path, ok ? "written" : "NOT written", d.Width, d.Height);
+}
+
 extern "C" void overlay_render_scene(void)
 {
     static bool was_open;
     IDirect3DDevice9 *dev = *(IDirect3DDevice9 **)r1_addr(VA_DEVICE);
     bool open;
     frame_tick();
+    if (dev && InterlockedExchange(&g_shot_pending, 0))
+        take_shot(dev);
     open = any_open();
     if (!open || !dev) {
         if (was_open) {

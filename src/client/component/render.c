@@ -91,8 +91,19 @@ static void __cdecl cmd_cx_statspanel(void)
     overlay_toggle_stats();
 }
 
+/* cx_shot <file.bmp>   the next frame, as the game drew it, written to a 32-bit BMP */
+static void __cdecl cmd_cx_shot(void)
+{
+    if (Cmd_Argc() < 2) {
+        out("cx_shot <file.bmp>\n");
+        return;
+    }
+    overlay_shot(Cmd_Argv(1));
+}
+
 void render_register(void)
 {
+    command_add("cx_shot", cmd_cx_shot);
     command_add("cx_version", cmd_cx_version);
     command_add("cx_browser", cmd_cx_browser);
     command_add("cx_statspanel", cmd_cx_statspanel);

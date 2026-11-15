@@ -49,6 +49,7 @@ void overlay_toggle_browser(void);                  /* cx_browser */
 void overlay_toggle_stats(void);                    /* cx_statspanel */
 int overlay_frame_times(float *out, int max);       /* last drawn-frame intervals in ms, oldest first (cx_frametime) */
 void overlay_frame_times_reset(void);
+void overlay_shot(const char *path);                /* cx_shot: the next frame to a BMP */
 /* asks the server being joined for its name and message of the day (sv_motd), shown as the loading-screen tip */
 void overlay_motd_query(const char *ip, unsigned short port);
 /* 1 and the last answer's name and message (UTF-8, colour codes kept) when one arrived for the current join */

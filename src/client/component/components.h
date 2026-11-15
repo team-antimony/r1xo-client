@@ -129,6 +129,7 @@ void localize_keep(void);                  /* timescale guard: queue a re-apply 
 #ifdef R1_PRIVATE
 void private_register(void);
 void private_early(void); /* DllMain, memory patches before the game runs */
+void private_profile_ready(void); /* the profile is in place (pd_profile_ready) */
 #endif
 
 /* mod.c: cx_mod (GSC mods on the local server) */
