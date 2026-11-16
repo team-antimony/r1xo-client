@@ -94,6 +94,7 @@ DWORD WINAPI stats_thread(LPVOID unused);
 /* checksum.c: configstring checksum check */
 void checksum_startup(void);
 void checksum_register(void);
+void checksum_install_319(void); /* 3.19: dump the net-const configstring tables when the client builds them */
 
 /* match.c: cx_match */
 void match_register(void);

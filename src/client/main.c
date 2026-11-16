@@ -538,6 +538,7 @@ static DWORD run_retail_319(void)
     unlock_register();
     checksum_startup();
     checksum_register();
+    checksum_install_319();
     if (!onboarding_install_319())
         out("r1-mod: 3.19 onboarding step calls not recognised, the first-run screens are not skipped\n");
     if (direct_connect_install())
