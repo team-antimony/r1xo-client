@@ -122,7 +122,7 @@ static void list_commands(const char *filter)
 
 static void __cdecl cmd_r1mod(void)
 {
-    out("r1-mod: %s, module base 0x%08x, delta 0x%x\n", g_engine->label, (unsigned)(A(IDA_BASE)),
+    out("r1-mod: %s, module base 0x%08x, delta 0x%x\n", engine_build_label(),(unsigned)(A(IDA_BASE)),
         (unsigned)g_delta);
 }
 
@@ -163,8 +163,9 @@ void console_run_line(char *line, int echo)
         if (g_engine->build == BUILD_QA_3333)
             out("in game: ` opens the console (Shift+` taller, Tab completes), F6 or cx_browser the server browser\n");
         else
-            out("on %s only this window and r1-mod_in.txt take lines; '<dvar> <value>' sets a dvar\n",
-                g_engine->label);
+            out("on %s: ` opens the in-game console (Shift+` taller, Tab completes); this window and r1-mod_in.txt\n"
+                "take lines too; '<dvar> <value>' sets a dvar\n",
+                engine_build_label());
     } else {
         /* the engine buffers text until a newline; without one, queued lines run together */
         char text[1100];
@@ -230,6 +231,11 @@ DWORD WINAPI console_file_thread(LPVOID unused)
 }
 
 /* ---- interface for the overlay (overlay.h) ---- */
+const char *r1_build(void)
+{
+    return engine_build_label();
+}
+
 uintptr_t r1_addr(unsigned ida_va)
 {
     return A(ida_va);

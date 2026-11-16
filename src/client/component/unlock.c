@@ -8,16 +8,22 @@
 #include "game/game.h"
 #include "component/components.h"
 
-#define VA_ITEM_FREE 0x695A10u
-static const unsigned char g_free_orig[6] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8};
+/* QA sub_695A10 and the 3.19 sub_5E3550 (item info 0x5E3760, called from 0x5E37B7) are the same function: usercall
+ * esi = id, al = result, id == onboardCharacterID or an entitlement. The patch is the same on both builds. */
+#define VA_ITEM_FREE      0x695A10u
+#define VA319_ITEM_FREE   0x5E3550u
+static const unsigned char g_free_orig_qa[6] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8};
+static const unsigned char g_free_orig_319[6] = {0x51, 0x6A, 0x00, 0x68, 0x84, 0x3B};
 static const unsigned char g_free_patch[6] = {0x85, 0xF6, 0x0F, 0x9F, 0xC0, 0xC3};
 static volatile LONG g_unlock_on;
 
 static int set_unlock(int on)
 {
-    unsigned char *p = (unsigned char *)A(VA_ITEM_FREE);
-    const unsigned char *want = on ? g_free_patch : g_free_orig;
-    const unsigned char *have = on ? g_free_orig : g_free_patch;
+    int is319 = g_engine && g_engine->build == BUILD_RETAIL_319;
+    unsigned char *p = (unsigned char *)A(is319 ? VA319_ITEM_FREE : VA_ITEM_FREE);
+    const unsigned char *orig = is319 ? g_free_orig_319 : g_free_orig_qa;
+    const unsigned char *want = on ? g_free_patch : orig;
+    const unsigned char *have = on ? orig : g_free_patch;
     DWORD old;
     if (memcmp(p, have, 6) != 0 && memcmp(p, want, 6) != 0)
         return 0; /* unknown code at this address: wrong build */

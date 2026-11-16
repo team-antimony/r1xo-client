@@ -375,17 +375,33 @@ The handle must be out of range for both signed (`< 157`) and unsigned (`<= 0x9C
 
 Test loop: `tools\net\udp_listen.py 28969 udp_listen.log [--reply]` answers or logs what the client sends.
 
-## 3.19.26.22: console only
+## 3.19.26.22: console and in-game console
 
-`r1-mod.dll` also recognises the 3.19.26.22 retail client (file version 1649370). There it starts the console
-and nothing else, as a first step of a port:
+`r1-mod.dll` also recognises the 3.19.26.22 retail client (file version 1649370). There it starts the console,
+the in-game console and the version banner, as the first steps of a port:
 
 - the console window and `r1-mod_in.txt` take lines; `dvar <name>`, `cmdlist [filter]`, `cx_dvar`, `r1mod`;
 - any other line goes to the game's command buffer, so engine commands run and `<dvar> <value>` sets a dvar
   (the engine's own `Dvar_Command`);
-- nothing in the client is hooked or patched.
+- the in-game console (`` ` ``, Shift+`` ` `` taller, Tab completes, the same ImGui panel as on QA) with r1-mod's
+  output; `cx_version [0|1]` (the banner at the bottom left) and `cx_shot <file.bmp>`. The server browser and the
+  stats panel stay QA-only (F6/F7 do nothing). The game's own message windows (chat, obituaries) are not in it.
 
-Everything else in this file (overlay, server browser, `connect`, `cx_match`, playerdata, stats, onboarding,
+The frame hooks are the QA ones at the same places in 3.19's code (`render.c`, rows in `engine_map_319.h`):
+
+| | QA 3.3.3.3 | 3.19.26.22 |
+|---|---|---|
+| end of the 2D pass, main thread: banner, window subclass, key catcher | 0x47010F -> 0xAA7300 | 0x47550C -> 0xBEC880 |
+| right before the frame's EndScene, render thread: ImGui, `cx_shot` | 0xA98795 -> 0xAD3DA0 | 0xBE08D5 -> 0xC1AE70 |
+| `dx.device` | 0x103208C | 0x11C0E8C |
+| main window / keyCatchers / connState | 0x3749AAC / 0x1A2E7E4 / 0x1A2E7EC | 0x81AA758 / 0x76446A8 / 0x76446B0 |
+| R_AddCmdDrawText / small dev font / ScreenPlacement | 0xAA61A0 / 0x1A1AD98 / 0x1A32500 | 0xBEB720 / 0x1C1F6C8 / 0x1C2B1A0 |
+
+Each call site is checked (an `E8` to the expected function) before it is patched; a different exe gets no hook
+and a line in the log. 3.19 creates its device with `Direct3DCreate9Ex` when d3d9.dll has it, which ImGui's DX9
+backend handles as a plain device.
+
+Everything else in this file (server browser, `connect`, `cx_match`, playerdata, stats, onboarding,
 intro skip, UI files, movement dvars, the kept settings) is QA 3.3.3.3 only: those components hold QA addresses
 and are not started.
 
@@ -399,12 +415,43 @@ How it attaches (`src\client\game\game.c`, addresses in `engine_map_319.h`):
   r1-mod checks that its nodes stayed in after linking them.
 - Dvars are laid out as in QA where the console reads them: name +0, type +8, value +0xC, hash chain +0x48.
 
-r1-mod does not start this client and does nothing about its start-up requirements: `r1-mod.exe` is for QA.
-The client has to be running already, in a state that lets a DLL load, with its code unpacked (r1-mod waits up
-to a minute for that). Then: `uv run --with frida python tools\dev\inject.py <dll> <process name or pid>`.
+### Launching 3.19 with r1-mod.exe
 
-State 2026-11-10: builds, and the detection and every address in `engine_map_319.h` were checked against the
-unpacked 3.19 exe and the QA exe on disk. Not run in a live 3.19 client yet.
+`r1-mod.exe` can start the 3.19 client itself (set `build=319` in `r1-mod.ini`, or pass `--319`). The retail
+`codoMP_client_shipRetail.exe` is LZ4-packed and guarded by Tencent's protection module, so the launcher does
+not run it directly; it runs the **statically unpacked image** (`cod319_1649370_unpacked.exe`, sha256
+`55f067ac...`, base 0x400000, no relocations). r1-mod.ini keys:
+
+- `game_dir_319` - the real 3.19 install folder; it becomes the client's working directory, so
+  `codoMP_client_shipRetailBase.dll`, the zones, `cacert.pem`, bink/cef/D3DX etc. resolve from there.
+- `game_exe_319` - the unpacked image (default `cod319_1649370_unpacked.exe`): an absolute path, or a filename
+  looked up inside `game_dir_319` (drop the unpacked exe into the install, or point at it wherever it lives).
+- `extra_args_319` - appended after `-q`.
+
+What the launcher does for 3.19 (`main.c`, `patch_mem_319`): spawn the unpacked image `CREATE_SUSPENDED` with
+cwd = `game_dir_319` and args `-q`, apply two in-memory patches that skip the protection module, then inject
+`r1-mod.dll` with the existing entry-point-hold method and resume. The two patches (preimages verified before
+writing; refuses on mismatch) let the unpacked/modified image boot without TerSafe/ACE killing it:
+
+| VA | before | after | effect |
+|---|---|---|---|
+| 0x642752 | `push offset "TerSafe.dll"` | `jmp 0x642785` | skip `LoadLibrary("TerSafe.dll")`/`CreateObj`; the protection object at 0x82E1584 stays null |
+| 0x64278E | `jz 0x64285A` | `jmp 0x6427D7` (+nop) | skip both the null-object error branch and the virtual call on the (null) object |
+
+This is **console and in-game console only**, same as manual injection - no online login, backend, or lobby (that is the "offline
+lobby" milestone, not this one). There is no `dwauth.ini`/`stun.ini`/`dw_username`/`skip_intro` for 3.19; those
+are QA-only.
+
+The client can also be injected manually if it is already running unpacked (e.g. started by another launcher):
+`uv run --with frida python tools\dev\inject.py <dll> <process name or pid>`.
+
+State 2026-11-16: the frame hooks above were matched instruction by instruction against QA in both IDA
+databases and build; not yet seen in a live 3.19 client.
+
+State 2026-11-15: the detection and every address in `engine_map_319.h`, and the two launch patches above, were
+checked against the unpacked 3.19 exe and the QA exe on disk. The launcher's 3.19 path builds and is
+statically verified but has **not been run in a live 3.19 client yet** (pending: spawn the unpacked image, see
+the console attach). First live boot is the next step.
 
 ## Notes
 

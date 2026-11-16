@@ -16,6 +16,7 @@ extern "C" {
 
 /* provided by console.c */
 uintptr_t r1_addr(unsigned ida_va);                 /* IDA address -> runtime address */
+const char *r1_build(void);                         /* "build N", from the game exe's version resource */
 void r1_log(const char *fmt, ...);                  /* r1-mod.log, the console window and the overlay */
 void r1_exec(const char *line);                     /* the console line runner (dvar, cmdlist, help, Cbuf) */
 const char *r1_dir(void);                           /* folder of r1-mod.dll, ends with a backslash */
@@ -27,6 +28,7 @@ int r1_complete(const char *prefix, int max, void (*cb)(const char *name, const 
 /* provided by stats.c: a read-only view for the stats panel (safe on the render thread) */
 struct stats_view {
     int on, level, max_level, prestige, max_prestige, xp, flags, weapon_xp, gate_flags, overrides, replaced, tables;
+    int cp, coins, has_wallet; /* 3.19 wallet: COD points and coins (-1 = left alone); has_wallet is 0 on QA */
 };
 struct stats_flag_row {
     char name[64];
@@ -40,8 +42,18 @@ void textcolor_set_custom(const char *rgb);         /* "r g b" 0..1 for ^; text 
 /* provided by compat.c */
 void compat_server_answer(const char *server_compat); /* the server's r1_compat from getinfo ("" = not declared) */
 
+/* The engine globals the overlay reads, as IDA addresses of the running build (render.c picks them). */
+struct overlay_engine {
+    unsigned device;      /* IDirect3DDevice9 * the renderer draws with */
+    unsigned hwnd;        /* HWND of the main game window */
+    unsigned keycatchers; /* int; bit 0 is IW4's KEYCATCH_CONSOLE (the game frees the mouse while set) */
+    unsigned connstate;   /* int; 1..8 while a match connects and loads */
+    int console_only;     /* 1: no server browser (its code reads QA addresses) and no stats panel unless stats_panel */
+    int stats_panel;      /* with console_only: the stats panel (F7, cx_statspanel) still runs (3.19) */
+};
+
 /* provided by overlay.cpp */
-void overlay_start(void);                           /* reads r1-mod.ini */
+void overlay_start(const struct overlay_engine *e); /* reads r1-mod.ini */
 void overlay_render_scene(void);                    /* render thread, inside the frame's last scene */
 void overlay_print(const char *text);               /* appends text (may hold several lines) to the console */
 void overlay_game_frame(void);                      /* main thread, once per frame: input focus upkeep */

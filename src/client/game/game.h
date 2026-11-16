@@ -77,6 +77,7 @@ void Cbuf_AddText(const char *text);
 int Cmd_Argc(void);
 const char *Cmd_Argv(int i);
 unsigned char *Dvar_FindVar(const char *name);
+const char *engine_build_label(void); /* "build N" from the exe's own version resource (label as fallback) */
 
 /* "name" dvar value, "" when not registered or unreadable */
 const char *name_dvar_value(void);

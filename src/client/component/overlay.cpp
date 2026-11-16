@@ -17,6 +17,9 @@
  *    the backend's 127.0.0.1:20810) for the server list, asks each server for getinfo, and joins
  *    through cx_match (the lobby's StartGame path).
  *
+ * Addresses above are QA 3.3.3.3's. On 3.19.26.22 the same four globals and both hook sites exist with the
+ * same code around them (render.c lists them); only the console runs there (overlay_engine.console_only).
+ *
  * ImGui runs on the render thread; the window procedure (main thread) feeds it under g_imgui.
  * Console lines arrive from any thread under g_lines, which is never held while taking g_imgui.
  */
@@ -43,10 +46,15 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-#define VA_DEVICE      0x103208Cu /* IDirect3DDevice9 * (dx.device), created by the renderer init 0xA9E4B0 */
-#define VA_HWND        0x3749AACu /* main game window (hWnd of IN_MouseMove 0x63DE70); 0x3749478 is a startup window, null in game */
-#define VA_KEYCATCHERS 0x1A2E7E4u /* bit 0: KEYCATCH_CONSOLE, see IN_MouseMove 0x45EE80 */
-#define VA_CONNSTATE   0x1A2E7ECu /* g_connState: 0 lobby, 1..8 connecting and loading, 9 in a match (0x4FA590) */
+/* The engine globals, per build (render.c: QA 3.3.3.3 and 3.19.26.22). QA's until overlay_start: the frame hook
+ * that calls overlay_game_frame goes in before it on QA. */
+static struct overlay_engine g_eng = {
+    0x103208Cu, /* dx.device, created by the renderer init 0xA9E4B0 */
+    0x3749AACu, /* hWnd of IN_MouseMove 0x63DE70; 0x3749478 is a startup window, null in game */
+    0x1A2E7E4u, /* keyCatchers, see CL_MouseMove 0x45EE80 */
+    0x1A2E7ECu, /* connState: 0 lobby, 1..8 connecting and loading, 9 in a match (0x4FA590) */
+    0,
+};
 
 /* IDirect3DDevice9(Ex) vtable slots */
 enum { VT_RESET = 16, VT_PRESENT = 17, VT_ENDSCENE = 42, VT_PRESENTEX = 121, VT_RESETEX = 132,
@@ -190,7 +198,7 @@ static char g_master[128] = "127.0.0.1:20810";
  * name). Not proven to be the overlay's doing, but the console catcher changes UI paths mid-load. */
 static bool loading(void)
 {
-    unsigned state = *(volatile unsigned *)r1_addr(VA_CONNSTATE);
+    unsigned state = *(volatile unsigned *)r1_addr(g_eng.connstate);
     return state >= 1 && state <= 8;
 }
 
@@ -411,11 +419,22 @@ static void draw_stats(void)
     ImGui::InputInt("XP in rank (-1 = keep)", &edit.xp);
     ImGui::InputInt("Gate flag level", &edit.flags);
     ImGui::SameLine();
-    ImGui::InputInt("Weapon XP", &edit.weapon_xp);
+    if (v.has_wallet)
+        ImGui::TextDisabled("(weapon XP: QA only)");
+    else
+        ImGui::InputInt("Weapon XP", &edit.weapon_xp);
+    if (v.has_wallet) {
+        ImGui::InputInt("COD points (-1 = keep)", &edit.cp, 100, 10000);
+        ImGui::SameLine();
+        ImGui::InputInt("Coins (-1 = keep)", &edit.coins, 100, 10000);
+    }
     ImGui::PopItemWidth();
-    if (ImGui::Button("Apply"))
+    if (ImGui::Button("Apply")) {
         stats_exec("cx_stats level %d prestige %d xp %d flags %d weaponxp %d", edit.level, edit.prestige, edit.xp,
                    edit.flags, edit.weapon_xp);
+        if (v.has_wallet)
+            stats_exec("cx_stats cp %d coins %d", edit.cp, edit.coins);
+    }
     ImGui::SameLine();
     if (ImGui::Button("Revert fields"))
         edit = v;
@@ -522,7 +541,7 @@ static void draw_console(void)
         ImVec2 p = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x;
         char tag[80];
-        _snprintf(tag, sizeof tag, "%.0f fps | r1-mod " R1_VERSION " | QA 3.3.3.3", ImGui::GetIO().Framerate);
+        _snprintf(tag, sizeof tag, "%.0f fps | r1-mod " R1_VERSION " | %s", ImGui::GetIO().Framerate, r1_build());
         tag[sizeof tag - 1] = 0;
         ImVec2 ts = ImGui::CalcTextSize(tag);
         ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -1324,7 +1343,7 @@ static void take_shot(IDirect3DDevice9 *dev)
 extern "C" void overlay_render_scene(void)
 {
     static bool was_open;
-    IDirect3DDevice9 *dev = *(IDirect3DDevice9 **)r1_addr(VA_DEVICE);
+    IDirect3DDevice9 *dev = *(IDirect3DDevice9 **)r1_addr(g_eng.device);
     bool open;
     frame_tick();
     if (dev && InterlockedExchange(&g_shot_pending, 0))
@@ -1405,11 +1424,11 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
             g_eat_char = true;
             goto toggled;
         }
-        if (w == g_browser_key) {
+        if (w == g_browser_key && !g_eng.console_only) {
             g_browser_open = !g_browser_open;
             goto toggled;
         }
-        if (w == g_stats_key) {
+        if (w == g_stats_key && (!g_eng.console_only || g_eng.stats_panel)) {
             g_stats_open = !g_stats_open;
             goto toggled;
         }
@@ -1448,7 +1467,7 @@ toggled:
 extern "C" void overlay_game_frame(void)
 {
     InterlockedIncrement(&g_game_frames);
-    HWND h = *(HWND *)r1_addr(VA_HWND);
+    HWND h = *(HWND *)r1_addr(g_eng.hwnd);
     if (h && h != g_hwnd && IsWindow(h)) {
         /* main thread, which owns the window */
         /* subclass with the window's own character set, so WM_CHAR reaches ImGui as the window sends it */
@@ -1463,7 +1482,7 @@ extern "C" void overlay_game_frame(void)
         }
     }
     /* keep the game's console catcher set while a panel is open: the mouse is freed, not re-centred */
-    volatile LONG *catchers = (volatile LONG *)r1_addr(VA_KEYCATCHERS);
+    volatile LONG *catchers = (volatile LONG *)r1_addr(g_eng.keycatchers);
     if (any_open()) {
         if (!(*catchers & 1))
             InterlockedOr(catchers, 1);
@@ -1476,22 +1495,29 @@ extern "C" void overlay_game_frame(void)
 
 extern "C" void overlay_toggle_browser(void)
 {
-    g_browser_open = !g_browser_open;
+    if (!g_eng.console_only)
+        g_browser_open = !g_browser_open;
 }
 
 extern "C" void overlay_toggle_stats(void)
 {
-    g_stats_open = !g_stats_open;
+    if (!g_eng.console_only || g_eng.stats_panel)
+        g_stats_open = !g_stats_open;
 }
 
-extern "C" void overlay_start(void)
+extern "C" void overlay_start(const struct overlay_engine *e)
 {
     char ini[MAX_PATH];
+    g_eng = *e;
     _snprintf(ini, sizeof ini, "%sr1-mod.ini", r1_dir());
     g_console_key = GetPrivateProfileIntA("r1-mod", "console_key", VK_OEM_3, ini);
     g_browser_key = GetPrivateProfileIntA("r1-mod", "browser_key", VK_F6, ini);
     g_stats_key = GetPrivateProfileIntA("r1-mod", "stats_key", VK_F7, ini);
     GetPrivateProfileStringA("r1-mod", "master", "127.0.0.1:20810", g_master, sizeof g_master, ini);
     load_history();
-    r1_log("overlay: console key 0x%02X, browser key 0x%02X, master %s\n", g_console_key, g_browser_key, g_master);
+    if (g_eng.console_only)
+        r1_log("overlay: console key 0x%02X (console only on this build)\n", g_console_key);
+    else
+        r1_log("overlay: console key 0x%02X, browser key 0x%02X, master %s\n", g_console_key, g_browser_key,
+               g_master);
 }

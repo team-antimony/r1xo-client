@@ -17,6 +17,40 @@ static const struct engine g_retail_319 = {
     EA319_CMD_ARGV, EA319_DVAR_FIND, EA319_CMD_FUNCTIONS, 0, EA319_CMD_ARGC, EA319_CMD_LEVEL, EA319_DVAR_HASH,
 };
 
+/* The build the game itself reports: ProductVersion in the exe's version resource (QA 0.0.0.983545, 3.19 1649370;
+ * the number after the last dot is the build). Nothing here names a release: a different exe of either build shows
+ * its own number. g_engine->label is the fallback when the resource cannot be read. */
+const char *engine_build_label(void)
+{
+    static char label[48];
+    static volatile LONG done;
+    if (done)
+        return label;
+    {
+        char path[MAX_PATH], sub[80], *value = NULL, *dot;
+        DWORD handle = 0, size;
+        void *data = NULL;
+        struct { WORD lang, codepage; } *tr = NULL;
+        UINT len = 0;
+        _snprintf(label, sizeof label - 1, "%s", g_engine ? g_engine->label : "unknown build");
+        if (GetModuleFileNameA(NULL, path, sizeof path) &&
+            (size = GetFileVersionInfoSizeA(path, &handle)) != 0 && (data = malloc(size)) != NULL &&
+            GetFileVersionInfoA(path, 0, size, data) &&
+            VerQueryValueA(data, "\\VarFileInfo\\Translation", (LPVOID *)&tr, &len) && len >= 4) {
+            _snprintf(sub, sizeof sub - 1, "\\StringFileInfo\\%04x%04x\\ProductVersion", tr->lang, tr->codepage);
+            sub[sizeof sub - 1] = 0;
+            if (VerQueryValueA(data, sub, (LPVOID *)&value, &len) && value && *value) {
+                dot = strrchr(value, '.');
+                _snprintf(label, sizeof label - 1, "build %s", dot ? dot + 1 : value);
+            }
+        }
+        label[sizeof label - 1] = 0;
+        free(data);
+    }
+    done = 1;
+    return label;
+}
+
 typedef const char *(__cdecl *Cmd_Argv_t)(int);
 typedef unsigned char *(__cdecl *Dvar_FindVar_t)(const char *);
 
@@ -138,7 +172,9 @@ const unsigned char *find_table(const char *name)
 {
     typedef void *(__cdecl *req_t)(int, const char *, int);
     __try {
-        return (const unsigned char *)((req_t)A(VA_DB_REQUEST))(37, name, 1);
+        /* 3.19's sub_49CF30 is the same (type, name, 1) asset request; type 37 is the string table */
+        return (const unsigned char *)((req_t)A(g_engine && g_engine->build == BUILD_RETAIL_319 ? 0x49CF30u : VA_DB_REQUEST))(
+            37, name, 1);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return NULL;
     }

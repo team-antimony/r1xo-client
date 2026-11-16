@@ -2,8 +2,8 @@
  *
  * Same purpose as engine_map.h, for the second build r1-mod recognises. The addresses are those of the
  * client's unpacked code; the exe has no relocations, so they are also the runtime addresses (A() adds 0).
- * r1-mod uses only the command and dvar rows so far (game.c); the rest is reference for porting the other
- * components. This build names nothing in its messages (Com_Error takes numeric ids such as "897"), so the
+ * r1-mod uses the command and dvar rows (game.c) and the renderer and window rows (render.c, for the version
+ * banner and the overlay console); the rest is reference for porting the other components. This build names nothing in its messages (Com_Error takes numeric ids such as "897"), so the
  * map was made from structure: the command executor, the dvar registrars and their callers.
  *
  * Deliberately not here, as in engine_map.h: the Demonware transport, the file layer and the WinMain
@@ -76,5 +76,30 @@
 #define EA319_CL_CONNECT_TO_HOST    0x470360u
 #define EA319_CL_PARSE_GAMESTATE    0x473180u
 #define EA319_CL_CHECK_FOR_RESEND   0x5C05F0u
+#define EA319_HWND                  0x81AA758u /* main window: set by the window procedure 0x780860 on WM_CREATE,
+                                                  cleared on WM_DESTROY; compared with GetForegroundWindow 0x77AD80 */
+#define EA319_KEYCATCHERS           0x76446A8u /* int; bit 0 KEYCATCH_CONSOLE, 0x10/0x40 tested in CL_MouseMove 0x5B1490 */
+#define EA319_CONNSTATE             0x76446B0u /* keycatchers + 8 as in QA; 0 lobby, 1..8 connecting/loading, 9 in a match */
+
+/* --- renderer (Direct3D 9; Direct3DCreate9Ex when d3d9.dll has it, 0xBE6370) --- */
+#define EA319_DX_D3D                0x11C0E88u /* IDirect3D9(Ex) * */
+#define EA319_DX_DEVICE             0x11C0E8Cu /* IDirect3DDevice9(Ex) * (dx.device) */
+#define EA319_ENDFRAME_FN           0xBE07F0u  /* the frame's end: ... call 0xC1AE70, EndScene (vtable +0xA8) */
+#define EA319_ENDFRAME_SITE         0xBE08D5u  /* call EA319_ENDFRAME, right before EndScene (QA 0xA98795) */
+#define EA319_ENDFRAME              0xC1AE70u  /* cdecl (void *), result unused (QA 0xAD3DA0) */
+#define EA319_FRAME_SITE            0x47550Cu  /* end of the client's 2D pass 0x4754C0, main thread (QA 0x47010F) */
+#define EA319_FRAME_MARKER          0xBEC880u  /* queues render command 0x4001F (QA 0xAA7300) */
+#define EA319_DRAW_TEXT             0xBEB720u  /* R_AddCmdDrawText, cdecl, QA 0xAA61A0's arguments */
+#define EA319_DEV_FONT              0x1C1F6C8u /* font handle of "fonts/smallDevFont" (0x4547E3) */
+#define EA319_SCRPLACE              0x1C2B1A0u /* ScreenPlacement, as QA 0x1A32500 (read by the FPS graph 0x474922) */
+#define EA319_COLOR_WHITE           0xDA3288u  /* float[4] 1,1,1,1 */
+
+/* --- onboarding (UiCppOnboarding: first login, character, experience, controls, tutorial map) --- */
+#define EA319_ONBOARD_STEP          0x73DD30u  /* char __stdcall (step *, const char **next_event): one step's "needed?" test */
+#define EA319_ONBOARD_STEP_SITE1    0x73DCF7u  /* the two calls of EA319_ONBOARD_STEP in the step loop 0x73DCE0 */
+#define EA319_ONBOARD_STEP_SITE2    0x73DD09u
+#define EA319_IS_ONBOARD_COMPLETE   0x6B02A0u  /* cdecl char(void): flag onboard_complete or unlock un_mp_tutorial (QA 0x5C36F0) */
+#define EA319_CHAR_SELECTED         0x6BBD50u  /* cdecl char(void): flag onboard_character_selected */
+#define EA319_SET_NOTIFY_FLAG       0x6B01D0u  /* usercall eax = flag name; sets uiNotificationFlags row, only in profile state 0 or 2 */
 
 #endif

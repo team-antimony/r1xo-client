@@ -47,7 +47,7 @@ project "client"
 	targetname((_OPTIONS["dll-prefix"] or "") .. "r1-mod")
 	files { "src/client/**.c", "src/client/**.cpp", "src/client/**.h", "src/common/**.h" }
 	includedirs { "src/client", "src/common", "deps/imgui" }
-	links { "imgui", "ws2_32", "user32" }
+	links { "imgui", "ws2_32", "user32", "version" }
 	-- private\ is a separate repository (git-ignored, never exported); built in when it is there
 	if os.isdir("private/src") then
 		files { "private/src/**.c", "private/src/**.h" }

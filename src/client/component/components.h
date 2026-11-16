@@ -29,10 +29,12 @@ void trace_register(void);
 /* render.c: version banner (2D frame) and the overlay's end-of-frame hook */
 int render_install_frame_hook(void);
 int render_install_endframe_hook(void);
+void render_start_overlay(void); /* overlay_start with the running build's engine globals */
 void render_register(void);
 
 /* name.c: player name */
 void name_register(void);
+DWORD WINAPI name_thread_319(LPVOID unused); /* 3.19: applies r1-mod.ini name= to dw_username */
 DWORD WINAPI name_thread(LPVOID unused);
 
 /* direct_connect.c: connect <ip>[:port] over plain UDP */
@@ -62,6 +64,7 @@ void intro_report(int patched);
 
 /* onboarding.c: onboarding skip, default binds, room settings */
 int onboarding_install(void);              /* hooks the engine's onboarding check (DllMain) */
+int onboarding_install_319(void);          /* 3.19: the onboarding step machine sets its two profile flags */
 void onboarding_report(int installed_at_load);
 void onboarding_register(void);
 DWORD WINAPI onboarding_thread(LPVOID unused);
@@ -84,6 +87,7 @@ void unlock_register(void);
 
 /* stats.c: secure stats overlay */
 void stats_startup(void);
+void stats_profile_ready_319(void); /* 3.19: the profile takes writes (the onboarding step machine ran) */
 void stats_register(void);
 DWORD WINAPI stats_thread(LPVOID unused);
 

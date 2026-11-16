@@ -64,6 +64,58 @@ int onboarding_install(void)
     return patch_call(VA_ONBOARD_SITE, VA_ONBOARD_CHECK, (void *)onboard_check_hook, (void **)&g_orig_check);
 }
 
+/* ---- 3.19.26.22 ----
+ * The first-run flow is a step machine (UiCppOnboarding, loop 0x73DCE0): first login, character, experience,
+ * controls, tutorial map. Each step asks sub_73DD30 whether it is still needed; the answers come from two
+ * uiNotificationFlags rows, onboard_character_selected (character step) and onboard_complete (the other steps,
+ * through 0x6B02A0). The flags are set through the engine's own setter 0x6B01D0 the first time a step is asked
+ * while the profile is in a state that takes writes (0 or 2), so the machine finds nothing left to show and the
+ * lobby opens. r1-mod_noskip.txt turns it off, as on QA. */
+typedef char(__stdcall *step_fn)(int step, unsigned *next_event);
+static step_fn g_orig_step319;
+static volatile LONG g_done319, g_tries319;
+
+static void set_flag319(const char *name)
+{
+    void *fn = (void *)A(EA319_SET_NOTIFY_FLAG);
+    __asm {
+        mov eax, name
+        call fn
+    }
+}
+
+static char __stdcall onboard_step_hook319(int step, unsigned *next_event)
+{
+    if (!g_done319 && skip_enabled()) {
+        char (__cdecl *complete)(void) = (char(__cdecl *)(void))A(EA319_IS_ONBOARD_COMPLETE);
+        char (__cdecl *selected)(void) = (char(__cdecl *)(void))A(EA319_CHAR_SELECTED);
+        LONG tries = InterlockedIncrement(&g_tries319);
+        if (!complete())
+            set_flag319("onboard_complete");
+        if (!selected())
+            set_flag319("onboard_character_selected");
+        if (complete() && selected()) {
+            InterlockedExchange(&g_done319, 1);
+            stats_profile_ready_319();
+            out("r1-mod: onboarding skipped on 3.19 (onboard_complete and onboard_character_selected set, step check %ld)\n",
+                (long)tries);
+        } else if (tries == 1 || tries == 50 || tries == 500) {
+            out("r1-mod: 3.19 onboarding flags not accepted yet (step check %ld, profile not in a writable state?)\n",
+                (long)tries);
+        }
+    }
+    return g_orig_step319(step, next_event);
+}
+
+int onboarding_install_319(void)
+{
+    step_fn orig = NULL;
+    int a = patch_call(EA319_ONBOARD_STEP_SITE1, EA319_ONBOARD_STEP, (void *)onboard_step_hook319, (void **)&orig);
+    int b = patch_call(EA319_ONBOARD_STEP_SITE2, EA319_ONBOARD_STEP, (void *)onboard_step_hook319, (void **)&orig);
+    g_orig_step319 = orig;
+    return a && b;
+}
+
 /* installed_at_load: what DllMain got; after a late injection the check has usually run already */
 void onboarding_report(int installed_at_load)
 {
