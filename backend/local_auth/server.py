@@ -86,6 +86,9 @@ def main():
     parser.add_argument('--player', required=True)
     parser.add_argument('--port', type=int, default=443)
     parser.add_argument('--lobby-port', type=int, help='Enable the QA lobby handshake on this loopback port')
+    parser.add_argument('--discovery-port', type=int,
+                        help='Loopback UDP port of the lobby address-discovery responder (default: the lobby port). '
+                             'The 3.19 client probes UDP 3074 whatever its dwauth.ini lobby port is')
     parser.add_argument('--stun-port', type=int, default=8000,
                         help='Loopback UDP port for the STUN responder used by the QA '
                              'client address discovery (use 0 to disable)')
@@ -130,7 +133,7 @@ def main():
             from .lobby import make_lobby_server
             from .stun import make_stun_server
             # The DW live manager probes the lobby address over UDP (types 30/20/14).
-            discovery = make_stun_server(port=args.lobby_port, log=event, name='discovery')
+            discovery = make_stun_server(port=args.discovery_port or args.lobby_port, log=event, name='discovery')
             game_server = None
             if args.game_server.lower() != 'none':
                 host, _, game_port = args.game_server.rpartition(':')

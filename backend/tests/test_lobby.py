@@ -27,6 +27,9 @@ class HandshakeTests(unittest.TestCase):
             with self.subTest(initial=initial.hex()), self.assertRaises(ValueError):
                 make_server_header(initial, server_id=bytes(8), nonce=bytes(8))
         header = make_server_header(P, server_id=bytes(8), nonce=bytes(8))
+        # the 3.19.26.22 client's opening header (last version 220) is answered the same way
+        self.assertEqual(header, make_server_header(P[:12] + bytes.fromhex('dc000000') + P[16:],
+                                                    server_id=bytes(8), nonce=bytes(8)))
         player = Profile('Test', 1, bytes(range(24)))
         lookup = lambda token: {'profile': player, 'expires': 200, 'iv_seed': 0, 'title_id': 1002}
         valid = bytes.fromhex('95000000ab82') + client_body() + bytes.fromhex('c9e0d96c734499b1')

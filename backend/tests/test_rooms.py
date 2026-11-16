@@ -3,7 +3,7 @@ import unittest
 
 from local_auth.frames import parse_args
 from local_auth.rooms import (ROOM_PUSH, ROOM_PUSH_MESSAGE, STARTGAME_TYPE_ID, BitWriter,
-                              build_room_push, build_startgame_record, common_addr,
+                              RETAIL_319_ADDR_SLOTS, build_room_push, build_startgame_record, common_addr,
                               parse_room_messages, schedule_start, start_countdown)
 
 
@@ -49,6 +49,16 @@ class StartGameTests(unittest.TestCase):
         self.assertEqual(reader.blob(), session_id)
         self.assertEqual(reader.blob(), key)
         self.assertLess(reader.size - reader.pos, 8)                # only byte padding left
+
+    def test_retail_319_record_carries_a_67_byte_address(self):
+        record = build_startgame_record('127.0.0.1', 28962, bytes(8), bytes(16), slots=RETAIL_319_ADDR_SLOTS)
+        reader = BitReader(record)
+        reader.bits(9)
+        addr = reader.blob()
+        self.assertEqual(len(addr), 67)                             # sub_B95C50 takes the host only at 67 bytes
+        self.assertEqual(addr[0:6], addr[60:66])                    # slot 0 (local) = slot 10 (public)
+        self.assertEqual(struct.unpack_from('<H', addr, 4)[0], 28962)
+        self.assertEqual(addr[66], 1)
 
     def test_rejects_wrong_sizes(self):
         with self.assertRaises(ValueError):

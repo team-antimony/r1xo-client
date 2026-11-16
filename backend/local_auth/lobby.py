@@ -68,8 +68,10 @@ class Keys:
 
 
 def make_server_header(initial, *, server_id, nonce):
-    if len(initial) != 28 or struct.unpack_from('<4I', initial) != (200, 200, 210, 210):
-        raise ValueError('Invalid QA initial header')
+    # QA's client sends (200, 200, 210, 210); the 3.19.26.22 client (210 .. 220) sends (200, 200, 210, 220). Both are
+    # answered with protocol 210, which the 3.19 client's header check (0xBA3C70: 0xD2 <= version <= 0xDC) accepts.
+    if len(initial) != 28 or struct.unpack_from('<3I', initial) != (200, 200, 210) or             struct.unpack_from('<I', initial, 12)[0] not in (210, 220):
+        raise ValueError('Invalid initial header')
     if not 26 <= struct.unpack_from('<I', initial, 16)[0] <= 16 * 1024 * 1024:
         raise ValueError('Invalid receive-frame capacity')
     if len(server_id) != 8 or len(nonce) != 8:
@@ -168,6 +170,8 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             # still fires after 20 s of silence and the idle close after 10 minutes.
             self.request.settimeout(TICK_SECONDS)
             idle_checks = 0
+            # The client build: QA says protocol 210 in its opening header, 3.19.26.22 says 220.
+            self.client_version = struct.unpack_from('<I', initial, 12)[0]
             # Room chat channels handed out by 11/13; the last one is where pushes go.
             self.channel_id = ROOM_CHANNEL_BASE
             # monotonic time at which the room's own start countdown ends (None: no start pending)
@@ -262,12 +266,13 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             return send_counter
         self.start_at = None
         from .frames import encode_server_data
-        from .rooms import build_room_push, build_startgame_record
+        from .rooms import QA_ADDR_SLOTS, RETAIL_319_ADDR_SLOTS, build_room_push, build_startgame_record
         session = match_session(ip, port, password, event)
         if session is None:
             return send_counter
         session_id, security_key = session
-        record = build_startgame_record(ip, port, session_id, security_key)
+        slots = RETAIL_319_ADDR_SLOTS if getattr(self, 'client_version', 210) == 220 else QA_ADDR_SLOTS
+        record = build_startgame_record(ip, port, session_id, security_key, slots=slots)
         inner_type, application = build_room_push(record, sender_id=STARTGAME_SENDER_ID,
                                                   sender_name='CODOL', room_id=self.channel_id)
         frame = encode_server_data(inner_type, application, keys, send_counter=send_counter)
