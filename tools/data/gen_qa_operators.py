@@ -63,7 +63,8 @@ def main():
         outfit = {}
         for c in CATEGORIES:
             prefix = f"{c}_{code}"
-            named = [p for p in parts[c] if p.lower().startswith(prefix)]
+            # a part with no model rows is drawn as nothing (han_zombiehunter: Alice Hunter had no hands)
+            named = [p for p in parts[c] if p.lower().startswith(prefix) and p.lower() in models]
             modelled = [p for p in parts[c] if any(m.startswith(prefix) for m in models.get(p.lower(), []))]
             if named or modelled:
                 outfit[c] = (named or modelled)[0]
@@ -72,9 +73,13 @@ def main():
             continue
         order = ["fja", "fpa", "han", "hea"] + CATEGORIES
         gender = next((genders[outfit[c].lower()] for c in order if c in outfit and outfit[c].lower() in genders), "m")
+        # a missing body part: the one of the jacket's set (fja_SHEveteranA -> han_SHEveteranA00), else the first of
+        # the operator's gender
         for c in BODY:
+            kit = outfit["fja"][4:].lower() if "fja" in outfit else None
             if c not in outfit:
-                outfit[c] = next((p for p in parts[c] if genders.get(p.lower()) == gender), "-")
+                outfit[c] = next((p for p in parts[c] if kit and p.lower().startswith(f"{c}_{kit}") and p.lower() in models),
+                                 next((p for p in parts[c] if genders.get(p.lower()) == gender), "-"))
         worn = [p for p in outfit.values() if p != "-"]
         common = set(SKINS).intersection(*(skins_of(p, gender) for p in worn))
         if not common:
