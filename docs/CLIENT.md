@@ -375,17 +375,31 @@ The handle must be out of range for both signed (`< 157`) and unsigned (`<= 0x9C
 
 Test loop: `tools\net\udp_listen.py 28969 udp_listen.log [--reply]` answers or logs what the client sends.
 
-## 3.19.26.22: console and in-game console
+## 3.19.26.22
 
 `r1-mod.dll` also recognises the 3.19.26.22 retail client (file version 1649370). There it starts the console,
-the in-game console and the version banner, as the first steps of a port:
+the in-game console, the version banner and the parts of r1-mod listed below; the rest of this file is QA's:
 
 - the console window and `r1-mod_in.txt` take lines; `dvar <name>`, `cmdlist [filter]`, `cx_dvar`, `r1mod`;
 - any other line goes to the game's command buffer, so engine commands run and `<dvar> <value>` sets a dvar
   (the engine's own `Dvar_Command`);
 - the in-game console (`` ` ``, Shift+`` ` `` taller, Tab completes, the same ImGui panel as on QA) with r1-mod's
-  output; `cx_version [0|1]` (the banner at the bottom left) and `cx_shot <file.bmp>`. The server browser and the
-  stats panel stay QA-only (F6/F7 do nothing). The game's own message windows (chat, obituaries) are not in it.
+  output; `cx_version [0|1]` (the banner at the bottom left: r1-mod's version and the game's build, read from the
+  exe's own version resource) and `cx_shot <file.bmp>`. The server browser stays QA-only (F6 does nothing). The
+  game's own message windows (chat, obituaries) are not in it;
+- the stats overlay and the F7 stats panel (`cx_stats`, `cx_statspanel`): level, prestige and unlock flags as on
+  QA (the secure-field offsets are found at run time through the engine's own setter, 0x50F120), plus COD points
+  and coins (`cx_stats cp N coins N`, the wallet table 0xC8E4078); `cx_unlock` (sub_5E3550, QA's sub_695A10);
+- the player name: `name=` in r1-mod.ini goes into dw_username and the name dvar (`cx_name`), and `cx_notutorial`
+  turns the lobby's onboarding help overlays off (dvar 3402);
+- the first-run onboarding skipped (`UiCppOnboarding`'s step machine finds onboard_complete and
+  onboard_character_selected set);
+- NULL guards on `_atof`, `_atol`/`_atoi`, `_strstr` and `_strncpy`: the client reads its publisher config
+  (configs_s.info, encrypted, which the local backend serves empty) without null checks and ended itself; and
+  `Com_Error`, `Sys_Error` and CRT invalid-parameter (`__invoke_watson`) calls are logged with their arguments;
+- `connect <ip>[:port]` (direct UDP, the QA hook set at 3.19's addresses) and `cx_cs` (the configstring checksum
+  check skipped; 3.19's value is 4290080126). When the client first builds its net-const configstring tables it
+  writes `r1-mod_ncs319.tsv` and `r1-mod_cstypes319.bin` next to the DLL (`cx_ncs319`), for r1-server.
 
 The frame hooks are the QA ones at the same places in 3.19's code (`render.c`, rows in `engine_map_319.h`):
 
@@ -401,9 +415,8 @@ Each call site is checked (an `E8` to the expected function) before it is patche
 and a line in the log. 3.19 creates its device with `Direct3DCreate9Ex` when d3d9.dll has it, which ImGui's DX9
 backend handles as a plain device.
 
-Everything else in this file (server browser, `connect`, `cx_match`, playerdata, stats, onboarding,
-intro skip, UI files, movement dvars, the kept settings) is QA 3.3.3.3 only: those components hold QA addresses
-and are not started.
+Everything else in this file (server browser, `cx_match`, playerdata, intro skip, UI files, movement dvars,
+weapon animations, the kept settings) is QA 3.3.3.3 only: those components hold QA addresses and are not started.
 
 How it attaches (`src\client\game\game.c`, addresses in `engine_map_319.h`):
 
@@ -438,15 +451,46 @@ writing; refuses on mismatch) let the unpacked/modified image boot without TerSa
 | 0x642752 | `push offset "TerSafe.dll"` | `jmp 0x642785` | skip `LoadLibrary("TerSafe.dll")`/`CreateObj`; the protection object at 0x82E1584 stays null |
 | 0x64278E | `jz 0x64285A` | `jmp 0x6427D7` (+nop) | skip both the null-object error branch and the virtual call on the (null) object |
 
-This is **console and in-game console only**, same as manual injection - no online login, backend, or lobby (that is the "offline
-lobby" milestone, not this one). There is no `dwauth.ini`/`stun.ini`/`dw_username`/`skip_intro` for 3.19; those
-are QA-only.
+The launcher also starts the local backend for 3.19 (`backend_cmd_319`, empty = the default: auth 8443, lobby 3075,
+address discovery 3074, STUN 8000, the 3.19 certificate and profile database under `build\`; point `backend_dir`
+at the repository's `backend` folder). The 3.19 folder's own `dwauth.ini` (127.0.0.1 3075 / 8443) and `stun.ini`
+(127.0.0.1) are left as they are; `skip_intro` is QA-only.
+
+### 3.19: login, lobby, and joining an r1-server
+
+What the 3.19 client needs from the machine and the backend (all live-verified 2026-11-16):
+
+- `iips.ini` in the 3.19 folder must say `enable_iips=1`, and the client must run **as administrator** (IIPS starts
+  IIPS\IIPSHostApp.exe; without it the client stops with "IIPS init error 8189fec" or a missing images/default.iwi).
+- Auth is the HTTPS JSON `POST /auth/` on 8443 (TLS 1.0, old OpenSSL ciphers); the 3.19 folder's `cacert.pem` must
+  trust the backend's certificate. The reply is QA's plaintext ticket.
+- The lobby on 3075 opens with (200, 200, 210, 220) and accepts protocol 210 back; the QA service handlers answer
+  everything it asks at login.
+- After login the client probes **UDP 3074** for its address (a default built into it, not its lobby port); with no
+  answer it logs "Address Fail" and about 20 s later ends with `@SF_UI_DW_LIVE_DISCONNECTED` ("lost connection to
+  the lobby service"). The backend answers there with `--discovery-port 3074`.
+
+Joining an r1-server goes the QA way: the player creates a room (开始游戏 Start Game -> 自定义 Custom -> 创建房间
+Create Room), which creates the room's chat channel (lobby 11/13); a StartGame room push (`backend\startgame.trigger`
+"ip port", or the room's own start) sends the client to the server, and the client opens a bdDTLS association with
+the StartGame's security key. Differences from QA, and where they are handled:
+
+| | QA 3.3.3.3 | 3.19.26.22 | handled in |
+|---|---|---|---|
+| StartGame host address (bdCommonAddr) | 6 slots, 37 bytes | 11 slots, 67 bytes (sub_B95C50 takes no other size: "1102 2 <n>") | backend `rooms.py`, by the lobby header |
+| bdDTLS COOKIE_ECHO | 189 bytes | 219 bytes (the 67-byte address) | r1-server `codol_network.c` folds it |
+| DATA records, stats upload | QA scheme | the same | - |
+| gamestate configstrings | 13-bit index (7058), block-3 count 10 bits | 14-bit index (12761), 11 bits; every range moved | r1-server `codol_319Gamestate` |
+| net-const checksum | 3852334052 | 4290080126 | `cx_cs` skips the check |
+
+With all of the above a 3.19 client reaches the server's gamestate. The configstring numbering (QA -> 3.19) is in
+r1-server's `codol_319_csmap.h`; snapshots and player state have not been compared yet.
 
 The client can also be injected manually if it is already running unpacked (e.g. started by another launcher):
 `uv run --with frida python tools\dev\inject.py <dll> <process name or pid>`.
 
-State 2026-11-16: the frame hooks above were matched instruction by instruction against QA in both IDA
-databases and build; not yet seen in a live 3.19 client.
+State 2026-11-16: the frame hooks, the in-game console, login, the lobby, onboarding, stats, the wallet and the
+join path up to the gamestate were seen working in a live 3.19 client.
 
 State 2026-11-15: the detection and every address in `engine_map_319.h`, and the two launch patches above, were
 checked against the unpacked 3.19 exe and the QA exe on disk. The launcher's 3.19 path builds and is
