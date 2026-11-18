@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<!-- r1-mod welcome page: the body of one notice in the 3.19 client's notice ("mail") panel, which draws its own
+     title bar above it and lists other notices beside it. So it reads like a letter: one column, top to bottom,
+     scrolling when it is long. The panel is Chromium 49 (probe 2026-11-17): ES6, CSS animations and flexbox yes;
+     CSS grid and async no. motd.py replaces the R1_DATA marker below with this session's JSON. English only. -->
+<html><head><meta charset="utf-8"><title>r1-mod</title>
+<style>
+/* Themed after the game's splash and key art: near-black, cold blue-grey smoke, slow snow, a heavy white
+   wordmark, one vivid royal-blue accent, wide-tracked capitals like its "O N L I N E". */
+:root { --bg: #05080c; --line: rgba(150,185,210,0.16); --blue: #2f6cff; --blue2: #5b8cff; --ice: #a9c3d4;
+  --text: #c9d3da; --dim: #6c7c88; --green: #5fd38a; --red: #e5555f; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.4 Bahnschrift, "Arial Narrow", "Segoe UI", sans-serif; }
+#smoke { position: fixed; left: -15%; top: 0; width: 130%; height: 100%; z-index: 0; pointer-events: none;
+  will-change: transform; animation: drift 46s ease-in-out infinite alternate; }
+@keyframes drift { from { transform: translate3d(-4%, 0, 0); } to { transform: translate3d(4%, -2%, 0); } }
+#fx { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+body::after { content: ""; position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 0; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 120%, rgba(120,160,190,0.16), transparent 60%),
+              radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.7) 100%); }
+.letter { position: relative; z-index: 1; max-width: 900px; padding: 12px 24px 14px; }
+
+/* header line */
+.top { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--dim);
+  letter-spacing: 3px; }
+.tag { font: 900 15px "Arial Black", Impact, sans-serif; letter-spacing: 1px; color: #fff; }
+.tag b { color: var(--blue2); font-weight: inherit; }
+.rule { position: relative; height: 1px; margin: 7px 0 10px; background: var(--line); overflow: hidden; }
+.rule::after { content: ""; position: absolute; top: 0; bottom: 0; width: 160px; left: -160px;
+  background: linear-gradient(90deg, transparent, var(--ice), transparent); animation: sweep 7s ease-in-out 1s infinite; }
+@keyframes sweep { 0% { left: -160px; } 30%, 100% { left: 100%; } }
+
+h1 { margin: 0; font: 900 26px/1.15 "Arial Black", Impact, sans-serif; color: #fff; letter-spacing: 0.5px;
+  text-shadow: 0 2px 14px rgba(0,0,0,0.8); }
+h1 .name { color: var(--blue2); text-shadow: 0 0 18px rgba(47,108,255,0.55); }
+.intro { margin: 2px 0 0; color: var(--dim); letter-spacing: 0.3px; }
+
+h2 { display: flex; align-items: center; margin: 14px 0 5px; font-size: 13px; font-weight: normal; color: #fff;
+  letter-spacing: 6px; text-transform: uppercase; }
+h2::after { content: ""; flex: 1; height: 1px; margin-left: 12px; background: var(--line); }
+
+/* info table */
+.kv { display: flex; padding: 1px 0; }
+.kv .k { width: 130px; flex: none; color: var(--dim); font-size: 13px; letter-spacing: 2px; text-transform: uppercase;
+  padding-top: 2px; }
+.kv .v { flex: 1; min-width: 0; color: #fff; word-break: break-all; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; vertical-align: 1px;
+  background: currentColor; box-shadow: 0 0 6px currentColor; animation: pulse 2.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+kbd { padding: 0 6px; border: 1px solid rgba(91,140,255,0.45); background: rgba(47,108,255,0.12); font: inherit;
+  color: var(--blue2); }
+
+/* news and tips */
+.item { position: relative; padding: 1px 0 5px 18px; }
+.item::before { content: ""; position: absolute; left: 2px; top: 8px; width: 6px; height: 6px; background: var(--blue);
+  transform: rotate(45deg); box-shadow: 0 0 6px rgba(47,108,255,0.7); }
+.item .t { color: #fff; }
+.item .when { margin-left: 10px; font-size: 13px; color: var(--dim); }
+.item .new { margin-left: 10px; padding: 0 6px; font-size: 12px; letter-spacing: 1px; color: #fff; background: var(--blue); }
+.item .d { color: var(--dim); font-size: 14px; }
+
+.sign { margin-top: 12px; padding-top: 7px; border-top: 1px solid var(--line); font-size: 13px; color: #4a5863;
+  letter-spacing: 2px; }
+
+/* the letter waits hidden until the intro hands over (body.go); then its parts rise in order */
+.rise { opacity: 0; transform: translateY(6px); }
+.go .rise { animation: rise 0.45s ease-out forwards; }
+@keyframes rise { to { opacity: 1; transform: none; } }
+.booting .letter { visibility: hidden; }
+
+/* ---------- intro: the wordmark lands like the splash, the backend checks in, then the mark flies into the
+   letter's header tag. Click or any key skips it. ---------- */
+#boot { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; }
+#boot .bmark { font: 900 64px "Arial Black", Impact, sans-serif; letter-spacing: 4px; color: #fff;
+  text-shadow: 0 0 30px rgba(47,108,255,0.35); transform-origin: 0 0;
+  animation: markin 0.75s cubic-bezier(.2,.8,.2,1) both; }
+#boot .bmark b { color: var(--blue2); font-weight: inherit; }
+@keyframes markin { from { opacity: 0; letter-spacing: 34px; -webkit-filter: blur(8px); filter: blur(8px); }
+                    to { opacity: 1; letter-spacing: 4px; -webkit-filter: none; filter: none; } }
+#boot .bsub { margin-top: 2px; font-size: 12px; letter-spacing: 11px; color: var(--ice);
+  animation: fade 0.5s ease-out 0.45s both; }
+#boot .bbar { width: 340px; height: 2px; margin-top: 20px; background: var(--line); overflow: hidden;
+  animation: fade 0.4s ease-out 0.5s both; }
+#boot .bbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--blue), var(--blue2));
+  box-shadow: 0 0 8px rgba(47,108,255,0.8); transform-origin: 0 0; transform: scaleX(0);
+  transition: transform 0.3s ease-out; }
+#blog { width: 340px; margin-top: 10px; min-height: 76px; font-size: 12px; letter-spacing: 2px; color: var(--dim); }
+#blog .bl { display: flex; padding: 1px 0; animation: fade 0.25s ease-out both; }
+#blog .bl span { flex: none; width: 110px; text-transform: uppercase; }
+#blog .bl em { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-style: normal; letter-spacing: 1px; color: var(--text); }
+#blog .bl b { flex: none; margin-left: 10px; font-weight: normal; color: var(--blue2); }
+@keyframes fade { from { opacity: 0; } }
+/* hand-over: everything but the mark fades, the mark flies (transform set by the script) */
+#boot.out .bsub, #boot.out .bbar, #boot.out #blog { opacity: 0; transition: opacity 0.3s; }
+#boot.out .bmark { text-shadow: none; transition: transform 0.6s cubic-bezier(.6,0,.2,1), text-shadow 0.6s; }
+</style></head>
+<body class="booting">
+<canvas id="smoke"></canvas><canvas id="fx"></canvas>
+<div id="boot">
+  <div class="bmark" id="bmark">R1<b>-</b>MOD</div>
+  <div class="bsub">LOCAL BACKEND</div>
+  <div class="bbar"><i id="bfill"></i></div>
+  <div id="blog"></div>
+</div>
+<div class="letter">
+  <div class="top"><div class="tag" id="tag">R1<b>-</b>MOD</div><span id="date" class="rise"></span></div>
+  <div class="rule"></div>
+  <h1 class="rise">Welcome back, <span class="name" id="name">player</span></h1>
+  <p class="intro rise">You are playing CoD Online on r1-mod's local backend. The basics are below.</p>
+
+  <h2 class="rise">Info</h2>
+  <div id="info"></div>
+
+  <div id="news-section"><h2 class="rise">What's new</h2><div id="news"></div></div>
+
+  <div id="tips-section"><h2 class="rise">Tips</h2><div id="tips"></div></div>
+
+  <div class="sign rise" id="build"></div>
+</div>
+<script>
+var R1 = /*R1_DATA*/{"name": "player", "server": {"state": "none", "text": "not set", "detail": ""},
+  "news": [{"title": "preview", "body": "", "when": "", "new": true}], "tips": ["preview"],
+  "info": [["Release", "preview"], ["Uptime", ""], ["Server", "not set"]], "uptime": 0,
+  "build": "r1-mod preview"}/*R1_END*/;
+
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text; return e; }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  // `x` in a text becomes a key cap
+  function keys(into, text) {
+    String(text).split('`').forEach(function (p, i) { into.appendChild(i % 2 ? el('kbd', '', p) : document.createTextNode(p)); });
+    return into;
+  }
+
+  // staggered fade-in, in document order (static elements first, then the generated rows)
+  var delay = 0.05;
+  function rise(e) { e.classList.add('rise'); e.style.animationDelay = delay.toFixed(2) + 's'; delay += 0.06; return e; }
+  Array.prototype.forEach.call(document.querySelectorAll('.rise'), function (e) { rise(e); });
+
+  $('name').textContent = R1.name;
+
+  var colours = { online: 'var(--green)', offline: 'var(--red)', none: 'var(--dim)' };
+  var uptimeEl = null;
+  R1.info.forEach(function (kv) {
+    var row = el('div', 'kv'), v = el('div', 'v');
+    row.appendChild(el('div', 'k', kv[0]));
+    if (kv[0] === 'Uptime') uptimeEl = v;
+    else if (kv[0] === 'Server') {
+      var dot = el('span', 'dot'); dot.style.color = colours[R1.server.state] || 'var(--dim)';
+      v.appendChild(dot); v.appendChild(document.createTextNode(kv[1]));
+    } else keys(v, kv[1]);
+    row.appendChild(v);
+    $('info').appendChild(rise(row));
+  });
+
+  R1.news.forEach(function (n) {
+    var item = el('div', 'item'), head = el('div');
+    head.appendChild(el('span', 't', n.title));
+    if (n.when) head.appendChild(el('span', 'when', n.when));
+    if (n['new']) head.appendChild(el('span', 'new', 'NEW'));
+    item.appendChild(head);
+    if (n.body) item.appendChild(el('div', 'd', n.body));
+    $('news').appendChild(rise(item));
+  });
+  R1.tips.forEach(function (text) { $('tips').appendChild(rise(keys(el('div', 'item'), text))); });
+  // a section with nothing in it is left out
+  if (!R1.news.length) $('news-section').style.display = 'none';
+  if (!R1.tips.length) $('tips-section').style.display = 'none';
+  $('build').textContent = R1.build;
+  rise($('build'));
+
+  var opened = Date.now();
+  function tick() {
+    var d = new Date();
+    $('date').textContent = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '  ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes());
+    if (uptimeEl) {
+      var up = Math.floor((R1.uptime || 0) + (Date.now() - opened) / 1000);
+      uptimeEl.textContent = Math.floor(up / 3600) + 'h ' + pad(Math.floor(up / 60) % 60) + 'm ' + pad(up % 60) + 's';
+    }
+  }
+  tick(); setInterval(tick, 1000);
+
+  // ---------- intro ----------
+  // Check-in lines come from the same data as the letter, one every 260 ms while the bar fills; then the
+  // big mark flies onto the header tag (same text, scaled by the font sizes) and the letter rises.
+  var lines = [];
+  R1.info.forEach(function (kv) {
+    if (kv[0] === 'Release' || kv[0] === 'Game build' || kv[0] === 'Server')
+      lines.push({ k: kv[0], v: String(kv[1]).replace(/`/g, ''), server: kv[0] === 'Server' });
+  });
+  lines.push({ k: 'Player', v: R1.name });
+  var timers = [], shown = 0, done = false;
+  function showLine() {
+    var ln = lines[shown++], row = el('div', 'bl'), mark = el('b', '', 'OK');
+    row.appendChild(el('span', '', ln.k)); row.appendChild(el('em', '', ln.v));
+    if (ln.server) {
+      mark.textContent = { online: 'UP', offline: 'DOWN', none: '--' }[R1.server.state] || '--';
+      mark.style.color = colours[R1.server.state] || 'var(--dim)';
+    }
+    row.appendChild(mark);
+    $('blog').appendChild(row);
+    $('bfill').style.transform = 'scaleX(' + (shown / lines.length).toFixed(3) + ')';
+  }
+  function reveal() {
+    var boot = $('boot');
+    if (boot.parentNode) boot.parentNode.removeChild(boot);
+    document.body.className = 'go';
+  }
+  function handOver(fast) {
+    if (done) return; done = true;
+    timers.forEach(clearTimeout);
+    while (shown < lines.length) showLine();
+    var mark = $('bmark'), tag = $('tag');
+    mark.style.animation = 'none';                    // drop the entrance so the transform below is the only one
+    var m = mark.getBoundingClientRect(), t = tag.getBoundingClientRect();
+    var s = parseFloat(getComputedStyle(tag).fontSize) / parseFloat(getComputedStyle(mark).fontSize);
+    $('boot').className = 'out';
+    mark.style.transform = 'translate(' + (t.left - m.left) + 'px,' + (t.top - m.top) + 'px) scale(' + s + ')';
+    setTimeout(reveal, fast ? 350 : 620);
+  }
+  for (i = 0; i < lines.length; i++) timers.push(setTimeout(showLine, 520 + i * 260));
+  timers.push(setTimeout(handOver, 520 + lines.length * 260 + 380));
+  function skip() { handOver(true); }
+  document.addEventListener('mousedown', skip);
+  document.addEventListener('keydown', skip);
+
+  // ---------- background ----------
+  // Smoke: painted once (and again only on resize) into #smoke at half resolution; CSS drifts the layer, so
+  // no gradient is drawn per frame.
+  var smokeCanvas = $('smoke'), sg = smokeCanvas.getContext('2d');
+  var puffs = [];
+  for (var i = 0; i < 8; i++)
+    puffs.push({ x: Math.random(), y: 0.3 + Math.random() * 0.8, r: 0.22 + Math.random() * 0.3,
+                 a: 0.05 + Math.random() * 0.05 });
+  function paintSmoke() {
+    var w = smokeCanvas.width = Math.max(1, Math.round(smokeCanvas.clientWidth / 2));
+    var h = smokeCanvas.height = Math.max(1, Math.round(smokeCanvas.clientHeight / 2));
+    var m = Math.max(w, h);
+    sg.clearRect(0, 0, w, h);
+    puffs.forEach(function (s) {
+      var cx = s.x * w, cy = s.y * h, r = s.r * m;
+      var grad = sg.createRadialGradient(cx, cy, 0, cx, cy, r);
+      grad.addColorStop(0, 'rgba(150,180,205,' + s.a.toFixed(3) + ')');
+      grad.addColorStop(1, 'rgba(150,180,205,0)');
+      sg.fillStyle = grad; sg.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+    });
+  }
+
+  // Snow: slow, soft flakes with a gentle sway. Each flake is one drawImage of a small pre-drawn soft dot (three
+  // sizes), so every frame stays cheap and runs at the display rate; paused while the page is hidden.
+  var fx = $('fx'), g = fx.getContext('2d'), W = 0, H = 0;
+  function sprite(radius, alpha) {
+    var c = document.createElement('canvas'), d = Math.ceil(radius * 2) + 2, x = c.getContext('2d');
+    c.width = c.height = d;
+    var grad = x.createRadialGradient(d / 2, d / 2, 0, d / 2, d / 2, radius);
+    grad.addColorStop(0, 'rgba(225,236,245,' + alpha + ')');
+    grad.addColorStop(0.45, 'rgba(225,236,245,' + (alpha * 0.55).toFixed(3) + ')');
+    grad.addColorStop(1, 'rgba(225,236,245,0)');
+    x.fillStyle = grad; x.fillRect(0, 0, d, d);
+    return c;
+  }
+  // far (small, dim, slow) to near (larger, brighter, a little faster)
+  var LAYERS = [{ img: sprite(1.6, 0.2), speed: 9, sway: 6 }, { img: sprite(2.4, 0.3), speed: 15, sway: 10 },
+                { img: sprite(3.4, 0.38), speed: 23, sway: 14 }];
+  var flakes = [];
+  for (i = 0; i < 70; i++) {
+    var layer = i < 34 ? 0 : i < 56 ? 1 : 2;
+    flakes.push({ x: Math.random(), y: Math.random(), l: layer, phase: Math.random() * 6.283,
+                  freq: 0.0004 + Math.random() * 0.0005, v: 0.8 + Math.random() * 0.4 });
+  }
+  function resize() { W = fx.width = window.innerWidth; H = fx.height = window.innerHeight; paintSmoke(); }
+  resize(); window.addEventListener('resize', resize);
+
+  var last = 0;
+  function draw(t) {
+    if (document.hidden) { last = 0; setTimeout(function () { requestAnimationFrame(draw); }, 250); return; }
+    var dt = Math.min(50, last ? t - last : 16) / 1000; last = t;   // seconds
+    g.clearRect(0, 0, W, H);
+    for (var j = 0; j < flakes.length; j++) {
+      var f = flakes[j], L = LAYERS[f.l];
+      f.y += (L.speed * f.v * dt) / H;                               // pixels per second -> fraction of height
+      if (f.y > 1.03) { f.y = -0.03; f.x = Math.random(); }
+      var x = f.x * W + Math.sin(t * f.freq + f.phase) * L.sway, y = f.y * H;
+      g.drawImage(L.img, x, y);
+    }
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+})();
+</script>
+</body></html>

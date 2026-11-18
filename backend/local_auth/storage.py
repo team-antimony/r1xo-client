@@ -19,8 +19,10 @@ STORAGE_SERVICE = 10
 PUBLISHER_FILE_TASK = 21
 
 
-def publisher_file_reply(args, root):
-    """-> ((blob result,), log note) for a 10/21 request; never reads outside `root`."""
+def publisher_file_reply(args, root, *, generate=None):
+    """-> ((blob result,), log note) for a 10/21 request; never reads outside `root`.
+
+    generate: {file name: callable returning bytes} for files built per request when `root` has no such file."""
     names = [value for tag, value in parse_args(args) if tag == TAG_STRING and value]
     name = names[-1].decode('latin-1') if names else ''
     note = {'file': name}
@@ -32,6 +34,9 @@ def publisher_file_reply(args, root):
     if path.is_file():
         data = path.read_bytes()
         note.update(source='file', bytes=len(data))
+    elif generate and name in generate:
+        data = generate[name]()
+        note.update(source='generated', bytes=len(data))
     else:
         data = b''
         note.update(source='empty', bytes=0)

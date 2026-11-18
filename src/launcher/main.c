@@ -3,8 +3,9 @@
  * 1. Reads r1-mod.ini next to the exe (written with defaults on first run).
  * 2. Makes sure the game folder's dwauth.ini / stun.ini point at the local backend (originals kept as .orig).
  * 3. Starts the local Demonware backend (backend_dir, by default the repository's backend\ folder found above the
- *    exe; local_auth.server) unless something already listens on 127.0.0.1:443, and waits for its auth (443) and
- *    lobby (3074) ports.
+ *    exe; local_auth.server) and waits for its auth (443) and lobby (3074) ports. A backend of ours that is already
+ *    running is stopped first, so every launch runs the current backend code; if anything else holds the auth
+ *    port the launch stops (check_running_backend).
  * 4. Starts the client with the QA launch arguments (-q 0 -src=tgp -game_id 29 -zone_id 83886082, without
  *    which WinMain exits with WIN_NO_TCLS) plus +set dw_username <name>. With skip_intro=1 in r1-mod.ini or
  *    --skip-intro (--intro overrides the ini) the game gets R1MOD_SKIP_INTRO=1 in its environment, and
@@ -17,6 +18,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +26,7 @@
 
 #include "version.h"
 #define SECTION "r1-mod"
+#pragma comment(lib, "iphlpapi.lib")
 
 static char g_dir[MAX_PATH], g_ini[MAX_PATH];
 
@@ -65,6 +68,8 @@ static void write_default_ini(void)
         "game_exe_319=cod319_1649370_unpacked.exe\r\n"
         "; extra 3.19 client arguments\r\n"
         "extra_args_319=\r\n"
+        "; where a room's start sends you (ip:port, e.g. 127.0.0.1:28962); none = only a startgame.trigger file\r\n"
+        "game_server_319=none\r\n"
         "; the backend for the 3.19 client (auth 8443, lobby 3075, discovery 3074, STUN 8000); empty = the default\r\n"
         "backend_cmd_319=\r\n";
     FILE *f;
@@ -184,11 +189,119 @@ static int backend_dir(char *out, DWORD n)
 #define BACKEND_CMD_QA "uv run --with cryptography python -m local_auth.server --player {name} --lobby-port 3074 " \
     "--stun-port 8000"
 #define BACKEND_CMD_319 "uv run --with cryptography python -m local_auth.server --player {name} --port 8443 " \
-    "--lobby-port 3075 --discovery-port 3074 --stun-port 8000 --master-port 0 --game-server none " \
+    "--lobby-port 3075 --discovery-port 3074 --stun-port 8000 --master-port 0 --game-server {game_server} " \
     "--certificate ../build/pki319/pki/server.pem --database ../build/profiles319.sqlite3"
 
+/* pid of the process listening on TCP port (loopback or any address), 0 if none */
+static DWORD port_owner(unsigned short port)
+{
+    DWORD size = 0, pid = 0, i;
+    MIB_TCPTABLE_OWNER_PID *table;
+    GetExtendedTcpTable(NULL, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+    table = (MIB_TCPTABLE_OWNER_PID *)malloc(size);
+    if (!table)
+        return 0;
+    if (GetExtendedTcpTable(table, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) == NO_ERROR) {
+        for (i = 0; i < table->dwNumEntries; i++) {
+            MIB_TCPROW_OWNER_PID *row = &table->table[i];
+            if (ntohs((unsigned short)row->dwLocalPort) == port &&
+                (row->dwLocalAddr == htonl(INADDR_LOOPBACK) || row->dwLocalAddr == INADDR_ANY)) {
+                pid = row->dwOwningPid;
+                break;
+            }
+        }
+    }
+    free(table);
+    return pid;
+}
+
+static int process_name(DWORD pid, char *out, size_t n)
+{
+    PROCESSENTRY32 pe;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    int found = 0;
+    _snprintf(out, n, "unknown");
+    if (snap == INVALID_HANDLE_VALUE)
+        return 0;
+    pe.dwSize = sizeof pe;
+    if (Process32First(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == pid) {
+                _snprintf(out, n, "%s", pe.szExeFile);
+                found = 1;
+                break;
+            }
+        } while (Process32Next(snap, &pe));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+/* backend\state\backend_<auth port>.pid, written by local_auth.server: "<pid> <start unix seconds>" */
+static int read_pid_record(const char *dir, unsigned short auth_port, DWORD *pid, long long *started)
+{
+    char path[MAX_PATH];
+    unsigned long p = 0;
+    long long s = 0;
+    FILE *f;
+    _snprintf(path, sizeof path, "%s\\state\\backend_%u.pid", dir, auth_port);
+    f = fopen(path, "r");
+    if (!f)
+        return 0;
+    if (fscanf(f, "%lu %lld", &p, &s) != 2) {
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    *pid = p;
+    *started = s;
+    return 1;
+}
+
+static int stop_backend(DWORD pid, unsigned short auth_port)
+{
+    HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+    int i;
+    if (!h || !TerminateProcess(h, 0)) {
+        printf("backend: could not stop pid %lu (error %lu); close it yourself\n", pid, GetLastError());
+        if (h)
+            CloseHandle(h);
+        return 0;
+    }
+    WaitForSingleObject(h, 10000);
+    CloseHandle(h);
+    for (i = 0; i < 40 && port_open(auth_port); i++)
+        Sleep(250);
+    return !port_open(auth_port);
+}
+
+/* Every launch gets a fresh r1-mod backend, so the client always runs against the current backend code. Whatever
+ * holds the auth port: r1-mod's backend (its pid record names the port's owner) is stopped; a python.exe with no
+ * record is an r1-mod backend from before the records and is stopped too; anything else is left alone and the
+ * launch stops. Returns 0 = port free (start one), -1 = do not launch. */
+static int check_running_backend(const char *dir, unsigned short auth_port)
+{
+    DWORD owner = port_owner(auth_port), rec_pid = 0;
+    long long started = 0;
+    char exe[MAX_PATH];
+    if (!owner)
+        return port_open(auth_port) ? -1 : 0;
+    process_name(owner, exe, sizeof exe);
+    if (dir && read_pid_record(dir, auth_port, &rec_pid, &started) && rec_pid == owner) {
+        printf("backend: stopping the running r1-mod backend (pid %lu) to start a fresh one\n", owner);
+    } else if (!_stricmp(exe, "python.exe")) {
+        printf("backend: stopping an r1-mod backend without a pid record (pid %lu, an older version)\n", owner);
+    } else {
+        printf("backend: 127.0.0.1:%u is held by %s (pid %lu), not r1-mod's backend; close it and launch again\n",
+               auth_port, exe, owner);
+        return -1;
+    }
+    return stop_backend(owner, auth_port) ? 0 : -1;
+}
+
 /* auth_port / lobby_port: what the build's client dials (QA 443 / 3074, 3.19 8443 / 3075); cmd_key names the
- * r1-mod.ini command line, cmd_default is used when it is not set */
+ * r1-mod.ini command line, cmd_default is used when it is not set. Returns 1 when r1-mod's backend is up, 0 when it
+ * could not be started, -1 when something else holds its port (the launch must stop). */
 static int start_backend(const char *name, unsigned short auth_port, unsigned short lobby_port, const char *cmd_key,
                          const char *cmd_default)
 {
@@ -197,19 +310,17 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
     PROCESS_INFORMATION pi;
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE out;
-    int i;
+    int i, have_dir, state;
     cfg("start_backend", "1", tmpl, sizeof tmpl);
-    if (port_open(auth_port)) {
-        printf("backend: already listening on 127.0.0.1:%u\n", auth_port);
-        if (!port_open(lobby_port))
-            printf("backend: WARNING nothing on lobby port %u\n", lobby_port);
-        return 1;
-    }
+    have_dir = backend_dir(dir, sizeof dir);
+    state = check_running_backend(have_dir ? dir : NULL, auth_port);
+    if (state != 0)
+        return state;
     if (atoi(tmpl) == 0) {
         printf("backend: not running and start_backend=0; start it yourself\n");
         return 0;
     }
-    if (!backend_dir(dir, sizeof dir)) {
+    if (!have_dir) {
         printf("backend: no backend\\ folder found above %s; set backend_dir in r1-mod.ini\n", g_dir);
         return 0;
     }
@@ -217,6 +328,15 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
     if (!tmpl[0]) /* "backend_cmd_319=" with nothing after it */
         _snprintf(tmpl, sizeof tmpl, "%s", cmd_default);
     replace_all(cmd, sizeof cmd, tmpl, "{name}", name);
+    {
+        /* the server a room is sent to when its host starts the match (r1-mod.ini game_server_319, "ip:port").
+         * "none" leaves only startgame.trigger, which was lost whenever it was read before the room existed. */
+        char game_server[64], expanded[1024];
+        cfg("game_server_319", "none", game_server, sizeof game_server);
+        if (!game_server[0]) _snprintf(game_server, sizeof game_server, "none");
+        replace_all(expanded, sizeof expanded, cmd, "{game_server}", game_server);
+        _snprintf(cmd, sizeof cmd, "%s", expanded);
+    }
     _snprintf(line, sizeof line, "cmd.exe /c %s", cmd);
     _snprintf(log, sizeof log, "%sbackend.log", g_dir);
     out = CreateFileA(log, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_ALWAYS,
@@ -483,8 +603,12 @@ int main(int argc, char **argv)
         /* inherited by the game: r1-mod.dll writes cx_match's startgame.trigger there */
         if (backend_dir(path, sizeof path))
             SetEnvironmentVariableA("R1MOD_BACKEND_DIR", path);
-        if (!start_backend(name, 443, 3074, "backend_cmd", BACKEND_CMD_QA))
+        switch (start_backend(name, 443, 3074, "backend_cmd", BACKEND_CMD_QA)) {
+        case -1:
+            return 1;
+        case 0:
             printf("continuing without a confirmed backend; the client will stop with error 100\n");
+        }
         _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
         _snprintf(cmdline, sizeof cmdline,
                   "\"%s\" -q 0 -src=tgp -game_id 29 -zone_id 83886082 +set dw_username %s %s", path, name, extra);
@@ -495,8 +619,12 @@ int main(int argc, char **argv)
     } else {
         if (backend_dir(path, sizeof path))
             SetEnvironmentVariableA("R1MOD_BACKEND_DIR", path);
-        if (!start_backend(name, 8443, 3075, "backend_cmd_319", BACKEND_CMD_319))
+        switch (start_backend(name, 8443, 3075, "backend_cmd_319", BACKEND_CMD_319)) {
+        case -1:
+            return 1;
+        case 0:
             printf("continuing without a confirmed backend; the client will stop with a lobby service error\n");
+        }
         if (game_exe[0] && (strchr(game_exe, ':') || game_exe[0] == '\\'))
             _snprintf(path, sizeof path, "%s", game_exe);
         else

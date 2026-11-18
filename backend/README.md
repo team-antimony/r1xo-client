@@ -22,6 +22,15 @@ uv run python make_playlists.py <1.1.1.13 install>
    maps both builds ship.
 3. The menu-lock publisher file (`publisher\configs_s.info`, which greys out the PvE/co-op/store entry points) is
    served as-is when you place one there; r1-mod does not generate it.
+4. The 3.19.26.22 client gets its publisher files from `publisher\319\` instead (its `configs_s.info` is encrypted
+   for that client and is not built by r1-mod). `make_publisher319.py` writes the playlist (Team Deathmatch,
+   Free-for-All, Domination, Search and Destroy, Kill Confirmed and Charge on the 22 maps both the 3.19 client and
+   the QA server zones have), a 7-day daily-challenge rotation, the market UI file (no supply drops) and the
+   telemetry/market switches. `MOTD.info` and `broadcast.info` are generated on each request unless one is placed
+   there: a notice with debug information about this r1-mod build (branch and commit, client, player, backend
+   uptime, and the game server's `getinfo` answer), and a one-line server message. The MOTD panel only renders
+   colour as a web view (`format=2` loads the message as a URL), so the coloured notice is a page served on
+   `http://127.0.0.1:8000` (`--content-port`, `local_auth/content.py`), next to a plain-text copy.
 
 `pki\`, `publisher\`, `data\` (profiles), `state\` (the native server's home) and `logs\` are made locally and are
 never committed.
@@ -39,6 +48,31 @@ The master: game servers send `heartbeat <game>` once a minute (the native serve
 `+set sv_master1 127.0.0.1:20810`, as `run_native.ps1` sets) and `heartbeat flatline` when they stop; a server is
 dropped after 200 s without one. `getservers` returns the live addresses; r1-mod's server browser asks each server
 for its map and players. `--master-port 0` turns it off; `python -m local_auth.master` runs it alone.
+
+## 3.19 lobby services
+
+For the 3.19.26.22 client the backend also answers these Demonware services; the logic is ported from Ember Forge's
+platform server (AGPL-3.0, credited in each module). State is kept per player under `state\`:
+
+- **Store** (`store319.py`, service 80, `state\store319.sqlite`): wallet balances, inventory and the player summary.
+  A player starts owning every item in the client's own `mp/coMarketplaceItems.csv` (from `data\319\tables\`) with
+  500,000 COD points and coins. Purchases debit the wallet and grant items when `state\store319_catalog.json`
+  (`{"skus": {"<sku>": {"currency": 1, "price": 190, "items": [{"item_id": 60002, "qty": 1,
+  "duration_s": 604800}]}}}`) lists the sku; without it every sku answers "not found".
+- **Daily challenges and supply drops** (`rewards319.py`, service 139 task 4, `state\rewards319.sqlite`): the daily
+  challenge selection (stable per player per day) and up to three rerolls. Opening a supply drop answers "not found"
+  until r1-mod has reward pools. The ten daily challenges in the menu come from the publisher file; their progress
+  is written by the game server.
+- **Friends and presence** (`friends319.py`, services 9, 68, 6/5, 6/14, 12/10, `state\friends319.sqlite`): add by
+  name, proposals, accept, reject, remove, friend chat, party invites and online / in-match status between players
+  on the same backend. Changes reach the other player at once through Demonware pushes.
+- **Match start** (`matchmaking319.py`, services 21 and 6/14 to the match server): the 3.19 client starts a room's
+  match itself. On Ready the backend answers with the room message the client waits for; the client then searches
+  for a server (21/5), and the backend puts `--game-server` on the room's map and mode (`map`, or `map_restart` for
+  a fresh match when it is already there), waits until it answers on that map, and returns it. The client books it
+  (`mmbook`), sends its start command (`mmstart`: mode, map, time limit applied over rcon) and broadcasts StartGame
+  to the room, which the backend echoes back; that makes it join. A room on a map the server cannot load gets no
+  server. `--room-autostart` is ignored for this client.
 
 ## Tests
 
