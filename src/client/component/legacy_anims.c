@@ -7,7 +7,8 @@
  *   bg_legacyAnims 1      (d) a bolt-action reload rebolts the gun at rechamberBoltTime into the reload, as MW2 did, so
  *                         a reload cut after that point leaves the gun ready to fire;
  *                         (c) quick drop / quick raise play the gun's below-the-hip "_quick" clip where the bundle has
- *                         one; the normal drop / raise keep the over-the-shoulder putaway / pullout, as in MW2
+ *                         one; the normal drop / raise keep the over-the-shoulder putaway / pullout, as in MW2;
+ *                         (e) any offhand (a throwing knife too) may cut a melee short, as in MW2
  * codoMP_319 does (a), (b) and (d) in its own copy of the 3.19 weapon code, so prediction and server agree; (c) is the
  * client's view model only.
  *
@@ -18,6 +19,12 @@
  * rechamberTime (+0x83C, every bolt action) rebolts only in weaponstate 12 (a staged reload's end), so a magazine
  * reload never rebolts. With the dvar at 1 the rule is skipped at 0x4237E8 (the pending byte alone answers).
  * codoMP_319 skips it the same way in its copy (tools/r319/gen_pmweapon319.py FIXUP 4237C0).
+ *
+ * (e) Offhand out of a melee: 3.19's offhand check 0x429E10 refuses the offhand during a melee (weaponstate 13-15)
+ * when the offhand's definition has +3847 set (the throwing knives and hatchets, semtex, C4, claymores, Betties;
+ * frags and flashes do not), a rule MW2's PM_Weapon_CheckForOffHand (retail 0x579030) lacks, so a knife could be cut
+ * with a frag but not with a throwing knife. With bg_legacyAnims at 1 the test at 0x429EB3 is skipped; codoMP_319
+ * skips it in its copy (FIXUP 429E10).
  *
  * (c) Holster clips: 3.19 fills the quick slots with the normal clips (cheytac slot 24 viewmodel_cheytac_pullout, 25
  * viewmodel_cheytac_putaway), as QA does. iw4_quick_xanims.bin (the 1.1.1.13 zones' "_quick" clips, built by
@@ -78,6 +85,9 @@
 #define VA_REBOLT_YES   0x4237FAu /* pop esi; mov al, 1; ... ret */
 #define VA_REBOLT_STATE 0x423800u /* the weaponstate == 12 answer */
 #define VA_REBOLT_TIME  0x4237F1u /* cmp dword ptr [ebx+83Ch], 0 */
+#define VA_OFFHAND_RULE 0x429EB3u /* cmp byte ptr [ecx+0F07h], 0; jz 0x429ED7 (9 bytes) */
+#define VA_OFFHAND_OK   0x429ED7u /* the offhand goes ahead */
+#define VA_OFFHAND_MELEE 0x429EBCu /* cmp eax, 0Dh: the melee-state test */
 
 struct tracked {
     unsigned char *def;
@@ -107,6 +117,9 @@ static volatile LONG g_holster_n, g_holster_played;
 static const unsigned char g_rebolt_rule[7] = {0x80, 0xBB, 0xF0, 0x0E, 0x00, 0x00, 0x00};
 static uintptr_t g_rebolt_yes, g_rebolt_state, g_rebolt_time;
 static int g_rebolt_hooked;
+static const unsigned char g_offhand_rule[9] = {0x80, 0xB9, 0x07, 0x0F, 0x00, 0x00, 0x00, 0x74, 0x1B};
+static uintptr_t g_offhand_ok, g_offhand_melee;
+static int g_offhand_hooked;
 static struct tracked g_track[TRACK_SIZE];
 static int g_track_n;
 static volatile LONG g_written, g_restored;
@@ -414,6 +427,41 @@ static int install_rebolt_hook(void)
     return 1;
 }
 
+/* (e) in 0x429E10 (ecx = the offhand's definition, eax = weaponstate): legacy lets the offhand through */
+static __declspec(naked) void offhand_rule_stub(void)
+{
+    __asm {
+        push eax
+        mov eax, g_dvar
+        cmp dword ptr [eax + DVAR_VALUE], 1
+        pop eax
+        je l_ok
+        cmp byte ptr [ecx + 0x0F07], 0
+        je l_ok
+        jmp dword ptr [g_offhand_melee]
+    l_ok:
+        jmp dword ptr [g_offhand_ok]
+    }
+}
+
+static int install_offhand_hook(void)
+{
+    unsigned char *p = (unsigned char *)A(VA_OFFHAND_RULE);
+    DWORD old;
+    int i;
+    if (memcmp(p, g_offhand_rule, sizeof g_offhand_rule) || !VirtualProtect(p, 9, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    g_offhand_ok = A(VA_OFFHAND_OK);
+    g_offhand_melee = A(VA_OFFHAND_MELEE);
+    p[0] = 0xE9;
+    *(int *)(p + 1) = (int)((uintptr_t)offhand_rule_stub - ((uintptr_t)p + 5));
+    for (i = 5; i < 9; i++)
+        p[i] = 0x90;
+    VirtualProtect(p, 9, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 9);
+    return 1;
+}
+
 /* called by keep_thread_319 every 50 ms */
 void legacy_anims_keep(void)
 {
@@ -481,6 +529,9 @@ static void __cdecl cmd_cx_legacyanims(void)
         g_holster_clips = weapon_anims_load_bundle("iw4_quick_xanims.bin");
         g_holster_hooked = install_play_hook();
         g_rebolt_hooked = install_rebolt_hook();
+        g_offhand_hooked = install_offhand_hook();
+        if (!g_offhand_hooked)
+            out("r1-mod: bg_legacyAnims: offhand out of a melee NOT hooked (0x429EB3 not recognised)\n");
         if (!g_rebolt_hooked)
             out("r1-mod: bg_legacyAnims: rebolt-by-reload NOT hooked (0x4237E8 not recognised)\n");
         out("r1-mod: bg_legacyAnims ready (%d MW2 guns, %d 3.19 names; switch-back cancel %s; %d hip holster clip(s), "
@@ -526,7 +577,8 @@ static void __cdecl cmd_cx_legacyanims(void)
         *(int *)(g_timings + DVAR_VALUE), g_track_n, g_written, g_restored);
     out("bg_legacyDoubleTap %d: switch-back cancel %s, %ld cancelled changes\n", *(int *)(g_doubletap + DVAR_VALUE),
         g_change_back ? "hooked" : "not hooked", g_cancels);
-    out("bg_legacyAnims %d: rebolt by reload %s\n", dvar_value(), g_rebolt_hooked ? "hooked" : "not hooked");
+    out("bg_legacyAnims %d: rebolt by reload %s, offhand out of a melee %s\n", dvar_value(),
+        g_rebolt_hooked ? "hooked" : "not hooked", g_offhand_hooked ? "hooked" : "not hooked");
     out("hip holster: %d clip(s) in the bundle, clip player %s, %ld played, %ld slot(s) swapped now\n", g_holster_clips,
         g_holster_hooked ? "hooked" : "not hooked", g_holster_played, g_holster_n);
 }
