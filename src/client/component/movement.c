@@ -51,12 +51,13 @@ static unsigned char *g_bounces, *g_all_angles, *g_no_landing, *g_bhop, *g_colli
 static unsigned char *g_ducked, *g_prone, *g_noclip, *g_ufo, *g_elevators, *g_sprint_unlimited;
 static int g_installed;
 
-#define MOVEMENT_SITES 24
+#define MOVEMENT_SITES 25
 
 /* jump targets inside the patched functions, rebased at install */
 static uintptr_t g_step_normal, g_step_accept, g_step_reject, g_project_apply, g_slowdown_resume;
 static uintptr_t g_bhop_held, g_bhop_jump, g_crashland, g_player_trace, g_clip_entity;
 static uintptr_t g_elev_take, g_elev_next, g_elev_accept, g_sprint_expire, g_sprint_continue, g_sprint_left_body;
+static uintptr_t g_change_return;
 
 static int write_code(unsigned va, const void *bytes, size_t n)
 {
@@ -352,6 +353,39 @@ static __declspec(naked) void sprint_left_stub(void)
     }
 }
 
+/* ---- switching back to the weapon still being put away (always on, not a dvar) ----
+ * QA's change check PM_Weapon_CheckForChangeWeapon 0x424FA0 hands a drop (weaponstate 3/4/5) back to the weapon
+ * already held to its raise 0x423B10: the gun came up again with a raise clip and raise time. C1 1.1.1.13, IW4 and
+ * CoDOL 2.6.9.7 cancel the change instead, and r1-server's pmove does that (C1 0x41b171..0x41b1b8, IW3 code): the
+ * gun is ready at once. Predicted the QA way, a double-tapped swap showed a raise while the server already
+ * fired, a hit with no sound or flash (2026-11-16). At 0x425187 (esi = playerState) the cancel is done here: every
+ * hand ready with no time or delay and animation 1 (two restarts, the 0x400 toggle unchanged), the offhand-in-use
+ * weapon flag (ps+840 bit 2) and pm_flags 0x200 cleared; then the function's own epilogue 0x4251F2. */
+static void __cdecl cancel_weapon_change(unsigned char *ps)
+{
+    int hand, hands = *(int *)(ps + 864) == 1 ? 2 : 1;
+    *(unsigned *)(ps + 840) &= ~2u;
+    *(unsigned *)(ps + 12) &= ~0x200u;
+    for (hand = 0; hand < hands; hand++) {
+        unsigned char *h = ps + 620 + 28 * hand;
+        *(int *)(h + 4) = 0;  /* weaponTime */
+        *(int *)(h + 8) = 0;  /* weaponDelay */
+        *(int *)(h + 16) = 0; /* weaponstate: ready */
+        if (*(int *)(ps + 4) < 8)
+            *(unsigned *)h = 1u | (*(unsigned *)h & 0x400u);
+    }
+}
+
+static __declspec(naked) void change_back_stub(void)
+{
+    __asm {
+        push esi
+        call cancel_weapon_change
+        add esp, 4
+        jmp dword ptr [g_change_return]
+    }
+}
+
 static void register_dvars(void)
 {
     dvar_register_bool_t reg_bool = (dvar_register_bool_t)A(VA_DVAR_REGISTER_BOOL);
@@ -401,6 +435,7 @@ static int install_patches(void)
     g_sprint_expire = A(0x4161C9u);
     g_sprint_continue = A(0x4161E9u);
     g_sprint_left_body = A(0x415D46u);
+    g_change_return = A(0x4251F2u);
     n += patch_jmp(0x4182B2u, "\x80\x78\x25\x00\x75\x4D", 6, elevator_spot_stub);
     n += patch_jmp(0x4182FFu, "\x80\x78\x25\x00\x74\x51", 6, elevator_down_stub);
     n += patch_jmp(0x4161C1u, "\x3B\x96\x4C\x02\x00\x00\x7C\x20", 8, sprint_timeout_stub);
@@ -408,6 +443,7 @@ static int install_patches(void)
     n += patch_jmp(0x4219D8u, "\x83\xBD\x78\xFF\xFF\xFF\x00\x75\x10", 9, step_reject_stub);
     n += patch_jmp(0x415C94u, "\xDD\xD8\x5B\x8B\xE5\x5D\xC3", 7, project_stub);
     n += patch_jmp(0x40E5E3u, "\xD9\xEE\x81\x61\x0C\xFF\xDF\xFF\xFF\xD9\x99\xC0\x00\x00\x00", 15, slowdown_clear_stub);
+    n += patch_jmp(0x425187u, "\x8B\x4D\x0C\x8B\x55\x08\x51\x57\x52", 9, change_back_stub);
     n += patch_jmp(0x40EB0Du, "\xF7\x46\x34\x00\x04\x00\x00\x74\x10", 9, bhop_stub);
     n += patch_call(0x418731u, 0x417E30u, crashland_stub, (void **)&g_crashland);
     n += patch_call(0x41C39Bu, 0x415A10u, ladder_trace_stub, (void **)&g_player_trace);

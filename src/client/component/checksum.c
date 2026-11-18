@@ -59,8 +59,9 @@ void checksum_register(void)
     command_add("cx_cs", cmd_cx_cs);
 }
 
-/* ---- 3.19: dump the net-const configstring tables the first time the client builds them ----
- * sub_661A30 (called from CL_ParseGamestate 0x4731A6 and from 0x456784) fills, once per connection:
+/* ---- 3.19: dump the net-const configstring tables whenever the client builds them ----
+ * sub_661A30 (called from CL_ParseGamestate 0x4731A6 and from 0x456784) fills, once per connection (sub_661610
+ * clears them on disconnect, map change and a rejected gamestate; the next gamestate builds them again):
  *   - per-category lists of NetConstStrings assets: heads at 0x77D8188, pairs {first node, running count}; a node is
  *     {asset, next}; an asset is {name, category, ?, count, strings};
  *   - byte_77D8250[12761]: the category of every configstring index the client treats as a net-const (255 = free),
@@ -82,7 +83,13 @@ static const char *const g_ncs319_names[NCS319_CATEGORIES] = {
     "mdl", "mat", "veh", "vfx", "loc", "snd", "snl", "shk", "mnu", "tag", "hic", "mic", "sel", "wep",
     "hnt", "fxt", "ntk", "sts", "ani", "atr", "codinfo_dvar", "codinfovalue_dvar", "network_dvar"};
 static void *g_orig_ncs_build;
-static volatile LONG g_ncs319_dumped;
+static unsigned char g_ncs319_last[NCS319_CS_COUNT];
+static int g_ncs319_have_last;
+
+/* The lobby (0x456784) and a gamestate (0x4731A6) build different tables: the gamestate's adds the map's and the
+ * game mode's net-const assets (e.g. 5610 strings, checksum 1516030578, against the lobby's 5342 and 4290080126 on
+ * mp_killhouse_sh; 1055 slots differ). r1-server needs the gamestate's, so the lobby's goes to *_lobby files. */
+static int g_ncs319_lobby;
 
 static int ncs319_dump(void)
 {
@@ -90,7 +97,8 @@ static int ncs319_dump(void)
     FILE *f;
     int t, rows = 0, ok = 1;
     unsigned checksum;
-    _snprintf(path, sizeof path, "%sr1-mod_ncs319.tsv", g_dir);
+    const char *suffix = g_ncs319_lobby ? "_lobby" : "";
+    _snprintf(path, sizeof path, "%sr1-mod_ncs319%s.tsv", g_dir, suffix);
     f = fopen(path, "wb");
     if (!f)
         return -1;
@@ -120,7 +128,7 @@ static int ncs319_dump(void)
         checksum = 0;
     }
     fclose(f);
-    _snprintf(path, sizeof path, "%sr1-mod_cstypes319.bin", g_dir);
+    _snprintf(path, sizeof path, "%sr1-mod_cstypes319%s.bin", g_dir, suffix);
     f = fopen(path, "wb");
     if (f) {
         __try {
@@ -130,30 +138,971 @@ static int ncs319_dump(void)
         }
         fclose(f);
     }
-    out("r1-mod: 3.19 net-const configstrings: %d string(s) to r1-mod_ncs319.tsv, types to r1-mod_cstypes319.bin, "
-        "checksum %u%s\n", rows, checksum, ok ? "" : " (a read faulted; the files are incomplete)");
+    {
+        int changed = -1, i;
+        __try {
+            const unsigned char *now = (const unsigned char *)A(EA319_CS_TYPES);
+            if (g_ncs319_have_last)
+                for (changed = 0, i = 0; i < NCS319_CS_COUNT; i++)
+                    changed += now[i] != g_ncs319_last[i];
+            memcpy(g_ncs319_last, now, NCS319_CS_COUNT);
+            g_ncs319_have_last = 1;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        out("r1-mod: 3.19 %s net-const configstrings: %d string(s) to r1-mod_ncs319%s.tsv, types to "
+            "r1-mod_cstypes319%s.bin, checksum %u%s", g_ncs319_lobby ? "lobby" : "gamestate", rows, suffix, suffix,
+            checksum, ok ? "" : " (a read faulted; the files are incomplete)");
+        if (changed >= 0)
+            out(", %d slot type(s) changed since the last build", changed);
+        out("\n");
+    }
     return rows;
 }
 
-static void __cdecl ncs319_after_build(void)
+static void __cdecl ncs319_after_build(int lobby)
 {
-    if (*(const int *)A(0x77DB42Cu) && !InterlockedExchange(&g_ncs319_dumped, 1))
+    if (*(const int *)A(0x77DB42Cu)) {
+        g_ncs319_lobby = lobby;
         ncs319_dump();
+    }
 }
 
 /* sub_661A30 takes its only argument in dil and returns in eax; the caller ignores the result */
-static __declspec(naked) void ncs_build_hook(void)
+static __declspec(naked) void ncs_build_hook_gamestate(void)
 {
     __asm {
         call dword ptr [g_orig_ncs_build]
         pushad
+        push 0
         call ncs319_after_build
+        add esp, 4
         popad
         ret
     }
 }
 
+static __declspec(naked) void ncs_build_hook_lobby(void)
+{
+    __asm {
+        call dword ptr [g_orig_ncs_build]
+        pushad
+        push 1
+        call ncs319_after_build
+        add esp, 4
+        popad
+        ret
+    }
+}
+
+/* CL_ParseGamestate's first configstring block (sub_472D80) ends the join with XBOXLIVE_CANTJOINSESSION when the
+ * server sends a full string for a slot the client holds as a net-const; it clears the tables (sub_661610 at
+ * 0x472E58) first. The hook on that call names the slot (edi) and its category (cl). */
+#define EA319_CS_REJECT_SITE 0x472E58u
+#define EA319_NCS_CLEAR 0x661610u
+static void *g_orig_ncs_clear;
+
+static void __cdecl cs319_rejected(unsigned index, unsigned category)
+{
+    out("r1-mod: 3.19 gamestate rejected: the server sent configstring %u, which this client holds as a net-const "
+        "(category %u %s)\n", index, category,
+        category < NCS319_CATEGORIES ? g_ncs319_names[category] : "?");
+}
+
+static __declspec(naked) void cs_reject_hook(void)
+{
+    __asm {
+        pushad
+        movzx eax, cl
+        push eax
+        push edi
+        call cs319_rejected
+        add esp, 8
+        popad
+        jmp dword ptr [g_orig_ncs_clear]
+    }
+}
+
+/* ---- 3.19: the held weapon's presentation stays the client's own ----
+ * r1-server runs 3.19 guns on stand-in definitions with its own weapon state machine; every snapshot reset the
+ * client's predicted weapon state, animation and timers to the server's, so animations restarted, reloads and
+ * inspects were cut off and a raise could play an empty clip (2026-11-16). After CL_ParseSnapshot's player-state
+ * reader (sub_671D80, call 0x4723B9; out = third stack argument) the new snapshot takes the client's current
+ * prediction (the cg pointer dword_1C1D188[dword_82C3B58] ^ 0xFBB2C97A is the predicted playerState) for the
+ * two weapState blocks (+0x2BC .. +0x2F4: anim, time, delay, restrict kick, state, fire latch, shot count per
+ * hand), while the snapshot names the same weapon (+0x3F8). Weapon choice, ammo, health and position stay the
+ * server's. `cx_weappredict 0` turns it off. */
+#define EA319_PS_READ_SITE 0x4723B9u
+#define EA319_PS_READ 0x671D80u
+#define PS319_WEAPSTATE 0x2BC
+#define PS319_WEAPSTATE_END 0x2F4
+#define PS319_WEAPON 0x3F8
+static void *g_orig_ps_read;
+static volatile LONG g_weappredict = 1;
+
+/* cx_wlog [0|1]: per snapshot, the server's weapon fields and the client's prediction at that moment, to
+ * r1-mod_wlog.tsv (codoMP_319 weapon parity: every difference is a correction the player sees as a stutter) */
+static volatile LONG g_wlog;
+static FILE *g_wlog_file;
+
+static void wlog_snapshot(const unsigned char *snap_ps, const unsigned char *pred)
+{
+    static const unsigned short f[] = {0x3F8, 0x2BC, 0x2C0, 0x2C4, 0x2CC, 0x2D4, 0x404, 0x400, 0x0C, 0x3E4};
+    unsigned i;
+    if (!g_wlog_file) {
+        char path[MAX_PATH];
+        _snprintf(path, sizeof path, "%sr1-mod_wlog.tsv", g_dir);
+        path[sizeof path - 1] = 0;
+        if (!(g_wlog_file = fopen(path, "w")))
+            return;
+        fprintf(g_wlog_file, "tick\tsnap_cmdtime\tpred_cmdtime");
+        for (i = 0; i < sizeof f / sizeof f[0]; i++)
+            fprintf(g_wlog_file, "\tsnap_%X\tpred_%X", f[i], f[i]);
+        fprintf(g_wlog_file, "\n");
+    }
+    fprintf(g_wlog_file, "%lu\t%d\t%d", (unsigned long)GetTickCount(), *(const int *)snap_ps, *(const int *)pred);
+    for (i = 0; i < sizeof f / sizeof f[0]; i++) {
+        if (f[i] == 0x404)
+            fprintf(g_wlog_file, "\t%.3f\t%.3f", *(const float *)(snap_ps + f[i]), *(const float *)(pred + f[i]));
+        else
+            fprintf(g_wlog_file, "\t%d\t%d", *(const int *)(snap_ps + f[i]), *(const int *)(pred + f[i]));
+    }
+    {
+        /* the clip records (+1172, 12 bytes: key, hand 0, hand 1) and reserves (+1052, 8 bytes: key, count) of the
+         * snapshot and of the prediction: the HUD's ammo count comes from these (codoMP_319 ammo parity) */
+        unsigned r;
+        fprintf(g_wlog_file, "\tclips");
+        for (r = 0; r < 6; r++)
+            fprintf(g_wlog_file, " %d:%d/%d:%d", *(const int *)(snap_ps + 1172 + 12 * r), *(const int *)(snap_ps + 1176 + 12 * r),
+                    *(const int *)(pred + 1172 + 12 * r), *(const int *)(pred + 1176 + 12 * r));
+        fprintf(g_wlog_file, "\treserves");
+        for (r = 0; r < 6; r++)
+            fprintf(g_wlog_file, " %d:%d/%d:%d", *(const int *)(snap_ps + 1052 + 8 * r), *(const int *)(snap_ps + 1056 + 8 * r),
+                    *(const int *)(pred + 1052 + 8 * r), *(const int *)(pred + 1056 + 8 * r));
+    }
+    fprintf(g_wlog_file, "\n");
+    fflush(g_wlog_file);
+}
+
+static void __cdecl ps319_keep_weapon(unsigned char *snap_ps)
+{
+    unsigned char *pred;
+    __try {
+        unsigned key_index = *(const unsigned *)A(0x82C3B58u);
+        /* the slot is drawn at start-up from 8 (sub_44B310: dword_1C1D188[0..7]); > 3 turned the hook off in about
+         * half of all sessions, which is why cx_wlog never wrote a file */
+        if (!snap_ps || key_index > 7)
+            return;
+        pred = (unsigned char *)(((const unsigned *)A(0x1C1D188u))[key_index] ^ 0xFBB2C97Au);
+        if (!pred || IsBadReadPtr(pred, 0x500))
+            return;
+        if (g_wlog)
+            wlog_snapshot(snap_ps, pred);
+        if (!g_weappredict)
+            return;
+        if (*(const int *)(pred + PS319_WEAPON) != *(const int *)(snap_ps + PS319_WEAPON) ||
+            !*(const int *)(snap_ps + PS319_WEAPON))
+            return;
+        memcpy(snap_ps + PS319_WEAPSTATE, pred + PS319_WEAPSTATE, PS319_WEAPSTATE_END - PS319_WEAPSTATE);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+static __declspec(naked) void ps_read_hook(void)
+{
+    __asm {
+        mov eax, [esp + 4]
+        mov ecx, [esp + 8]
+        mov edx, [esp + 12]
+        push edx
+        push ecx
+        push eax
+        call dword ptr [g_orig_ps_read]
+        add esp, 12
+        pushad
+        push dword ptr [esp + 32 + 12]
+        call ps319_keep_weapon
+        add esp, 4
+        popad
+        ret
+    }
+}
+
+static void __cdecl cmd_cx_wlog(void)
+{
+    if (Cmd_Argc() >= 2)
+        InterlockedExchange(&g_wlog, atoi(Cmd_Argv(1)) != 0);
+    if (!g_wlog && g_wlog_file) {
+        fclose(g_wlog_file);
+        g_wlog_file = NULL;
+    }
+    out("cx_wlog: %s (r1-mod_wlog.tsv: per snapshot the server's weapon fields beside the client's prediction)\n",
+        g_wlog ? "on" : "off");
+}
+
+/* cx_attach319: the attachment overrides 3.19 applies when it composes a gun (sub_42E520), for codoMP_319 to apply
+ * the same: per weapon (byte_1988638[w] pairs at word_198C0A0[128 * w]: part slot, block index) the override block
+ * dword_198B8A0[index] = {?, count at +4, entries at +8}, 12-byte entries (type, op, byte, -, u16 field offset,
+ * value at +8). Unknown pairs use the default block dword_198B8A0[word_19DDECC]. File r1-mod_attach319.bin:
+ * "R1AT", u32 default count + entries, then per pair u16 weapon, u16 slot, u32 count, entries; ends with weapon 0. */
+static void write_block(FILE *f, const unsigned char *block)
+{
+    unsigned count = 0;
+    const unsigned char *entries = NULL;
+    __try {
+        if (block) {
+            count = *(const unsigned *)(block + 4);
+            entries = *(const unsigned char *const *)(block + 8);
+            if (count > 512 || (count && IsBadReadPtr(entries, 12 * count)))
+                count = 0;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        count = 0;
+    }
+    fwrite(&count, 4, 1, f);
+    if (count)
+        fwrite(entries, 12, count, f);
+}
+
+static void __cdecl cmd_cx_attach319(void)
+{
+    char path[MAX_PATH];
+    FILE *f;
+    unsigned w, k, pairs = 0;
+    const unsigned char *counts = (const unsigned char *)A(0x1988638u);
+    const unsigned short *table = (const unsigned short *)A(0x198C0A0u);
+    const unsigned char *const *blocks = (const unsigned char *const *)A(0x198B8A0u);
+    unsigned short def_index = *(const unsigned short *)A(0x19DDECCu);
+    _snprintf(path, sizeof path, "%sr1-mod_attach319.bin", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "wb"))) {
+        out("cx_attach319: cannot write %s\n", path);
+        return;
+    }
+    fwrite("R1AT", 1, 4, f);
+    write_block(f, blocks[def_index]);
+    __try {
+        for (w = 1; w < 1304; w++)   /* byte_1988638 ends where dword_1988B50 starts */
+            for (k = 0; k < counts[w] && k < 64; k++) {
+                unsigned short slot = table[128 * w + 2 * k], index = table[128 * w + 2 * k + 1];
+                unsigned short wid = (unsigned short)w;
+                fwrite(&wid, 2, 1, f);
+                fwrite(&slot, 2, 1, f);
+                write_block(f, blocks[index]);
+                pairs++;
+            }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("cx_attach319: table read faulted at weapon %u\n", w);
+    }
+    w = 0;
+    fwrite(&w, 2, 1, f);
+    fclose(f);
+    out("cx_attach319: %u weapon/part override block(s) to %s\n", pairs, path);
+}
+
+/* cx_market319: 3.19's own marketplace items (sub_660C90: id -> 40-byte record at dword_779583C via the
+ * per-thousand offsets word_779584C), id and every string the record points at, to r1-mod_market319.tsv. The
+ * server's marketplace table lacks the 3.19-only ids (claymore skins 14xxx, ...). */
+static void __cdecl cmd_cx_market319(void)
+{
+    char path[MAX_PATH];
+    FILE *f;
+    unsigned id, rows = 0;
+    _snprintf(path, sizeof path, "%sr1-mod_market319.tsv", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "w"))) {
+        out("cx_market319: cannot write %s\n", path);
+        return;
+    }
+    for (id = 1; id < 65536; id++) {
+        __try {
+            unsigned short slot = (unsigned short)(id % 1000 + ((const unsigned short *)A(0x779584Cu))[id / 1000]);
+            unsigned rec_index, k;
+            const unsigned *rec;
+            if (slot >= *(const unsigned *)A(0x7795848u))
+                continue;
+            rec_index = ((const unsigned short *)*(const unsigned *)A(0x7795844u))[slot];
+            if (!rec_index || rec_index >= *(const unsigned *)A(0x7795840u))
+                continue;
+            rec = (const unsigned *)(*(const unsigned *)A(0x779583Cu) + 40 * rec_index);
+            fprintf(f, "%u", id);
+            for (k = 0; k < 10; k++) {
+                const char *s = (const char *)(uintptr_t)rec[k];
+                if (rec[k] > 0x10000u && !IsBadReadPtr(s, 4) && s[0] > ' ' && s[0] < 127)
+                    fprintf(f, "\t%d:%.80s", k, s);
+                else
+                    fprintf(f, "\t%d=%u", k, rec[k]);
+            }
+            fprintf(f, "\n");
+            rows++;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    fclose(f);
+    out("cx_market319: %u item(s) to %s\n", rows, path);
+}
+
+/* cx_action319 <name|index>   3.19: run one bind action as a key would (weapalt, weapnext, +inspectWeapon, ...).
+ * A key's binding is an index into the name table 0xE582AC (105 entries); the key handler sub_5B3720 (cdecl
+ * action = index + 1, key; ecx = local client) switches on it, so the same words typed in the console go to the
+ * server as unknown client commands instead. "+" actions press their button and "-" ones release it. */
+#define EA319_BIND_HANDLER 0x5B3720u
+#define EA319_BIND_NAMES 0xE582ACu
+#define EA319_BIND_COUNT 105
+
+static void __cdecl cmd_cx_action319(void)
+{
+    const char *want = Cmd_Argc() >= 2 ? Cmd_Argv(1) : "";
+    uintptr_t fn = A(EA319_BIND_HANDLER);
+    int action = -1, i;
+    if (*want >= '0' && *want <= '9') {
+        action = atoi(want);
+    } else {
+        __try {
+            for (i = 0; i < EA319_BIND_COUNT && action < 0; i++) {
+                const char *n = ((const char *const *)A(EA319_BIND_NAMES))[i];
+                if (n && !_stricmp(n, want))
+                    action = i + 1;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    if (action <= 0 || action > EA319_BIND_COUNT) {
+        out("cx_action319 <name|index>: a key action (weapalt, weapnext, +inspectWeapon, +reload, +actionslot 3 ...)\n");
+        return;
+    }
+    __try {
+        __asm {
+            xor ecx, ecx
+            push 0
+            push action
+            call fn
+            add esp, 8
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("cx_action319: action %d faulted\n", action);
+    }
+}
+
+/* cx_weappredict [0|1]   3.19: keep the client's own weapon animation/state across snapshots (1, default) */
+static void __cdecl cmd_cx_weappredict(void)
+{
+    if (Cmd_Argc() >= 2)
+        InterlockedExchange(&g_weappredict, atoi(Cmd_Argv(1)) != 0);
+    out("cx_weappredict: %s\n", g_weappredict ? "on (the client's own weapon presentation)" : "off (the server's)");
+}
+
+/* cx_parts319   3.19: the weapon part (attachment) numbers a composed weapon string names ("** base byte int
+ * part ...", sub_431810 checks dword_1978640[part]) with each part's name, to r1-mod_parts319.tsv next to the DLL,
+ * for r1-server to translate QA's part numbers by name. */
+#define EA319_PARTS 0x1978640u
+#define PARTS319_MAX 32768
+static void __cdecl cmd_cx_parts319(void)
+{
+    char path[MAX_PATH];
+    FILE *f;
+    int i, rows = 0, offs[] = {0, 4, 8};
+    _snprintf(path, sizeof path, "%sr1-mod_parts319.tsv", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "wb")))
+        return;
+    for (i = 1; i < PARTS319_MAX; i++) {
+        __try {
+            const unsigned char *part = ((const unsigned char *const *)A(EA319_PARTS))[i];
+            int k;
+            if (!part || IsBadReadPtr(part, 16))
+                continue;
+            for (k = 0; k < 3; k++) {
+                const char *name = *(const char *const *)(part + offs[k]);
+                if (name && !IsBadStringPtrA(name, 64) && name[0] >= 'a' && name[0] <= 'z' && strchr(name, '_')) {
+                    fprintf(f, "%d\t%s\n", i, name);
+                    rows++;
+                    break;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            break;
+        }
+    }
+    fclose(f);
+    out("cx_parts319: %d part(s) to %s\n", rows, path);
+}
+
+/* cx_csget <index> [count]   3.19: the configstrings this client holds (its gamestate pool 0xC87A48C, offsets
+ * 0xC86DD28) with each slot's net-const category (byte_77D8250, 255 = free); count up to 64 */
+#define EA319_CS_OFFSETS 0xC86DD28u
+#define EA319_CS_POOL 0xC87A48Cu
+static void __cdecl cmd_cx_csget(void)
+{
+    int first, count, i;
+    if (Cmd_Argc() < 2) {
+        out("cx_csget <index> [count]   the configstrings this client holds (3.19)\n");
+        return;
+    }
+    first = atoi(Cmd_Argv(1));
+    count = Cmd_Argc() >= 3 ? atoi(Cmd_Argv(2)) : 1;
+    if (count < 1) count = 1;
+    if (count > 64) count = 64;
+    for (i = first; i < first + count && i >= 0 && i < NCS319_CS_COUNT; i++) {
+        __try {
+            unsigned char type = ((const unsigned char *)A(EA319_CS_TYPES))[i];
+            unsigned off = ((const unsigned *)A(EA319_CS_OFFSETS))[i];
+            const char *s = (const char *)A(EA319_CS_POOL) + off;
+            out("%5d %3u %-17s \"%.200s\"\n", i, type, type < NCS319_CATEGORIES ? g_ncs319_names[type] : "", s);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            out("%5d (unreadable)\n", i);
+        }
+    }
+}
+
+/* cx_tables319 <list file>   3.19: write every string table named in the file (one "mp/....csv" per line, relative
+ * to the DLL's folder or absolute) to r1-mod_tables319\ next to the DLL, '/' in the name as '_'. For r1-server's
+ * view of 3.19's items (marketplace, equipment, perk, killstreak and weapon tables); local files only. */
+static void csv_cell(FILE *f, const char *s)
+{
+    if (!strpbrk(s, ",\"\r\n")) {
+        fputs(s, f);
+        return;
+    }
+    fputc('"', f);
+    for (; *s; s++) {
+        if (*s == '"')
+            fputc('"', f);
+        fputc(*s, f);
+    }
+    fputc('"', f);
+}
+
+/* A loaded string table, or NULL: 3.19's asset lookup sub_49CA70(type, name) finds an entry without making one.
+ * find_table's request (sub_49CF30) makes an empty placeholder for a name no loaded zone holds, and 1,242 such
+ * requests ended the game with "超出1200 'stringtable' 资源限制" (2026-11-16). A placeholder's entry byte +16 is 0. */
+static const unsigned char *loaded_table319(const char *name)
+{
+    typedef unsigned char *(__cdecl *lookup_t)(int, const char *);
+    __try {
+        unsigned char *entry = ((lookup_t)A(0x49CA70u))(37, name);
+        if (!entry || !entry[16])
+            return NULL;
+        return *(const unsigned char **)(entry + 8);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return NULL;
+    }
+}
+
+/* cx_loaded319 <asset type> <list file>   3.19: which of the listed asset names are loaded (4 = xmodel, 28 = weapon,
+ * 37 = string table); lookup only, nothing is requested. Prints the loaded ones and writes them to
+ * r1-mod_loaded319.txt next to the DLL. */
+static void __cdecl cmd_cx_loaded319(void)
+{
+    typedef unsigned char *(__cdecl *lookup_t)(int, const char *);
+    char list[MAX_PATH], path[MAX_PATH], line[512];
+    FILE *in, *outf;
+    int type, checked = 0, loaded = 0;
+    if (Cmd_Argc() < 3) {
+        out("cx_loaded319 <asset type> <list file>   which listed names are loaded (4 xmodel, 28 weapon, 37 table)\n");
+        return;
+    }
+    type = atoi(Cmd_Argv(1));
+    if (strchr(Cmd_Argv(2), ':'))
+        _snprintf(list, sizeof list, "%s", Cmd_Argv(2));
+    else
+        _snprintf(list, sizeof list, "%s%s", g_dir, Cmd_Argv(2));
+    list[sizeof list - 1] = 0;
+    if (!(in = fopen(list, "rb"))) {
+        out("cx_loaded319: cannot open %s\n", list);
+        return;
+    }
+    _snprintf(path, sizeof path, "%sr1-mod_loaded319.txt", g_dir);
+    path[sizeof path - 1] = 0;
+    outf = fopen(path, "wb");
+    while (fgets(line, sizeof line, in)) {
+        unsigned char *entry = NULL;
+        line[strcspn(line, "\r\n")] = 0;
+        if (!line[0] || line[0] == '#')
+            continue;
+        checked++;
+        __try {
+            entry = ((lookup_t)A(0x49CA70u))(type, line);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            entry = NULL;
+        }
+        if (entry && entry[16]) {
+            loaded++;
+            if (loaded <= 40)
+                out("  %s\n", line);
+            if (outf)
+                fprintf(outf, "%s\n", line);
+        }
+    }
+    fclose(in);
+    if (outf)
+        fclose(outf);
+    out("cx_loaded319: %d of %d loaded (type %d), list in %s\n", loaded, checked, type, path);
+}
+
+/* cx_weapanims319 <weapon>   3.19: the weapon definition's first animation name table (62 slots at header +0x7C,
+ * r1-mod private convert461.c) with slot numbers, to read the weapAnim values a server sends; also the asset
+ * entry's state bytes. */
+static void __cdecl cmd_cx_weapanims319(void)
+{
+    typedef unsigned char *(__cdecl *lookup_t)(int, const char *);
+    unsigned char *entry = NULL, *def;
+    int i;
+    if (Cmd_Argc() < 2) {
+        out("cx_weapanims319 <weapon>   the weapon's animation slots (3.19)\n");
+        return;
+    }
+    __try {
+        entry = ((lookup_t)A(0x49CA70u))(28, Cmd_Argv(1));
+        if (!entry) {
+            out("cx_weapanims319: no weapon %s\n", Cmd_Argv(1));
+            return;
+        }
+        out("entry %p: +16 %u +17 %u, header %p\n", entry, entry[16], entry[17], *(void **)(entry + 8));
+        def = *(unsigned char **)(entry + 8);
+        if (!def)
+            return;
+        for (i = 0; i < 62; i++) {
+            /* inline: 62 name pointers (QA: 56 at +0x78, the next table at +0x158) */
+            const char *name = *(const char *const *)(def + 0x7C + 4 * i);
+            out("%2d %s\n", i, name && !IsBadStringPtrA(name, 128) ? name : "-");
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("cx_weapanims319: unreadable\n");
+    }
+}
+
+/* cx_weaptimes319 [find <weapon> <int>]   3.19: weapon timings for r1-server, in the format of r1-mod data\
+ * qa_weapon_times.tsv (QA's columns; 3.19 header offsets = QA offset + the shift of its run, r1-mod private
+ * convert461.c g_weapon_runs). Every net-const weapon of r1-mod_ncs319.tsv that is loaded is written to
+ * r1-mod_weapon_times319.tsv next to the DLL. "find" prints the header offsets holding an int, to check a field. */
+static const struct { const char *name; unsigned short off319; } g_wt319[] = {
+    {"iFireTime", 0xE70}, {"iFireDelay", 0x828}, {"iRechamberTime", 0x83C}, {"iRechamberBoltTime", 0x844},
+    {"iDropTime", 0x88C}, {"iRaiseTime", 0x890}, {"iAltDropTime", 0x894}, {"quickDropTime", 0x898},
+    {"quickRaiseTime", 0x89C}, {"iFirstRaiseTime", 0xEB4}, {"iEmptyRaiseTime", 0x8A4}, {"iEmptyDropTime", 0x8A8},
+    {"iReloadTime", 0x85C}, {"iReloadEmptyTime", 0x868}, {"iReloadAddTime", 0x870}, {"iReloadStartTime", 0x880},
+    {"iReloadStartAddTime", 0x884}, {"iReloadEndTime", 0x888}, {"iMeleeDelay", 0x82C}, {"meleeChargeDelay", 0x830},
+    {"iMeleeTime", 0x850}, {"meleeChargeTime", 0x854}, {"iAltRaiseTime", 0x8A0}, {"fireType", 0x598},
+    {"sidearmClass", 0x58C}};
+
+static const unsigned char *weapon_def319(const char *name)
+{
+    typedef unsigned char *(__cdecl *lookup_t)(int, const char *);
+    __try {
+        unsigned char *entry = ((lookup_t)A(0x49CA70u))(28, name);
+        return entry && entry[16] ? *(const unsigned char **)(entry + 8) : NULL;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return NULL;
+    }
+}
+
+static void __cdecl cmd_cx_weaptimes319(void)
+{
+    char path[MAX_PATH], line[512];
+    FILE *in, *f, *anims = NULL;
+    int rows = 0, missing = 0, i, id = 0;
+    if (Cmd_Argc() >= 4 && !strcmp(Cmd_Argv(1), "find")) {
+        const unsigned char *def = weapon_def319(Cmd_Argv(2));
+        int want = atoi(Cmd_Argv(3)), off, hits = 0;
+        if (!def) {
+            out("cx_weaptimes319: no weapon %s\n", Cmd_Argv(2));
+            return;
+        }
+        __try {
+            for (off = 0; off + 4 <= 4124; off += 4)
+                if (*(const int *)(def + off) == want) {
+                    out("  +0x%03x\n", off);
+                    hits++;
+                }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        out("cx_weaptimes319: %d offset(s) of %s hold %d\n", hits, Cmd_Argv(2), want);
+        return;
+    }
+    _snprintf(path, sizeof path, "%sr1-mod_ncs319.tsv", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(in = fopen(path, "rb"))) {
+        out("cx_weaptimes319: %s missing (join a server once)\n", path);
+        return;
+    }
+    _snprintf(path, sizeof path, "%sr1-mod_weapon_times319.tsv", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "wb"))) {
+        fclose(in);
+        return;
+    }
+    {
+        char apath[MAX_PATH];
+        _snprintf(apath, sizeof apath, "%sr1-mod_weapon_anims319.tsv", g_dir);
+        apath[sizeof apath - 1] = 0;
+        anims = fopen(apath, "wb");
+    }
+    fprintf(f, "# CoD Online 3.19.26.22 weapon timings (ms), r1-mod cx_weaptimes319; QA's columns at 3.19 offsets:");
+    for (i = 0; i < (int)(sizeof g_wt319 / sizeof g_wt319[0]); i++)
+        fprintf(f, " %s=%u", g_wt319[i].name, g_wt319[i].off319);
+    fprintf(f, "\nid\tname");
+    for (i = 0; i < (int)(sizeof g_wt319 / sizeof g_wt319[0]); i++)
+        fprintf(f, "\t%s", g_wt319[i].name);
+    fputc('\n', f);
+    while (fgets(line, sizeof line, in)) {
+        char *cat, *name, *end;
+        long index = strtol(line, &cat, 10);
+        const unsigned char *def;
+        if (*cat != '\t' || strncmp(cat + 1, "wep\t", 4))
+            continue;
+        name = cat + 5;
+        end = strchr(name, '\t');
+        if (end)
+            *end = 0;
+        if (!(def = weapon_def319(name))) {
+            missing++;
+            continue;
+        }
+        id = (int)(index - 5960);
+        __try {
+            fprintf(f, "%d\t%s", id, name);
+            for (i = 0; i < (int)(sizeof g_wt319 / sizeof g_wt319[0]); i++)
+                fprintf(f, "\t%d", *(const int *)(def + g_wt319[i].off319));
+            fputc('\n', f);
+            rows++;
+            /* the first animation table (62 name pointers at +0x7C): weapon, slot, clip, for r1-server to send
+             * 3.19's slot of the clip its own definition plays */
+            if (anims)
+                for (i = 0; i < 62; i++) {
+                    const char *clip = *(const char *const *)(def + 0x7C + 4 * i);
+                    if (clip && !IsBadStringPtrA(clip, 128) && clip[0])
+                        fprintf(anims, "%s\t%d\t%s\n", name, i, clip);
+                }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            fputc('\n', f);
+        }
+    }
+    fclose(in);
+    fclose(f);
+    if (anims)
+        fclose(anims);
+    out("cx_weaptimes319: %d weapon(s) to %s, %d not loaded\n", rows, path, missing);
+}
+
+/* cx_weapdefs319   3.19: every loaded net-const weapon's definition remapped to QA's 3,624-byte header layout (QA
+ * offset -> 3.19 offset by runs: QA start, shift; r1-mod private convert461.c, derived from 256 weapons both
+ * games define), written to r1-mod_weapdefs319.bin next to the DLL: "R1WD" u32 count, then per weapon a 64-byte
+ * name and the 3,624 bytes. r1-server applies the scalars (reload type, clip, ammo, damage, recoil, spread,
+ * timings) with its QA field table; pointers in the records mean nothing outside this process. */
+static const struct { unsigned short qa, shift; } g_runs319[] = {
+    {0x000, 0},   {0x038, 4},   {0x08c, 12},  {0x158, 28},  {0x16c, 36},  {0x238, 52},  {0x24c, 60},  {0x318, 76},
+    {0x478, 268}, {0x4a4, 288}, {0x578, 308}, {0x6d8, 312}, {0x700, 316}, {0x70c, 317}, {0x713, 319}, {0x716, 320},
+    {0x8c0, 324}, {0x8fc, 336}, {0xa6c, 344}, {0xb80, 348}, {0xc6c, 352}, {0xd20, 356}, {0xd43, 360}, {0xd84, 361},
+    {0xd85, 362}, {0xd8c, 363}, {0xd9e, 364}, {0xda9, 365}, {0xdb2, 402}, {0xdb8, 408}, {0xe1c, 416}};
+#define WEAPON_QA_SIZE 3624
+#define WEAPON_319_SIZE 4124
+
+/* r1-mod_weapon_keys319.tsv: "id name ammoKey clipKey", the format of r1-mod data\319\qa_client_weapon_keys.tsv:
+ * a weapon's ammo (clip) pool is keyed by the lowest weapon number with the same ammo (clip) name, header
+ * strings at 3.19 +0x7E8 / +0x7F0 (QA +0x6B4 / +0x6BC). Sent under the gun's own number, the 3.19 client saw no
+ * reserve and dropped every reload at once. */
+#define KEYS319_MAX 2048
+static void weapon_keys319(void)
+{
+    static char ammo[KEYS319_MAX][64], clip[KEYS319_MAX][64], names[KEYS319_MAX][64];
+    char path[MAX_PATH], line[512];
+    FILE *in, *f;
+    int id, k, max_id = 0, rows = 0;
+    memset(ammo, 0, sizeof ammo);
+    memset(clip, 0, sizeof clip);
+    memset(names, 0, sizeof names);
+    _snprintf(path, sizeof path, "%sr1-mod_ncs319.tsv", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(in = fopen(path, "rb")))
+        return;
+    while (fgets(line, sizeof line, in)) {
+        char *cat, *name, *end;
+        long index = strtol(line, &cat, 10);
+        const unsigned char *def;
+        if (*cat != '\t' || strncmp(cat + 1, "wep\t", 4))
+            continue;
+        name = cat + 5;
+        end = strchr(name, '\t');
+        if (end)
+            *end = 0;
+        id = (int)(index - 5960);
+        if (id <= 0 || id >= KEYS319_MAX || !(def = weapon_def319(name)))
+            continue;
+        strncpy(names[id], name, 63);
+        __try {
+            const char *a = *(const char *const *)(def + 0x7E8), *c = *(const char *const *)(def + 0x7F0);
+            if (a && !IsBadStringPtrA(a, 64))
+                strncpy(ammo[id], a, 63);
+            if (c && !IsBadStringPtrA(c, 64))
+                strncpy(clip[id], c, 63);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        if (id > max_id)
+            max_id = id;
+    }
+    fclose(in);
+    _snprintf(path, sizeof path, "%sr1-mod_weapon_keys319.tsv", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "wb")))
+        return;
+    for (id = 1; id <= max_id; id++) {
+        int ak = -1, ck = -1;
+        if (!names[id][0])
+            continue;
+        for (k = 1; k <= id && (ak < 0 || ck < 0); k++) {
+            if (ak < 0 && ammo[id][0] && !strcmp(ammo[k], ammo[id]))
+                ak = k;
+            if (ck < 0 && clip[id][0] && !strcmp(clip[k], clip[id]))
+                ck = k;
+        }
+        fprintf(f, "%d\t%s\t%d\t%d\t%s\t%s\n", id, names[id], ak, ck, ammo[id], clip[id]);
+        rows++;
+    }
+    fclose(f);
+    out("cx_weapdefs319: %d weapon key row(s) to %s\n", rows, path);
+}
+
+/* cx_weapdefidx319 [first] [last]: the client's live weapon definitions by index (bg_weaponDefs, dword_1988B50[i]),
+ * composed guns included (1224 and up, built at run time and in no name list), to r1-mod_weapdefidx319.bin: "R1WI",
+ * count, then per weapon the u32 index, a 64-byte name and the 4,124-byte record. For comparing codoMP_319's own
+ * composed definitions with what the client predicts on (2026-11-17: the composed Liberty rechambered on the server
+ * and not on the client). */
+static void __cdecl cmd_cx_weapdefidx319(void)
+{
+    char path[MAX_PATH], name64[64];
+    static unsigned char rec[WEAPON_319_SIZE];
+    unsigned first = Cmd_Argc() >= 2 ? (unsigned)atoi(Cmd_Argv(1)) : 1224u;
+    unsigned last = Cmd_Argc() >= 3 ? (unsigned)atoi(Cmd_Argv(2)) : first + 63u, i, count = 0;
+    const unsigned *table = (const unsigned *)A(0x1988B50u);
+    FILE *f;
+    if (last >= 2048u) last = 2047u;
+    _snprintf(path, sizeof path, "%sr1-mod_weapdefidx319.bin", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "wb")))
+        return;
+    fwrite("R1WI", 1, 4, f);
+    fwrite(&count, 4, 1, f);
+    for (i = first; i <= last; i++) {
+        const unsigned char *def;
+        int ok = 1;
+        memset(name64, 0, sizeof name64);
+        __try {
+            def = (const unsigned char *)table[i];
+            if (!def || IsBadReadPtr(def, WEAPON_319_SIZE)) {
+                ok = 0;
+            } else {
+                const char *name = *(const char *const *)def;
+                memcpy(rec, def, WEAPON_319_SIZE);
+                if (name && !IsBadReadPtr(name, 1))
+                    strncpy(name64, name, sizeof name64 - 1);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            ok = 0;
+        }
+        if (!ok)
+            continue;
+        fwrite(&i, 4, 1, f);
+        fwrite(name64, 1, sizeof name64, f);
+        fwrite(rec, 1, WEAPON_319_SIZE, f);
+        count++;
+    }
+    fseek(f, 4, SEEK_SET);
+    fwrite(&count, 4, 1, f);
+    fclose(f);
+    out("cx_weapdefidx319: %u definition(s) of %u..%u to %s\n", count, first, last, path);
+}
+
+static void __cdecl cmd_cx_weapdefs319(void)
+{
+    char path[MAX_PATH], line[512], name64[64];
+    static unsigned char qa[WEAPON_QA_SIZE];
+    FILE *in, *f, *raw;
+    unsigned count = 0;
+    int missing = 0, r, n = (int)(sizeof g_runs319 / sizeof g_runs319[0]);
+    _snprintf(path, sizeof path, "%sr1-mod_ncs319.tsv", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(in = fopen(path, "rb"))) {
+        out("cx_weapdefs319: %s missing (join a server once)\n", path);
+        return;
+    }
+    _snprintf(path, sizeof path, "%sr1-mod_weapdefs319.bin", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "wb"))) {
+        fclose(in);
+        return;
+    }
+    fwrite("R1WD", 1, 4, f);
+    fwrite(&count, 4, 1, f);
+    /* the same weapons in 3.19's own 4,124-byte layout, for codoMP_319's port of 3.19's PM_Weapon
+     * (r1-server docs/CODOMP319_WEAPONS.md): "R1WR", count, then per weapon a 64-byte name and the record */
+    _snprintf(path, sizeof path, "%sr1-mod_weapdefs319_raw.bin", g_dir);
+    path[sizeof path - 1] = 0;
+    if ((raw = fopen(path, "wb")) != NULL) {
+        fwrite("R1WR", 1, 4, raw);
+        fwrite(&count, 4, 1, raw);
+    }
+    while (fgets(line, sizeof line, in)) {
+        char *cat, *name, *end;
+        const unsigned char *def;
+        strtol(line, &cat, 10);
+        if (*cat != '\t' || strncmp(cat + 1, "wep\t", 4))
+            continue;
+        name = cat + 5;
+        end = strchr(name, '\t');
+        if (end)
+            *end = 0;
+        if (!(def = weapon_def319(name))) {
+            missing++;
+            continue;
+        }
+        __try {
+            for (r = 0; r < n; r++) {
+                unsigned start = g_runs319[r].qa, stop = r + 1 < n ? g_runs319[r + 1].qa : WEAPON_QA_SIZE;
+                unsigned src = start + g_runs319[r].shift;
+                if (src + (stop - start) > WEAPON_319_SIZE)
+                    stop = start + (WEAPON_319_SIZE - src);
+                memcpy(qa + start, def + src, stop - start);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            continue;
+        }
+        memset(name64, 0, sizeof name64);
+        strncpy(name64, name, sizeof name64 - 1);
+        fwrite(name64, 1, sizeof name64, f);
+        fwrite(qa, 1, WEAPON_QA_SIZE, f);
+        if (raw) {
+            static unsigned char rec[WEAPON_319_SIZE];
+            int ok = 1;
+            __try {
+                memcpy(rec, def, WEAPON_319_SIZE);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                ok = 0;
+            }
+            if (ok) {
+                fwrite(name64, 1, sizeof name64, raw);
+                fwrite(rec, 1, WEAPON_319_SIZE, raw);
+            }
+        }
+        count++;
+    }
+    fclose(in);
+    fseek(f, 4, SEEK_SET);
+    fwrite(&count, 4, 1, f);
+    fclose(f);
+    if (raw) {
+        fseek(raw, 4, SEEK_SET);
+        fwrite(&count, 4, 1, raw);
+        fclose(raw);
+    }
+    out("cx_weapdefs319: %u weapon definition(s) in QA layout to %s, %d not loaded\n", count, path, missing);
+    weapon_keys319();
+}
+
+static void __cdecl cmd_cx_tables319(void)
+{
+    char list[MAX_PATH], dir[MAX_PATH], out_path[MAX_PATH], line[512];
+    FILE *in;
+    int written = 0, missing = 0, cells = 0;
+    if (Cmd_Argc() < 2) {
+        out("cx_tables319 <list file>   write the listed string tables to r1-mod_tables319\\ (3.19)\n");
+        return;
+    }
+    if (strchr(Cmd_Argv(1), ':'))
+        _snprintf(list, sizeof list, "%s", Cmd_Argv(1));
+    else
+        _snprintf(list, sizeof list, "%s%s", g_dir, Cmd_Argv(1));
+    list[sizeof list - 1] = 0;
+    if (!(in = fopen(list, "rb"))) {
+        out("cx_tables319: cannot open %s\n", list);
+        return;
+    }
+    _snprintf(dir, sizeof dir, "%sr1-mod_tables319", g_dir);
+    dir[sizeof dir - 1] = 0;
+    CreateDirectoryA(dir, NULL);
+    while (fgets(line, sizeof line, in)) {
+        char *end = line + strcspn(line, "\r\n"), *p;
+        const unsigned char *t;
+        FILE *f;
+        int rows, cols, r, c;
+        *end = 0;
+        if (!line[0] || line[0] == '#')
+            continue;
+        t = loaded_table319(line);
+        if (!t || (rows = *(const int *)(t + 8)) <= 0 || (cols = *(const int *)(t + 4)) <= 0) {
+            missing++;
+            continue;
+        }
+        _snprintf(out_path, sizeof out_path, "%s\\%s", dir, line);
+        out_path[sizeof out_path - 1] = 0;
+        for (p = out_path + strlen(dir) + 1; *p; p++)
+            if (*p == '/' || *p == '\\')
+                *p = '_';
+        if (!(f = fopen(out_path, "wb")))
+            continue;
+        __try {
+            for (r = 0; r < rows; r++) {
+                for (c = 0; c < cols; c++) {
+                    if (c)
+                        fputc(',', f);
+                    csv_cell(f, table_cell(t, r, c));
+                    cells++;
+                }
+                fputc('\n', f);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            out("cx_tables319: %s unreadable\n", line);
+        }
+        fclose(f);
+        written++;
+    }
+    fclose(in);
+    out("cx_tables319: %d table(s) written to %s (%d cells), %d not loaded or empty\n", written, dir, cells, missing);
+}
+
 /* cx_ncs319   write r1-mod_ncs319.tsv and r1-mod_cstypes319.bin again (after a gamestate has arrived) */
+/* cx_anims319   3.19: the player-animation index -> name table (pointer 0x827F734, 104-byte records, count at
+ * +0x1A000; QA's twin is 0x7817B84) to r1-mod_player_anims319.tsv next to the DLL, for codoMP_319's
+ * codol_319AnimsPath. The table is built when a map loads: join a server first. */
+static void __cdecl cmd_cx_anims319(void)
+{
+    char path[MAX_PATH];
+    FILE *f;
+    unsigned n = 0, i, k;
+    const unsigned char *t = NULL;
+    __try {
+        t = *(const unsigned char *const *)A(0x827F734u);
+        if (t)
+            n = *(const unsigned *)(t + 0x1A000);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        t = NULL;
+    }
+    if (!t || !n || n > 1024) {
+        out("cx_anims319: the player-animation table is not loaded (join a server first)\n");
+        return;
+    }
+    _snprintf(path, sizeof path, "%sr1-mod_player_anims319.tsv", g_dir);
+    if (!(f = fopen(path, "w"))) {
+        out("cx_anims319: cannot write %s\n", path);
+        return;
+    }
+    __try {
+        for (i = 0; i < n; i++) {
+            char name[64];
+            for (k = 0; k < 63; k++) {
+                unsigned char c = t[104 * i + k];
+                if (c < 0x20 || c > 0x7E)
+                    break;
+                name[k] = (char)c;
+            }
+            name[k] = 0;
+            fprintf(f, "%u\t%s\n", i, name);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("cx_anims319: table unreadable at %u\n", i);
+    }
+    fclose(f);
+    out("cx_anims319: %u player animations in %s\n", n, path);
+}
+
 static void __cdecl cmd_cx_ncs319(void)
 {
     if (!*(const int *)A(0x77DB42Cu)) {
@@ -163,15 +1112,81 @@ static void __cdecl cmd_cx_ncs319(void)
     ncs319_dump();
 }
 
+/* 3.19 HUD weapon name (sub_458190, called every frame): it measures the held weapon's display name
+ * (weapon info +8, R_TextWidth 0xBE9080) with no check. A weapon whose info the client has not registered yet
+ * (registration is queued and loaded on a worker, sub_59B560 -> sub_59AED0; a skin such as magnumncmse_mp right after
+ * a class change) has none, and the client crashed at 0xBE90B2 (2026-11-16, twice). The site 0x4582A2
+ * (fld [ebp+10h]; mov eax, [edi+8]) jumps here: no name -> the function's own epilogue 0x458346 (nothing drawn this
+ * frame), else the two instructions and back to 0x4582A8. */
+#define EA319_HUDNAME_SITE 0x4582A2u
+#define EA319_HUDNAME_BACK 0x4582A8u
+#define EA319_HUDNAME_SKIP 0x458346u
+static uintptr_t g_hudname_back, g_hudname_skip;
+static __declspec(naked) void hudname_guard(void)
+{
+    __asm {
+        cmp dword ptr [edi + 8], 0
+        je skip
+        fld dword ptr [ebp + 10h]
+        mov eax, [edi + 8]
+        jmp dword ptr [g_hudname_back]
+    skip:
+        jmp dword ptr [g_hudname_skip]
+    }
+}
+
+static int install_hudname_guard(void)
+{
+    static const unsigned char expect[6] = {0xD9, 0x45, 0x10, 0x8B, 0x47, 0x08};
+    unsigned char code[6] = {0xE9, 0, 0, 0, 0, 0x90};
+    unsigned char *p = (unsigned char *)A(EA319_HUDNAME_SITE);
+    DWORD old;
+    int rel;
+    if (memcmp(p, expect, sizeof expect))
+        return 0;
+    g_hudname_back = A(EA319_HUDNAME_BACK);
+    g_hudname_skip = A(EA319_HUDNAME_SKIP);
+    rel = (int)((uintptr_t)hudname_guard - ((uintptr_t)p + 5));
+    memcpy(code + 1, &rel, 4);
+    if (!VirtualProtect(p, sizeof code, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    memcpy(p, code, sizeof code);
+    VirtualProtect(p, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, sizeof code);
+    return 1;
+}
+
 void checksum_install_319(void)
 {
     void *orig = NULL;
     int a, b;
+    if (!install_hudname_guard())
+        out("r1-mod: 3.19 HUD weapon-name site not recognised; an unregistered weapon can still crash the HUD\n");
     /* both sites call the same function: the original is set before either call can reach the hook */
     g_orig_ncs_build = (void *)A(EA319_NCS_BUILD);
-    a = patch_call(EA319_NCS_BUILD_SITE1, EA319_NCS_BUILD, (void *)ncs_build_hook, &orig);
-    b = patch_call(EA319_NCS_BUILD_SITE2, EA319_NCS_BUILD, (void *)ncs_build_hook, &orig);
+    a = patch_call(EA319_NCS_BUILD_SITE1, EA319_NCS_BUILD, (void *)ncs_build_hook_gamestate, &orig);
+    b = patch_call(EA319_NCS_BUILD_SITE2, EA319_NCS_BUILD, (void *)ncs_build_hook_lobby, &orig);
     if (!a || !b)
         out("r1-mod: 3.19 net-const build calls not recognised (%d/%d); the tables are not dumped\n", a, b);
+    g_orig_ncs_clear = (void *)A(EA319_NCS_CLEAR);
+    if (!patch_call(EA319_CS_REJECT_SITE, EA319_NCS_CLEAR, (void *)cs_reject_hook, &orig))
+        out("r1-mod: 3.19 gamestate reject call not recognised; a rejected slot is not named\n");
     command_add("cx_ncs319", cmd_cx_ncs319);
+    command_add("cx_csget", cmd_cx_csget);
+    command_add("cx_tables319", cmd_cx_tables319);
+    command_add("cx_loaded319", cmd_cx_loaded319);
+    command_add("cx_weapanims319", cmd_cx_weapanims319);
+    command_add("cx_weaptimes319", cmd_cx_weaptimes319);
+    command_add("cx_weapdefs319", cmd_cx_weapdefs319);
+    command_add("cx_weapdefidx319", cmd_cx_weapdefidx319);
+    command_add("cx_weappredict", cmd_cx_weappredict);
+    command_add("cx_wlog", cmd_cx_wlog);
+    command_add("cx_action319", cmd_cx_action319);
+    command_add("cx_attach319", cmd_cx_attach319);
+    command_add("cx_market319", cmd_cx_market319);
+    command_add("cx_parts319", cmd_cx_parts319);
+    command_add("cx_anims319", cmd_cx_anims319);
+    g_orig_ps_read = (void *)A(EA319_PS_READ);
+    if (!patch_call(EA319_PS_READ_SITE, EA319_PS_READ, (void *)ps_read_hook, &orig))
+        out("r1-mod: 3.19 player-state reader call not recognised; cx_weappredict unavailable\n");
 }

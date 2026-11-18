@@ -255,10 +255,18 @@ static void __cdecl cmd_connect(void)
         CreateThread(NULL, 0, gdvars_later, NULL, 0, NULL);
 }
 
+/* cx_net [off]   direct mode stays on after a `connect` until switched off: while it is on, every host address the
+ * game resolves (a lobby start too) is replaced by the direct target and played unencrypted. On 3.19 that sent
+ * lobby starts for 28962 to an earlier `connect` target (2026-11-16). `cx_net off` returns to the lobby path. */
 static void __cdecl cmd_cx_net(void)
 {
-    out("net: direct=%ld sent=%ld received=%ld hooks installed\n", (long)g_direct_active, g_sent,
-        g_received);
+    if (Cmd_Argc() >= 2 && !strcmp(Cmd_Argv(1), "off")) {
+        InterlockedExchange(&g_direct_active, 0);
+        out("net: direct connect off; joins go through the lobby again\n");
+        return;
+    }
+    out("net: direct=%ld sent=%ld received=%ld hooks installed%s\n", (long)g_direct_active, g_sent,
+        g_received, g_direct_active ? " (lobby starts are redirected to the direct target; cx_net off)" : "");
 }
 
 /* A client that joins a remote server never runs the level start path (0x566940) that calls
