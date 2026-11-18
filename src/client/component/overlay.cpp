@@ -210,7 +210,10 @@ static bool any_open(void)
 /* ---- console panel (render thread, under g_imgui) ---- */
 
 struct Match {
-    std::string name, value;
+    std::string name, value; /* value empty: an engine command */
+    std::string type, domain, reset;
+    int type_id = -1;
+    bool is_default = true;
 };
 static char g_input[1024];
 static std::vector<std::string> g_history;
@@ -274,12 +277,40 @@ static void clear_console(void)
     LeaveCriticalSection(&g_lines.cs);
 }
 
-static void collect_match(const char *name, const char *value, void *ctx)
+static void collect_match(const char *name, const struct r1_dvar *d, void *ctx)
 {
     Match m;
     m.name = name;
-    m.value = value ? to_utf8(value) : "";
+    if (d) {
+        m.value = to_utf8(d->value);
+        m.type = d->type_name;
+        m.type_id = d->type;
+        m.domain = to_utf8(d->domain);
+        m.reset = to_utf8(d->reset);
+        m.is_default = d->is_default != 0;
+    } else {
+        /* a command: its argument forms and description, when docs/CLIENT.md has them */
+        const char *args = NULL, *desc = NULL;
+        if (r1_command_usage(name, &args, &desc)) {
+            m.value = args[0] ? args : "(no arguments)";
+            m.domain = desc;
+        }
+    }
     ((std::vector<Match> *)ctx)->push_back(m);
+}
+
+/* a colour per dvar type, so a bool, a number, a list and text read apart at a glance */
+static ImVec4 type_colour(int type)
+{
+    switch (type) {
+    case 0: return ImVec4(0.45f, 0.95f, 0.45f, 1.0f);           /* bool: green */
+    case 5: return ImVec4(1.0f, 0.85f, 0.35f, 1.0f);            /* int: amber */
+    case 1: case 2: case 3: case 4: return ImVec4(1.0f, 0.65f, 0.3f, 1.0f); /* float, vec: orange */
+    case 6: return ImVec4(0.8f, 0.6f, 1.0f, 1.0f);              /* enum: violet */
+    case 7: return ImVec4(0.55f, 0.85f, 1.0f, 1.0f);            /* string: light blue */
+    case 8: return ImVec4(1.0f, 0.55f, 0.75f, 1.0f);            /* color: pink */
+    default: return ImVec4(0.7f, 0.7f, 0.7f, 1.0f);
+    }
 }
 
 static std::string first_token(const char *s)
@@ -589,16 +620,35 @@ static void draw_console(void)
         ImGui::Begin("##r1complete", NULL,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings);
-        if (ImGui::BeginTable("##m", 2, ImGuiTableFlags_SizingFixedFit)) {
+        /* name | type | value | what it accepts (and the default when the value differs) */
+        if (ImGui::BeginTable("##m", 4, ImGuiTableFlags_SizingFixedFit)) {
             for (size_t i = 0; i < g_matches.size(); ++i) {
+                const Match &m = g_matches[i];
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(g_matches[i].name.c_str());
+                ImGui::TextUnformatted(m.name.c_str());
                 ImGui::TableNextColumn();
-                if (g_matches[i].value.empty())
-                    ImGui::TextDisabled("command");
+                if (m.type_id < 0) {
+                    /* a command: what it takes (docs/CLIENT.md, command_usage.h) and what it does */
+                    ImGui::TextColored(ImVec4(0.95f, 0.95f, 0.95f, 0.7f), "command");
+                    if (m.value.empty())
+                        continue;
+                    ImGui::TableNextColumn();
+                    ImGui::TextColored(ImVec4(0.75f, 0.9f, 0.75f, 1.0f), "%s", m.value.c_str());
+                    ImGui::TableNextColumn();
+                    std::string what = m.domain.size() > 90 ? m.domain.substr(0, 87) + "..." : m.domain;
+                    ImGui::TextDisabled("%s", what.c_str());
+                    continue;
+                }
+                ImGui::TextColored(type_colour(m.type_id), "%s", m.type.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(m.value.c_str());
+                ImGui::TableNextColumn();
+                std::string acc = m.domain.size() > 90 ? m.domain.substr(0, 87) + "..." : m.domain;
+                if (m.is_default)
+                    ImGui::TextDisabled("%s", acc.c_str());
                 else
-                    ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s", g_matches[i].value.c_str());
+                    ImGui::TextDisabled("%s   default %s", acc.c_str(), m.reset.c_str());
             }
             ImGui::EndTable();
         }
@@ -1408,6 +1458,11 @@ static bool is_release(UINT m)
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     bool was_open = any_open();
+    /* cx_rawinput: the mouse's own counts, summed for the game's next mouse move; the message still goes on */
+    if (m == WM_INPUT)
+        rawmouse_input((intptr_t)l);
+    else if (m == WM_KILLFOCUS || m == WM_SETFOCUS)
+        rawmouse_focus();
     if (m == WM_KEYDOWN && !(l & (1 << 30))) {
         if (w == g_console_key) {
             if (!g_console_open)
@@ -1450,6 +1505,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (!is_release(m))
             return 0;
     }
+    /* cx_bind: a bound key in a match is r1-mod's, the game does not see it */
+    if (!was_open && binds_key(m, (uintptr_t)w, (intptr_t)l))
+        return 0;
     return g_unicode ? CallWindowProcW(g_orig_wndproc, h, m, w, l) : CallWindowProcA(g_orig_wndproc, h, m, w, l);
 
 toggled:
@@ -1481,6 +1539,7 @@ extern "C" void overlay_game_frame(void)
             r1_log("overlay: input hooked on window 0x%p\n", (void *)h);
         }
     }
+    rawmouse_frame(g_hwnd); /* cx_rawinput: raw mouse registered on the game's window */
     /* keep the game's console catcher set while a panel is open: the mouse is freed, not re-centred */
     volatile LONG *catchers = (volatile LONG *)r1_addr(g_eng.keycatchers);
     if (any_open()) {

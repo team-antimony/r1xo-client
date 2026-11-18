@@ -147,10 +147,13 @@ static int __cdecl send_hook(int size, const void *data, unsigned a0, unsigned a
         to.sin_addr.s_addr = a1;
         to.sin_port = *(unsigned short *)&a2;
         n = sendto(g_sock, (const char *)data, size, 0, (struct sockaddr *)&to, sizeof to);
-        if (n >= 0)
+        if (n >= 0) {
             g_sent++;
+            hudinfo_packet_out(data, size);
+        }
         return n >= 0 ? n : -7;
     }
+    hudinfo_packet_out(data, size);
     return g_orig_send(size, data, a0, a1, a2, a3, a4, handle);
 }
 
@@ -163,10 +166,16 @@ static int __cdecl recv_hook(unsigned *out, char *buf, int maxlen)
         if (n > 0) {
             fill_direct_netadr(out, from.sin_addr.s_addr, from.sin_port);
             g_received++;
+            hudinfo_packet_in(out, buf, n);
             return n;
         }
     }
-    return g_orig_recv(out, buf, maxlen);
+    {
+        int n = g_orig_recv(out, buf, maxlen);
+        if (n > 0)
+            hudinfo_packet_in(out, buf, n);
+        return n;
+    }
 }
 
 int direct_connect_install(void)

@@ -109,6 +109,7 @@ static int usable_clip(const unsigned char *parts)
  * pointer set, names turned into this client's script strings (SL_GetStringOfSize 0x5F73A0, as the zone loader
  * sub_485710 does). A clip with a back-referenced array or a delta part is refused rather than guessed. */
 #define VA_SL_GET_STRING_OF_SIZE 0x5F73A0u /* cdecl unsigned (const char *, int user, size_t size with NUL) */
+#define VA_SL_GET_STRING_OF_SIZE_319 0x74BD10u /* 3.19.26.22: the same function (byte-identical start) */
 #define MAX_BUNDLE_CLIPS 512
 #define XA_INLINE 0xFFFFFFFFu
 
@@ -133,7 +134,8 @@ static void *aligned_copy(const unsigned char *src, size_t n)
 
 static unsigned sl_string(const char *s)
 {
-    return ((unsigned(__cdecl *)(const char *, int, size_t))A(VA_SL_GET_STRING_OF_SIZE))(s, 4, strlen(s) + 1) & 0xFFFF;
+    unsigned va = g_engine && g_engine->build == BUILD_RETAIL_319 ? VA_SL_GET_STRING_OF_SIZE_319 : VA_SL_GET_STRING_OF_SIZE;
+    return ((unsigned(__cdecl *)(const char *, int, size_t))A(va))(s, 4, strlen(s) + 1) & 0xFFFF;
 }
 
 /* one clip: d/n = serialized bytes, names = bone names then notify names. NULL when it cannot be rebuilt. */
@@ -291,6 +293,17 @@ static void *bundle_clip(const char *name)
         if (!_stricmp(g_bundle[i].name, name))
             return g_bundle[i].parts;
     return NULL;
+}
+
+/* for legacy_anims.c (3.19): the same bundles and clips; the bundle's XAnimParts header is 3.19's too (88 bytes) */
+int weapon_anims_load_bundle(const char *file)
+{
+    return load_bundle(file);
+}
+
+void *weapon_anims_bundle_clip(const char *name)
+{
+    return bundle_clip(name);
 }
 
 static void *quick_clip(void *parts)

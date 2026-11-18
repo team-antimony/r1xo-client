@@ -28,6 +28,8 @@ static char g_match_target[64];
 static int room_slot_free(void)
 {
     int i;
+    if (g_engine && g_engine->build == BUILD_RETAIL_319)
+        return 1; /* 3.19's room pool is not mapped yet: room_later's leave-then-create order is all it gets */
     __try {
         for (i = 0; i < ROOM_POOL_SLOTS; i++)
             if (*(volatile unsigned char *)(A(VA_ROOM_POOL) + ROOM_POOL_STRIDE * i) == 0)
@@ -101,6 +103,73 @@ static void request_start(const char *who)
     out("%s: StartGame requested for %s%s\n", who, g_match_target, g_match_password[0] ? " (with join password)" : "");
 }
 
+/* The server's map and gametype from its getstatus reply (value of `key` in the info line), 1 = found. */
+static int status_value(const char *reply, const char *key, char *out, size_t n)
+{
+    char pattern[64];
+    const char *s, *e;
+    _snprintf(pattern, sizeof pattern - 1, "\\%s\\", key);
+    pattern[sizeof pattern - 1] = 0;
+    if (!(s = strstr(reply, pattern)))
+        return 0;
+    s += strlen(pattern);
+    e = s + strcspn(s, "\\\n");
+    if (e == s || (size_t)(e - s) >= n)
+        return 0;
+    memcpy(out, s, (size_t)(e - s));
+    out[e - s] = 0;
+    return 1;
+}
+
+/* 3.19, before a StartGame that does not come from the room's own start: preload the server's map and mode with the
+ * client's own `preloadmap <map> <gametype>` (0x470750 -> sub_5C7C70 -> zone list sub_49E600, which adds
+ * common_gametype_mp for the multiplayer modes), as the room's start does. Without it the gametype zone loaded only
+ * after the gamestate, the client numbered composed guns 88 lower than the server (1136 vs 1224) and every browser
+ * join failed with error 181 (2026-11-18). */
+static void preload_server_match(void)
+{
+    char ip[48], reply[4096], map[64], mode[32], line[160];
+    unsigned short port = 28960;
+    struct sockaddr_in to;
+    SOCKET s;
+    DWORD timeout = 1500;
+    int n;
+    const char *space;
+    if (!g_engine || g_engine->build != BUILD_RETAIL_319)
+        return;
+    space = strchr(g_match_target, ' ');
+    _snprintf(ip, sizeof ip - 1, "%.*s", space ? (int)(space - g_match_target) : (int)strlen(g_match_target), g_match_target);
+    ip[sizeof ip - 1] = 0;
+    if (space)
+        port = (unsigned short)atoi(space + 1);
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_port = htons(port);
+    to.sin_addr.s_addr = inet_addr(ip);
+    if (to.sin_addr.s_addr == INADDR_NONE || (s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == INVALID_SOCKET) {
+        out("cx_match: no preload (cannot query %s)\n", g_match_target);
+        return;
+    }
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+    sendto(s, "\xff\xff\xff\xffgetstatus\n", 14, 0, (struct sockaddr *)&to, sizeof to);
+    n = recvfrom(s, reply, sizeof reply - 1, 0, NULL, NULL);
+    closesocket(s);
+    if (n <= 0) {
+        out("cx_match: no preload (%s did not answer getstatus)\n", g_match_target);
+        return;
+    }
+    reply[n] = 0;
+    if (!status_value(reply, "mapname", map, sizeof map) || !status_value(reply, "g_gametype", mode, sizeof mode) ||
+        strpbrk(map, " ;\"") || strpbrk(mode, " ;\"")) {
+        out("cx_match: no preload (no map / gametype in %s's status)\n", g_match_target);
+        return;
+    }
+    _snprintf(line, sizeof line - 1, "preloadmap %s %s\n", map, mode);
+    line[sizeof line - 1] = 0;
+    Cbuf_AddText(line);
+    out("cx_match: preloading %s %s (the server's map and mode) before the start\n", map, mode);
+}
+
 /* param: 1 = start the match once the room exists (cx_match), 0 = only the room (cx_room) */
 static DWORD WINAPI room_later(LPVOID param)
 {
@@ -116,6 +185,7 @@ static DWORD WINAPI room_later(LPVOID param)
         out("cx_room: room created; edit classes in the room, then cx_start (or the room's start button)\n");
         return 0;
     }
+    preload_server_match();
     Sleep(3000);
     request_start("cx_match");
     return 0;
@@ -340,7 +410,8 @@ void match_register(void)
     command_add("cx_room", cmd_cx_room);
     command_add("cx_start", cmd_cx_start);
     command_add("cx_match", cmd_cx_match);
-    install_motd_hint();
+    if (!g_engine || g_engine->build != BUILD_RETAIL_319)
+        install_motd_hint(); /* QA's UI command table; 3.19's loading screen is Scaleform */
 }
 
 /* "ip port" of the last cx_match / cx_start target, "" before the first (fsmod.c rejoins with it) */

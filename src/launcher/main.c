@@ -14,29 +14,62 @@
  *    finishes, LoadLibraryA runs in a remote thread (DllMain installs the loopback STUN/connect redirects, which
  *    must precede Demonware start-up), then the entry bytes are restored. r1-mod.dll then skips the onboarding
  *    screen whose matchmaking search otherwise ends in "server busy", applies playerdata, stats and the name.
+ *
+ * Started with no arguments from Explorer, Steam or Proton (no console of its own to share) it opens the launcher
+ * window (gui.c) for settings and profiles; any launch option, or a start from a terminal, launches straight from
+ * the command line as before. --help lists the options.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <windows.h>
 #include <iphlpapi.h>
 #include <tlhelp32.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "version.h"
 #include "inject.h"
-#define SECTION "r1-mod"
+#include "launcher.h"
 #pragma comment(lib, "iphlpapi.lib")
 
-static char g_dir[MAX_PATH], g_ini[MAX_PATH];
+char g_dir[MAX_PATH], g_ini[MAX_PATH];
+void (*g_say_sink)(const char *text);
 
-static void cfg(const char *key, const char *def, char *out, DWORD n)
+void say(const char *fmt, ...)
+{
+    char buf[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnprintf(buf, sizeof buf - 1, fmt, ap);
+    va_end(ap);
+    buf[sizeof buf - 1] = 0;
+    if (g_say_sink) {
+        g_say_sink(buf);
+    } else {
+        fputs(buf, stdout);
+        fflush(stdout);
+    }
+}
+
+void cfg(const char *key, const char *def, char *out, DWORD n)
 {
     GetPrivateProfileStringA(SECTION, key, def, out, n, g_ini);
 }
 
-static void write_default_ini(void)
+int wine_version(char *out, size_t n)
+{
+    typedef const char *(__cdecl * get_fn)(void);
+    get_fn get = (get_fn)GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version");
+    if (!get)
+        return 0;
+    _snprintf(out, n, "%s", get());
+    out[n - 1] = 0;
+    return 1;
+}
+
+void write_default_ini(void)
 {
     static const char text[] =
         "; r1-mod launcher settings\r\n"
@@ -75,7 +108,11 @@ static void write_default_ini(void)
         "backend_cmd_319=\r\n"
         "; 1 = the 3.19 client runs without administrator rights: r1-iips.dll gives Tencent's IIPS file system\r\n"
         "; session-local names and starts IIPSHostApp.exe unelevated (it does nothing in an elevated run)\r\n"
-        "iips_noadmin_319=1\r\n";
+        "iips_noadmin_319=1\r\n"
+        "; 1 = hide the 3.19 menu buttons that have no backend yet (supply drops, crafting, theater, esports)\r\n"
+        "ui_hide_unsupported=1\r\n"
+        "; 3.19 menu theme: 0 CODO, 1 ESport, 2 SDP, 3 Dystopic, 4 Battle City, 5 Space Station; empty = the game's\r\n"
+        "ui_theme=\r\n";
     FILE *f;
     if (GetFileAttributesA(g_ini) != INVALID_FILE_ATTRIBUTES)
         return;
@@ -83,7 +120,7 @@ static void write_default_ini(void)
     if (f) {
         fwrite(text, 1, sizeof text - 1, f);
         fclose(f);
-        printf("wrote default %s\n", g_ini);
+        say("wrote default %s\n", g_ini);
     }
 }
 
@@ -123,7 +160,7 @@ static int ensure_file(const char *path, const char *want)
         return 0;
     fwrite(want, 1, strlen(want), f);
     fclose(f);
-    printf("updated %s\n", path);
+    say("updated %s\n", path);
     return 1;
 }
 
@@ -189,11 +226,11 @@ static int backend_dir(char *out, DWORD n)
 
 /* The 3.19 client's endpoints: auth 8443 and lobby 3075 (its dwauth.ini), address discovery on UDP 3074 (a default
  * built into the client), STUN 8000 (stun.ini); its own certificate (build\pki319, trusted through the 3.19
- * folder's cacert.pem) and profile database. */
+ * folder's cacert.pem) and profile database. The master (UDP 20810) runs too: the server browser reads it. */
 #define BACKEND_CMD_QA "uv run --with cryptography python -m local_auth.server --player {name} --lobby-port 3074 " \
     "--stun-port 8000"
 #define BACKEND_CMD_319 "uv run --with cryptography python -m local_auth.server --player {name} --port 8443 " \
-    "--lobby-port 3075 --discovery-port 3074 --stun-port 8000 --master-port 0 --game-server {game_server} " \
+    "--lobby-port 3075 --discovery-port 3074 --stun-port 8000 --game-server {game_server} " \
     "--certificate ../build/pki319/pki/server.pem --database ../build/profiles319.sqlite3"
 
 /* pid of the process listening on TCP port (loopback or any address), 0 if none */
@@ -267,7 +304,7 @@ static int stop_backend(DWORD pid, unsigned short auth_port)
     HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
     int i;
     if (!h || !TerminateProcess(h, 0)) {
-        printf("backend: could not stop pid %lu (error %lu); close it yourself\n", pid, GetLastError());
+        say("backend: could not stop pid %lu (error %lu); close it yourself\n", pid, GetLastError());
         if (h)
             CloseHandle(h);
         return 0;
@@ -292,11 +329,11 @@ static int check_running_backend(const char *dir, unsigned short auth_port)
         return port_open(auth_port) ? -1 : 0;
     process_name(owner, exe, sizeof exe);
     if (dir && read_pid_record(dir, auth_port, &rec_pid, &started) && rec_pid == owner) {
-        printf("backend: stopping the running r1-mod backend (pid %lu) to start a fresh one\n", owner);
+        say("backend: stopping the running r1-mod backend (pid %lu) to start a fresh one\n", owner);
     } else if (!_stricmp(exe, "python.exe")) {
-        printf("backend: stopping an r1-mod backend without a pid record (pid %lu, an older version)\n", owner);
+        say("backend: stopping an r1-mod backend without a pid record (pid %lu, an older version)\n", owner);
     } else {
-        printf("backend: 127.0.0.1:%u is held by %s (pid %lu), not r1-mod's backend; close it and launch again\n",
+        say("backend: 127.0.0.1:%u is held by %s (pid %lu), not r1-mod's backend; close it and launch again\n",
                auth_port, exe, owner);
         return -1;
     }
@@ -313,19 +350,25 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
-    HANDLE out;
+    HANDLE out, in;
     int i, have_dir, state;
-    cfg("start_backend", "1", tmpl, sizeof tmpl);
+    /* start_backend=0: someone else runs the backend (by hand, or natively on Linux next to Wine / Proton, where
+     * the port's owner is not a Windows process at all), so whatever answers is left alone */
+    if (!GetPrivateProfileIntA(SECTION, "start_backend", 1, g_ini)) {
+        if (port_open(auth_port) && port_open(lobby_port)) {
+            say("backend: start_backend=0, using the one answering on 127.0.0.1:%u / %u\n", auth_port, lobby_port);
+            return 1;
+        }
+        say("backend: start_backend=0 and nothing answers on 127.0.0.1:%u / %u; start it yourself\n", auth_port,
+            lobby_port);
+        return 0;
+    }
     have_dir = backend_dir(dir, sizeof dir);
     state = check_running_backend(have_dir ? dir : NULL, auth_port);
     if (state != 0)
         return state;
-    if (atoi(tmpl) == 0) {
-        printf("backend: not running and start_backend=0; start it yourself\n");
-        return 0;
-    }
     if (!have_dir) {
-        printf("backend: no backend\\ folder found above %s; set backend_dir in r1-mod.ini\n", g_dir);
+        say("backend: no backend\\ folder found above %s; set backend_dir in r1-mod.ini\n", g_dir);
         return 0;
     }
     cfg(cmd_key, cmd_default, tmpl, sizeof tmpl);
@@ -350,30 +393,37 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
     si.hStdOutput = si.hStdError = out;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    printf("backend: starting in %s: %s\n", dir, cmd);
+    /* NUL, not our own stdin: started from the window the launcher has no console, and an invalid stdin handle
+     * makes uv fail with "Failed to spawn: python ... The handle is invalid" */
+    in = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    si.hStdInput = in;
+    say("backend: starting in %s: %s\n", dir, cmd);
     if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, dir, &si, &pi)) {
-        printf("backend: start failed (error %lu)\n", GetLastError());
+        say("backend: start failed (error %lu)\n", GetLastError());
         if (out != INVALID_HANDLE_VALUE)
             CloseHandle(out);
+        if (in != INVALID_HANDLE_VALUE)
+            CloseHandle(in);
         return 0;
     }
     CloseHandle(pi.hThread);
     if (out != INVALID_HANDLE_VALUE)
         CloseHandle(out);
+    if (in != INVALID_HANDLE_VALUE)
+        CloseHandle(in);
     for (i = 0; i < 60; i++) {
         if (port_open(auth_port) && port_open(lobby_port)) {
-            printf("backend: up (pid %lu, log %s)\n", pi.dwProcessId, log);
+            say("backend: up (pid %lu, log %s)\n", pi.dwProcessId, log);
             CloseHandle(pi.hProcess);
             return 1;
         }
         if (WaitForSingleObject(pi.hProcess, 500) == WAIT_OBJECT_0) {
-            printf("backend: exited early, see %s\n", log);
+            say("backend: exited early, see %s\n", log);
             CloseHandle(pi.hProcess);
             return 0;
         }
     }
-    printf("backend: ports %u/%u not open after 30 s, see %s\n", auth_port, lobby_port, log);
+    say("backend: ports %u/%u not open after 30 s, see %s\n", auth_port, lobby_port, log);
     CloseHandle(pi.hProcess);
     return 0;
 }
@@ -398,14 +448,27 @@ static DWORD running_client(const char *exe)
     return pid;
 }
 
+DWORD any_client_running(void)
+{
+    char exe[MAX_PATH], *slash;
+    DWORD pid;
+    cfg("game_exe", "codoMP_client_shipRetail_loosefs_v2.exe", exe, sizeof exe);
+    slash = strrchr(exe, '\\');
+    if ((pid = running_client(slash ? slash + 1 : exe)) != 0)
+        return pid;
+    cfg("game_exe_319", "cod319_1649370_unpacked.exe", exe, sizeof exe);
+    slash = strrchr(exe, '\\');
+    return running_client(slash ? slash + 1 : exe);
+}
+
 /* Load the DLLs at the entry point (src/common/inject.h), r1-iips.dll first when it is given. */
 static int inject(PROCESS_INFORMATION *pi, const char *const *dlls, int count)
 {
     int ok[2] = {0, 0}, i, n = inject_dlls(pi, dlls, count, ok);
     if (!n && !ok[0])
-        printf("inject: entry point never reached or nothing loaded\n");
+        say("inject: entry point never reached or nothing loaded\n");
     for (i = 0; i < count; i++)
-        printf("inject: %s %s\n", dlls[i], ok[i] ? "loaded" : "FAILED");
+        say("inject: %s %s\n", dlls[i], ok[i] ? "loaded" : "FAILED");
     return ok[count - 1]; /* r1-mod.dll is always last and required */
 }
 
@@ -443,65 +506,48 @@ static int patch_mem_319(HANDLE proc)
         SIZE_T done;
         DWORD old;
         if (!ReadProcessMemory(proc, addr, have, p->len, &done) || done != (SIZE_T)p->len) {
-            printf("319: cannot read patch site 0x%06lx (error %lu)\n", p->va, GetLastError());
+            say("319: cannot read patch site 0x%06lx (error %lu)\n", p->va, GetLastError());
             return 0;
         }
         if (memcmp(have, p->before, p->len) != 0) {
-            printf("319: patch site 0x%06lx is not the known unpacked 1649370 image; refusing to patch\n", p->va);
+            say("319: patch site 0x%06lx is not the known unpacked 1649370 image; refusing to patch\n", p->va);
             return 0;
         }
         if (!VirtualProtectEx(proc, addr, p->len, PAGE_EXECUTE_READWRITE, &old) ||
             !WriteProcessMemory(proc, addr, p->after, p->len, &done) || done != (SIZE_T)p->len) {
-            printf("319: cannot write patch at 0x%06lx (error %lu)\n", p->va, GetLastError());
+            say("319: cannot write patch at 0x%06lx (error %lu)\n", p->va, GetLastError());
             return 0;
         }
         VirtualProtectEx(proc, addr, p->len, old, &old);
         FlushInstructionCache(proc, addr, p->len);
     }
-    printf("319: protection-object skip applied (TerSafe/ACE not initialised)\n");
+    say("319: protection-object skip applied (TerSafe/ACE not initialised)\n");
     return 1;
 }
 
-int main(int argc, char **argv)
+int launch_game(const struct launch_opts *o)
 {
     char name[64], game_dir[MAX_PATH], game_exe[MAX_PATH], extra[512], path[MAX_PATH], dll[MAX_PATH];
-    char cmdline[2048], build[16], iips_dll[MAX_PATH];
+    char cmdline[2048], build[16], iips_dll[MAX_PATH], profile[PROFILE_NAME_MAX];
     const char *dlls[2];
     int ndll = 0;
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     WSADATA wsa;
     DWORD pid, code = 0;
-    int i, wait = 1, skip_intro = -1; /* -1: r1-mod.ini decides */
-    int is319 = -1;                   /* -1: r1-mod.ini decides */
+    int wait = o->wait, skip_intro = o->skip_intro, is319 = o->is319;
     char *slash, *exe_name;
 
-    for (i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--no-wait"))
-            wait = 0;
-        else if (!strcmp(argv[i], "--skip-intro"))
-            skip_intro = 1;
-        else if (!strcmp(argv[i], "--intro"))
-            skip_intro = 0;
-        else if (!strcmp(argv[i], "--319"))
-            is319 = 1;
-        else if (!strcmp(argv[i], "--qa"))
-            is319 = 0;
-    }
-    printf("r1-mod launcher %s\n", R1_VERSION_LONG);
-    GetModuleFileNameA(NULL, g_dir, sizeof g_dir);
-    slash = strrchr(g_dir, '\\');
-    if (slash)
-        slash[1] = 0;
-    _snprintf(g_ini, sizeof g_ini, "%sr1-mod.ini", g_dir);
     _snprintf(dll, sizeof dll, "%sr1-mod.dll", g_dir);
     write_default_ini();
+    profile_active(profile, sizeof profile);
+    say("profile: %s\n", profile);
     if (is319 < 0) {
         cfg("build", "qa", build, sizeof build);
         is319 = (_stricmp(build, "319") == 0 || _stricmp(build, "3.19") == 0);
     }
     if (GetFileAttributesA(dll) == INVALID_FILE_ATTRIBUTES) {
-        printf("missing %s\n", dll);
+        say("missing %s\n", dll);
         return 1;
     }
 
@@ -513,7 +559,7 @@ int main(int argc, char **argv)
         cfg("name", "player", name, sizeof name);
         cfg("game_dir_319", "", game_dir, sizeof game_dir);
         if (!game_dir[0]) {
-            printf("set game_dir_319 in %s to your 3.19.26.22 install folder\n", g_ini);
+            say("set game_dir_319 in %s to your 3.19.26.22 install folder\n", g_ini);
             return 1;
         }
         cfg("game_exe_319", "cod319_1649370_unpacked.exe", game_exe, sizeof game_exe);
@@ -523,7 +569,7 @@ int main(int argc, char **argv)
         else
             _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
         if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
-            printf("missing 3.19 client image %s (set game_exe_319 in %s)\n", path, g_ini);
+            say("missing 3.19 client image %s (set game_exe_319 in %s)\n", path, g_ini);
             return 1;
         }
         exe_name = (slash = strrchr(path, '\\')) ? slash + 1 : path;
@@ -532,13 +578,13 @@ int main(int argc, char **argv)
         cfg("name", "player", name, sizeof name);
         cfg("game_dir", "", game_dir, sizeof game_dir);
         if (!game_dir[0]) {
-            printf("set game_dir in %s to your unpacked QA 3.3.3.3 game folder (see README.md)\n", g_ini);
+            say("set game_dir in %s to your unpacked QA 3.3.3.3 game folder (see README.md)\n", g_ini);
             return 1;
         }
         cfg("game_exe", "codoMP_client_shipRetail_loosefs_v2.exe", game_exe, sizeof game_exe);
         cfg("extra_args", "", extra, sizeof extra);
         if (strpbrk(name, "\" \t")) {
-            printf("name must not contain spaces or quotes: \"%s\"\n", name);
+            say("name must not contain spaces or quotes: \"%s\"\n", name);
             return 1;
         }
         exe_name = game_exe;
@@ -546,7 +592,7 @@ int main(int argc, char **argv)
     }
 
     if ((pid = running_client(exe_name)) != 0) {
-        printf("the client is already running (pid %lu); close it first\n", pid);
+        say("the client is already running (pid %lu); close it first\n", pid);
         return 1;
     }
 
@@ -565,7 +611,7 @@ int main(int argc, char **argv)
         case -1:
             return 1;
         case 0:
-            printf("continuing without a confirmed backend; the client will stop with error 100\n");
+            say("continuing without a confirmed backend; the client will stop with error 100\n");
         }
         _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
         _snprintf(cmdline, sizeof cmdline,
@@ -581,7 +627,7 @@ int main(int argc, char **argv)
         case -1:
             return 1;
         case 0:
-            printf("continuing without a confirmed backend; the client will stop with a lobby service error\n");
+            say("continuing without a confirmed backend; the client will stop with a lobby service error\n");
         }
         if (game_exe[0] && (strchr(game_exe, ':') || game_exe[0] == '\\'))
             _snprintf(path, sizeof path, "%s", game_exe);
@@ -592,16 +638,18 @@ int main(int argc, char **argv)
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
     if (!CreateProcessA(path, cmdline, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, game_dir, &si, &pi)) {
-        printf("could not start %s (error %lu)\n", path, GetLastError());
+        say("could not start %s (error %lu)\n", path, GetLastError());
         return 1;
     }
     if (is319)
-        printf("client: pid %lu (3.19.26.22, console only)\n", pi.dwProcessId);
+        say("client: pid %lu (3.19.26.22, console only)\n", pi.dwProcessId);
     else
-        printf("client: pid %lu, player \"%s\"\n", pi.dwProcessId, name);
+        say("client: pid %lu, player \"%s\"\n", pi.dwProcessId, name);
     if (is319 && !patch_mem_319(pi.hProcess)) {
-        printf("patching failed; terminating the client\n");
+        say("patching failed; terminating the client\n");
         TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
         return 1;
     }
     /* r1-iips.dll (3.19, iips_noadmin_319=1): before r1-mod.dll, so it is in place before IIPS starts */
@@ -610,21 +658,146 @@ int main(int argc, char **argv)
         if (GetFileAttributesA(iips_dll) != INVALID_FILE_ATTRIBUTES)
             dlls[ndll++] = iips_dll;
         else
-            printf("missing %s: the 3.19 client will need administrator rights\n", iips_dll);
+            say("missing %s: the 3.19 client will need administrator rights\n", iips_dll);
     }
     dlls[ndll++] = dll;
     if (!inject(&pi, dlls, ndll)) {
-        printf("injection failed; terminating the client\n");
+        say("injection failed; terminating the client\n");
         TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
         return 1;
     }
     if (wait) {
-        printf("waiting for the client to exit (Ctrl+C leaves it running)\n");
+        say(g_say_sink ? "waiting for the client to exit\n"
+                       : "waiting for the client to exit (Ctrl+C leaves it running)\n");
         WaitForSingleObject(pi.hProcess, INFINITE);
         GetExitCodeProcess(pi.hProcess, &code);
-        printf("client exited with code 0x%08lx\n", code);
+        say("client exited with code 0x%08lx\n", code);
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return 0;
+}
+
+static void usage(void)
+{
+    say("usage: r1-mod.exe [options]\n"
+        "  with no options, started from Explorer, Steam or Proton: opens the launcher window;\n"
+        "  started from a terminal, or with any launch option: launches from the command line\n"
+        "\n"
+        "  --gui                 open the launcher window (with --profile / --set applied first)\n"
+        "  --cli                 launch without the window\n"
+        "  --profile <name>      make <name> the active profile (a new name copies the active one)\n"
+        "  --list-profiles       list the profiles (* = active) and exit\n"
+        "  --set <key>=<value>   change an [r1-mod] setting in the active profile (repeatable, saved)\n"
+        "  --no-launch           apply --profile / --set and exit without launching\n"
+        "  --qa | --319          which client to start (default: build= in r1-mod.ini)\n"
+        "  --skip-intro | --intro  skip or play the start-up videos (default: skip_intro=)\n"
+        "  --no-wait             return once the client is injected instead of waiting for it to exit\n"
+        "  --help                this text\n");
+}
+
+/* 1 when this process has a console to itself (Windows made one for a start from Explorer or a shortcut) or none at
+ * all (Steam, Proton, a desktop launcher under Wine); 0 when it shares the console of the shell that started it */
+static int own_console(void)
+{
+    DWORD list[4];
+    if (!GetConsoleWindow())
+        return 1;
+    return GetConsoleProcessList(list, 4) <= 1;
+}
+
+int main(int argc, char **argv)
+{
+    struct launch_opts o = {1, -1, -1};
+    const char *profile = NULL, *sets[64];
+    char wine[64], *slash;
+    int i, nsets = 0, gui = -1, list = 0, no_launch = 0;
+
+    GetModuleFileNameA(NULL, g_dir, sizeof g_dir);
+    slash = strrchr(g_dir, '\\');
+    if (slash)
+        slash[1] = 0;
+    _snprintf(g_ini, sizeof g_ini, "%sr1-mod.ini", g_dir);
+
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--no-wait"))
+            o.wait = 0;
+        else if (!strcmp(a, "--skip-intro"))
+            o.skip_intro = 1;
+        else if (!strcmp(a, "--intro"))
+            o.skip_intro = 0;
+        else if (!strcmp(a, "--319"))
+            o.is319 = 1;
+        else if (!strcmp(a, "--qa"))
+            o.is319 = 0;
+        else if (!strcmp(a, "--gui"))
+            gui = 1;
+        else if (!strcmp(a, "--cli"))
+            gui = 0;
+        else if (!strcmp(a, "--list-profiles"))
+            list = 1;
+        else if (!strcmp(a, "--no-launch"))
+            no_launch = 1;
+        else if (!strncmp(a, "--profile=", 10))
+            profile = a + 10;
+        else if (!strcmp(a, "--profile") && i + 1 < argc)
+            profile = argv[++i];
+        else if (!strncmp(a, "--set=", 6) && nsets < 64)
+            sets[nsets++] = a + 6;
+        else if (!strcmp(a, "--set") && i + 1 < argc && nsets < 64)
+            sets[nsets++] = argv[++i];
+        else if (!strcmp(a, "--help") || !strcmp(a, "-h") || !strcmp(a, "/?")) {
+            usage();
+            return 0;
+        } else {
+            say("unknown option %s\n\n", a);
+            usage();
+            return 2;
+        }
+    }
+    if (gui < 0)
+        gui = argc == 1 && own_console();
+
+    if (!gui) {
+        say("r1-mod launcher %s\n", R1_VERSION_LONG);
+        if (wine_version(wine, sizeof wine))
+            say("running under Wine %s\n", wine);
+    }
+    write_default_ini();
+    if (list) {
+        char names[PROFILE_MAX][PROFILE_NAME_MAX], active[PROFILE_NAME_MAX];
+        int n = profile_list(names, PROFILE_MAX);
+        profile_active(active, sizeof active);
+        for (i = 0; i < n; i++)
+            say("%c %s\n", strcmp(names[i], active) ? ' ' : '*', names[i]);
+        return 0;
+    }
+    if (profile && !profile_switch(profile))
+        return 1;
+    for (i = 0; i < nsets; i++) {
+        char key[128];
+        const char *eq = strchr(sets[i], '=');
+        size_t kl = eq ? (size_t)(eq - sets[i]) : 0;
+        if (!eq || !kl || kl >= sizeof key) {
+            say("--set wants key=value, not \"%s\"\n", sets[i]);
+            return 2;
+        }
+        memcpy(key, sets[i], kl);
+        key[kl] = 0;
+        WritePrivateProfileStringA(SECTION, key, eq + 1, g_ini);
+        say("set %s=%s\n", key, eq + 1);
+    }
+    if (nsets && !profile_save())
+        return 1;
+    if (gui) {
+        if (own_console())
+            FreeConsole(); /* the window replaces the console Windows opened for a double-click */
+        return gui_run();
+    }
+    if (no_launch)
+        return 0;
+    return launch_game(&o);
 }

@@ -70,7 +70,8 @@ project "client"
 	-- GSC mods for cx_mod (src\client\component\mod.c) go next to the DLL
 	postbuildcommands { '{COPYDIR} "%{wks.location}/../mods" "%{cfg.targetdir}/mods"' }
 
--- r1-mod.exe: starts the backend and the game, injects r1-mod.dll at the entry point
+-- r1-mod.exe: starts the backend and the game, injects r1-mod.dll at the entry point. A console program on purpose:
+-- from a terminal it launches as before; double-clicked (its own console) it frees the console and opens gui.c
 project "launcher"
 	kind "ConsoleApp"
 	language "C"

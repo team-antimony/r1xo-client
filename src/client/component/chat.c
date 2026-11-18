@@ -137,12 +137,70 @@ static void __cdecl cmd_cx_chat(void)
         out("chat: off (chat_to_server=0 in r1-mod.ini): the game sends chat to the lobby channel\n");
 }
 
+/* ---- 3.19: the same choice, one branch ----
+ * 3.19's message mode on Enter (0x5B57E0) builds  say "<text>"  /  say_team "<text>"  in a match and asks the room
+ * (dword 0x82E13FC, vfunc +92) whether its chat channel is up: if so the line goes to the Demonware room (+76 all,
+ * +80 team; the lobby backend then relays it to the match server, with the room's flood limit, "你不能频繁的发送信息"),
+ * else the game hands the line to the server itself (the forward at 0x5B58E5). r1-mod turns the branch after that
+ * check (0x5B58C0 jz -> jmp) so a match always takes the server path. Outside a match the function does not get
+ * there, so the lobby's chat is unchanged. cx_chat 0|1 switches at run time and saves chat_to_server. */
+#define EA319_CHAT_BRANCH 0x5B58C0u /* 74 23: jz to the server path when the room's channel is down */
+
+static int set_branch_319(int to_server)
+{
+    unsigned char *p = (unsigned char *)A(EA319_CHAT_BRANCH);
+    unsigned char want = to_server ? 0xEB : 0x74;
+    DWORD old;
+    if ((p[0] != 0x74 && p[0] != 0xEB) || p[1] != 0x23)
+        return 0;
+    if (p[0] == want)
+        return 1;
+    if (!VirtualProtect(p, 1, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    p[0] = want;
+    VirtualProtect(p, 1, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 2);
+    return 1;
+}
+
+static void __cdecl cmd_cx_chat_319(void)
+{
+    unsigned char *p = (unsigned char *)A(EA319_CHAT_BRANCH);
+    if (Cmd_Argc() >= 2) {
+        char ini[MAX_PATH];
+        int on = atoi(Cmd_Argv(1)) != 0;
+        if (!set_branch_319(on)) {
+            out("cx_chat: 3.19's chat branch at 0x%x was not recognised\n", EA319_CHAT_BRANCH);
+            return;
+        }
+        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        WritePrivateProfileStringA("r1-mod", "chat_to_server", on ? "1" : "0", ini);
+    }
+    out("chat in a match: %s\n", p[0] == 0xEB ? "to the game server (say / say_team), cx_chat 0 for the room"
+                                              : "through the lobby room (the game's own), cx_chat 1 for the server");
+}
+
+static void chat_register_319(const char *ini)
+{
+    command_add("cx_chat", cmd_cx_chat_319);
+    if (!GetPrivateProfileIntA("r1-mod", "chat_to_server", 1, ini))
+        return;
+    if (set_branch_319(1))
+        out("r1-mod: chat in a match goes to the game server (cx_chat)\n");
+    else
+        out("r1-mod: 3.19 chat branch not recognised; chat goes through the lobby room\n");
+}
+
 void chat_register(void)
 {
     char ini[MAX_PATH];
-    command_add("cx_chat", cmd_cx_chat);
     _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
     ini[sizeof ini - 1] = 0;
+    if (g_engine && g_engine->build == BUILD_RETAIL_319) {
+        chat_register_319(ini);
+        return;
+    }
+    command_add("cx_chat", cmd_cx_chat);
     if (!GetPrivateProfileIntA("r1-mod", "chat_to_server", 1, ini))
         return;
     __try {

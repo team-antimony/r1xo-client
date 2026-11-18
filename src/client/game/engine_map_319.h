@@ -79,7 +79,7 @@
 #define EA319_HWND                  0x81AA758u /* main window: set by the window procedure 0x780860 on WM_CREATE,
                                                   cleared on WM_DESTROY; compared with GetForegroundWindow 0x77AD80 */
 #define EA319_KEYCATCHERS           0x76446A8u /* int; bit 0 KEYCATCH_CONSOLE, 0x10/0x40 tested in CL_MouseMove 0x5B1490 */
-#define EA319_CONNSTATE             0x76446B0u /* keycatchers + 8 as in QA; 0 lobby, 1..8 connecting/loading, 9 in a match */
+#define EA319_CONNSTATE             0x76446B0u /* keycatchers + 8 as in QA; 0 lobby, 1..8 connecting/loading, 9 primed, 10 in a match */
 
 /* --- renderer (Direct3D 9; Direct3DCreate9Ex when d3d9.dll has it, 0xBE6370) --- */
 #define EA319_DX_D3D                0x11C0E88u /* IDirect3D9(Ex) * */

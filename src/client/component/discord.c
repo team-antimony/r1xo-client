@@ -24,13 +24,14 @@
 
 static HANDLE g_pipe = INVALID_HANDLE_VALUE;
 static volatile LONG g_want;
-static char g_app_id[32], g_image[64] = "logo";
+static char g_app_id[32], g_image[300] = "logo"; /* an asset key, or an https:// image URL (up to 256 chars for Discord) */
 static char g_sent[512];  /* the activity JSON last sent, to send only changes */
 static char g_state[200] = "off";
 static HANDLE g_wake;
 static int g_nonce;
 static time_t g_menu_since, g_match_since;
 static int g_last_conn = -1;
+#define CONNSTATE_ACTIVE 10 /* in a match, as hudinfo.c / thirdperson.c */
 
 static void set_state(const char *fmt, ...)
 {
@@ -180,10 +181,12 @@ static void build_activity(char *out_json, size_t size)
 {
     int conn = *(volatile int *)A(EA319_CONNSTATE);
     const char *map = dvar_string("mapname"), *gt = dvar_string("g_gametype");
-    char details[128], map_esc[96], mode_esc[96], image[80];
+    char details[128], map_esc[96], mode_esc[96], image[320];
     time_t since;
+    /* 0 menus, 1..8 connecting and loading, 9 primed (waiting for the first snapshot), 10 in a match: the game itself
+     * tests `>= 9` for a loaded cgame and `== 10` / `>= 10` for a running match */
     if (conn != g_last_conn) {
-        if (conn == 9 && g_last_conn != 9)
+        if (conn == CONNSTATE_ACTIVE && g_last_conn != CONNSTATE_ACTIVE)
             g_match_since = time(NULL);
         if (conn == 0 && g_last_conn != 0)
             g_menu_since = time(NULL);
@@ -199,16 +202,16 @@ static void build_activity(char *out_json, size_t size)
         since = g_menu_since;
     } else {
         _snprintf(details, sizeof details, "%s on %s", mode_esc, map_esc);
-        since = conn == 9 ? g_match_since : g_menu_since;
+        since = conn == CONNSTATE_ACTIVE ? g_match_since : g_menu_since;
     }
     _snprintf(out_json, size, "{\"details\":\"%s\",%s\"timestamps\":{\"start\":%lld},"
               "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"r1-mod\"}}",
-              details, conn > 0 && conn < 9 ? "\"state\":\"Loading\"," : "", (long long)since, image);
+              details, conn > 0 && conn < CONNSTATE_ACTIVE ? "\"state\":\"Loading\"," : "", (long long)since, image);
 }
 
 static int send_activity(const char *activity)
 {
-    char json[1024];
+    char json[1536];
     _snprintf(json, sizeof json, "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%lu,\"activity\":%s},\"nonce\":\"%d\"}",
               GetCurrentProcessId(), activity ? activity : "null", ++g_nonce);
     return write_frame(OP_FRAME, json);
@@ -220,7 +223,7 @@ static DWORD WINAPI discord_thread(LPVOID unused)
     (void)unused;
     for (;;) {
         if (g_want && g_app_id[0]) {
-            char activity[512];
+            char activity[1024];
             if (g_pipe == INVALID_HANDLE_VALUE && !connect_discord()) {
                 if (!logged_wait && g_want)
                     out("discord: Discord is not running; trying again every 30 s\n");

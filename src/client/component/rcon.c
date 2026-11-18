@@ -1,6 +1,7 @@
 /* ---- remote console ----
  * The QA client has no rcon command (only map_restart and devmap, which start a local map). cx_rcon sends
- * "rcon <password> <command>" out of band to the server in [r1-mod] rcon_address (default 127.0.0.1:28960) with
+ * "rcon <password> <command>" out of band to the server in [r1-mod] rcon_address (unset: the server last joined
+ * through cx_match or the browser, else 127.0.0.1:28960) with
  * rcon_password (default r1modlocal, what tools\dev\run_native.ps1 sets) and prints the server's replies. The reply
  * wait runs on its own thread so the game never blocks on it. */
 #include "std_include.h"
@@ -25,7 +26,16 @@ int rcon_exec(const char *line, char *reply, size_t reply_size)
     if (reply && reply_size)
         reply[0] = 0;
     _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "rcon_address", "127.0.0.1:28960", target, sizeof target, ini);
+    /* rcon_address when set; else the server last joined through cx_match / the browser ("ip port"); else 28960 */
+    GetPrivateProfileStringA("r1-mod", "rcon_address", "", target, sizeof target, ini);
+    if (!target[0]) {
+        const char *last = match_last_target(), *sp = strchr(last, ' ');
+        if (last[0] && sp)
+            _snprintf(target, sizeof target - 1, "%.*s:%s", (int)(sp - last), last, sp + 1);
+        else
+            _snprintf(target, sizeof target - 1, "127.0.0.1:28960");
+        target[sizeof target - 1] = 0;
+    }
     GetPrivateProfileStringA("r1-mod", "rcon_password", "r1modlocal", password, sizeof password, ini);
     if (!parse_target(target, &ip, &port)) {
         out("cx_rcon: bad rcon_address \"%s\" in r1-mod.ini\n", target);
@@ -124,8 +134,32 @@ static void rcon_async(const char *line)
         CloseHandle(t);
 }
 
+/* 3.19: the slot of the status row that carries this player's name (r1-mod.ini name=, which r1-mod gives the game);
+ * blocking (an rcon round trip), so only from a worker thread. -1 when not found. */
+static int own_slot_from_status(void)
+{
+    char ini[MAX_PATH], name[64], reply[8192], *line, *next;
+    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    GetPrivateProfileStringA("r1-mod", "name", "", name, sizeof name, ini);
+    if (!name[0] || !rcon_exec("status", reply, sizeof reply))
+        return -1;
+    for (line = reply; line && *line; line = next) {
+        const char *p = line;
+        next = strchr(line, '\n');
+        if (next)
+            *next++ = 0;
+        while (*p == ' ')
+            p++;
+        if (isdigit((unsigned char)*p) && strstr(line, name))
+            return atoi(p);
+    }
+    return -1;
+}
+
 static int own_slot(void)
 {
+    if (g_engine && g_engine->build == BUILD_RETAIL_319)
+        return -2; /* worked out on the worker thread (own_slot_from_status) */
     __try {
         unsigned key = *(volatile unsigned *)A(0x7817BA8u);
         unsigned cg = ((volatile unsigned *)A(0x1A19510u))[key] ^ 0xFBB2C97Au;
@@ -137,10 +171,32 @@ static int own_slot(void)
     return -1;
 }
 
+static DWORD WINAPI toggle_by_name_thread(LPVOID param)
+{
+    char line[64];
+    int slot = own_slot_from_status();
+    if (slot < 0) {
+        out("cx_%s: your name (r1-mod.ini name=) is not in the server's status; give a slot: cx_%s <slot>\n",
+            (char *)param, (char *)param);
+    } else {
+        _snprintf(line, sizeof line - 1, "%s %d", (char *)param, slot);
+        line[sizeof line - 1] = 0;
+        rcon_exec(line, NULL, 0);
+    }
+    free(param);
+    return 0;
+}
+
 static void host_toggle(const char *what)
 {
     char line[64];
     int slot = Cmd_Argc() >= 2 ? atoi(Cmd_Argv(1)) : own_slot();
+    if (slot == -2) {
+        HANDLE t = CreateThread(NULL, 0, toggle_by_name_thread, _strdup(what), 0, NULL);
+        if (t)
+            CloseHandle(t);
+        return;
+    }
     if (slot < 0) {
         out("cx_%s: not in a match (or give a player slot: cx_%s <slot>)\n", what, what);
         return;

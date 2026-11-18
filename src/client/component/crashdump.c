@@ -21,7 +21,10 @@
 
 #define EA_QA_MAIN_THREAD_ID  0x2F24558u /* Com_Error compares GetCurrentThreadId() with it */
 #define EA319_MAIN_THREAD_ID  0x7886E68u
-#define ERR_DROP 1
+/* this engine's drop-to-menu code: the frame's error handler (QA 0x596FE0, 3.19 0x4F7DA0) puts the text in the
+ * error dvar "1846" for code 2 and calls Sys_Error("ERR_SCRIPT_FATAL") for code 1 (seen 2026-11-17 23:42: the first
+ * live recovery used 1, h1-mod's number, and the game closed) */
+#define ERR_DROP 2
 
 typedef BOOL(WINAPI *minidump_fn)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, PMINIDUMP_EXCEPTION_INFORMATION,
                                   PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);

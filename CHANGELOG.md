@@ -5,6 +5,63 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 
 ## Unreleased
 
+- 3.19: `bg_legacyAnims` (set by the server, 0 in the lobby) gives MW2 guns MW2's weapon behaviour: MW2's times
+  (reload, add-ammo point, rechamber and bolt point, raise / drop / quick raise and drop, ADS in / out, sprint,
+  melee) for every 3.19 gun that is an MW2 gun, its skins and attachment builds included; switching back to the gun
+  being put away cancels the change and the gun is ready at once (double tap); a bolt-action reload rebolts the gun
+  at its bolt point, so a reload cut after it leaves the gun ready; quick drop and quick raise play the below-the-hip
+  clip where `iw4_quick_xanims.bin` has one. `cx_legacyanims [weapon]` shows what it does.
+- `cx_weaptimes319` also dumps the sprint and ADS times.
+- The launcher has a window: started from Explorer, a shortcut, Steam or Proton, `r1-mod.exe` opens a settings
+  window (player name, game folders and exes, extra arguments, backend, intro, 3.19 options) with a log and a Launch
+  button. It uses only plain Win32 controls, so it works the same under Wine / Proton. Started from a terminal or
+  with any option it launches from the command line as before; `--gui` / `--cli` pick either way.
+- Launcher profiles: `profiles\<name>.ini` keeps whole sets of settings; the window's profile box switches, creates
+  (New copies the active one), renames and deletes them, `--profile <name>` and `--list-profiles` do the same from
+  the command line. `r1-mod.ini` stays the active profile, so r1-mod.dll and `cx_` commands save into it as before.
+- `--set key=value` (repeatable) changes a setting in the active profile, `--no-launch` only applies `--profile` /
+  `--set`, `--help` lists the options; an unknown option is now an error.
+- With `start_backend=0` the launcher no longer stops a backend it finds running: whatever answers on the auth and
+  lobby ports is used as is (a backend run by hand, or natively on Linux next to Proton).
+
+- 3.19: `cx_rcon`, `cx_devmap`, `cx_god` / `cx_noclip` / `cx_ufo` and `cx_endgame`; with no `rcon_address` set they
+  talk to the server last joined through `cx_match` or the browser.
+- Elevators (`bg_elevators` 0 off / 1 normal / 2 easy, iw4x's): set on the server, predicted by the client.
+- Raw mouse input (`cx_rawinput`, on by default): mouse look takes the mouse's own counts, without Windows' pointer
+  acceleration.
+- 3.19: a gamestate that sends a string for a slot the client keeps as a net-const no longer ends the join
+  (`XBOXLIVE_CANTJOINSESSION`); the client keeps the server's string (`cx_csaccept 0` for the old check).
+- In-game console: completions show each dvar's type (colour-coded), value (enums by name), what it accepts (`0 / 1`,
+  a range, the enum's options, text, `r g b a`) and its default when changed; `dvar <name>` prints the same.
+  Commands show their arguments (`cx_name [new name]`, `cx_stats [0|1] | level N ...`) and what they do.
+- The version banner names the game as the exe does: `codoMP 3.19.26.22 build 1649370` (the exe's export-table name, the installed
+  release from `TCLS\mmog_data.xml`, the version resource's build; the release is left out when it cannot be found).
+- Crash recovery now drops to the menu with this engine's drop code (2); with 1 the game treated it as fatal.
+- The 3.19 backend runs the server-list master again (UDP 20810), so the browser lists servers.
+- The server-list master can face the internet: a heartbeat is checked with a `getinfo` challenge before the server
+  is listed (a forged one lists nothing; a forged flatline no longer removes a live server), each IP is rate
+  limited and capped at 32 servers, oversize or malformed packets are dropped, and `getservers` filters by
+  protocol, game name and full/empty like Quake 3.
+- 3.19: the server browser (F6) and `cx_match` / `cx_room` / `cx_start`; joining goes through a room and the
+  backend's StartGame push, as on QA.
+- 3.19: joining from the server browser no longer fails with `181 *a ... 1136 1224` on a server that has composed
+  guns. The frontend now loads `common_gametype_mp`, so the client numbers its weapons as in a match started from a
+  room (`lobby_gametype_zone=0` turns it off).
+- 3.19 Discord presence: the match timer starts when the match does (connection state 10). It used to start at state
+  9, the last loading step, and once in the match the presence showed the time since the menus instead; state 9
+  now shows "Loading" too.
+- HUD info dvars, drawn like the version banner and right-aligned in a chosen corner (`r1_hudInfoCorner`,
+  `r1_hudInfoScale`): `r1_drawFps` 0-3 (frame rate, frame time, slowest frame), `r1_drawNet` 0-4 (ping, jitter,
+  packet loss, packets/s, KB/s, server and map), `r1_drawSpeed` 0-2 (speedometer with peak) and `r1_drawCamera` 0-3
+  (camera position, angles, fov, view axis, viewport, player state). Saved in `r1-mod.ini`; `cx_drawfps` /
+  `cx_drawping` set the first two, `cx_camera` copies the camera to the clipboard, `cx_hudinfo` lists them. Both
+  builds.
+- Third person: `cx_thirdperson 1`, with `range` / `angle`; in a match only while the server allows cheats.
+- Any command on a key: `cx_bind <key> <command>` (`cx_bind f5 say !help`), `cx_unbind`, `cx_binds`; saved in
+  `r1-mod_binds.txt`, fires in a match outside menus, chat and the console.
+- 3.19: chat in a match goes straight to the game server as `say` / `say_team` instead of through the lobby room
+  (no relay delay, no room flood limit); `cx_chat 0` goes back to the room.
+- `build.bat deploy` copies the build into the game folder (`game_dir_319`), with backups; refuses while the game runs.
 - The version in the bottom-left corner (and the console title, launcher, F-key overlay and crash logs) is accurate
   again: it shows the git commit of the build instead of a date (`-dirty` with uncommitted changes), and the game
   part names the client and its build, e.g. `r1-mod 9cc9926 | 3.19.26.22 build 1649370`.

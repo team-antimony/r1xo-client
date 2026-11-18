@@ -26,7 +26,8 @@ live game (veteran players, videos, screenshots) is ongoing.
 ## Features
 
 - **Launcher** (`r1-mod.exe`): points the game at the local Demonware backend, starts the backend and the client,
-  and injects `r1-mod.dll` before the game's own code runs.
+  and injects `r1-mod.dll` before the game's own code runs. A settings window with profiles when started from
+  Explorer, Steam or Proton (plain Win32, Wine-friendly); the same launch from the command line (`--help`).
 - **Offline profile**: skips the first-run operator screen, keeps playerdata (classes, operators, tutorial flags)
   in `r1-mod_playerdata.bin` with automatic backups, every item unlocked, and level, prestige and weapon levels raised.
 - **In-game console** (`` ` ``) with completion and history, and a **server browser** (F6), drawn with Dear ImGui.
@@ -112,8 +113,9 @@ the data files in the game folder are left alone.
 
 ```
 tools\data\make_all.ps1                   fill data\ from your running client (or setup_data.ps1 to copy one)
-build\bin\Win32\Release\r1-mod.exe        start the backend and the game
+build\bin\Win32\Release\r1-mod.exe        start the backend and the game (a settings window when double-clicked)
   --skip-intro / --intro                 skip or play the logo videos this launch (default: skip_intro in r1-mod.ini)
+  --profile <name> / --set key=value     pick a profile / change a setting first; --help lists the rest
 ```
 
 The first run writes `r1-mod.ini` next to the exe and stops: set `game_dir` and run it again.

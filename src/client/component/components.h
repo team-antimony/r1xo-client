@@ -22,6 +22,25 @@ int console_gamemsg_site_count(void);
 DWORD WINAPI console_input_thread(LPVOID unused);
 DWORD WINAPI console_file_thread(LPVOID unused);
 
+/* hudinfo.c: r1_drawFps / r1_drawNet / r1_drawSpeed / r1_drawCamera text in a corner (cx_drawfps, cx_drawping,
+ * cx_camera, cx_hudinfo; saved in r1-mod.ini) */
+void hudinfo_draw(uintptr_t draw_text, int font, const float *sc, int connstate, int banner_lines,
+                  int banner_top);                                   /* main thread, every frame */
+float hudinfo_text_width(const char *text, int font);                /* R_TextWidth, font units; 0 on failure */
+void hudinfo_packet_in(const unsigned *from, const void *data, int size); /* each game packet received */
+void hudinfo_packet_out(const void *data, int size);                     /* each game packet sent */
+void hudinfo_register(void);
+void hudinfo_start(void);                                            /* queues the dvars' install on the game thread */
+/* thirdperson.c: cx_thirdperson (cg_thirdPerson while the server allows cheats) */
+void thirdperson_frame(int connstate);      /* main thread, every frame */
+/* checksum.c: cx_weappredict follows the server's codol_319NativeWeapons once the gamestate is in */
+void weappredict_frame(int connstate);      /* main thread, every frame */
+void thirdperson_register(void);
+/* binds.c: cx_bind / cx_unbind / cx_binds, any command on a key (r1-mod_binds.txt) */
+void binds_register(void);
+/* rawmouse.c: cx_rawinput, the mouse's raw counts for the game's mouse move (raw_input in r1-mod.ini) */
+void rawmouse_register(void);
+
 /* crashdump.c: minidumps of crashes and recovery to the menu (crash_dumps / crash_recovery in r1-mod.ini) */
 void crashdump_install(void);           /* once the build is known */
 void crashdump_register(void);          /* cx_crashtest */
@@ -54,6 +73,9 @@ void redirects_report(int installed_at_load);
 int scaleform_install(void);
 void scaleform_report(int installed_at_load);
 
+/* fxguard.c (3.19): a missing effect definition is skipped instead of crashing (0x4DAE7D) */
+int fxguard_install_319(void);              /* call sites hooked (18 when recognised) */
+
 /* menu_scene.c (3.19): r1-mod.ini menu_scene=<map> puts that map's world behind the frontend (DllMain) */
 int menu_scene_install_319(void);          /* call sites hooked (3 when recognised, 0 when menu_scene is unset) */
 void menu_scene_report(int sites);
@@ -70,6 +92,7 @@ void discord_register(void);
 
 /* fsmod.c: client mods, <mods_dir>\<client_mod> on top of the file system's search paths (DllMain) */
 int fsmod_install(void);                   /* call sites hooked (2 when recognised) */
+int fsmod_install_319(void);               /* 3.19: call sites hooked (4 when recognised) */
 void fsmod_report(int sites);
 const char *fsmod_dir(void);               /* the loaded client mod's folder, NULL when none */
 void fsmod_register(void);
@@ -123,12 +146,13 @@ void fps_load_config(void);
 void fps_keep(void);
 void fps_register(void);
 void turn_speed_load_config(void);
+void menu_features_start_319(void); /* 3.19: hide menu buttons with no backend, set the menu theme (ui_theme) */
 void turn_speed_keep(void);
 void turn_speed_register(void);
 
 /* timescale.c: time scale guard */
 DWORD WINAPI timescale_guard(LPVOID unused);
-DWORD WINAPI keep_thread_319(LPVOID unused); /* 3.19: fps_keep + turn_speed_keep + movement_keep */
+DWORD WINAPI keep_thread_319(LPVOID unused); /* 3.19: fps_keep + turn_speed_keep + movement_keep + legacy_anims_keep */
 
 /* rcon.c: cx_rcon */
 int rcon_exec(const char *line, char *reply, size_t reply_size); /* blocking; 1 = the server answered */
@@ -165,5 +189,13 @@ void mod_register(void);
 void movement_register(void);
 void movement_start(void);                 /* queues the install on the game thread */
 void movement_keep(void);                  /* timescale guard: defaults back in the lobby */
+
+/* legacy_anims.c (3.19): bg_legacyAnims, MW2 weapon behaviour for MW2 guns (the server sends the value) */
+void legacy_anims_register(void);
+void legacy_anims_start(void);           /* queues the install on the game thread */
+void legacy_anims_keep(void);              /* keep_thread_319: apply / restore, 0 in the lobby */
+/* weapon_anims.c: the clip bundles (R1XA), also for 3.19 */
+int weapon_anims_load_bundle(const char *file); /* clips built */
+void *weapon_anims_bundle_clip(const char *name);
 
 #endif

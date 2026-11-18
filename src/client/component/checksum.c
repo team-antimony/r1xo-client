@@ -159,8 +159,57 @@ static int ncs319_dump(void)
     return rows;
 }
 
+static volatile LONG g_weappredict;   /* below: cx_weappredict */
+#define EA319_CS_OFFSETS 0xC86DD28u   /* the gamestate pool (cx_csget, below, uses these too) */
+#define EA319_CS_POOL 0xC87A48Cu
+/* A server that runs 3.19's own PM_Weapon (codoMP_319, serverinfo "codol_319NativeWeapons\1") predicts exactly what
+ * this client predicts: keeping the client's weapon state across snapshots (cx_weappredict) then replays the commands
+ * between the snapshot and the prediction twice, and full-auto fired ~1.4x too fast on the client with constant
+ * corrections (2026-11-18 prediction log). Every other server (r1-server's stand-in weapons) still needs it.
+ * Decided per gamestate from configstring 0 (serverinfo). The net-const build at the start of the gamestate runs before
+ * the configstrings are parsed (serverinfo still empty there: the switch never happened, cx_weappredict stayed on
+ * against codoMP_319 and reloads / rechambers ran ~1.43x fast, prediction log 2026-11-18), so the gamestate only marks
+ * it pending and weappredict_frame decides once the client is in the game. 1 = serverinfo was read. */
+#ifndef CONNSTATE_ACTIVE
+#define CONNSTATE_ACTIVE 10   /* as hudinfo.c / thirdperson.c */
+#endif
+static volatile LONG g_weappredict_pending;
+static int weappredict_from_serverinfo(void)
+{
+    char info[1024];
+    const char *s, *key = "\\codol_319NativeWeapons\\";
+    int native = 0;
+    info[0] = 0;
+    __try {
+        unsigned off = ((const unsigned *)A(EA319_CS_OFFSETS))[0];
+        lstrcpynA(info, (const char *)A(EA319_CS_POOL) + off, sizeof info);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    if (!info[0] || !strchr(info, '\\')) return 0;
+    s = strstr(info, key);
+    if (s) native = s[strlen(key)] == '1';
+    if (InterlockedExchange(&g_weappredict, native ? 0 : 1) != (native ? 0 : 1))
+        out("r1-mod: cx_weappredict %d (server %s 3.19's own weapon code)\n", native ? 0 : 1, native ? "runs" : "does not run");
+    return 1;
+}
+
+/* main thread, every frame (render.c): the pending serverinfo decision, once in the game */
+void weappredict_frame(int connstate)
+{
+    static unsigned frames;
+    if (!g_weappredict_pending || ++frames % 10 || connstate != CONNSTATE_ACTIVE)
+        return;
+    if (weappredict_from_serverinfo())
+        InterlockedExchange(&g_weappredict_pending, 0);
+}
+
 static void __cdecl ncs319_after_build(int lobby)
 {
+    if (!lobby) {
+        InterlockedExchange(&g_weappredict_pending, 1);
+        weappredict_from_serverinfo();
+    }
     if (*(const int *)A(0x77DB42Cu)) {
         g_ncs319_lobby = lobby;
         ncs319_dump();
@@ -195,17 +244,34 @@ static __declspec(naked) void ncs_build_hook_lobby(void)
 }
 
 /* CL_ParseGamestate's first configstring block (sub_472D80) ends the join with XBOXLIVE_CANTJOINSESSION when the
- * server sends a full string for a slot the client holds as a net-const; it clears the tables (sub_661610 at
- * 0x472E58) first. The hook on that call names the slot (edi) and its category (cl). */
+ * server sends a full string for a slot the client holds as a net-const (category below 23, not 21); it clears the
+ * tables (sub_661610 at 0x472E58) first. The client builds that table per gamestate from what it has loaded, so which
+ * slots are net-consts changes with the map and mode (857, 3633, 4802, 7184 in four joins on 2026-11-17; "1033 slot
+ * types changed since the last build"), and a server with one fixed table cannot always avoid them.
+ * The hook on that call names the slot (edi) and its category (cl). With cs_accept_netconst=1 (default; cx_csaccept)
+ * it then goes on to the store path (0x472E6E: sub_472D10 copies the string into the gamestate pool; edi = index,
+ * eax = the string) instead of the error, so the join goes through. The game may still answer that slot from its own
+ * net-const table; the server's string is in the pool either way. 0 = the game's own check. */
 #define EA319_CS_REJECT_SITE 0x472E58u
+#define EA319_CS_STORE_PATH 0x472E6Eu
 #define EA319_NCS_CLEAR 0x661610u
 static void *g_orig_ncs_clear;
+static uintptr_t g_cs_store_path;
+static volatile LONG g_cs_accept = 1, g_cs_accepted;
 
-static void __cdecl cs319_rejected(unsigned index, unsigned category)
+static int __cdecl cs319_rejected(unsigned index, unsigned category)
 {
+    if (g_cs_accept) {
+        InterlockedIncrement(&g_cs_accepted);
+        out("r1-mod: 3.19 gamestate: the server sent configstring %u, which this client holds as a net-const "
+            "(category %u %s); kept the server's string and went on (cx_csaccept)\n", index, category,
+            category < NCS319_CATEGORIES ? g_ncs319_names[category] : "?");
+        return 1;
+    }
     out("r1-mod: 3.19 gamestate rejected: the server sent configstring %u, which this client holds as a net-const "
         "(category %u %s)\n", index, category,
         category < NCS319_CATEGORIES ? g_ncs319_names[category] : "?");
+    return 0;
 }
 
 static __declspec(naked) void cs_reject_hook(void)
@@ -217,9 +283,29 @@ static __declspec(naked) void cs_reject_hook(void)
         push edi
         call cs319_rejected
         add esp, 8
+        test eax, eax
         popad
+        jz reject
+        add esp, 4                          /* this call's return address: the error path is not taken */
+        jmp dword ptr [g_cs_store_path]     /* edi = index, eax = string, as the store path expects */
+    reject:
         jmp dword ptr [g_orig_ncs_clear]
     }
+}
+
+/* cx_csaccept [0|1] */
+static void __cdecl cmd_cx_csaccept(void)
+{
+    char ini[MAX_PATH];
+    if (Cmd_Argc() >= 2) {
+        InterlockedExchange(&g_cs_accept, atoi(Cmd_Argv(1)) != 0);
+        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        WritePrivateProfileStringA("r1-mod", "cs_accept_netconst", g_cs_accept ? "1" : "0", ini);
+    }
+    out("cx_csaccept: %s (%ld slot(s) kept so far)\n",
+        g_cs_accept ? "a server string for a net-const slot is kept and the join goes on"
+                    : "the game's own check: such a gamestate ends the join (XBOXLIVE_CANTJOINSESSION)",
+        g_cs_accepted);
 }
 
 /* ---- 3.19: the held weapon's presentation stays the client's own ----
@@ -244,42 +330,80 @@ static volatile LONG g_weappredict = 1;
 static volatile LONG g_wlog;
 static FILE *g_wlog_file;
 
+/* The row is built in a local buffer first and written with one fwrite + fflush: on 2026-11-17 23:36 the file was
+ * opened and stayed at 0 bytes for a whole session (a fault part-way through the many fprintf calls, swallowed by
+ * the hook's __except, left the header and every row unflushed). The ADS fraction is printed as integer
+ * thousandths, not through the CRT's float formatting, which runs on the game's x87/SSE state inside the hook.
+ * A fault is now reported once in the console with its code. */
+static LONG g_wlog_faults;
+static int wlog_append(char *buf, int len, int cap, const char *fmt, ...)
+{
+    va_list ap;
+    int n;
+    if (len < 0 || len >= cap) return len;
+    va_start(ap, fmt);
+    n = _vsnprintf(buf + len, (size_t)(cap - len), fmt, ap);
+    va_end(ap);
+    return n < 0 ? cap : len + n;
+}
 static void wlog_snapshot(const unsigned char *snap_ps, const unsigned char *pred)
 {
-    static const unsigned short f[] = {0x3F8, 0x2BC, 0x2C0, 0x2C4, 0x2CC, 0x2D4, 0x404, 0x400, 0x0C, 0x3E4};
-    unsigned i;
+    /* +0x298 hold-breath / scope sway scale (float), +0x29C breath timer, +0x56C..0x57C the 3.19 block 1388..1404
+     * (fields 148..152), for the scope sway reset (2026-11-18) */
+    static const unsigned short f[] = {0x3F8, 0x2BC, 0x2C0, 0x2C4, 0x2CC, 0x2D4, 0x404, 0x400, 0x0C, 0x3E4,
+                                       0x298, 0x29C, 0x56C, 0x570, 0x574, 0x578, 0x57C};
+    char row[1024];
+    int len = 0;
+    unsigned i, r;
     if (!g_wlog_file) {
-        char path[MAX_PATH];
+        char path[MAX_PATH], head[1024];
+        int hl = 0;
         _snprintf(path, sizeof path, "%sr1-mod_wlog.tsv", g_dir);
         path[sizeof path - 1] = 0;
         if (!(g_wlog_file = fopen(path, "w")))
             return;
-        fprintf(g_wlog_file, "tick\tsnap_cmdtime\tpred_cmdtime");
+        hl = wlog_append(head, hl, sizeof head, "tick\tsnap_cmdtime\tpred_cmdtime");
         for (i = 0; i < sizeof f / sizeof f[0]; i++)
-            fprintf(g_wlog_file, "\tsnap_%X\tpred_%X", f[i], f[i]);
-        fprintf(g_wlog_file, "\n");
+            hl = wlog_append(head, hl, sizeof head, "\tsnap_%X\tpred_%X", f[i], f[i]);
+        hl = wlog_append(head, hl, sizeof head, "\n");
+        if (hl > (int)sizeof head) hl = sizeof head;
+        fwrite(head, 1, (size_t)hl, g_wlog_file);
+        fflush(g_wlog_file);
     }
-    fprintf(g_wlog_file, "%lu\t%d\t%d", (unsigned long)GetTickCount(), *(const int *)snap_ps, *(const int *)pred);
-    for (i = 0; i < sizeof f / sizeof f[0]; i++) {
-        if (f[i] == 0x404)
-            fprintf(g_wlog_file, "\t%.3f\t%.3f", *(const float *)(snap_ps + f[i]), *(const float *)(pred + f[i]));
-        else
-            fprintf(g_wlog_file, "\t%d\t%d", *(const int *)(snap_ps + f[i]), *(const int *)(pred + f[i]));
-    }
-    {
+    __try {
+        len = wlog_append(row, len, sizeof row, "%lu\t%d\t%d", (unsigned long)GetTickCount(), *(const int *)snap_ps,
+                          *(const int *)pred);
+        for (i = 0; i < sizeof f / sizeof f[0]; i++) {
+            if (f[i] == 0x404 || f[i] == 0x298 || f[i] == 0x56C) {
+                /* ADS fraction 0..1 as x.xxx without float formatting */
+                float a = *(const float *)(snap_ps + f[i]), b = *(const float *)(pred + f[i]);
+                int ai = (int)(a * 1000.0f + (a < 0 ? -0.5f : 0.5f)), bi = (int)(b * 1000.0f + (b < 0 ? -0.5f : 0.5f));
+                len = wlog_append(row, len, sizeof row, "\t%s%d.%03d\t%s%d.%03d", ai < 0 ? "-" : "", abs(ai) / 1000,
+                                  abs(ai) % 1000, bi < 0 ? "-" : "", abs(bi) / 1000, abs(bi) % 1000);
+            } else {
+                len = wlog_append(row, len, sizeof row, "\t%d\t%d", *(const int *)(snap_ps + f[i]), *(const int *)(pred + f[i]));
+            }
+        }
         /* the clip records (+1172, 12 bytes: key, hand 0, hand 1) and reserves (+1052, 8 bytes: key, count) of the
          * snapshot and of the prediction: the HUD's ammo count comes from these (codoMP_319 ammo parity) */
-        unsigned r;
-        fprintf(g_wlog_file, "\tclips");
+        len = wlog_append(row, len, sizeof row, "\tclips");
         for (r = 0; r < 6; r++)
-            fprintf(g_wlog_file, " %d:%d/%d:%d", *(const int *)(snap_ps + 1172 + 12 * r), *(const int *)(snap_ps + 1176 + 12 * r),
-                    *(const int *)(pred + 1172 + 12 * r), *(const int *)(pred + 1176 + 12 * r));
-        fprintf(g_wlog_file, "\treserves");
+            len = wlog_append(row, len, sizeof row, " %d:%d/%d:%d", *(const int *)(snap_ps + 1172 + 12 * r),
+                              *(const int *)(snap_ps + 1176 + 12 * r), *(const int *)(pred + 1172 + 12 * r),
+                              *(const int *)(pred + 1176 + 12 * r));
+        len = wlog_append(row, len, sizeof row, "\treserves");
         for (r = 0; r < 6; r++)
-            fprintf(g_wlog_file, " %d:%d/%d:%d", *(const int *)(snap_ps + 1052 + 8 * r), *(const int *)(snap_ps + 1056 + 8 * r),
-                    *(const int *)(pred + 1052 + 8 * r), *(const int *)(pred + 1056 + 8 * r));
+            len = wlog_append(row, len, sizeof row, " %d:%d/%d:%d", *(const int *)(snap_ps + 1052 + 8 * r),
+                              *(const int *)(snap_ps + 1056 + 8 * r), *(const int *)(pred + 1052 + 8 * r),
+                              *(const int *)(pred + 1056 + 8 * r));
+        len = wlog_append(row, len, sizeof row, "\n");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (InterlockedIncrement(&g_wlog_faults) == 1)
+            out("cx_wlog: a row faulted (0x%08X); later faults are counted silently\n", GetExceptionCode());
+        return;
     }
-    fprintf(g_wlog_file, "\n");
+    if (len > (int)sizeof row) len = sizeof row;
+    fwrite(row, 1, (size_t)len, g_wlog_file);
     fflush(g_wlog_file);
 }
 
@@ -441,6 +565,69 @@ static void __cdecl cmd_cx_market319(void)
     out("cx_market319: %u item(s) to %s\n", rows, path);
 }
 
+/* cx_chars319: every 3.19 operator's customization list, for the server's client entries. cgame sub_80E600 builds a
+ * player's body from the entry's operator item id (+124) and a 384-bit mask (+76..+123): bit i (word i >> 5, bit
+ * 1 << (i & 31)) = the i-th item of that operator's list worn. The list is the zone marketplace asset's character
+ * record (52 bytes at dword_77988FC, index = item record +2 when item record +5 == 2): +36 count, +40 u16 item ids,
+ * +14 eleven default part ids. Written as "<operator id>\t<count>\t<id,id,...>\t<default,...>" to r1-mod_chars319.tsv. */
+static void __cdecl cmd_cx_chars319(void)
+{
+    char path[MAX_PATH];
+    FILE *f;
+    unsigned id, rows = 0;
+    _snprintf(path, sizeof path, "%sr1-mod_chars319.tsv", g_dir);
+    path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "w"))) {
+        out("cx_chars319: cannot write %s\n", path);
+        return;
+    }
+    for (id = 1; id < 65536; id++) {
+        __try {
+            unsigned short slot = (unsigned short)(id % 1000 + ((const unsigned short *)A(0x779584Cu))[id / 1000]);
+            unsigned rec_index, char_index, count, k;
+            const unsigned char *rec, *chr;
+            const unsigned short *list;
+            if (slot >= *(const unsigned *)A(0x7795848u))
+                continue;
+            rec_index = ((const unsigned short *)*(const unsigned *)A(0x7795844u))[slot];
+            if (!rec_index || rec_index >= *(const unsigned *)A(0x7795840u))
+                continue;
+            rec = (const unsigned char *)(*(const unsigned *)A(0x779583Cu) + 40 * rec_index);
+            if (rec[5] != 2)
+                continue;
+            char_index = *(const unsigned short *)(rec + 2);
+            if (char_index >= *(const unsigned *)A(0x7798900u))
+                continue;
+            chr = (const unsigned char *)(*(const unsigned *)A(0x77988FCu) + 52 * char_index);
+            count = *(const unsigned *)(chr + 36);
+            list = (const unsigned short *)(uintptr_t)*(const unsigned *)(chr + 40);
+            if (count > 4096 || (count && IsBadReadPtr(list, 2 * count)))
+                continue;
+            fprintf(f, "%u\t%u\t", id, count);
+            for (k = 0; k < count; k++)
+                fprintf(f, k ? ",%u" : "%u", list[k]);
+            fprintf(f, "\t");
+            for (k = 0; k < 11; k++)
+                fprintf(f, k ? ",%u" : "%u", ((const unsigned short *)(chr + 14))[k]);
+            /* the raw record (gender / faction / skin bytes are not named yet: cgame 0x80DEF0 reads +2..+4) and the
+             * item record's strings, to tell operators apart by name */
+            fprintf(f, "\t");
+            for (k = 0; k < 52; k++)
+                fprintf(f, "%02x", chr[k]);
+            for (k = 0; k < 10; k++) {
+                const char *s = (const char *)(uintptr_t)((const unsigned *)rec)[k];
+                if (((const unsigned *)rec)[k] > 0x10000u && !IsBadReadPtr(s, 4) && s[0] > ' ' && s[0] < 127)
+                    fprintf(f, "\t%u:%.64s", k, s);
+            }
+            fprintf(f, "\n");
+            rows++;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    fclose(f);
+    out("cx_chars319: %u operator(s) to %s\n", rows, path);
+}
+
 /* cx_action319 <name|index>   3.19: run one bind action as a key would (weapalt, weapnext, +inspectWeapon, ...).
  * A key's binding is an index into the name table 0xE582AC (105 entries); the key handler sub_5B3720 (cdecl
  * action = index + 1, key; ecx = local client) switches on it, so the same words typed in the console go to the
@@ -529,8 +716,6 @@ static void __cdecl cmd_cx_parts319(void)
 
 /* cx_csget <index> [count]   3.19: the configstrings this client holds (its gamestate pool 0xC87A48C, offsets
  * 0xC86DD28) with each slot's net-const category (byte_77D8250, 255 = free); count up to 64 */
-#define EA319_CS_OFFSETS 0xC86DD28u
-#define EA319_CS_POOL 0xC87A48Cu
 static void __cdecl cmd_cx_csget(void)
 {
     int first, count, i;
@@ -682,7 +867,12 @@ static const struct { const char *name; unsigned short off319; } g_wt319[] = {
     {"iReloadTime", 0x85C}, {"iReloadEmptyTime", 0x868}, {"iReloadAddTime", 0x870}, {"iReloadStartTime", 0x880},
     {"iReloadStartAddTime", 0x884}, {"iReloadEndTime", 0x888}, {"iMeleeDelay", 0x82C}, {"meleeChargeDelay", 0x830},
     {"iMeleeTime", 0x850}, {"meleeChargeTime", 0x854}, {"iAltRaiseTime", 0x8A0}, {"fireType", 0x598},
-    {"sidearmClass", 0x58C}};
+    {"sidearmClass", 0x58C},
+    /* 2026-11-18, for the IW4 timing diff (r1-mod private notes iw4_vs_319_timings.md). Sprint: IW4's order after
+     * iEmptyDropTime, read by 3.19's sprint raise/drop (gen port 0x42A410 +2220, 0x42A510 +2228). ADS: after
+     * fAdsZoomFov (+0xC1C); 0xC90 matches IW4 adsReloadTransTime on 4 of 7 guns (likely, not proven). */
+    {"sprintInTime", 0x8AC}, {"sprintLoopTime", 0x8B0}, {"sprintOutTime", 0x8B4},
+    {"iAdsTransInTime", 0xC28}, {"iAdsTransOutTime", 0xC2C}, {"iPositionReloadTransTime", 0xC90}};
 
 static const unsigned char *weapon_def319(const char *name)
 {
@@ -1159,8 +1349,10 @@ static int install_hudname_guard(void)
 /* 3.19 score bars (HUD_ScoreView_UpdateScore 0x6F9C80): each team's bar is score / ui_scorelimit * 90 + 10 percent,
  * with no check for a limit of 0, which retail never has. On a server without a score limit (scr_war_scorelimit 0) the
  * bar was score / 0 and ran far past the HUD (2026-11-17, 700 points on mp_foundation_sh). The site 0x6F9D62
- * (fild [ebp-4] = the limit; mov ecx, [0x82C3B5C]) jumps here: a limit of 0 or less becomes the higher of the two
- * scores (+0x44 own team, +0x54 the other), at least 1, so the leader's bar is full and the other in proportion. */
+ * (fild [ebp-4] = the limit; mov ecx, [0x82C3B5C]) jumps here: a limit below the higher of the two scores (+0x44 own
+ * team, +0x54 the other; at least 1) becomes that score, so no bar passes 100 %. Limit 0 was not the only case: on
+ * 2026-11-18 the bars still ran across the screen at 1600 / 1900 with a small non-zero ui_scorelimit (a kill-count
+ * limit against point scores). */
 #define EA319_SCOREBAR_SITE 0x6F9D62u
 #define EA319_SCOREBAR_BACK 0x6F9D6Bu
 #define EA319_SCOREBAR_ECX  0x82C3B5Cu
@@ -1168,8 +1360,6 @@ static uintptr_t g_scorebar_back, g_scorebar_ecx;
 static __declspec(naked) void scorebar_guard(void)
 {
     __asm {
-        cmp dword ptr [ebp - 4], 0
-        jg keep
         push eax
         push edx
         mov eax, [esi + 44h]
@@ -1182,10 +1372,12 @@ static __declspec(naked) void scorebar_guard(void)
         jge positive
         mov eax, 1
     positive:
+        cmp [ebp - 4], eax
+        jge limit_ok
         mov [ebp - 4], eax
+    limit_ok:
         pop edx
         pop eax
-    keep:
         fild dword ptr [ebp - 4]
         mov ecx, g_scorebar_ecx
         mov ecx, [ecx]
@@ -1229,9 +1421,23 @@ void checksum_install_319(void)
     if (!a || !b)
         out("r1-mod: 3.19 net-const build calls not recognised (%d/%d); the tables are not dumped\n", a, b);
     g_orig_ncs_clear = (void *)A(EA319_NCS_CLEAR);
+    g_cs_store_path = A(EA319_CS_STORE_PATH);
+    {
+        char ini[MAX_PATH];
+        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        g_cs_accept = GetPrivateProfileIntA("r1-mod", "cs_accept_netconst", 1, ini) != 0;
+    }
+    {
+        const unsigned char *sp = (const unsigned char *)g_cs_store_path; /* push edi; mov edi, eax */
+        if (sp[0] != 0x57 || sp[1] != 0x8B || sp[2] != 0xF8) {
+            g_cs_accept = 0;
+            out("r1-mod: 3.19 gamestate store path not recognised; cx_csaccept off\n");
+        }
+    }
     if (!patch_call(EA319_CS_REJECT_SITE, EA319_NCS_CLEAR, (void *)cs_reject_hook, &orig))
         out("r1-mod: 3.19 gamestate reject call not recognised; a rejected slot is not named\n");
     command_add("cx_ncs319", cmd_cx_ncs319);
+    command_add("cx_csaccept", cmd_cx_csaccept);
     command_add("cx_csget", cmd_cx_csget);
     command_add("cx_tables319", cmd_cx_tables319);
     command_add("cx_loaded319", cmd_cx_loaded319);
@@ -1244,6 +1450,7 @@ void checksum_install_319(void)
     command_add("cx_action319", cmd_cx_action319);
     command_add("cx_attach319", cmd_cx_attach319);
     command_add("cx_market319", cmd_cx_market319);
+    command_add("cx_chars319", cmd_cx_chars319);
     command_add("cx_parts319", cmd_cx_parts319);
     command_add("cx_anims319", cmd_cx_anims319);
     g_orig_ps_read = (void *)A(EA319_PS_READ);

@@ -536,8 +536,17 @@ static DWORD run_retail_319(void)
         out("r1-mod: end-of-frame call not recognised, the in-game console cannot draw\n");
     if (!g_menu_scene)
         g_menu_scene = menu_scene_install_319(); /* not recognised at DllMain: later ui_mp loads still get it */
+    {
+        int fx = fxguard_install_319();
+        if (fx != 18)
+            out("r1-mod: effect guard: %d of 18 spawn calls recognised\n", fx);
+    }
     menu_scene_report(g_menu_scene);
     menu_scene_register();
+    if (g_fsmod != 4)
+        g_fsmod = fsmod_install_319(); /* not recognised at DllMain: cx_clientmod still applies a mod in the lobby */
+    fsmod_report(g_fsmod);
+    fsmod_register();
     unlock_startup();
     unlock_register();
     checksum_startup();
@@ -558,17 +567,28 @@ static DWORD run_retail_319(void)
     steam_register();
     discord_register();
     movement_register();
+    legacy_anims_register();
     turn_speed_register();
     fps_register();
     textcolor_register();
     crashdump_register();
+    hudinfo_register();
+    thirdperson_register();
+    binds_register();
+    rawmouse_register();
+    chat_register();
+    match_register(); /* cx_match / cx_room / cx_start: the server browser joins through them */
+    rcon_register();  /* cx_rcon, cx_devmap, cx_god / cx_noclip / cx_ufo, cx_endgame */
     command_register_all();
     movement_start();
+    legacy_anims_start();
+    hudinfo_start();
     turn_speed_load_config();
     fps_load_config();
     CreateThread(NULL, 0, keep_thread_319, NULL, 0, NULL);
     steam_start();
     discord_start();
+    menu_features_start_319();
     CreateThread(NULL, 0, name_thread_319, NULL, 0, NULL);
     CreateThread(NULL, 0, stats_thread, NULL, 0, NULL);
     out("r1-mod ready on %s: %d engine commands, base 0x%08x (type 'help').\n"
@@ -608,6 +628,10 @@ static void register_commands(void)
     operators_register();
     turn_speed_register();
     crashdump_register();
+    hudinfo_register();
+    thirdperson_register();
+    binds_register();
+    rawmouse_register();
     command_register_all();
 }
 
@@ -658,6 +682,7 @@ static DWORD WINAPI main_thread(LPVOID unused)
         out("r1-mod: end-of-frame call not recognised, the in-game console and browser cannot draw\n");
     register_commands();
     movement_start();
+    hudinfo_start();
     weapon_anims_start();
     fsmod_start();
     out("r1-mod ready: %d engine commands, base 0x%08x (type 'help')\n", last,
@@ -693,6 +718,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 #endif
         } else if (g_engine && g_engine->build == BUILD_RETAIL_319) {
             g_menu_scene = menu_scene_install_319(); /* the ui_mp zone list is built during start-up */
+            g_fsmod = fsmod_install_319();          /* before FS_InitFilesystem, as on QA */
         }
         CreateThread(NULL, 0, main_thread, NULL, 0, NULL);
     }

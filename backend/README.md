@@ -45,9 +45,16 @@ A name selects a local profile (`data\profiles.sqlite3`); it is not a password. 
 service. No Tencent account credentials are read.
 
 The master: game servers send `heartbeat <game>` once a minute (the native server does with
-`+set sv_master1 127.0.0.1:20810`, as `run_native.ps1` sets) and `heartbeat flatline` when they stop; a server is
-dropped after 200 s without one. `getservers` returns the live addresses; r1-mod's server browser asks each server
-for its map and players. `--master-port 0` turns it off; `python -m local_auth.master` runs it alone.
+`+set sv_master1 127.0.0.1:20810`, as `run_native.ps1` sets) and `heartbeat flatline` when they stop. A heartbeat
+is not trusted on its own: the master answers `getinfo <challenge>` and lists the server only when an
+`infoResponse` with that challenge comes back from the same address (r1-server echoes it). A server is dropped
+200 s after its last answer, or when it does not answer the challenge that follows a flatline. `getservers
+[gamename] <protocol> [full] [empty]` returns the matching addresses (Quake 3 rules: full and empty servers only
+when asked; the browser asks for both); r1-mod's server browser asks each server for its map and players. Each
+source IP gets its own rate limit for heartbeats (burst 20, then one per 3 s) and server lists (burst 6, then one
+per 3 s), plus global caps, and at most 32 servers listed or being checked; packets that are too large or malformed
+are dropped and counted in a `master_dropped` log line once a minute. `--master-port 0` turns it off;
+`python -m local_auth.master` runs it alone (standard library only, so the one file can run on another host).
 
 ## 3.19 lobby services
 

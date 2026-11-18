@@ -52,6 +52,7 @@ DWORD WINAPI keep_thread_319(LPVOID unused)
         fps_keep();
         turn_speed_keep();
         movement_keep();
+        legacy_anims_keep();
         Sleep(50);
     }
 }

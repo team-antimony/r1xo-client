@@ -28,5 +28,8 @@ call "%VCVARS%" x86 >nul || exit /b 1
 msbuild "%~dp0build\r1-mod.sln" /nologo /v:minimal /m %TARGETS% /p:Configuration=%CONFIG% /p:Platform=Win32
 if errorlevel 1 exit /b %errorlevel%
 if not defined DEPLOY exit /b 0
+rem started from PowerShell 7, Windows PowerShell inherits a module path it cannot load its own cmdlets from
+rem (Get-FileHash not found); unset, it uses its defaults
+set "PSModulePath="
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\deploy.ps1" -Target "%DEPLOY_TARGET%"
 exit /b %errorlevel%

@@ -3,6 +3,7 @@
  * (stdin), from r1-mod_in.txt next to the DLL (only lines appended while the game runs) and from the overlay. */
 #include "std_include.h"
 #include <intrin.h>
+#include <limits.h>
 #include "game/game.h"
 #include "utils/hook.h"
 #include "utils/memory.h"
@@ -63,28 +64,119 @@ void console_open_window(void)
     }
 }
 
-/* name and "value (type)" of a dvar; 0 if it cannot be read */
-static int format_dvar(unsigned char *d, char *nm, size_t nn, char *val, size_t vn)
+/* ---- a dvar's type, value, default and accepted values ----
+ * Layout (both builds, IW4's): name +0x00, type +0x08, current +0x0C, reset +0x2C (16 bytes each), domain +0x3C:
+ * int min/max and float min/max at +0x3C/+0x40, an enum's option count at +0x3C and its option names at +0x40
+ * (Dvar_RegisterEnum 3.19 0x770CB0 passes them in that order). Types: 0 bool, 1 float, 2-4 vec2-vec4, 5 int,
+ * 6 enum, 7 string, 8 color (4 bytes RGBA). */
+static const char *const g_dvar_types[] = {"bool", "float", "vec2", "vec3", "vec4", "int", "enum", "string", "color"};
+
+static const char *enum_option(const unsigned char *d, int index, char *buf, size_t size)
 {
-    char sv[256];
+    int count = *(const int *)(d + 0x3C);
+    const char *const *names = *(const char *const *const *)(d + 0x40);
+    if (index < 0 || index >= count || count > 4096 || !names || !safe_str(names[index], buf, size))
+        return NULL;
+    return buf;
+}
+
+/* one value of type `type` stored at v (current or reset) */
+static void format_value(const unsigned char *d, unsigned char type, const unsigned char *v, char *out_text, size_t n)
+{
+    char sv[160];
+    const float *f = (const float *)v;
+    switch (type) {
+    case 0: _snprintf(out_text, n, "%u", v[0]); break;
+    case 1: _snprintf(out_text, n, "%g", f[0]); break;
+    case 2: _snprintf(out_text, n, "%g %g", f[0], f[1]); break;
+    case 3: _snprintf(out_text, n, "%g %g %g", f[0], f[1], f[2]); break;
+    case 4: _snprintf(out_text, n, "%g %g %g %g", f[0], f[1], f[2], f[3]); break;
+    case 5: _snprintf(out_text, n, "%d", *(const int *)v); break;
+    case 6:
+        if (enum_option(d, *(const int *)v, sv, sizeof sv))
+            _snprintf(out_text, n, "%s", sv);
+        else
+            _snprintf(out_text, n, "#%d", *(const int *)v);
+        break;
+    case 7:
+        if (safe_str(*(const void *const *)v, sv, sizeof sv))
+            _snprintf(out_text, n, "\"%s\"", sv);
+        else
+            _snprintf(out_text, n, "<unreadable>");
+        break;
+    case 8:
+        _snprintf(out_text, n, "%.3g %.3g %.3g %.3g", v[0] / 255.0, v[1] / 255.0, v[2] / 255.0, v[3] / 255.0);
+        break;
+    default: _snprintf(out_text, n, "0x%08x", *(const unsigned *)v); break;
+    }
+    out_text[n - 1] = 0;
+}
+
+static int unbounded(float x)
+{
+    return x <= -1e37f || x >= 1e37f;
+}
+
+static void format_domain(const unsigned char *d, unsigned char type, char *out_text, size_t n)
+{
+    size_t len = 0;
+    int i, count;
+    float fmin = *(const float *)(d + 0x3C), fmax = *(const float *)(d + 0x40);
+    int imin = *(const int *)(d + 0x3C), imax = *(const int *)(d + 0x40);
+    out_text[0] = 0;
+    switch (type) {
+    case 0: _snprintf(out_text, n, "0 / 1"); break;
+    case 1: case 2: case 3: case 4:
+        if (unbounded(fmin) && unbounded(fmax))
+            _snprintf(out_text, n, type == 1 ? "any number" : "any numbers");
+        else if (unbounded(fmax))
+            _snprintf(out_text, n, "%g or more%s", fmin, type == 1 ? "" : " each");
+        else if (unbounded(fmin))
+            _snprintf(out_text, n, "up to %g%s", fmax, type == 1 ? "" : " each");
+        else
+            _snprintf(out_text, n, "%g .. %g%s", fmin, fmax, type == 1 ? "" : " each");
+        break;
+    case 5:
+        if (imin == INT_MIN && imax == INT_MAX)
+            _snprintf(out_text, n, "any whole number");
+        else if (imax == INT_MAX)
+            _snprintf(out_text, n, "%d or more", imin);
+        else
+            _snprintf(out_text, n, "%d .. %d", imin, imax);
+        break;
+    case 6:
+        count = *(const int *)(d + 0x3C);
+        for (i = 0; i < count && i < 64 && len + 4 < n; i++) {
+            char opt[64];
+            if (!enum_option(d, i, opt, sizeof opt))
+                break;
+            len += _snprintf(out_text + len, n - len, "%s%s", i ? " | " : "", opt);
+        }
+        if (i < count && len + 6 < n)
+            _snprintf(out_text + len, n - len, " | ...");
+        break;
+    case 7: _snprintf(out_text, n, "text"); break;
+    case 8: _snprintf(out_text, n, "r g b a (0..1)"); break;
+    default: break;
+    }
+    out_text[n - 1] = 0;
+}
+
+/* the whole description; 0 if the dvar cannot be read */
+static int describe_dvar(unsigned char *d, char *nm, size_t nn, struct r1_dvar *o)
+{
     __try {
         unsigned char type = d[8];
         if (!safe_str(*(const void **)d, nm, nn))
             return 0;
-        switch (type) {
-        case 0: _snprintf(val, vn, "%u (bool)", d[12]); break;
-        case 1: _snprintf(val, vn, "%g (float)", *(float *)(d + 12)); break;
-        case 5: _snprintf(val, vn, "%d (int)", *(int *)(d + 12)); break;
-        case 6: _snprintf(val, vn, "%d (enum)", *(int *)(d + 12)); break;
-        case 7:
-            if (safe_str(*(const void **)(d + 12), sv, sizeof sv))
-                _snprintf(val, vn, "\"%s\" (string)", sv);
-            else
-                _snprintf(val, vn, "<unreadable string>");
-            break;
-        default: _snprintf(val, vn, "0x%08x (type %u)", *(unsigned *)(d + 12), type); break;
-        }
-        val[vn - 1] = 0;
+        memset(o, 0, sizeof *o);
+        o->type = type;
+        _snprintf(o->type_name, sizeof o->type_name - 1, "%s",
+                  type < sizeof g_dvar_types / sizeof g_dvar_types[0] ? g_dvar_types[type] : "?");
+        format_value(d, type, d + 0x0C, o->value, sizeof o->value);
+        format_value(d, type, d + 0x2C, o->reset, sizeof o->reset);
+        format_domain(d, type, o->domain, sizeof o->domain);
+        o->is_default = !strcmp(o->value, o->reset);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
@@ -94,15 +186,18 @@ static int format_dvar(unsigned char *d, char *nm, size_t nn, char *val, size_t 
 static void print_dvar(const char *name)
 {
     unsigned char *d = Dvar_FindVar(name);
-    char nm[128], val[320];
+    char nm[128];
+    struct r1_dvar o;
     if (!d) {
         out("dvar '%s' not found\n", name);
         return;
     }
-    if (format_dvar(d, nm, sizeof nm, val, sizeof val))
-        out("%s = %s\n", nm, val);
-    else
+    if (!describe_dvar(d, nm, sizeof nm, &o)) {
         out("dvar '%s': access fault\n", name);
+        return;
+    }
+    out("%s = %s  (%s; accepts %s; default %s)\n", nm, o.value, o.type_name, o.domain[0] ? o.domain : "?",
+        o.is_default ? "unchanged" : o.reset);
 }
 
 static void list_commands(const char *filter)
@@ -265,12 +360,28 @@ const char *r1_dir(void)
     return g_dir;
 }
 
-int r1_complete(const char *prefix, int max, void (*cb)(const char *, const char *, void *), void *ctx)
+/* a command's argument forms and description, from docs/CLIENT.md (command_usage.h, tools/gen_command_usage.py) */
+#include "component/command_usage.h"
+
+int r1_command_usage(const char *name, const char **args, const char **desc)
+{
+    size_t i;
+    for (i = 0; i < sizeof g_command_usage / sizeof g_command_usage[0]; i++)
+        if (!_stricmp(g_command_usage[i].name, name)) {
+            *args = g_command_usage[i].args;
+            *desc = g_command_usage[i].desc;
+            return 1;
+        }
+    return 0;
+}
+
+int r1_complete(const char *prefix, int max, void (*cb)(const char *, const struct r1_dvar *, void *), void *ctx)
 {
     size_t n = strlen(prefix);
     int found = 0, count = 0, b;
     unsigned *node = *(unsigned **)A(g_engine->cmd_head);
-    char nm[128], val[320];
+    char nm[128];
+    struct r1_dvar o;
     while (node && count++ < 4096 && found < max) {
         if (safe_str((const void *)node[1], nm, sizeof nm) && !_strnicmp(nm, prefix, n)) {
             cb(nm, NULL, ctx);
@@ -281,8 +392,8 @@ int r1_complete(const char *prefix, int max, void (*cb)(const char *, const char
     for (b = 0; b < 1024 && found < max; b++) {
         unsigned char *d = ((unsigned char **)A(g_engine->dvar_hash))[b];
         for (count = 0; d && count < 256 && found < max; count++) {
-            if (format_dvar(d, nm, sizeof nm, val, sizeof val) && !_strnicmp(nm, prefix, n)) {
-                cb(nm, val, ctx);
+            if (describe_dvar(d, nm, sizeof nm, &o) && !_strnicmp(nm, prefix, n)) {
+                cb(nm, &o, ctx);
                 found++;
             }
             if (!safe_ptr(d + 0x48, (void **)&d))

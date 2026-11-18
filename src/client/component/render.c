@@ -33,7 +33,7 @@ static const struct render_build g_qa = {
 static const struct render_build g_319 = {
     EA319_FRAME_SITE, EA319_FRAME_MARKER, EA319_ENDFRAME_SITE, EA319_ENDFRAME, EA319_DRAW_TEXT, EA319_DEV_FONT,
     EA319_SCRPLACE, EA319_COLOR_WHITE,
-    {EA319_DX_DEVICE, EA319_HWND, EA319_KEYCATCHERS, EA319_CONNSTATE, 1, 1},
+    {EA319_DX_DEVICE, EA319_HWND, EA319_KEYCATCHERS, EA319_CONNSTATE, 0, 1}, /* browser on: it uses only these */
 };
 
 static const struct render_build *rb(void)
@@ -53,9 +53,18 @@ static void __cdecl draw_banner(void)
     int font = *(int *)A(b->font);
     float *sc = (float *)A(b->scrplace);
     const char *sample;
+    int connstate = *(const int *)A(b->overlay.connstate), top;
     overlay_game_frame();
     if (g_engine->build == BUILD_RETAIL_319)
         menu_scene_frame();
+    sample = textcolor_sample();
+    /* 3.19 in a match: the bottom left is the health / score bars, so the banner moves to the top centre */
+    top = g_show_version && g_engine->build == BUILD_RETAIL_319 && connstate == 10;
+    /* r1_drawFps / r1_drawNet / r1_drawSpeed / r1_drawCamera; the banner's lines, for the bottom-left corner */
+    hudinfo_draw(A(b->draw_text), font, sc, connstate, !g_show_version ? 0 : (sample ? 1 : 0) + !top,
+                 top);
+    thirdperson_frame(*(const int *)A(b->overlay.connstate));                       /* cx_thirdperson */
+    weappredict_frame(*(const int *)A(b->overlay.connstate));                       /* cx_weappredict auto */
     if (!g_show_version || font == 0 || font == -1)
         return;
     if (g_engine->build == BUILD_RETAIL_319) /* its dvars have numbers for names: no player name to show */
@@ -66,11 +75,16 @@ static void __cdecl draw_banner(void)
     /* bottom-left, in pixels: sc[8], sc[9] are the screen width/height (1920 x 1080 here), sc[0],
      * sc[1] the pixel scale of the 853 x 480 virtual space; sc[14..17] are the safe-area margins
      * that the FPS graph anchors to, which put the first version at the top right */
-    ((DrawText_t)A(b->draw_text))(g_banner, 0x7FFFFFFF, font, sc[0] * 6.0f, sc[9] - sc[1] * 6.0f,
-                                  sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)A(b->color_white), 0);
-    sample = textcolor_sample(); /* cx_textcolors show: one line of every colour code above the banner */
+    if (top) /* first line at the top, centred: margin 6 + one 12-unit line, as hudinfo.c lays out its lines */
+        ((DrawText_t)A(b->draw_text))(g_banner, 0x7FFFFFFF, font,
+                                      (sc[8] - hudinfo_text_width(g_banner, font) * sc[0] * 0.5f) * 0.5f,
+                                      sc[1] * 18.0f, sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)A(b->color_white), 0);
+    else
+        ((DrawText_t)A(b->draw_text))(g_banner, 0x7FFFFFFF, font, sc[0] * 6.0f, sc[9] - sc[1] * 6.0f,
+                                      sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)A(b->color_white), 0);
+    /* cx_textcolors show: one line of every colour code above the banner (at the bottom left either way) */
     if (sample)
-        ((DrawText_t)A(b->draw_text))(sample, 0x7FFFFFFF, font, sc[0] * 6.0f, sc[9] - sc[1] * 18.0f,
+        ((DrawText_t)A(b->draw_text))(sample, 0x7FFFFFFF, font, sc[0] * 6.0f, sc[9] - sc[1] * (top ? 6.0f : 18.0f),
                                       sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)A(b->color_white), 0);
 }
 

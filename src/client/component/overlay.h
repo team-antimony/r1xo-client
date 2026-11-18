@@ -20,10 +20,22 @@ const char *r1_build(void);                         /* "build N", from the game 
 void r1_log(const char *fmt, ...);                  /* r1-mod.log, the console window and the overlay */
 void r1_exec(const char *line);                     /* the console line runner (dvar, cmdlist, help, Cbuf) */
 const char *r1_dir(void);                           /* folder of r1-mod.dll, ends with a backslash */
-/* Calls back once per engine command (value NULL) and dvar (value formatted) whose name starts
+/* Calls back once per engine command (d NULL) and dvar (d described) whose name starts
  * with prefix, case-insensitively, stopping after max matches. Returns the number of matches. */
-int r1_complete(const char *prefix, int max, void (*cb)(const char *name, const char *value, void *ctx),
+/* a dvar as the console shows it (text in the game's code page: GBK on these builds) */
+struct r1_dvar {
+    int type;             /* 0 bool, 1 float, 2-4 vec2-vec4, 5 int, 6 enum, 7 string, 8 color, else unknown */
+    char type_name[12];   /* "bool", "int", ... */
+    char value[192];      /* current value, an enum by name */
+    char reset[192];      /* default (reset) value, same form */
+    char domain[256];     /* what it accepts: "0 / 1", "0 .. 200", "a | b | c", "text", "r g b a (0..1)" */
+    int is_default;       /* value == reset */
+};
+/* cb gets d == NULL for an engine command */
+int r1_complete(const char *prefix, int max, void (*cb)(const char *name, const struct r1_dvar *d, void *ctx),
                 void *ctx);
+/* a command's argument forms (" | " between them, "" for none) and short description; 0 when it has no entry */
+int r1_command_usage(const char *name, const char **args, const char **desc);
 
 /* provided by stats.c: a read-only view for the stats panel (safe on the render thread) */
 struct stats_view {
@@ -37,6 +49,12 @@ struct stats_flag_row {
 void stats_get_view(struct stats_view *v);
 int stats_find_flags(const char *text, struct stats_flag_row *rows, int max);
 
+/* provided by binds.c: a key or mouse message bound with cx_bind, taken (1) or left to the game (0) */
+int binds_key(unsigned msg, uintptr_t wparam, intptr_t lparam);
+/* provided by rawmouse.c (cx_rawinput): WM_INPUT, focus changes, and the per-frame registration on the game window */
+void rawmouse_input(intptr_t lparam);
+void rawmouse_focus(void);
+void rawmouse_frame(void *hwnd);
 /* provided by textcolor.c */
 void textcolor_set_custom(const char *rgb);         /* "r g b" 0..1 for ^; text (the server's sv_customTextColor) */
 /* provided by compat.c */
