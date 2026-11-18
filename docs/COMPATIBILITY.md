@@ -33,7 +33,7 @@ server's.
 | Match key | backend → server | `getmatchkey [password]`, answered with `matchkey <32 hex key> <16 hex security id>`, `matchkey refused` or `matchkey unavailable` (`backend/local_auth/matchkey.py`) | 1 |
 | Match variables | server → client | one server command each, `s <name> "<value>"`: `bg_bounces`, `bg_bouncesAllAngles`, `bg_disableLandingSlowdown`, `bg_bunnyHopAuto`, `bg_playerCollision`, `bg_climbAnything`, `player_duckedSpeedScale`, `player_proneSpeedScale`, `cg_noclip_scaler`, `cg_ufo_scaler`, `bg_weaponSwapStyle`, `bg_weaponAnimFix`, `r1_clientMod` (a folder name, or empty) | 1 |
 | Chat | client → server | `say "<text>"` and `say_team "<text>"` reliable commands while in a match | 1 |
-| Player names | client → server | the game's base64 `name` in the userinfo. Colour codes `^0`..`^9`, `^:` (rainbow) and `^;` (server colour) may be in it. A name cannot hold `;`, so the server turns `^;` into `^<`, which the client draws as `^;` | 1 |
+| Player names | client → server | the game's base64 `name` in the userinfo. Colour codes `^0`..`^K` (IW4x's set: `^:` rainbow, `^;` server colour, `^=`..`^K` fixed colours) may be in it. A name cannot hold `;`, so the server turns `^;` into `^<`, which the client draws as `^;` | 1 |
 | Host commands | client → server, rcon | `god`, `noclip`, `ufo` `[slot]`; `endgame`; `devmap <map>` (after `g_gametype` when one is given) | 1 |
 | GSC mods (`cx_mod`) | client → server, rcon | reads `codol_scriptNativeOverlay` and `codol_scriptOverlay`, sets `codol_scriptNativeOverlay "<folder>"`, then `map_restart` | 1 |
 | Compatibility number | both | client: userinfo `r1_compat`, `r1_version`; server: `getinfo` `r1_compat` | 1 |

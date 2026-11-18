@@ -52,19 +52,26 @@ static void __cdecl draw_banner(void)
     const struct render_build *b = rb();
     int font = *(int *)A(b->font);
     float *sc = (float *)A(b->scrplace);
+    const char *sample;
     overlay_game_frame();
+    if (g_engine->build == BUILD_RETAIL_319)
+        menu_scene_frame();
     if (!g_show_version || font == 0 || font == -1)
         return;
     if (g_engine->build == BUILD_RETAIL_319) /* its dvars have numbers for names: no player name to show */
-        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod %s | %s", R1_VERSION, engine_build_label());
+        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod %s | %s", R1_VERSION_LONG, engine_build_label());
     else
-        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod %s | %s | %s", R1_VERSION, engine_build_label(), name_dvar_value());
+        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod %s | %s | %s", R1_VERSION_LONG, engine_build_label(), name_dvar_value());
     g_banner[sizeof g_banner - 1] = 0;
     /* bottom-left, in pixels: sc[8], sc[9] are the screen width/height (1920 x 1080 here), sc[0],
      * sc[1] the pixel scale of the 853 x 480 virtual space; sc[14..17] are the safe-area margins
      * that the FPS graph anchors to, which put the first version at the top right */
     ((DrawText_t)A(b->draw_text))(g_banner, 0x7FFFFFFF, font, sc[0] * 6.0f, sc[9] - sc[1] * 6.0f,
                                   sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)A(b->color_white), 0);
+    sample = textcolor_sample(); /* cx_textcolors show: one line of every colour code above the banner */
+    if (sample)
+        ((DrawText_t)A(b->draw_text))(sample, 0x7FFFFFFF, font, sc[0] * 6.0f, sc[9] - sc[1] * 18.0f,
+                                      sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)A(b->color_white), 0);
 }
 
 static __declspec(naked) void frame_hook(void)

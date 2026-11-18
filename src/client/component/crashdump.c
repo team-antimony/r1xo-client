@@ -1,0 +1,258 @@
+/* ---- crash minidumps and recovery (after h1-mod's exception component) ----
+ * A crash nothing else handles reaches the last-chance filter. r1-mod's filter writes
+ *   <dll dir>\minidumps\r1-mod-<qa|319>-<date>-<time>-<ms>.dmp (open in Visual Studio / WinDbg with the exe and the DLL)
+ *   <dll dir>\minidumps\r1-mod-<qa|319>-<date>-<time>-<ms>.txt (version, build, exception, IDA address, module)
+ * and then, when it can, puts the game back in the menu instead of closing it: a crash on the main thread is turned
+ * into Com_Error(ERR_DROP), which unwinds to the start of the frame (longjmp to the jmp_buf the frame set up, TLS slot
+ * +16 -> +8 in both builds), as h1-mod does with H1. At most 3 recoveries a session, at least a minute apart; a stack
+ * overflow, a crash on another thread or one before the first frame goes to the game's own filter as before.
+ *
+ * The games set their own filter (QA 0x63FB20 / 0x641E10, and the C runtime's); the exe's import of
+ * SetUnhandledExceptionFilter is pointed at a stub that keeps r1-mod's in place and remembers theirs, which r1-mod
+ * calls when it does not recover. A debugger attached to the game sees the crash first, so nothing here runs then.
+ *
+ * r1-mod.ini: crash_dumps=0 writes no dumps, crash_recovery=0 never recovers. cx_crashtest makes a deliberate
+ * crash on the main thread to try it. */
+#include "std_include.h"
+#include <dbghelp.h>
+#include "game/game.h"
+#include "component/components.h"
+#include "component/overlay.h"
+
+#define EA_QA_MAIN_THREAD_ID  0x2F24558u /* Com_Error compares GetCurrentThreadId() with it */
+#define EA319_MAIN_THREAD_ID  0x7886E68u
+#define ERR_DROP 1
+
+typedef BOOL(WINAPI *minidump_fn)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, PMINIDUMP_EXCEPTION_INFORMATION,
+                                  PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
+typedef void(__cdecl *com_error_fn)(int code, const char *fmt, ...);
+
+static minidump_fn g_minidump;
+/* kernel32's own, called directly: the exe's import of it is r1-mod's stub */
+static LPTOP_LEVEL_EXCEPTION_FILTER(WINAPI *g_real_set_filter)(LPTOP_LEVEL_EXCEPTION_FILTER);
+static LPTOP_LEVEL_EXCEPTION_FILTER g_prev_filter;
+static int g_dumps = 1, g_recovery = 1;
+static volatile LONG g_recoveries, g_in_filter;
+static DWORD g_last_recovery;
+static char g_message[512];
+
+static int is_319(void)
+{
+    return g_engine && g_engine->build == BUILD_RETAIL_319;
+}
+
+static DWORD main_thread_id(void)
+{
+    return *(const DWORD *)A(is_319() ? EA319_MAIN_THREAD_ID : EA_QA_MAIN_THREAD_ID);
+}
+
+/* the jmp_buf Com_Error longjmps to: [TLS slot of the exe + 16] + 8, 0 when this thread has none (yet) */
+static uintptr_t frame_jmp_buf(void)
+{
+    uintptr_t *tls = *(uintptr_t **)(__readfsdword(0x2C)), block;
+    if (!tls)
+        return 0;
+    block = *(uintptr_t *)((unsigned char *)tls + 16);
+    return block ? *(uintptr_t *)(block + 8) : 0;
+}
+
+/* runs in place of the crashed code, on the main thread, with a fresh piece of the same stack */
+static void __cdecl recover(void)
+{
+    ((com_error_fn)A(is_319() ? EA319_COM_ERROR : EA_COM_ERROR))(ERR_DROP, "%s", g_message);
+    ExitProcess(1); /* Com_Error does not come back */
+}
+
+static void write_files(EXCEPTION_POINTERS *ep, char *dmp_name, size_t name_size, int *wrote)
+{
+    char dir[MAX_PATH], base[MAX_PATH], path[MAX_PATH], text[2048];
+    SYSTEMTIME t;
+    HANDLE f;
+    DWORD n;
+    uintptr_t eip = (uintptr_t)ep->ExceptionRecord->ExceptionAddress;
+    HMODULE mod = NULL;
+    char modpath[MAX_PATH] = "?";
+    const char *modname;
+    *wrote = 0;
+    GetLocalTime(&t);
+    _snprintf(dir, sizeof dir, "%sminidumps", g_dir);
+    CreateDirectoryA(dir, NULL);
+    _snprintf(base, sizeof base, "r1-mod-%s-%04u%02u%02u-%02u%02u%02u-%03u", is_319() ? "319" : "qa", t.wYear,
+              t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    _snprintf(dmp_name, name_size, "%s.dmp", base);
+    if (g_minidump) {
+        MINIDUMP_EXCEPTION_INFORMATION mei;
+        _snprintf(path, sizeof path, "%s\\%s.dmp", dir, base);
+        f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            mei.ThreadId = GetCurrentThreadId();
+            mei.ExceptionPointers = ep;
+            mei.ClientPointers = FALSE;
+            *wrote = g_minidump(GetCurrentProcess(), GetCurrentProcessId(), f,
+                                (MINIDUMP_TYPE)(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo |
+                                                MiniDumpWithUnloadedModules | MiniDumpWithProcessThreadData),
+                                &mei, NULL, NULL) != 0;
+            CloseHandle(f);
+        }
+    }
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)eip, &mod) && mod)
+        GetModuleFileNameA(mod, modpath, sizeof modpath);
+    modname = strrchr(modpath, '\\') ? strrchr(modpath, '\\') + 1 : modpath;
+    n = (DWORD)_snprintf(text, sizeof text - 1,
+                         "r1-mod crash\r\n\r\nr1-mod: %s\r\ngame: %s\r\ntime: %04u-%02u-%02u %02u:%02u:%02u\r\n"
+                         "exception: 0x%08x\r\naddress: 0x%08x (ida 0x%08x), %s +0x%x\r\nfault address: 0x%08x\r\n"
+                         "thread: %u (%s)\r\ndump: %s\r\n",
+                         R1_VERSION_LONG, engine_build_label(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+                         (unsigned)ep->ExceptionRecord->ExceptionCode, (unsigned)eip, (unsigned)(eip - g_delta),
+                         modname, mod ? (unsigned)(eip - (uintptr_t)mod) : 0u,
+                         (unsigned)(ep->ExceptionRecord->NumberParameters > 1
+                                        ? ep->ExceptionRecord->ExceptionInformation[1] : 0),
+                         (unsigned)GetCurrentThreadId(),
+                         GetCurrentThreadId() == main_thread_id() ? "main" : "other",
+                         *wrote ? dmp_name : "not written");
+    _snprintf(path, sizeof path, "%s\\%s.txt", dir, base);
+    f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        WriteFile(f, text, n, &n, NULL);
+        CloseHandle(f);
+    }
+}
+
+static const char *why_no_recovery(DWORD code)
+{
+    DWORD now = GetTickCount();
+    if (!g_recovery)
+        return "crash_recovery=0";
+    if (code == EXCEPTION_STACK_OVERFLOW)
+        return "stack overflow";
+    if (GetCurrentThreadId() != main_thread_id())
+        return "not the main thread";
+    if (!frame_jmp_buf())
+        return "no frame to return to yet";
+    if (g_recoveries >= 3)
+        return "already recovered 3 times";
+    if (g_recoveries && now - g_last_recovery < 60000)
+        return "less than a minute since the last recovery";
+    return NULL;
+}
+
+static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
+{
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    char dmp[MAX_PATH] = "";
+    const char *why;
+    int wrote = 0;
+    if (code == EXCEPTION_BREAKPOINT || code == EXCEPTION_SINGLE_STEP)
+        return g_prev_filter ? g_prev_filter(ep) : EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedCompareExchange(&g_in_filter, 1, 0) != 0)
+        return EXCEPTION_CONTINUE_SEARCH; /* a crash while handling one */
+    if (g_dumps)
+        write_files(ep, dmp, sizeof dmp, &wrote);
+    why = why_no_recovery(code);
+    out("r1-mod: crash 0x%08x at ida 0x%08x; %s%s%s\n", (unsigned)code,
+        (unsigned)((uintptr_t)ep->ExceptionRecord->ExceptionAddress - g_delta),
+        wrote ? "minidump minidumps\\" : "no minidump", wrote ? dmp : "",
+        why ? "" : "; returning to the menu");
+    if (why) {
+        out("r1-mod: not recovering (%s); the game's own crash handling follows\n", why);
+        InterlockedExchange(&g_in_filter, 0);
+        return g_prev_filter ? g_prev_filter(ep) : EXCEPTION_CONTINUE_SEARCH;
+    }
+    InterlockedIncrement(&g_recoveries);
+    g_last_recovery = GetTickCount();
+    _snprintf(g_message, sizeof g_message - 1,
+              "r1-mod caught a crash (0x%08X at 0x%06X) and brought the game back to the menu.%s%s "
+              "It may not run stable until it is restarted.",
+              (unsigned)code, (unsigned)((uintptr_t)ep->ExceptionRecord->ExceptionAddress - g_delta),
+              wrote ? " Minidump: minidumps\\" : "", wrote ? dmp : "");
+    /* continue in recover() on a fresh, aligned part of the same stack (below what the crashed code used) */
+    ep->ContextRecord->Esp = ((ep->ContextRecord->Esp - 0x1000) & ~0xFu) - 4;
+    ep->ContextRecord->Eip = (DWORD)(uintptr_t)recover;
+    InterlockedExchange(&g_in_filter, 0);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+/* the exe's SetUnhandledExceptionFilter: theirs is kept to fall back on, r1-mod's stays installed */
+static LPTOP_LEVEL_EXCEPTION_FILTER WINAPI set_filter_stub(LPTOP_LEVEL_EXCEPTION_FILTER filter)
+{
+    LPTOP_LEVEL_EXCEPTION_FILTER was = g_prev_filter;
+    if (filter != crash_filter)
+        g_prev_filter = filter;
+    return was;
+}
+
+static int hook_set_filter_import(void)
+{
+    unsigned char *base = (unsigned char *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress);
+    FARPROC target = GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetUnhandledExceptionFilter");
+    int hooked = 0;
+    if (!dir.VirtualAddress || !target)
+        return 0;
+    for (; imp->Name; imp++) {
+        IMAGE_THUNK_DATA *t = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
+        for (; t->u1.Function; t++) {
+            DWORD old;
+            if ((FARPROC)t->u1.Function != target)
+                continue;
+            if (VirtualProtect(&t->u1.Function, sizeof t->u1.Function, PAGE_READWRITE, &old)) {
+                t->u1.Function = (DWORD)(uintptr_t)set_filter_stub;
+                VirtualProtect(&t->u1.Function, sizeof t->u1.Function, old, &old);
+                hooked++;
+            }
+        }
+    }
+    return hooked;
+}
+
+/* another module may still set a filter: take it back every 2 s, keeping theirs to fall back on */
+static DWORD WINAPI keep_filter(LPVOID unused)
+{
+    (void)unused;
+    for (;;) {
+        LPTOP_LEVEL_EXCEPTION_FILTER was = g_real_set_filter(crash_filter);
+        if (was && was != crash_filter) {
+            g_prev_filter = was;
+            out("r1-mod: another crash filter was set (0x%p); r1-mod's is back in front of it\n", (void *)was);
+        }
+        Sleep(2000);
+    }
+}
+
+/* cx_crashtest: a deliberate crash on the main thread (commands run there) */
+static void __cdecl cmd_cx_crashtest(void)
+{
+    out("cx_crashtest: crashing the main thread on purpose (recoveries so far: %ld)\n", g_recoveries);
+    *(volatile int *)(uintptr_t)0x10 = 0;
+}
+
+void crashdump_install(void)
+{
+    char ini[MAX_PATH];
+    HMODULE dbghelp;
+    int hooked;
+    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    g_dumps = GetPrivateProfileIntA("r1-mod", "crash_dumps", 1, ini) != 0;
+    g_recovery = GetPrivateProfileIntA("r1-mod", "crash_recovery", 1, ini) != 0;
+    dbghelp = LoadLibraryA("dbghelp.dll"); /* loaded now: a crash is no time to load a DLL */
+    g_minidump = dbghelp ? (minidump_fn)GetProcAddress(dbghelp, "MiniDumpWriteDump") : NULL;
+    g_real_set_filter = (LPTOP_LEVEL_EXCEPTION_FILTER(WINAPI *)(LPTOP_LEVEL_EXCEPTION_FILTER))GetProcAddress(
+        GetModuleHandleA("kernel32.dll"), "SetUnhandledExceptionFilter");
+    if (!g_real_set_filter)
+        return;
+    hooked = hook_set_filter_import();
+    g_prev_filter = g_real_set_filter(crash_filter);
+    if (g_prev_filter == crash_filter)
+        g_prev_filter = NULL;
+    CreateThread(NULL, 0, keep_filter, NULL, 0, NULL);
+    out("r1-mod: crash handler on (minidumps %s, recovery %s%s)\n", g_dumps && g_minidump ? "on" : "off",
+        g_recovery ? "on" : "off", hooked ? "" : "; the exe's filter import was not found");
+}
+
+void crashdump_register(void)
+{
+    command_add("cx_crashtest", cmd_cx_crashtest);
+}

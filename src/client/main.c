@@ -13,7 +13,7 @@
 
 HMODULE g_self;
 char g_dir[MAX_PATH];
-static int g_redirects, g_scaleform, g_onboarding, g_intro, g_fsmod;
+static int g_redirects, g_scaleform, g_onboarding, g_intro, g_fsmod, g_menu_scene;
 
 /* p .. p+size readable committed memory (asked of the system: a read that faults inside the crash logger would
  * enter it again) */
@@ -534,6 +534,10 @@ static DWORD run_retail_319(void)
         out("r1-mod: 2D frame call not recognised, no version banner and no overlay input\n");
     if (hooks && !endframe)
         out("r1-mod: end-of-frame call not recognised, the in-game console cannot draw\n");
+    if (!g_menu_scene)
+        g_menu_scene = menu_scene_install_319(); /* not recognised at DllMain: later ui_mp loads still get it */
+    menu_scene_report(g_menu_scene);
+    menu_scene_register();
     unlock_startup();
     unlock_register();
     checksum_startup();
@@ -551,7 +555,20 @@ static DWORD run_retail_319(void)
     stats_register();
     console_register();
     render_register();
+    steam_register();
+    discord_register();
+    movement_register();
+    turn_speed_register();
+    fps_register();
+    textcolor_register();
+    crashdump_register();
     command_register_all();
+    movement_start();
+    turn_speed_load_config();
+    fps_load_config();
+    CreateThread(NULL, 0, keep_thread_319, NULL, 0, NULL);
+    steam_start();
+    discord_start();
     CreateThread(NULL, 0, name_thread_319, NULL, 0, NULL);
     CreateThread(NULL, 0, stats_thread, NULL, 0, NULL);
     out("r1-mod ready on %s: %d engine commands, base 0x%08x (type 'help').\n"
@@ -590,6 +607,7 @@ static void register_commands(void)
     movement_register();
     operators_register();
     turn_speed_register();
+    crashdump_register();
     command_register_all();
 }
 
@@ -608,6 +626,7 @@ static DWORD WINAPI main_thread(LPVOID unused)
         return 1;
     }
     console_open_window();
+    crashdump_install();
     if (g_engine->build == BUILD_RETAIL_319) {
         if (!com_error_log_install_319())
             out("r1-mod: Com_Error 0x%06x not recognised, errors are not logged\n", EA319_COM_ERROR);
@@ -672,6 +691,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 #ifdef R1_PRIVATE
             private_early();
 #endif
+        } else if (g_engine && g_engine->build == BUILD_RETAIL_319) {
+            g_menu_scene = menu_scene_install_319(); /* the ui_mp zone list is built during start-up */
         }
         CreateThread(NULL, 0, main_thread, NULL, 0, NULL);
     }

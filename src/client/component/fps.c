@@ -3,19 +3,42 @@
  * default 85, range 0..100, 0 = no cap; value at +0x0C, latched +0x1C, range +0x3C/+0x40). While connecting
  * (connection state neither 0 nor 10) it holds the cap at 30 or below. cx_fps raises the range to FPS_LIMIT
  * and keeps the chosen value, rewriting the dvar when something else changes it; [r1-mod] max_fps= in
- * r1-mod.ini applies it at start (unset: the game's own value is left alone). */
+ * r1-mod.ini applies it at start (unset: the game's own value is left alone).
+ *
+ * 3.19.26.22: the dvar keeps its real name, com_maxfps (pointer 0x7658770, registered 0x4FC400: int, default 200,
+ * range 0..200, same layout). The limiter 0x4FE220 has the same 30 fps hold while connecting and no other cap; it
+ * waits a whole number of milliseconds (1000 / com_maxfps), so the caps it can really hold are 1000/n: 250 (4 ms),
+ * 333, 500, 1000; anything from 251 to 333 runs at 333. */
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
 #include "component/overlay.h"
 
 #define VA_MAXFPS_DVAR 0x2E8CFE8u
+#define VA319_MAXFPS_DVAR 0x7658770u
+#define VA_CONNSTATE 0x1A2E7ECu
+#define VA319_CONNSTATE 0x76446B0u
 #define FPS_LIMIT 1000
 static volatile LONG g_fps = -1;
 
+static int is_319(void)
+{
+    return g_engine && g_engine->build == BUILD_RETAIL_319;
+}
+
+static unsigned maxfps_va(void)
+{
+    return is_319() ? VA319_MAXFPS_DVAR : VA_MAXFPS_DVAR;
+}
+
+static const char *maxfps_name(void)
+{
+    return is_319() ? "com_maxfps" : "1848";
+}
+
 static int read_fps(int *value, int *max)
 {
-    unsigned char *d = *(unsigned char **)A(VA_MAXFPS_DVAR);
+    unsigned char *d = *(unsigned char **)A(maxfps_va());
     if (!d)
         return 0;
     __try {
@@ -29,7 +52,7 @@ static int read_fps(int *value, int *max)
 
 static void apply_fps(int fps)
 {
-    unsigned char *d = *(unsigned char **)A(VA_MAXFPS_DVAR);
+    unsigned char *d = *(unsigned char **)A(maxfps_va());
     if (!d)
         return;
     __try {
@@ -84,11 +107,15 @@ static void __cdecl cmd_cx_fps(void)
             WritePrivateProfileStringA("r1-mod", "max_fps", text, ini);
         }
     }
-    if (read_fps(&value, &max))
-        out("max fps %d%s (dvar 1848, range 0..%d)%s\n", value, value == 0 ? " (no cap)" : "", max,
+    if (read_fps(&value, &max)) {
+        out("max fps %d%s (dvar %s, range 0..%d)%s\n", value, value == 0 ? " (no cap)" : "", maxfps_name(), max,
             g_fps >= 0 ? ", kept by r1-mod and saved to r1-mod.ini" : ", the game's own setting");
-    else
-        out("max fps dvar 1848 is not registered yet\n");
+        if (value > 0 && 1000 / (1000 / value) != value)
+            out("the game waits whole milliseconds per frame, so %d runs as %d fps (exact caps: 1000/n, e.g. 250, "
+                "333, 500)\n", value, 1000 / (1000 / value));
+    } else {
+        out("max fps dvar %s is not registered yet\n", maxfps_name());
+    }
 }
 
 static int cmp_float(const void *a, const void *b)
@@ -122,7 +149,7 @@ static void __cdecl cmd_cx_frametime(void)
         if (ms[i] > 2.0f * ms[n / 2])
             hitches++;
     __try {
-        state = *(volatile int *)A(0x1A2E7ECu);
+        state = *(volatile int *)A(is_319() ? VA319_CONNSTATE : VA_CONNSTATE);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     out("cx_frametime: %d frames (connection state %d): avg %.2f ms (%.0f fps), median %.2f, p99 %.2f, worst %.2f, "

@@ -41,7 +41,7 @@ const char *engine_build_label(void)
             sub[sizeof sub - 1] = 0;
             if (VerQueryValueA(data, sub, (LPVOID *)&value, &len) && value && *value) {
                 dot = strrchr(value, '.');
-                _snprintf(label, sizeof label - 1, "build %s", dot ? dot + 1 : value);
+                _snprintf(label, sizeof label - 1, "%s build %s", g_engine ? g_engine->label : "", dot ? dot + 1 : value);
             }
         }
         label[sizeof label - 1] = 0;

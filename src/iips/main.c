@@ -1,0 +1,567 @@
+/* r1-iips.dll - lets the 3.19 client run without administrator rights.
+ *
+ * Why 3.19 wants admin: Tencent's IIPS file system (IIPS\iips.dll in the game, IIPS\IIPSHostApp.exe beside it)
+ *  - asks for SeCreateGlobalPrivilege ("ResourceManagerII::Initialize() SetPrivilege failed",
+ *    IIPSERR_PRIVILEGE_SE_CREATE_GLOBAL_NAME), which a UAC-filtered token never has;
+ *  - creates shared memory and mutexes named Global\IIPSShareState_MMF_..., Global\SharedSpaceName_...,
+ *    Global\ReadBitMapInfos_..., Global\DownloadingFileInfos_..., Global\FDTFileMutxtName_..., and the host
+ *    Global\FileMapping_...; a Global\ section needs that privilege outside session 0;
+ *  - starts IIPSHostApp.exe with ShellExecuteExW, and its manifest says requireAdministrator.
+ * The game client itself (cod319_1649370_unpacked.exe) is asInvoker.
+ *
+ * What this DLL does, only when the process is NOT elevated (an elevated run is left exactly as it was):
+ *  - in every module loaded from <game>\IIPS\ (iips.dll, IFS2.dll, IIPSHost.dll, IIPSHostApp.exe, ...) the
+ *    imports of the named-object functions are redirected so "Global\" becomes "Local\". Every party (the
+ *    game and IIPSHostApp) runs in the user's own logon session, so the session-local namespace is shared by
+ *    both and needs no privilege;
+ *  - AdjustTokenPrivileges reports success when the only thing it could not grant is SeCreateGlobalPrivilege;
+ *  - ShellExecuteExW of IIPSHostApp.exe becomes CreateProcessW with __COMPAT_LAYER=RunAsInvoker (no UAC
+ *    prompt, not elevated), and this DLL is loaded into it at its entry point so the same redirects apply there;
+ *  - LoadLibrary* / GetProcAddress are watched so IIPS modules loaded later get the same treatment.
+ * The launcher (r1-mod.exe, iips_noadmin_319=1) loads it into the client before r1-mod.dll.
+ * Log: r1-iips.log next to this DLL (both processes append, lines carry the pid). */
+#define WIN32_LEAN_AND_MEAN
+#define PSAPI_VERSION 2
+#include <windows.h>
+#include <shellapi.h>
+#include <psapi.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+#include <wchar.h>
+
+#include "inject.h"
+
+static HMODULE g_self;
+static char g_self_path[MAX_PATH];  /* ANSI, for LoadLibraryA in IIPSHostApp */
+static WCHAR g_iips_dir[MAX_PATH];  /* lower case, "...\iips\" */
+static WCHAR g_log_path[MAX_PATH];
+static CRITICAL_SECTION g_lock;
+static LUID g_global_luid;
+static volatile LONG g_renamed, g_priv_faked;
+
+/* ---------------------------------------------------------------- log */
+
+static void iips_log(const char *fmt, ...)
+{
+    char line[1024];
+    int n;
+    va_list ap;
+    HANDLE f;
+    DWORD done;
+    SYSTEMTIME t;
+
+    GetLocalTime(&t);
+    n = _snprintf(line, sizeof line - 2, "%02d:%02d:%02d [%lu] ", t.wHour, t.wMinute, t.wSecond,
+                  GetCurrentProcessId());
+    va_start(ap, fmt);
+    n += _vsnprintf(line + n, sizeof line - 2 - n, fmt, ap);
+    va_end(ap);
+    if (n < 0 || n > (int)sizeof line - 2)
+        n = (int)sizeof line - 2;
+    line[n++] = '\r';
+    line[n++] = '\n';
+    f = CreateFileW(g_log_path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        WriteFile(f, line, (DWORD)n, &done, NULL);
+        CloseHandle(f);
+    }
+}
+
+/* ---------------------------------------------------------------- Global\ -> Local\ */
+
+static const char *fix_a(const char *name, char *buf, size_t cap)
+{
+    if (name && _strnicmp(name, "Global\\", 7) == 0 && strlen(name) + 1 < cap) {
+        _snprintf(buf, cap, "Local\\%s", name + 7);
+        buf[cap - 1] = 0;
+        if (InterlockedIncrement(&g_renamed) <= 40)
+            iips_log("rename %s -> %s", name, buf);
+        return buf;
+    }
+    return name;
+}
+
+static const WCHAR *fix_w(const WCHAR *name, WCHAR *buf, size_t cap)
+{
+    if (name && _wcsnicmp(name, L"Global\\", 7) == 0 && wcslen(name) + 1 < cap) {
+        _snwprintf(buf, cap, L"Local\\%ls", name + 7);
+        buf[cap - 1] = 0;
+        if (InterlockedIncrement(&g_renamed) <= 40)
+            iips_log("rename %ls -> %ls", name, buf);
+        return buf;
+    }
+    return name;
+}
+
+/* hook table: slot i holds the real function the first time an IAT entry for it is seen */
+enum {
+    H_CreateFileMappingA, H_CreateFileMappingW, H_OpenFileMappingA, H_OpenFileMappingW,
+    H_CreateMutexA, H_CreateMutexW, H_OpenMutexA, H_OpenMutexW, H_CreateMutexExA, H_CreateMutexExW,
+    H_CreateEventA, H_CreateEventW, H_OpenEventA, H_OpenEventW, H_CreateEventExA, H_CreateEventExW,
+    H_CreateSemaphoreA, H_CreateSemaphoreW, H_OpenSemaphoreA, H_OpenSemaphoreW,
+    H_AdjustTokenPrivileges, H_ShellExecuteExW,
+    H_LoadLibraryA, H_LoadLibraryW, H_LoadLibraryExA, H_LoadLibraryExW, H_GetProcAddress,
+    H_COUNT
+};
+#define FIRST_LOADER_HOOK H_LoadLibraryA
+
+static void *g_orig[H_COUNT];
+#define ORIG(t, i) ((t)g_orig[i])
+
+#define BUF 512
+
+static HANDLE WINAPI h_CreateFileMappingA(HANDLE f, LPSECURITY_ATTRIBUTES sa, DWORD p, DWORD hi, DWORD lo, LPCSTR n)
+{
+    char b[BUF];
+    typedef HANDLE(WINAPI * t)(HANDLE, LPSECURITY_ATTRIBUTES, DWORD, DWORD, DWORD, LPCSTR);
+    return ORIG(t, H_CreateFileMappingA)(f, sa, p, hi, lo, fix_a(n, b, BUF));
+}
+static HANDLE WINAPI h_CreateFileMappingW(HANDLE f, LPSECURITY_ATTRIBUTES sa, DWORD p, DWORD hi, DWORD lo, LPCWSTR n)
+{
+    WCHAR b[BUF];
+    typedef HANDLE(WINAPI * t)(HANDLE, LPSECURITY_ATTRIBUTES, DWORD, DWORD, DWORD, LPCWSTR);
+    return ORIG(t, H_CreateFileMappingW)(f, sa, p, hi, lo, fix_w(n, b, BUF));
+}
+
+/* the Open* functions all share (access, inherit, name) */
+#define OPEN_HOOK(fn)                                                                       \
+    static HANDLE WINAPI h_##fn##A(DWORD a, BOOL i, LPCSTR n)                               \
+    {                                                                                       \
+        char b[BUF];                                                                        \
+        typedef HANDLE(WINAPI * t)(DWORD, BOOL, LPCSTR);                                    \
+        return ORIG(t, H_##fn##A)(a, i, fix_a(n, b, BUF));                                  \
+    }                                                                                       \
+    static HANDLE WINAPI h_##fn##W(DWORD a, BOOL i, LPCWSTR n)                              \
+    {                                                                                       \
+        WCHAR b[BUF];                                                                       \
+        typedef HANDLE(WINAPI * t)(DWORD, BOOL, LPCWSTR);                                   \
+        return ORIG(t, H_##fn##W)(a, i, fix_w(n, b, BUF));                                  \
+    }
+OPEN_HOOK(OpenFileMapping)
+OPEN_HOOK(OpenMutex)
+OPEN_HOOK(OpenEvent)
+OPEN_HOOK(OpenSemaphore)
+
+static HANDLE WINAPI h_CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL o, LPCSTR n)
+{
+    char b[BUF];
+    typedef HANDLE(WINAPI * t)(LPSECURITY_ATTRIBUTES, BOOL, LPCSTR);
+    return ORIG(t, H_CreateMutexA)(sa, o, fix_a(n, b, BUF));
+}
+static HANDLE WINAPI h_CreateMutexW(LPSECURITY_ATTRIBUTES sa, BOOL o, LPCWSTR n)
+{
+    WCHAR b[BUF];
+    typedef HANDLE(WINAPI * t)(LPSECURITY_ATTRIBUTES, BOOL, LPCWSTR);
+    return ORIG(t, H_CreateMutexW)(sa, o, fix_w(n, b, BUF));
+}
+static HANDLE WINAPI h_CreateEventA(LPSECURITY_ATTRIBUTES sa, BOOL m, BOOL s, LPCSTR n)
+{
+    char b[BUF];
+    typedef HANDLE(WINAPI * t)(LPSECURITY_ATTRIBUTES, BOOL, BOOL, LPCSTR);
+    return ORIG(t, H_CreateEventA)(sa, m, s, fix_a(n, b, BUF));
+}
+static HANDLE WINAPI h_CreateEventW(LPSECURITY_ATTRIBUTES sa, BOOL m, BOOL s, LPCWSTR n)
+{
+    WCHAR b[BUF];
+    typedef HANDLE(WINAPI * t)(LPSECURITY_ATTRIBUTES, BOOL, BOOL, LPCWSTR);
+    return ORIG(t, H_CreateEventW)(sa, m, s, fix_w(n, b, BUF));
+}
+/* Create{Mutex,Event}Ex share (sa, name, flags, access) */
+#define CREATE_EX_HOOK(fn)                                                                  \
+    static HANDLE WINAPI h_##fn##A(LPSECURITY_ATTRIBUTES sa, LPCSTR n, DWORD f, DWORD a)    \
+    {                                                                                       \
+        char b[BUF];                                                                        \
+        typedef HANDLE(WINAPI * t)(LPSECURITY_ATTRIBUTES, LPCSTR, DWORD, DWORD);            \
+        return ORIG(t, H_##fn##A)(sa, fix_a(n, b, BUF), f, a);                              \
+    }                                                                                       \
+    static HANDLE WINAPI h_##fn##W(LPSECURITY_ATTRIBUTES sa, LPCWSTR n, DWORD f, DWORD a)   \
+    {                                                                                       \
+        WCHAR b[BUF];                                                                       \
+        typedef HANDLE(WINAPI * t)(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);           \
+        return ORIG(t, H_##fn##W)(sa, fix_w(n, b, BUF), f, a);                              \
+    }
+CREATE_EX_HOOK(CreateMutexEx)
+CREATE_EX_HOOK(CreateEventEx)
+
+static HANDLE WINAPI h_CreateSemaphoreA(LPSECURITY_ATTRIBUTES sa, LONG i, LONG m, LPCSTR n)
+{
+    char b[BUF];
+    typedef HANDLE(WINAPI * t)(LPSECURITY_ATTRIBUTES, LONG, LONG, LPCSTR);
+    return ORIG(t, H_CreateSemaphoreA)(sa, i, m, fix_a(n, b, BUF));
+}
+static HANDLE WINAPI h_CreateSemaphoreW(LPSECURITY_ATTRIBUTES sa, LONG i, LONG m, LPCWSTR n)
+{
+    WCHAR b[BUF];
+    typedef HANDLE(WINAPI * t)(LPSECURITY_ATTRIBUTES, LONG, LONG, LPCWSTR);
+    return ORIG(t, H_CreateSemaphoreW)(sa, i, m, fix_w(n, b, BUF));
+}
+
+/* ---------------------------------------------------------------- privilege */
+
+static BOOL WINAPI h_AdjustTokenPrivileges(HANDLE tok, BOOL off, PTOKEN_PRIVILEGES ns, DWORD len,
+                                           PTOKEN_PRIVILEGES prev, PDWORD rlen)
+{
+    typedef BOOL(WINAPI * t)(HANDLE, BOOL, PTOKEN_PRIVILEGES, DWORD, PTOKEN_PRIVILEGES, PDWORD);
+    BOOL r = ORIG(t, H_AdjustTokenPrivileges)(tok, off, ns, len, prev, rlen);
+    DWORD i, err = GetLastError();
+    if (r && err == ERROR_NOT_ALL_ASSIGNED && !off && ns && ns->PrivilegeCount) {
+        for (i = 0; i < ns->PrivilegeCount; i++)
+            if (ns->Privileges[i].Luid.LowPart != g_global_luid.LowPart ||
+                ns->Privileges[i].Luid.HighPart != g_global_luid.HighPart)
+                return r; /* something else was asked for too (SeManageVolume...): leave the real answer */
+        if (InterlockedIncrement(&g_priv_faked) <= 5)
+            iips_log("SeCreateGlobalPrivilege not held: reported as granted (Global\\ names become Local\\)");
+        SetLastError(ERROR_SUCCESS);
+    }
+    return r;
+}
+
+/* ---------------------------------------------------------------- IIPSHostApp.exe */
+
+static int is_host_app(const WCHAR *file)
+{
+    const WCHAR *b1, *b2, *base = file;
+    if (!file)
+        return 0;
+    b1 = wcsrchr(file, L'\\');
+    b2 = wcsrchr(file, L'/');
+    if (b1 && (!b2 || b1 > b2))
+        base = b1 + 1;
+    else if (b2)
+        base = b2 + 1;
+    return _wcsicmp(base, L"IIPSHostApp.exe") == 0;
+}
+
+/* CreateProcessW, unelevated (__COMPAT_LAYER=RunAsInvoker overrides its requireAdministrator manifest),
+ * suspended; this DLL is loaded at its entry point. Returns 0 if anything failed (nothing left running). */
+static int start_host(SHELLEXECUTEINFOW *info)
+{
+    WCHAR exe[MAX_PATH], dir[MAX_PATH], tmp[MAX_PATH], old_layer[256], *cmd, *slash;
+    const char *dlls[1];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    DWORD had_layer, err;
+    size_t cap;
+    int ok[1], made;
+
+    if (wcschr(info->lpFile, L':') || info->lpFile[0] == L'\\') {
+        wcsncpy(exe, info->lpFile, MAX_PATH);
+        exe[MAX_PATH - 1] = 0;
+    } else {
+        if (info->lpDirectory && info->lpDirectory[0])
+            _snwprintf(tmp, MAX_PATH, L"%ls\\%ls", info->lpDirectory, info->lpFile);
+        else
+            wcsncpy(tmp, info->lpFile, MAX_PATH);
+        tmp[MAX_PATH - 1] = 0;
+        if (!GetFullPathNameW(tmp, MAX_PATH, exe, NULL))
+            return 0;
+    }
+    if (info->lpDirectory && info->lpDirectory[0]) {
+        wcsncpy(dir, info->lpDirectory, MAX_PATH);
+        dir[MAX_PATH - 1] = 0;
+    } else {
+        wcscpy(dir, exe);
+        if ((slash = wcsrchr(dir, L'\\')) != NULL)
+            *slash = 0;
+    }
+    cap = wcslen(exe) + (info->lpParameters ? wcslen(info->lpParameters) : 0) + 8;
+    cmd = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, cap * sizeof(WCHAR));
+    if (!cmd)
+        return 0;
+    _snwprintf(cmd, cap, L"\"%ls\" %ls", exe, info->lpParameters ? info->lpParameters : L"");
+    cmd[cap - 1] = 0;
+
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = (WORD)info->nShow;
+
+    EnterCriticalSection(&g_lock);
+    had_layer = GetEnvironmentVariableW(L"__COMPAT_LAYER", old_layer, 256);
+    SetEnvironmentVariableW(L"__COMPAT_LAYER", L"RunAsInvoker");
+    made = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, dir, &si, &pi);
+    err = GetLastError();
+    SetEnvironmentVariableW(L"__COMPAT_LAYER", had_layer && had_layer < 256 ? old_layer : NULL);
+    LeaveCriticalSection(&g_lock);
+    HeapFree(GetProcessHeap(), 0, cmd);
+    if (!made) {
+        iips_log("IIPSHostApp: CreateProcessW %ls failed (error %lu)", exe, err);
+        return 0;
+    }
+    dlls[0] = g_self_path;
+    if (!inject_dlls(&pi, dlls, 1, ok)) {
+        iips_log("IIPSHostApp: pid %lu started but r1-iips.dll did not load; stopped it", pi.dwProcessId);
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return 0;
+    }
+    iips_log("IIPSHostApp: pid %lu started without elevation (%ls)", pi.dwProcessId, exe);
+    CloseHandle(pi.hThread);
+    if (info->fMask & SEE_MASK_NOCLOSEPROCESS)
+        info->hProcess = pi.hProcess;
+    else
+        CloseHandle(pi.hProcess);
+    info->hInstApp = (HINSTANCE)(INT_PTR)42; /* > 32 = success, as ShellExecuteEx reports it */
+    return 1;
+}
+
+static BOOL WINAPI h_ShellExecuteExW(SHELLEXECUTEINFOW *info)
+{
+    typedef BOOL(WINAPI * t)(SHELLEXECUTEINFOW *);
+    if (info && info->cbSize >= sizeof *info && is_host_app(info->lpFile)) {
+        /* no fallback to ShellExecuteExW: an elevated host would use Global\ names this process no longer
+         * uses, so it could not help; IIPS reports its own init error instead */
+        if (start_host(info)) {
+            SetLastError(ERROR_SUCCESS);
+            return TRUE;
+        }
+        info->hInstApp = (HINSTANCE)(INT_PTR)SE_ERR_ACCESSDENIED;
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    return ORIG(t, H_ShellExecuteExW)(info);
+}
+
+/* ---------------------------------------------------------------- import patching */
+
+struct hook {
+    const char *name;
+    void *fn;
+};
+static const struct hook g_hooks[H_COUNT] = {
+    {"CreateFileMappingA", h_CreateFileMappingA}, {"CreateFileMappingW", h_CreateFileMappingW},
+    {"OpenFileMappingA", h_OpenFileMappingA},     {"OpenFileMappingW", h_OpenFileMappingW},
+    {"CreateMutexA", h_CreateMutexA},             {"CreateMutexW", h_CreateMutexW},
+    {"OpenMutexA", h_OpenMutexA},                 {"OpenMutexW", h_OpenMutexW},
+    {"CreateMutexExA", h_CreateMutexExA},         {"CreateMutexExW", h_CreateMutexExW},
+    {"CreateEventA", h_CreateEventA},             {"CreateEventW", h_CreateEventW},
+    {"OpenEventA", h_OpenEventA},                 {"OpenEventW", h_OpenEventW},
+    {"CreateEventExA", h_CreateEventExA},         {"CreateEventExW", h_CreateEventExW},
+    {"CreateSemaphoreA", h_CreateSemaphoreA},     {"CreateSemaphoreW", h_CreateSemaphoreW},
+    {"OpenSemaphoreA", h_OpenSemaphoreA},         {"OpenSemaphoreW", h_OpenSemaphoreW},
+    {"AdjustTokenPrivileges", h_AdjustTokenPrivileges},
+    {"ShellExecuteExW", h_ShellExecuteExW},
+    {"LoadLibraryA", NULL}, {"LoadLibraryW", NULL}, {"LoadLibraryExA", NULL}, {"LoadLibraryExW", NULL},
+    {"GetProcAddress", NULL}, /* filled below (forward references) */
+};
+static void *g_hook_fn[H_COUNT];
+
+static int find_hook(const char *name, int first, int last)
+{
+    int i;
+    for (i = first; i < last; i++)
+        if (strcmp(name, g_hooks[i].name) == 0)
+            return i;
+    return -1;
+}
+
+/* Point the module's by-name imports in [first, last) at our hooks. Returns the number of slots changed. */
+static int patch_imports(HMODULE mod, int first, int last)
+{
+    unsigned char *base = (unsigned char *)mod;
+    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
+    IMAGE_NT_HEADERS *nt;
+    IMAGE_DATA_DIRECTORY dir;
+    IMAGE_IMPORT_DESCRIPTOR *imp;
+    int changed = 0;
+
+    __try {
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE)
+            return 0;
+        nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE)
+            return 0;
+        dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!dir.VirtualAddress)
+            return 0;
+        for (imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress); imp->Name; imp++) {
+            IMAGE_THUNK_DATA *names, *slots;
+            if (!imp->OriginalFirstThunk || !imp->FirstThunk)
+                continue;
+            names = (IMAGE_THUNK_DATA *)(base + imp->OriginalFirstThunk);
+            slots = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
+            for (; names->u1.AddressOfData; names++, slots++) {
+                IMAGE_IMPORT_BY_NAME *ibn;
+                DWORD old;
+                int h;
+                if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal))
+                    continue;
+                ibn = (IMAGE_IMPORT_BY_NAME *)(base + names->u1.AddressOfData);
+                h = find_hook((const char *)ibn->Name, first, last);
+                if (h < 0 || (void *)slots->u1.Function == g_hook_fn[h])
+                    continue;
+                InterlockedCompareExchangePointer(&g_orig[h], (void *)slots->u1.Function, NULL);
+                if (VirtualProtect(&slots->u1.Function, sizeof(void *), PAGE_READWRITE, &old)) {
+                    slots->u1.Function = (ULONG_PTR)g_hook_fn[h];
+                    VirtualProtect(&slots->u1.Function, sizeof(void *), old, &old);
+                    changed++;
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return changed;
+}
+
+static int in_iips_dir(HMODULE mod)
+{
+    WCHAR path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(mod, path, MAX_PATH);
+    size_t d = wcslen(g_iips_dir);
+    if (!n || n >= MAX_PATH)
+        return 0;
+    _wcslwr(path);
+    return wcsncmp(path, g_iips_dir, d) == 0;
+}
+
+/* Every module from <game>\IIPS\ gets all hooks; the main exe gets only LoadLibrary* (so the IIPS DLLs it
+ * loads are seen; its own named objects and GetProcAddress lookups stay untouched). Modules already done keep
+ * their hooks: the slots then hold our functions and are skipped. */
+#define MAX_DONE 64
+static HMODULE g_done[MAX_DONE];
+static int g_ndone;
+
+static void sweep(void)
+{
+    HMODULE mods[512];
+    DWORD need = 0, i, n;
+    int j, known, slots;
+
+    EnterCriticalSection(&g_lock);
+    if (K32EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need)) {
+        n = need / sizeof(HMODULE);
+        if (n > 512)
+            n = 512;
+        for (i = 0; i < n; i++) {
+            if (mods[i] == g_self || !in_iips_dir(mods[i]))
+                continue;
+            slots = patch_imports(mods[i], 0, H_COUNT);
+            for (known = 0, j = 0; j < g_ndone; j++)
+                known |= g_done[j] == mods[i];
+            if (!known) {
+                WCHAR path[MAX_PATH];
+                if (g_ndone < MAX_DONE)
+                    g_done[g_ndone++] = mods[i];
+                GetModuleFileNameW(mods[i], path, MAX_PATH);
+                iips_log("patched %ls (%d imports)", path, slots);
+            }
+        }
+    }
+    LeaveCriticalSection(&g_lock);
+}
+
+static HMODULE WINAPI h_LoadLibraryA(LPCSTR f)
+{
+    typedef HMODULE(WINAPI * t)(LPCSTR);
+    HMODULE m = ORIG(t, H_LoadLibraryA)(f);
+    if (m)
+        sweep();
+    return m;
+}
+static HMODULE WINAPI h_LoadLibraryW(LPCWSTR f)
+{
+    typedef HMODULE(WINAPI * t)(LPCWSTR);
+    HMODULE m = ORIG(t, H_LoadLibraryW)(f);
+    if (m)
+        sweep();
+    return m;
+}
+static HMODULE WINAPI h_LoadLibraryExA(LPCSTR f, HANDLE h, DWORD fl)
+{
+    typedef HMODULE(WINAPI * t)(LPCSTR, HANDLE, DWORD);
+    HMODULE m = ORIG(t, H_LoadLibraryExA)(f, h, fl);
+    if (m && !(fl & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)))
+        sweep();
+    return m;
+}
+static HMODULE WINAPI h_LoadLibraryExW(LPCWSTR f, HANDLE h, DWORD fl)
+{
+    typedef HMODULE(WINAPI * t)(LPCWSTR, HANDLE, DWORD);
+    HMODULE m = ORIG(t, H_LoadLibraryExW)(f, h, fl);
+    if (m && !(fl & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)))
+        sweep();
+    return m;
+}
+
+/* functions an IIPS module looks up at run time get the same hooks */
+static FARPROC WINAPI h_GetProcAddress(HMODULE m, LPCSTR name)
+{
+    typedef FARPROC(WINAPI * t)(HMODULE, LPCSTR);
+    FARPROC real = ORIG(t, H_GetProcAddress)(m, name);
+    int h;
+    if (real && name && ((ULONG_PTR)name >> 16) != 0 && (h = find_hook(name, 0, H_COUNT)) >= 0) {
+        InterlockedCompareExchangePointer(&g_orig[h], (void *)real, NULL);
+        if (g_orig[h] == (void *)real)
+            return (FARPROC)g_hook_fn[h];
+    }
+    return real;
+}
+
+/* ---------------------------------------------------------------- start-up */
+
+static int is_elevated(void)
+{
+    HANDLE tok;
+    TOKEN_ELEVATION e = {0};
+    DWORD len = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok))
+        return 0;
+    GetTokenInformation(tok, TokenElevation, &e, sizeof e, &len);
+    CloseHandle(tok);
+    return e.TokenIsElevated != 0;
+}
+
+static void install(void)
+{
+    WCHAR self[MAX_PATH], *slash;
+    HMODULE exe = GetModuleHandleW(NULL), k32 = GetModuleHandleW(L"kernel32.dll");
+    int i;
+
+    for (i = 0; i < H_COUNT; i++)
+        g_hook_fn[i] = g_hooks[i].fn;
+    g_hook_fn[H_LoadLibraryA] = h_LoadLibraryA;
+    g_hook_fn[H_LoadLibraryW] = h_LoadLibraryW;
+    g_hook_fn[H_LoadLibraryExA] = h_LoadLibraryExA;
+    g_hook_fn[H_LoadLibraryExW] = h_LoadLibraryExW;
+    g_hook_fn[H_GetProcAddress] = h_GetProcAddress;
+    /* real functions for hooks that may be reached before any import of them was patched */
+    g_orig[H_GetProcAddress] = (void *)GetProcAddress(k32, "GetProcAddress");
+    g_orig[H_LoadLibraryA] = (void *)GetProcAddress(k32, "LoadLibraryA");
+    g_orig[H_LoadLibraryW] = (void *)GetProcAddress(k32, "LoadLibraryW");
+    g_orig[H_LoadLibraryExA] = (void *)GetProcAddress(k32, "LoadLibraryExA");
+    g_orig[H_LoadLibraryExW] = (void *)GetProcAddress(k32, "LoadLibraryExW");
+
+    InitializeCriticalSection(&g_lock);
+    GetModuleFileNameA(g_self, g_self_path, MAX_PATH);
+    GetModuleFileNameW(g_self, self, MAX_PATH);
+    if ((slash = wcsrchr(self, L'\\')) != NULL)
+        slash[1] = 0;
+    _snwprintf(g_log_path, MAX_PATH, L"%lsr1-iips.log", self);
+    _snwprintf(g_iips_dir, MAX_PATH, L"%lsiips\\", self);
+    g_log_path[MAX_PATH - 1] = g_iips_dir[MAX_PATH - 1] = 0;
+    _wcslwr(g_iips_dir);
+    LookupPrivilegeValueW(NULL, L"SeCreateGlobalPrivilege", &g_global_luid);
+
+    if (is_elevated()) {
+        iips_log("elevated: nothing to do (IIPS runs as it always did)");
+        return;
+    }
+    iips_log("not elevated: IIPS gets Local\\ names and an unelevated IIPSHostApp");
+    if (!in_iips_dir(exe))
+        iips_log("main module: %d loader imports watched", patch_imports(exe, FIRST_LOADER_HOOK, H_GetProcAddress));
+    sweep();
+}
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
+{
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_self = (HMODULE)inst;
+        DisableThreadLibraryCalls(inst);
+        install();
+    }
+    return TRUE;
+}

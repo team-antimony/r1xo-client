@@ -18,6 +18,20 @@ workspace "r1-mod"
 	warnings "Default"
 	defines { "_CRT_SECURE_NO_WARNINGS" }
 
+	-- R1_GIT: the commit this build comes from, "-dirty" with uncommitted changes (src/common/version.h).
+	-- build.bat runs premake before every build, so it stays current.
+	do
+		local root = _MAIN_SCRIPT_DIR
+		local id = os.outputof('git -C "' .. root .. '" rev-parse --short HEAD 2>nul')
+		if id and id:match("^%x+$") then
+			local dirty = os.outputof('git -C "' .. root .. '" status --porcelain --untracked-files=no 2>nul')
+			if dirty and #dirty > 0 then
+				id = id .. "-dirty"
+			end
+			defines { 'R1_GIT="' .. id .. '"' }
+		end
+	end
+
 	targetdir "build/bin/%{cfg.platform}/%{cfg.buildcfg}"
 	objdir "build/obj/%{prj.name}/%{cfg.platform}/%{cfg.buildcfg}"
 
@@ -68,3 +82,19 @@ project "launcher"
 	filter "configurations:Debug"
 		symbolspath "%{cfg.targetdir}/r1-mod-launcher.pdb"
 	filter {}
+
+-- r1-iips.dll: loaded into the 3.19 client (and by it into IIPSHostApp.exe) so 3.19 runs without admin rights
+project "iips"
+	kind "SharedLib"
+	language "C"
+	targetname "r1-iips"
+	files { "src/iips/**.c", "src/common/inject.h" }
+	includedirs { "src/common" }
+	links { "advapi32" }
+
+-- r1-mod-steam.exe: no window; Steam launches it for steam=1 presence and it waits for the game (component\steam.c)
+project "steamwatch"
+	kind "WindowedApp"
+	language "C"
+	targetname "r1-mod-steam"
+	files { "src/steamwatch/**.c" }

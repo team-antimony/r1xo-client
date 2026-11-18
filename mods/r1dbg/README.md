@@ -68,6 +68,29 @@ bind F11 "cx_rcon set r1dbg info"
 | `dvar <name> [value]` | show or set a server dvar |
 | `bots <n>` | keep n training bots (`scr_codol_bots`; the map needs bot waypoints) |
 
+**measure** (devmap / `sv_cheats 1` only, like god, noclip and ufo)
+
+Fly with `ufo` or `noclip` and read the numbers. All three are ordinary r1dbg commands, so rcon tools such as
+IW4MAdmin can send them (`set r1dbg @<player> measure 1`).
+
+| Command | |
+|---|---|
+| `measure [0\|1]` | readout on the right: eye x/y/z, yaw, pitch, the point you aim at and its distance, the ground under you and your height above it, distances to marks A and B (straight, flat, vertical), and the menucam numbers |
+| `mark <a\|b> [here]` / `mark clear` | put mark A or B where you aim (`here`: where you stand) |
+| `menucam [0\|1\|all]` | the 3.19 menu backdrop from your point of view: your eye is the lobby camera, and dummies dressed like you stand where the lobby characters would (`1` your own character, `all` the line-up of 9); they follow your view |
+| `menucam pin` | prints `cx_menuscene_pos x y z yaw` for r1-mod's `menu_scene` (run it in r1-mod's console on the 3.19 client, then `cx_menuscene_save`) |
+
+menucam readout: `menu_dist` eye to your character's feet, `menu_floor` the floor height the menu will use (the
+ground under your character), `cam_drop` how far the menu camera sits below your eye (it is 31.7 above the floor in
+the viewer map), `uneven` how far the ground under the line-up strays from that floor (characters sink or float).
+Binds that make it quick:
+
+```
+bind F9 "cx_rcon set r1dbg menucam pin"
+bind F10 "cx_rcon set r1dbg mark a"
+bind F11 "cx_rcon set r1dbg mark b"
+```
+
 **weapons**
 
 | Command | |

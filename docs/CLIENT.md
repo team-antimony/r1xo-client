@@ -102,6 +102,8 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_loadout` / `<1-5> <primary\|secondary> <weapon> [attachment ...]` / `akimbo` | show the current operator's five classes, or set one weapon of a class and its attachments by name (`cx_loadout 5 secondary degold_mp akimbo`; `_mp` may be left out; a short attachment name is tried with the gun's name after it, `red_pst` -> `red_pstdegold`). `akimbo` lists the guns QA has an akimbo part for. The class caches are reloaded, so the menu and the next match use it; change classes in the lobby, the server reads them when you join. Akimbo needs an r1-server with QA akimbo |
 | `cx_action <name\|index>` | run one key action (QA's bind actions are not console commands): `weapnext`, `weapprev`, `weapalt`, `toggleads` ... A `+` action needs a real key; bind one instead |
 | `cx_loc` / `reload` / `apply` / `<KEY>` | your own translation of the game's text from `r1_english.txt` (`KEY<TAB>text`, `\n` escapes, `#` comments) in the client mod's folder or next to the DLL: how many strings it holds and how many are in use, read the file again, apply it again, or show one string. Applied at start and whenever the connection state changes. r1-mod ships no game text |
+| `cx_textcolors [game\|iw4x\|iw4]` / `server <r g b>` / `show [0\|1]` | IW4x's colour codes in all of the game's text, on both builds: `^0`..`^9` as before, `^:` rainbow, `^;` the server's colour (`^<` too, see COMPATIBILITY.md), and IW4x's extra colours `^=` real yellow, `^>` dark purple, `^?` teal, `^A` olive, `^B` blurple, `^C`/`^D`/`^E` pure red/green/blue, `^F` maroon, `^G` hot pink, `^H` mint, `^I` peach, `^J` pastel green, `^K` light red; on 3.19 also its own `^a` gold. The argument picks the palette of `^0`..`^7`: the build's own (default), IW4x's `cg_newColors` one or IW4's, saved as `text_colors` in `r1-mod.ini`. `server r g b` (0..1) sets the `^;` colour by hand (it is otherwise read from the server's getinfo when a join starts, QA only); `show` draws a line of every code above the banner |
+| `cx_crashtest` | crash the main thread on purpose, to try the crash handler. Every crash nothing else handles writes `minidumps1-mod-<qa\|319>-<date>-<time>-<ms>.dmp` and a `.txt` (version, build, exception, IDA address, module) next to the DLL; a crash on the main thread after the first frame is turned into `Com_Error(ERR_DROP)`, which puts the game back in the menu (at most 3 times a session, a minute apart, as h1-mod does). Other crashes go to the game's own handling as before. `crash_dumps=0` / `crash_recovery=0` in `r1-mod.ini` turn either off. Both builds |
 | `cx_compat` | this client's compatibility number (`r1_compat`, sent in the connect userinfo with `r1_version`) and the last server's, from its info reply before a join. See [COMPATIBILITY.md](COMPATIBILITY.md) |
 | `cx_cs [0\|1]` | configstring checksum check ignored (1, default) or enforced (0); prints the client's computed value. The value depends on the mode the client loaded, so a private server cannot know it in advance |
 
@@ -296,6 +298,12 @@ Verified 2026-11-03 against the native server: all 20 sites patch, rcon `set`s r
 (`cx_movement`), and spawning, dying and respawning on the patched pmove log no errors or prediction corrections. The
 movement itself (bounces, auto hop, collision, ejection) was not exercised yet; it needs a player at the right spots.
 
+On 3.19.26.22 (2026-11-17) the same dvars, `cx_movement`, `cx_yawspeed` and `cx_pitchspeed` work too: each QA pmove
+function was matched to its 3.19 copy in IDA (most are 95-100 % the same instruction sequence) and the sites carried
+over; the log line there says `24 pmove sites patched` (no weapon change-back site, the server runs 3.19's own
+weapon code). Turn speeds are the same dvars `965`/`966` (pointers 0x3330D5C / 0x7575098). Addresses and the
+playerState shifts are in the header of `src/client/component/movement.c`. Not yet tried in a match.
+
 Not ported: `bg_disableBarrierClips` (the QA client's contents bits for player clip are not mapped yet),
 `bg_ladderFixedInput`, `bg_sprintIgnoreRepress`, omnimovement and dive.
 
@@ -391,6 +399,9 @@ the in-game console, the version banner and the parts of r1-mod listed below; th
 - the stats overlay and the F7 stats panel (`cx_stats`, `cx_statspanel`): level, prestige and unlock flags as on
   QA (the secure-field offsets are found at run time through the engine's own setter, 0x50F120), plus COD points
   and coins (`cx_stats cp N coins N`, the wallet table 0xC8E4078); `cx_unlock` (sub_5E3550, QA's sub_695A10);
+- the IW4x text colour codes and `cx_textcolors` (same codes as on QA, plus 3.19's own `^a`; the code checks are at
+  0xBDE0F0 / 0xBDE820 (glyph loops), 0xBE9080 / 0xBE91D0 / 0xBE93B0 (width) and 0x7748B0 (stripper), ColorIndex 0x7741B0
+  and the colour function 0xBDD850 are replaced);
 - the player name: `name=` in r1-mod.ini goes into dw_username and the name dvar (`cx_name`), and `cx_notutorial`
   turns the lobby's onboarding help overlays off (dvar 3402);
 - the first-run onboarding skipped (`UiCppOnboarding`'s step machine finds onboard_complete and
@@ -461,8 +472,19 @@ at the repository's `backend` folder). The 3.19 folder's own `dwauth.ini` (127.0
 
 What the 3.19 client needs from the machine and the backend (all live-verified 2026-11-16):
 
-- `iips.ini` in the 3.19 folder must say `enable_iips=1`, and the client must run **as administrator** (IIPS starts
-  IIPS\IIPSHostApp.exe; without it the client stops with "IIPS init error 8189fec" or a missing images/default.iwi).
+- `iips.ini` in the 3.19 folder must say `enable_iips=1` (with 0 the client looks for loose files 3.19 does not ship
+  and stops on a missing images/default.iwi).
+- **Administrator rights are no longer needed** (live-verified 2026-11-17): the launcher loads `r1-iips.dll` before
+  `r1-mod.dll` (`iips_noadmin_319=1`, the default; source `src/iips/main.c`). Only Tencent's IIPS wanted admin, not
+  the game: `IIPS\iips.dll` asks for SeCreateGlobalPrivilege (a UAC-filtered token never has it), makes shared
+  memory and mutexes named `Global\IIPSShareState_MMF_...`, `Global\ReadBitMapInfos_...` and so on, and starts
+  `IIPS\IIPSHostApp.exe`, whose manifest says requireAdministrator. Without help a non-elevated client stops with
+  "IIPS init error". In a non-elevated process `r1-iips.dll` patches the imports of every module from `IIPS\` so
+  `Global\` names become `Local\` (both processes run in the user's session, so they still meet), reports the
+  privilege as granted, and starts IIPSHostApp with CreateProcessW under `__COMPAT_LAYER=RunAsInvoker` (no UAC
+  prompt), loading itself into it at its entry point. An elevated run is left exactly as before. Log:
+  `r1-iips.log` in the game folder. Do not mix the two: an elevated IIPSHostApp left over from an admin run uses
+  the `Global\` names, so close it before starting without admin.
 - Auth is the HTTPS JSON `POST /auth/` on 8443 (TLS 1.0, old OpenSSL ciphers); the 3.19 folder's `cacert.pem` must
   trust the backend's certificate. The reply is QA's plaintext ticket.
 - The lobby on 3075 opens with (200, 200, 210, 220) and accepts protocol 210 back; the QA service handlers answer
@@ -497,6 +519,90 @@ State 2026-11-15: the detection and every address in `engine_map_319.h`, and the
 checked against the unpacked 3.19 exe and the QA exe on disk. The launcher's 3.19 path builds and is
 statically verified but has **not been run in a live 3.19 client yet** (pending: spawn the unpacked image, see
 the console attach). First live boot is the next step.
+
+### 3.19: a different 3D scene behind the menus (`menu_scene`)
+
+The frontend's 3D backdrop is a real map, `mp_ui_viewer`. Its world is inside `ui_mp.ff` (3.19 has no viewer zone of
+its own). The viewer (sub_616F60 -> sub_456510) loads `maps/mp/mp_ui_viewer.d3dbsp` as a local world, spawns its 60
+`script_origin`s and puts the camera and characters on them by targetname, through `mp/cameraPosTable.csv` in
+`code_post_gfx_mp` (team_lobby = `team_camera_urb` + `s1_place1..9`, weapon_loadout = `weapon_pos`/`weapon_camera`,
+...). The engine also branches on the map name (`strstr(mapname, "ui_viewer")` in cgame set-up), so the name stays.
+
+`menu_scene=<map>` in `r1-mod.ini` (`src\client\component\menu_scene.c`, installed from DllMain):
+
+- appends `<map>` to the ui_mp zone list (call 0x4FCE4F in sub_4FCD50, same alloc flags as `ui_mp`), so it loads
+  right after `ui_mp` and is freed with it. `gfx_map` (21), `com_map` (16), `glass_map` (17) and `fx_map` (20) are
+  singletons (pool = one static struct, alloc handler table 0xE5C280 returns it, init/free are nullsubs), so the
+  later zone overwrites them and the viewer's lookup of `mp_ui_viewer` renders the other map. `col_map_mp` (15) and
+  `map_ents` (19) have pools of 2: the viewer keeps its own clipmap and entities.
+- rewrites the viewer's entity string when CM_LoadMap (sub_662D90) fetches its clipmap (calls 0x662E10 / 0x662E47;
+  MapEnts at clipMap +0x98). The origins fall into ~10 stations a thousand or more units apart. Each one is moved
+  rigidly so its camera stands on one spot of the new map, facing the way the spot faces: `menu_scene_spot=<classname>
+  <index>` (default `mp_tdm_spawn 0`) or `menu_scene_pos=<x> <y> <z> <yaw>`. `cx_menuscene [classname]` lists the
+  map's spawns and intermission points.
+
+Not verified live yet. Open questions: the match transition (both zones free the shared world singletons), pool
+limits with a whole map's models next to ui_mp, and how the ui_viewer vision/cfg look on another map.
+
+### 3.19: Discord rich presence (`discord=1`)
+
+`src\client\component\discord.c` talks to the Discord desktop client over its local pipe
+(`\\.\pipe\discord-ipc-0..9`). Each frame is an opcode, a length and JSON. The handshake
+`{"v":1,"client_id":"<id>"}` is answered with READY, and after that `SET_ACTIVITY` frames set what friends see. No
+Discord SDK is used.
+
+- `r1-mod.ini`: `discord=1`, `discord_app_id=<Application ID>`, and `discord_image=<asset key>` (default `logo`).
+- The Application ID comes from a Discord application at discord.com/developers/applications. Its name is what
+  appears after "Playing". Images go under Rich Presence > Art Assets, named by the asset key.
+- Shown in the menus: "In the menus". While loading or in a match: "`<mode>` on `<map>`", from `g_gametype`
+  (`war` becomes Team Deathmatch, and so on) and `mapname` without the `mp_` prefix. Also shown: the time since the
+  match or the menus began.
+- It checks every 5 s and sends only on a change; Discord allows 5 updates per 20 s. It reconnects when Discord
+  restarts and clears the status on `cx_discord 0`.
+- A wrong ID is answered with `{"code":4000,"message":"Invalid Client ID"}`, which `cx_discord` shows.
+
+### 3.19: Steam presence (`steam=1`, experimental)
+
+With `steam=1` in `r1-mod.ini` (off by default) and Steam running, Steam friends see "Playing r1-mod"
+(`steam_name=<text>` changes the name). `cx_steam 0|1` turns it off or on in game; `cx_steam` alone prints the state
+and the games Steam counts as running. `r1-mod-steam.exe` must sit next to `r1-mod.dll`. Code:
+`src\client\component\steam.c` and `src\steamwatch\main.c`.
+
+How it works: no Steamworks SDK file is shipped. The client loads the running Steam's own `steamclient.dll`
+(`HKCU\Software\Valve\Steam\ActiveProcess`, `SteamClientDll`) and talks to it through the private
+`CLIENTENGINE_INTERFACE_VERSION005` interface, as IW4x once did. It adds a temporary non-Steam shortcut called
+"r1-mod" for `r1-mod-steam.exe --steam-watch <game pid> <app id>` and asks Steam to launch it. Steam then tracks that
+windowless watcher as the game being played. The watcher exits with the game or on `cx_steam 0`.
+
+Findings in steamclient 11.22.14.96 (2026-11-09):
+
+- IW4x's `IClientUser::SpawnProcess` no longer exists in the client IPC; none of the 259 `IClientUser` proxies has
+  that name.
+- `IClientUtils::SetAppIDForCurrentPipe(app, true)` (what `ConnectToGlobalUser` does with `SteamAppId`) registers a
+  running game only for an owned Steam app: the steam.exe side masks the ID to 24 bits. A shortcut app gets 0 back.
+- Engine slots: 0 `CreateSteamPipe`, 1 `BReleaseSteamPipe`, 3 `ConnectToGlobalUser`, 6 `ReleaseUser`,
+  8 `GetIClientUser`, 14 `GetIClientUtils`, 58 `GetIClientShortcuts`. Proxy methods are found by name at run time:
+  each proxy pushes its own `"IClientX", "Method"` strings. When two proxies sit back to back, the entry whose push is
+  nearest its start wins.
+- Shortcut paths go in unquoted, because Steam adds the quotes. A quoted exe makes the launch fail
+  (`gameprocess_log.txt`: `Failed running GameID ...`).
+- When Steam launches a shortcut, it can write `steam_appid.txt` (the shortcut's app ID, as a signed number) into the
+  shortcut's start folder. Any process started later from that folder reads the file, and Steam refuses its
+  `ConnectToGlobalUser` (it returns 0), because that app ID no longer exists. Restarting Steam does not help. So the
+  start folder is `%LOCALAPPDATA%\r1-mod\steam`, never the game folder, and the watcher deletes the file on exit
+  when it holds its own app ID.
+- "Temporary" shortcuts stay in the library after the process that added them exits, so every start would add one
+  more "r1-mod". Before adding its shortcut, `steam.c` looks up the watcher with `GetAppIDByExeName` and removes
+  each match with `RemoveShortcut`. The lookup matches only the quoted path, the way Steam stores it, and returns
+  one entry per call.
+- An elevated 3.19 client (started as administrator) cannot see `HKCU\Software\Valve\Steam\ActiveProcess`. `steam.c` then finds `steam.exe`
+  in the process list and takes Steam's install path from `HKLM\SOFTWARE\WOW6432Node\Valve\Steam`. Presence worked
+  in game this way on 2026-11-17.
+- Each launch gets a new app ID, and Steam makes `steamapps\shadercache\<app id>` with four empty subfolders. The
+  watcher removes them on exit, but only the empty ones.
+- Checked outside the game on 2026-11-17 (harness running `steam.c`). `cx_steam` shows "Steam counts 1 game
+  running … `<- r1-mod`". `gameprocess_log.txt` shows "adding PID … as a tracked process" and a games-list update.
+  `cx_steam 0`, then `1`, then exit each start or end the tracking. Not yet run inside the 3.19 client.
 
 ## Notes
 

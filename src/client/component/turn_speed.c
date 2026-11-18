@@ -4,13 +4,16 @@
  * both registered by sub_4691C0 as archived floats, default 140; +speed multiplies them by "967" (1.5), and a
  * positive cap the game sets (cl +0x3618 yaw, +0x3614 pitch) still limits them. cx_yawspeed and cx_pitchspeed
  * set and keep them; [r1-mod] yaw_speed= / pitch_speed= in r1-mod.ini apply them at start (unset: the game's
- * own value is left alone). */
+ * own value is left alone). The same on 3.19.26.22, whose dvar pointers are VA319_*. */
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
 
 #define VA_YAWSPEED_DVAR 0x1A27114u
 #define VA_PITCHSPEED_DVAR 0x1A2724Cu
+/* 3.19.26.22: the same dvars "965" / "966" (registered at 0x5C6999 / 0x5C69D2, read by CL_AdjustAngles 0x5B1040) */
+#define VA319_YAWSPEED_DVAR 0x3330D5Cu
+#define VA319_PITCHSPEED_DVAR 0x7575098u
 #define TURN_SPEED_LIMIT 10000.0f
 static struct {
     const char *what, *key, *dvar;
@@ -21,9 +24,16 @@ static struct {
     {"pitch speed", "pitch_speed", "966", VA_PITCHSPEED_DVAR, -1.0f},
 };
 
+static unsigned turn_va(int i)
+{
+    if (g_engine && g_engine->build == BUILD_RETAIL_319)
+        return i ? VA319_PITCHSPEED_DVAR : VA319_YAWSPEED_DVAR;
+    return g_turn[i].va;
+}
+
 static void apply_turn(int i)
 {
-    unsigned char *d = *(unsigned char **)A(g_turn[i].va);
+    unsigned char *d = *(unsigned char **)A(turn_va(i));
     float value = g_turn[i].value;
     if (!d || value < 0.0f)
         return;
@@ -85,7 +95,7 @@ static void turn_command(int i)
             WritePrivateProfileStringA("r1-mod", g_turn[i].key, text, ini);
         }
     }
-    d = *(unsigned char **)A(g_turn[i].va);
+    d = *(unsigned char **)A(turn_va(i));
     if (!d) {
         out("%s dvar %s is not registered yet\n", g_turn[i].what, g_turn[i].dvar);
         return;

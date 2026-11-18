@@ -262,13 +262,25 @@ def mmstart_commands(start, *, load_map=True):
 
 
 # Room records carry map and mode as CRC32 of the lower-case names (mp_dome 3693661172, dm 1934336441).
-# Maps codoMP_319 can load (QA 3.3.3.3 / 1.1.1.13 zones) that the 3.19 client also has (2026-11-17 listing), plus
-# names seen in rooms. A room on a map the server lacks (e.g. mp_hardhat_sh) gets no server.
-KNOWN_MAPS = ('mp_afghan', 'mp_bridge', 'mp_cargoship', 'mp_cha_quad', 'mp_con_spring', 'mp_crash_tropical',
-              'mp_cross_fire', 'mp_dr_box', 'mp_dr_cistern', 'mp_estate_tropical', 'mp_fav_tropical',
-              'mp_firingrange', 'mp_highrise', 'mp_hunted_spring', 'mp_killhouse_sh', 'mp_mideast', 'mp_mountain',
-              'mp_nuked', 'mp_overgrown', 'mp_seatown', 'mp_shipment_long', 'mp_storm_spring', 'mp_subbase_sh',
-              'mp_suburbs', 'mp_terminal_cls', 'mp_dome', 'mp_village', 'mp_raid', 'mp_hardhat_sh')
+# Every multiplayer map zone of the 3.19.26.22 client (2026-11-17: 38 in client_shipRetail\chinese, 46 more only in
+# its IIPS .ifs archives, such as mp_hardhat_sh). codoMP_319 loads each from the client's own zone
+# (codol_319ZonePath / codol_319MapZonePath); a map it cannot load still gets no server (prepare_server 'failed').
+KNOWN_MAPS = ('mp_abandon_sh_mk', 'mp_afghan', 'mp_ambush_sh', 'mp_arkaden_sh', 'mp_awp_arena', 'mp_backlot_sh',
+              'mp_battlecity', 'mp_battlecity_mountains', 'mp_battlecity_mountains_td', 'mp_bog_sh', 'mp_boomtown',
+              'mp_bootleg_sh', 'mp_bridge', 'mp_carbon_sh', 'mp_cargoship', 'mp_cha_quad', 'mp_clash_killhouse_sh',
+              'mp_con_spring', 'mp_conflict', 'mp_crash_tropical', 'mp_cross_fire', 'mp_deathmarch_chap1',
+              'mp_deathmarch_chap1_b', 'mp_deathmarch_chap1_c', 'mp_deathmarch_chap1_d', 'mp_deathmarch_chap3_a',
+              'mp_deathmarch_chap3_b', 'mp_deathmarch_chap4_a', 'mp_deathmarch_chap4_b', 'mp_derail_sh',
+              'mp_district', 'mp_dome', 'mp_dr_box', 'mp_dr_cistern', 'mp_dr_shipment', 'mp_dwarf_sh',
+              'mp_estate_tropical', 'mp_fallen_sh', 'mp_fav_tropical', 'mp_firingrange', 'mp_foundation_sh',
+              'mp_hardhat_sh', 'mp_highrise', 'mp_hunted_spring', 'mp_interchange_sh', 'mp_invasion_sh',
+              'mp_italy_sh', 'mp_killhouse_sh', 'mp_liberation_sh', 'mp_lockdown_sh', 'mp_lookout_sh',
+              'mp_melee_resort', 'mp_mideast', 'mp_mission_sh', 'mp_mogadishu_sh', 'mp_mountain', 'mp_nightshift_sh',
+              'mp_nukearena_sh', 'mp_nuked', 'mp_offshore', 'mp_overgrown', 'mp_overwatch_sh', 'mp_overwatch_sh_lg',
+              'mp_qadeem_sh', 'mp_radiation_sh', 'mp_raid', 'mp_resistance_sh', 'mp_rust_long', 'mp_sd_jardin',
+              'mp_sd_proto1', 'mp_seatown', 'mp_shipment_long', 'mp_showdown', 'mp_storm_spring', 'mp_streamline',
+              'mp_strike_sh', 'mp_subbase_sh', 'mp_suburbs', 'mp_terminal_cls', 'mp_tunisia', 'mp_underground_sh',
+              'mp_village', 'mp_wasteland_sh')
 KNOWN_MODES = ('dm', 'war', 'dom', 'sd', 'conf', 'cha', 'koth', 'sab', 'ctf', 'dd', 'gun', 'oic', 'infect')
 
 

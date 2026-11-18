@@ -38,6 +38,7 @@ init()
 	maps\mp\gametypes\_r1dbg_weapons::init();
 	maps\mp\gametypes\_r1dbg_models::init();
 	maps\mp\gametypes\_r1dbg_hud::init();
+	maps\mp\gametypes\_r1dbg_measure::init();
 
 	level thread watchBus();
 	level thread onPlayerConnect();

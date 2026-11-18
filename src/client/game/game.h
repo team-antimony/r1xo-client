@@ -77,7 +77,7 @@ void Cbuf_AddText(const char *text);
 int Cmd_Argc(void);
 const char *Cmd_Argv(int i);
 unsigned char *Dvar_FindVar(const char *name);
-const char *engine_build_label(void); /* "build N" from the exe's own version resource (label as fallback) */
+const char *engine_build_label(void); /* "3.19.26.22 build 1649370": label plus the build from the exe's version resource */
 
 /* "name" dvar value, "" when not registered or unreadable */
 const char *name_dvar_value(void);

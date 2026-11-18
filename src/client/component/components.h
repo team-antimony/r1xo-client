@@ -22,6 +22,10 @@ int console_gamemsg_site_count(void);
 DWORD WINAPI console_input_thread(LPVOID unused);
 DWORD WINAPI console_file_thread(LPVOID unused);
 
+/* crashdump.c: minidumps of crashes and recovery to the menu (crash_dumps / crash_recovery in r1-mod.ini) */
+void crashdump_install(void);           /* once the build is known */
+void crashdump_register(void);          /* cx_crashtest */
+
 /* trace.c: cx_trace (Com_sprintf output) */
 int trace_install(void);
 void trace_register(void);
@@ -49,6 +53,20 @@ void redirects_report(int installed_at_load);
 /* scaleform.c: UI files (Scaleform movies) from <dll dir>\ui\ before the zones */
 int scaleform_install(void);
 void scaleform_report(int installed_at_load);
+
+/* menu_scene.c (3.19): r1-mod.ini menu_scene=<map> puts that map's world behind the frontend (DllMain) */
+int menu_scene_install_319(void);          /* call sites hooked (3 when recognised, 0 when menu_scene is unset) */
+void menu_scene_report(int sites);
+void menu_scene_register(void);
+void menu_scene_frame(void);               /* main thread, each frame: the map's ambient effects in the menu */
+
+/* steam.c (3.19): r1-mod.ini steam=1, Steam friends see "Playing r1-mod" (temporary non-Steam shortcut) */
+void steam_start(void);                    /* reads the ini, starts the Steam thread */
+void steam_register(void);
+
+/* discord.c (3.19): r1-mod.ini discord=1 + discord_app_id=, Discord rich presence over its local IPC pipe */
+void discord_start(void);                  /* reads the ini, starts the Discord thread */
+void discord_register(void);
 
 /* fsmod.c: client mods, <mods_dir>\<client_mod> on top of the file system's search paths (DllMain) */
 int fsmod_install(void);                   /* call sites hooked (2 when recognised) */
@@ -110,6 +128,7 @@ void turn_speed_register(void);
 
 /* timescale.c: time scale guard */
 DWORD WINAPI timescale_guard(LPVOID unused);
+DWORD WINAPI keep_thread_319(LPVOID unused); /* 3.19: fps_keep + turn_speed_keep + movement_keep */
 
 /* rcon.c: cx_rcon */
 int rcon_exec(const char *line, char *reply, size_t reply_size); /* blocking; 1 = the server answered */
@@ -117,7 +136,8 @@ void rcon_register(void);
 void chat_register(void); /* chat.c: the chat box and message mode send say to the game server in a match */
 void compat_register(void);                 /* compat.c: r1_compat in the connect userinfo, cx_compat */
 void compat_server_answer(const char *server_compat); /* the server's r1_compat from getinfo ("" = not declared) */
-void textcolor_register(void);              /* textcolor.c: ^: rainbow and ^; server colour in text */
+void textcolor_register(void);              /* textcolor.c: IW4x colour codes ^0..^K (both builds), cx_textcolors */
+const char *textcolor_sample(void);         /* cx_textcolors show: a line of every code, NULL when off */
 void textcolor_set_custom(const char *rgb); /* "r g b" 0..1, the server's sv_customTextColor */
 
 /* weapon_anims.c: bg_weaponSwapStyle, IW4 quick drop/raise clips (set by the server) */

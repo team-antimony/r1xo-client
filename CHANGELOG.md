@@ -5,6 +5,20 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 
 ## Unreleased
 
+- The version in the bottom-left corner (and the console title, launcher, F-key overlay and crash logs) is accurate
+  again: it shows the git commit of the build instead of a date (`-dirty` with uncommitted changes), and the game
+  part names the client and its build, e.g. `r1-mod 9cc9926 | 3.19.26.22 build 1649370`.
+- 3.19 without administrator rights: `r1-iips.dll` (loaded by the launcher before `r1-mod.dll`, `iips_noadmin_319=1`)
+  gives Tencent's IIPS file system session-local names instead of `Global\` ones and starts `IIPSHostApp.exe`
+  unelevated, so there is no UAC prompt. It does nothing in an elevated run. Checked on the real client 2026-11-17.
+- Crash minidumps and recovery (after h1-mod): a crash writes `minidumps\*.dmp` and `*.txt` next to the DLL, and a
+  crash on the main thread drops back to the menu instead of closing the game (3 times a session at most).
+  `cx_crashtest` tries it; `crash_dumps=0` / `crash_recovery=0` in `r1-mod.ini`. QA and 3.19.
+- 3.19: without a score limit the score bars no longer run past the HUD; they scale to the leading team.
+- Text colours: IW4x's whole set of colour codes, `^0`..`^K` (`^=` real yellow, `^>` dark purple, `^?` teal, `^A`..`^K`
+  olive, blurple, pure red/green/blue, maroon, hot pink, mint, peach, pastel green, light red), now also on 3.19.
+  `cx_textcolors iw4x` switches `^0`..`^7` to IW4x's `cg_newColors` palette (`iw4` for IW4's, `game` back);
+  `cx_textcolors show` draws every code above the banner. `^<` stays the server colour (IW4x has pink there).
 - Akimbo skins: `cx_loadout <1-5> <primary|secondary> <weapon> akimbo` puts a gun's akimbo part on a class
   (`cx_loadout akimbo` lists the 20 guns QA has one for: Desert Eagle and its Gold, Jade and T2 skins, M9, M93,
   .44 Magnum, Mini-Uzi skins, Ranger, TMP, USP skins, the sport pistols). With an r1-server that has QA akimbo

@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "version.h"
+#include "inject.h"
 #define SECTION "r1-mod"
 #pragma comment(lib, "iphlpapi.lib")
 
@@ -71,7 +72,10 @@ static void write_default_ini(void)
         "; where a room's start sends you (ip:port, e.g. 127.0.0.1:28962); none = only a startgame.trigger file\r\n"
         "game_server_319=none\r\n"
         "; the backend for the 3.19 client (auth 8443, lobby 3075, discovery 3074, STUN 8000); empty = the default\r\n"
-        "backend_cmd_319=\r\n";
+        "backend_cmd_319=\r\n"
+        "; 1 = the 3.19 client runs without administrator rights: r1-iips.dll gives Tencent's IIPS file system\r\n"
+        "; session-local names and starts IIPSHostApp.exe unelevated (it does nothing in an elevated run)\r\n"
+        "iips_noadmin_319=1\r\n";
     FILE *f;
     if (GetFileAttributesA(g_ini) != INVALID_FILE_ATTRIBUTES)
         return;
@@ -394,63 +398,15 @@ static DWORD running_client(const char *exe)
     return pid;
 }
 
-/* Hold the entry point on `jmp $`, let the loader finish, load the DLL, restore the entry bytes. */
-static int inject(PROCESS_INFORMATION *pi, const char *dll)
+/* Load the DLLs at the entry point (src/common/inject.h), r1-iips.dll first when it is given. */
+static int inject(PROCESS_INFORMATION *pi, const char *const *dlls, int count)
 {
-    CONTEXT ctx;
-    unsigned char saved[2], spin[2] = {0xEB, 0xFE};
-    SIZE_T done;
-    DWORD old, code = 0;
-    void *entry, *remote;
-    HANDLE th;
-    int i, ok = 0;
-
-    ctx.ContextFlags = CONTEXT_FULL;
-    if (!GetThreadContext(pi->hThread, &ctx)) /* a new suspended process: eax = image entry point */
-        return 0;
-    entry = (void *)(uintptr_t)ctx.Eax;
-    if (!ReadProcessMemory(pi->hProcess, entry, saved, 2, &done) ||
-        !VirtualProtectEx(pi->hProcess, entry, 2, PAGE_EXECUTE_READWRITE, &old) ||
-        !WriteProcessMemory(pi->hProcess, entry, spin, 2, &done))
-        return 0;
-    FlushInstructionCache(pi->hProcess, entry, 2);
-    ResumeThread(pi->hThread);
-    for (i = 0; i < 200; i++) {
-        Sleep(25);
-        SuspendThread(pi->hThread);
-        ctx.ContextFlags = CONTEXT_CONTROL;
-        ok = GetThreadContext(pi->hThread, &ctx) && (void *)(uintptr_t)ctx.Eip == entry;
-        if (ok)
-            break;
-        ResumeThread(pi->hThread);
-    }
-    if (!ok) {
-        printf("inject: entry point never reached\n");
-        return 0;
-    }
-    /* main thread suspended at the entry point; every static import is loaded */
-    ok = 0;
-    remote = VirtualAllocEx(pi->hProcess, NULL, strlen(dll) + 1, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (remote && WriteProcessMemory(pi->hProcess, remote, dll, strlen(dll) + 1, &done)) {
-        th = CreateRemoteThread(pi->hProcess, NULL, 0,
-                                (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandleA("kernel32.dll"),
-                                                                       "LoadLibraryA"),
-                                remote, 0, NULL);
-        if (th) {
-            WaitForSingleObject(th, 20000);
-            GetExitCodeThread(th, &code); /* low 32 bits of the module handle */
-            CloseHandle(th);
-            ok = code != 0;
-        }
-    }
-    WriteProcessMemory(pi->hProcess, entry, saved, 2, &done);
-    VirtualProtectEx(pi->hProcess, entry, 2, old, &old);
-    FlushInstructionCache(pi->hProcess, entry, 2);
-    ResumeThread(pi->hThread);
-    if (remote)
-        VirtualFreeEx(pi->hProcess, remote, 0, MEM_RELEASE);
-    printf("inject: %s %s (module 0x%08lx)\n", dll, ok ? "loaded" : "FAILED", code);
-    return ok;
+    int ok[2] = {0, 0}, i, n = inject_dlls(pi, dlls, count, ok);
+    if (!n && !ok[0])
+        printf("inject: entry point never reached or nothing loaded\n");
+    for (i = 0; i < count; i++)
+        printf("inject: %s %s\n", dlls[i], ok[i] ? "loaded" : "FAILED");
+    return ok[count - 1]; /* r1-mod.dll is always last and required */
 }
 
 /* The unpacked 3.19 image (sha256 55f067ac..., base 0x400000, no relocations, so it loads at
@@ -509,7 +465,9 @@ static int patch_mem_319(HANDLE proc)
 int main(int argc, char **argv)
 {
     char name[64], game_dir[MAX_PATH], game_exe[MAX_PATH], extra[512], path[MAX_PATH], dll[MAX_PATH];
-    char cmdline[2048], build[16];
+    char cmdline[2048], build[16], iips_dll[MAX_PATH];
+    const char *dlls[2];
+    int ndll = 0;
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     WSADATA wsa;
@@ -530,7 +488,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--qa"))
             is319 = 0;
     }
-    printf("r1-mod launcher %s\n", R1_VERSION);
+    printf("r1-mod launcher %s\n", R1_VERSION_LONG);
     GetModuleFileNameA(NULL, g_dir, sizeof g_dir);
     slash = strrchr(g_dir, '\\');
     if (slash)
@@ -646,7 +604,16 @@ int main(int argc, char **argv)
         TerminateProcess(pi.hProcess, 1);
         return 1;
     }
-    if (!inject(&pi, dll)) {
+    /* r1-iips.dll (3.19, iips_noadmin_319=1): before r1-mod.dll, so it is in place before IIPS starts */
+    if (is319 && GetPrivateProfileIntA(SECTION, "iips_noadmin_319", 1, g_ini)) {
+        _snprintf(iips_dll, sizeof iips_dll, "%sr1-iips.dll", g_dir);
+        if (GetFileAttributesA(iips_dll) != INVALID_FILE_ATTRIBUTES)
+            dlls[ndll++] = iips_dll;
+        else
+            printf("missing %s: the 3.19 client will need administrator rights\n", iips_dll);
+    }
+    dlls[ndll++] = dll;
+    if (!inject(&pi, dlls, ndll)) {
         printf("injection failed; terminating the client\n");
         TerminateProcess(pi.hProcess, 1);
         return 1;

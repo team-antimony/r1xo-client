@@ -26,20 +26,41 @@
  * 0x40EAC0, PM_CrashLand 0x417E30, PM_CheckLadderMove 0x41C200, PM_CmdScaleForStance 0x416960, the move scales
  * 0x416670 / 0x416820 / 0x416AA0, CG_ClipMoveToEntity 0x458C30. The constant operands (3.0, 6.0, 0.65, 0.15) are
  * pointed at the dvars' current value (+0x0C), so those need no hook; the doubles become float loads (DC 0D fmul m64
- * -> D8 0D fmul m32, same length). bg_rocketJump and bg_playerEjection are server-only. */
+ * -> D8 0D fmul m32, same length). bg_rocketJump and bg_playerEjection are server-only.
+ *
+ * 3.19.26.22 (matched function by function against QA in IDA, 2026-11-17; 24 sites, the weapon change-back is
+ * QA-only): PM_StepSlideMove 0x421220, PM_ProjectVelocity 0x414010, Jump_ApplySlowdown 0x40C320, Jump_Check
+ * 0x40C810, PM_CrashLand 0x4166C0 (usercall eax = playerState, called at 0x4171CF), PM_CheckLadderMove 0x41B080,
+ * PM_CmdScaleForStance 0x414F40, the move scales 0x414C10 / 0x414DE0 / 0x415080, PM_CorrectAllSolid 0x416AE0,
+ * PM_UpdateSprint 0x414560, the sprint-left query 0x414190, PM_playerTrace 0x413E60, CG_ClipMoveToEntity 0x46DAE0.
+ * The playerState fields from +0x1C on sit 20 bytes later than in QA (velocity +60, jumpOriginZ +0xD4) and
+ * sprintStartMaxLength is +0x294; cg_entities are 624 bytes (model +0x1A0, eType +248). */
 #include "std_include.h"
 #include "game/game.h"
 #include "utils/hook.h"
 #include "component/components.h"
 
-#define VA_DVAR_REGISTER_BOOL  0x633A00u /* cdecl dvar *(name, char value, flags, desc) */
-#define VA_DVAR_REGISTER_INT   0x633AB0u /* cdecl dvar *(name, value, min, max, flags, desc) */
-#define VA_DVAR_REGISTER_FLOAT 0x633B60u /* cdecl dvar *(name, float value, float min, float max, flags, desc) */
-#define VA_CONNSTATE           0x1A2E7ECu
-#define VA_CG_ENTITIES         0x1A19510u /* encrypted cg_entities pointers, indexed by [VA_CG_ENTITIES_KEY] */
-#define VA_CG_ENTITIES_KEY     0x7817BB0u
+/* the addresses and offsets that differ between the two builds */
+struct movement_build {
+    unsigned reg_bool, reg_int, reg_float; /* cdecl dvar *(name, value, [min, max,] flags, desc) */
+    unsigned connstate;
+    unsigned cg_entities, cg_entities_key; /* encrypted cg_entities pointers, indexed by [key] */
+    unsigned cg_entity_size, cg_model, cg_etype;
+    int step_jump_var;                     /* PM_StepSlideMove's jumpStep local, from ebp */
+    unsigned ps_jump_origin_z, ps_sprint_max;
+};
+static const struct movement_build g_qa = {
+    0x633A00u, 0x633AB0u, 0x633B60u, 0x1A2E7ECu, 0x1A19510u, 0x7817BB0u, 568, 0x194, 244, -0x88, 0xC0, 0x24C,
+};
+static const struct movement_build g_319 = {
+    0x770890u, 0x770940u, 0x7709F0u, 0x76446B0u, 0x1C1D188u, 0x82C3B60u, 624, 0x1A0, 248, -0x78, 0xD4, 0x294,
+};
+static const struct movement_build *g_b = &g_qa;
+/* read by the stubs */
+static int g_step_jump_var;
+static unsigned g_ps_jump_origin_z, g_ps_sprint_max;
+
 #define CG_ENTITY_XOR          0x2168F672u
-#define CG_ENTITY_SIZE         568
 #define DVAR_VALUE             0x0C
 #define DVAR_LATCHED           0x1C
 
@@ -51,7 +72,8 @@ static unsigned char *g_bounces, *g_all_angles, *g_no_landing, *g_bhop, *g_colli
 static unsigned char *g_ducked, *g_prone, *g_noclip, *g_ufo, *g_elevators, *g_sprint_unlimited;
 static int g_installed;
 
-#define MOVEMENT_SITES 25
+#define MOVEMENT_SITES 25     /* QA */
+#define MOVEMENT_SITES_319 24 /* 3.19: no weapon change-back */
 
 /* jump targets inside the patched functions, rebased at install */
 static uintptr_t g_step_normal, g_step_accept, g_step_reject, g_project_apply, g_slowdown_resume;
@@ -117,8 +139,9 @@ static __declspec(naked) void step_reject_stub(void)
     l_accept:
         jmp dword ptr [g_step_accept]
     l_original:
+        mov eax, g_step_jump_var
+        cmp dword ptr [ebp + eax], 0
         pop eax
-        cmp dword ptr [ebp - 0x88], 0
         jnz l_reject
         jmp dword ptr [g_step_normal]
     l_reject:
@@ -157,7 +180,10 @@ static __declspec(naked) void slowdown_clear_stub(void)
         pop eax
         je l_keep
         and dword ptr [ecx + 0x0C], 0xFFFFDFFF
-        mov dword ptr [ecx + 0xC0], 0
+        push eax
+        mov eax, g_ps_jump_origin_z
+        mov dword ptr [ecx + eax], 0
+        pop eax
     l_keep:
         jmp dword ptr [g_slowdown_resume]
     }
@@ -210,6 +236,40 @@ static __declspec(naked) void crashland_stub(void)
     }
 }
 
+/* 3.19 PM_CrashLand (usercall: eax = playerState, one stack argument the caller pops), called once at 0x4171CF;
+ * the velocity is at +60 */
+static __declspec(naked) void crashland_stub_319(void)
+{
+    __asm {
+        push ebx
+        mov ebx, eax
+        sub esp, 12
+        mov ecx, [ebx + 60]
+        mov [esp], ecx
+        mov ecx, [ebx + 64]
+        mov [esp + 4], ecx
+        mov ecx, [ebx + 68]
+        mov [esp + 8], ecx
+        push dword ptr [esp + 20]
+        mov eax, ebx
+        call dword ptr [g_crashland]
+        add esp, 4
+        mov eax, g_no_landing
+        cmp byte ptr [eax + DVAR_VALUE], 0
+        je l_done
+        mov eax, [esp]
+        mov [ebx + 60], eax
+        mov eax, [esp + 4]
+        mov [ebx + 64], eax
+        mov eax, [esp + 8]
+        mov [ebx + 68], eax
+    l_done:
+        add esp, 12
+        pop ebx
+        ret
+    }
+}
+
 /* PM_playerTrace (usercall: esi = pmove, six stack arguments the caller pops) inside PM_CheckLadderMove: with
  * bg_climbAnything every hit counts as a ladder surface (trace +0x10, surface flag 8). */
 static __declspec(naked) void ladder_trace_stub(void)
@@ -248,12 +308,12 @@ static int __cdecl skip_clip(const unsigned char *clip, int entnum)
         pass = *(const int *)(clip + 108);
         if (pass < 0 || pass >= 64 || entnum < 0 || entnum >= 1024)
             return 0;
-        entities = *(volatile unsigned *)(A(VA_CG_ENTITIES) + 4 * *(volatile unsigned *)A(VA_CG_ENTITIES_KEY)) ^
+        entities = *(volatile unsigned *)(A(g_b->cg_entities) + 4 * *(volatile unsigned *)A(g_b->cg_entities_key)) ^
                    CG_ENTITY_XOR;
-        ent = entities + CG_ENTITY_SIZE * (uintptr_t)entnum;
-        if (!*(unsigned *)(ent + 0x194) || *(unsigned *)(ent + 0x194) == 0xFFFFFFu)
+        ent = entities + g_b->cg_entity_size * (uintptr_t)entnum;
+        if (!*(unsigned *)(ent + g_b->cg_model) || *(unsigned *)(ent + g_b->cg_model) == 0xFFFFFFu)
             return 0;
-        return *(int *)(ent + 244) == 1;
+        return *(int *)(ent + g_b->cg_etype) == 1; /* ET_PLAYER in both builds */
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -325,7 +385,10 @@ static __declspec(naked) void sprint_timeout_stub(void)
         cmp byte ptr [eax + DVAR_VALUE], 0
         pop eax
         jne l_continue
-        cmp edx, [esi + 0x24C]
+        push eax
+        mov eax, g_ps_sprint_max
+        cmp edx, [esi + eax]
+        pop eax
         jl l_continue
         jmp dword ptr [g_sprint_expire]
     l_continue:
@@ -388,9 +451,9 @@ static __declspec(naked) void change_back_stub(void)
 
 static void register_dvars(void)
 {
-    dvar_register_bool_t reg_bool = (dvar_register_bool_t)A(VA_DVAR_REGISTER_BOOL);
-    dvar_register_int_t reg_int = (dvar_register_int_t)A(VA_DVAR_REGISTER_INT);
-    dvar_register_float_t reg_float = (dvar_register_float_t)A(VA_DVAR_REGISTER_FLOAT);
+    dvar_register_bool_t reg_bool = (dvar_register_bool_t)A(g_b->reg_bool);
+    dvar_register_int_t reg_int = (dvar_register_int_t)A(g_b->reg_int);
+    dvar_register_float_t reg_float = (dvar_register_float_t)A(g_b->reg_float);
     g_bounces = reg_int("bg_bounces", 0, 0, 2, 0, "Bounces: 0 disabled, 1 enabled, 2 double (set by the server)");
     g_all_angles = reg_int("bg_bouncesAllAngles", 0, 0, 2, 0,
                            "Force bounces from all angles: 0 disabled, 1 simple, 2 all surfaces (set by the server)");
@@ -411,7 +474,7 @@ static void register_dvars(void)
 }
 
 /* returns the number of sites patched (of MOVEMENT_SITES) */
-static int install_patches(void)
+static int install_patches_qa(void)
 {
     static const struct { unsigned va, constant_va; unsigned char opcode, modrm; unsigned char **dvar; } ops[] = {
         {0x416774u, 0xC854C8u, 0xD8, 0x0D, &g_noclip}, {0x416787u, 0xC854D0u, 0xD8, 0x0D, &g_ufo},
@@ -454,6 +517,48 @@ static int install_patches(void)
     return n;
 }
 
+/* 3.19.26.22: the same sites (see the header); returns the number patched (of MOVEMENT_SITES_319) */
+static int install_patches_319(void)
+{
+    static const struct { unsigned va, constant_va; unsigned char opcode, modrm; unsigned char **dvar; } ops[] = {
+        {0x414D21u, 0xDE7BC8u, 0xD8, 0x0D, &g_noclip}, {0x414D34u, 0xDE7BD0u, 0xD8, 0x0D, &g_ufo},
+        {0x414E8Bu, 0xDE7BC8u, 0xD8, 0x0D, &g_noclip}, {0x414E9Cu, 0xDE7BD0u, 0xD8, 0x0D, &g_ufo},
+        {0x4151C6u, 0xDE7BC8u, 0xD8, 0x0D, &g_noclip}, {0x4151D9u, 0xDE7BD0u, 0xD8, 0x0D, &g_ufo},
+        {0x414FA9u, 0xDE8668u, 0xD8, 0x0D, &g_ducked}, {0x414FB1u, 0xDE8378u, 0xD8, 0x0D, &g_prone},
+        {0x415023u, 0xDE8378u, 0xD8, 0x0D, &g_prone},  {0x41502Bu, 0xDE8668u, 0xD8, 0x0D, &g_ducked},
+        {0x41505Fu, 0xDE8240u, 0xD9, 0x05, &g_ducked}, {0x41506Au, 0xDE809Cu, 0xD9, 0x05, &g_prone},
+    };
+    int i, n = 0;
+    g_step_normal = A(0x421580u);
+    g_step_accept = A(0x4215D7u);
+    g_step_reject = A(0x421590u);
+    g_project_apply = A(0x4140EDu);
+    g_slowdown_resume = A(0x40C342u);
+    g_bhop_held = A(0x40C866u);
+    g_bhop_jump = A(0x40C876u);
+    g_elev_take = A(0x416B58u);
+    g_elev_next = A(0x416BA5u);
+    g_elev_accept = A(0x416BF6u);
+    g_sprint_expire = A(0x414639u);
+    g_sprint_continue = A(0x414659u);
+    g_sprint_left_body = A(0x414196u);
+    n += patch_jmp(0x416B52u, "\x80\x78\x25\x00\x75\x4D", 6, elevator_spot_stub);
+    n += patch_jmp(0x416B9Fu, "\x80\x78\x25\x00\x74\x51", 6, elevator_down_stub);
+    n += patch_jmp(0x414631u, "\x3B\x96\x94\x02\x00\x00\x7C\x20", 8, sprint_timeout_stub);
+    n += patch_jmp(0x414190u, "\x55\x8B\xEC\x83\xEC\x08", 6, sprint_left_stub);
+    n += patch_jmp(0x42157Au, "\x83\x7D\x88\x00\x75\x10", 6, step_reject_stub);
+    n += patch_jmp(0x4140E4u, "\xDD\xD8\x5B\x8B\xE5\x5D\xC3", 7, project_stub);
+    n += patch_jmp(0x40C333u, "\xD9\xEE\x81\x61\x0C\xFF\xDF\xFF\xFF\xD9\x99\xD4\x00\x00\x00", 15, slowdown_clear_stub);
+    n += patch_jmp(0x40C85Du, "\xF7\x46\x34\x00\x04\x00\x00\x74\x10", 9, bhop_stub);
+    n += patch_call(0x4171CFu, 0x4166C0u, crashland_stub_319, (void **)&g_crashland);
+    n += patch_call(0x41B252u, 0x413E60u, ladder_trace_stub, (void **)&g_player_trace);
+    n += patch_call(0x41B2FBu, 0x413E60u, ladder_trace_stub, (void **)&g_player_trace);
+    n += patch_call(0x46DD8Eu, 0x46DAE0u, clip_stub, (void **)&g_clip_entity);
+    for (i = 0; i < (int)(sizeof ops / sizeof ops[0]); i++)
+        n += patch_operand(ops[i].va, ops[i].opcode, ops[i].modrm, ops[i].constant_va, *ops[i].dvar);
+    return n;
+}
+
 static void set_int(unsigned char *d, int v)
 {
     *(int *)(d + DVAR_VALUE) = v;
@@ -491,7 +596,7 @@ void movement_keep(void)
     if (g_installed <= 0)
         return;
     __try {
-        state = *(volatile int *)A(VA_CONNSTATE);
+        state = *(volatile int *)A(g_b->connstate);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return;
     }
@@ -522,10 +627,14 @@ static void print_values(void)
  *                        game thread (Dvar_Register* keeps state in the calling thread's TLS) */
 static void __cdecl cmd_cx_movement(void)
 {
-    int n;
+    int n, sites;
     if (Cmd_Argc() >= 2 && !strcmp(Cmd_Argv(1), "install")) {
         if (g_installed)
             return;
+        g_b = g_engine->build == BUILD_RETAIL_319 ? &g_319 : &g_qa;
+        g_step_jump_var = g_b->step_jump_var;
+        g_ps_jump_origin_z = g_b->ps_jump_origin_z;
+        g_ps_sprint_max = g_b->ps_sprint_max;
         register_dvars();
         if (!g_bounces || !g_all_angles || !g_no_landing || !g_bhop || !g_collision || !g_climb || !g_ducked ||
             !g_prone || !g_noclip || !g_ufo || !g_elevators || !g_sprint_unlimited) {
@@ -533,13 +642,19 @@ static void __cdecl cmd_cx_movement(void)
             out("r1-mod: movement dvars could not be registered; movement patches not installed\n");
             return;
         }
-        n = install_patches();
+        if (g_b == &g_319) {
+            n = install_patches_319();
+            sites = MOVEMENT_SITES_319;
+        } else {
+            n = install_patches_qa();
+            sites = MOVEMENT_SITES;
+        }
         g_installed = 1;
-        if (n == MOVEMENT_SITES)
+        if (n == sites)
             out("r1-mod: movement dvars registered, %d pmove sites patched\n", n);
         else
             out("r1-mod: movement dvars registered, but only %d of %d pmove sites matched (wrong build?)\n", n,
-                MOVEMENT_SITES);
+                sites);
         return;
     }
     if (g_installed <= 0) {

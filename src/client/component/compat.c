@@ -52,7 +52,7 @@ void compat_server_answer(const char *server_compat)
 /* cx_compat: this client's number and the last server's */
 static void __cdecl cmd_cx_compat(void)
 {
-    out("r1_compat %d (r1-mod %s); last server: %s; connects that carried it: %ld\n", R1_COMPAT, R1_VERSION,
+    out("r1_compat %d (r1-mod %s); last server: %s; connects that carried it: %ld\n", R1_COMPAT, R1_VERSION_LONG,
         g_server_compat[0] == '?' ? "no answer yet" : g_server_compat[0] ? g_server_compat : "not declared",
         (long)g_sent);
 }

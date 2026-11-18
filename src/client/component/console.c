@@ -51,7 +51,7 @@ void console_open_log(void)
 void console_open_window(void)
 {
     AllocConsole();
-    SetConsoleTitleA("r1-mod " R1_VERSION);
+    SetConsoleTitleA("r1-mod " R1_VERSION_LONG);
     freopen("CONOUT$", "w", stdout);
     freopen("CONIN$", "r", stdin);
     {

@@ -42,3 +42,16 @@ DWORD WINAPI timescale_guard(LPVOID unused)
         Sleep(50);
     }
 }
+
+/* 3.19.26.22: the QA time scale addresses do not apply; only the kept frame rate cap and turn speeds and the
+ * movement dvars' lobby reset run here, every 50 ms */
+DWORD WINAPI keep_thread_319(LPVOID unused)
+{
+    (void)unused;
+    for (;;) {
+        fps_keep();
+        turn_speed_keep();
+        movement_keep();
+        Sleep(50);
+    }
+}

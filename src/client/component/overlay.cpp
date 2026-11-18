@@ -541,7 +541,7 @@ static void draw_console(void)
         ImVec2 p = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x;
         char tag[80];
-        _snprintf(tag, sizeof tag, "%.0f fps | r1-mod " R1_VERSION " | %s", ImGui::GetIO().Framerate, r1_build());
+        _snprintf(tag, sizeof tag, "%.0f fps | r1-mod " R1_VERSION_LONG " | %s", ImGui::GetIO().Framerate, r1_build());
         tag[sizeof tag - 1] = 0;
         ImVec2 ts = ImGui::CalcTextSize(tag);
         ImDrawList *dl = ImGui::GetWindowDrawList();

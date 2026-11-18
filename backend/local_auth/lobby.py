@@ -344,6 +344,9 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                         event('profile_served', player=player.name, **note)
                 elif service == CHANNEL_SERVICE and task == CREATE_CHANNEL_TASK:
                     self.channel_id += 1
+                    # a new room starts with no map / mode picked: an older room's choice must not carry over
+                    # (it sent a Dwarf room to Nuketown on 2026-11-17)
+                    self.room_choice = None
                     results = (build_channel_record(self.channel_id),)
                     event('room_channel_created', player=player.name, channel_id=self.channel_id)
                     # --room-autostart (a StartGame push ~3 s after the room's channel) is no longer used for 3.19:
@@ -540,6 +543,18 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 # the room settings message names them; it is current when the session record is not
                 map_name, mode = choice
             self.prepared = None
+            if not (map_name and mode):
+                # The room names no map we can resolve: with Ember Forge's playlist a fresh room advertises map
+                # 0xFFFFFFFF ("any") and a mode CRC that is no gametype or script name. Start on what the server
+                # already runs rather than refuse the match.
+                current = mm.query_status((ip, port)) or {}
+                if not map_name and current.get('mapname'):
+                    map_name = current['mapname']
+                if not mode and current.get('g_gametype'):
+                    mode = current['g_gametype']
+                if map_name and mode:
+                    event('room_map_fallback', player=player.name, map=map_name, mode=mode,
+                          map_crc=room['map_crc'], mode_crc=room['mode_crc'])
             if map_name and mode:
                 started = time.monotonic()
                 state = mm.prepare_server((ip, port), self.server.rcon_password, map_name, mode)

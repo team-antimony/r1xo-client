@@ -1156,12 +1156,72 @@ static int install_hudname_guard(void)
     return 1;
 }
 
+/* 3.19 score bars (HUD_ScoreView_UpdateScore 0x6F9C80): each team's bar is score / ui_scorelimit * 90 + 10 percent,
+ * with no check for a limit of 0, which retail never has. On a server without a score limit (scr_war_scorelimit 0) the
+ * bar was score / 0 and ran far past the HUD (2026-11-17, 700 points on mp_foundation_sh). The site 0x6F9D62
+ * (fild [ebp-4] = the limit; mov ecx, [0x82C3B5C]) jumps here: a limit of 0 or less becomes the higher of the two
+ * scores (+0x44 own team, +0x54 the other), at least 1, so the leader's bar is full and the other in proportion. */
+#define EA319_SCOREBAR_SITE 0x6F9D62u
+#define EA319_SCOREBAR_BACK 0x6F9D6Bu
+#define EA319_SCOREBAR_ECX  0x82C3B5Cu
+static uintptr_t g_scorebar_back, g_scorebar_ecx;
+static __declspec(naked) void scorebar_guard(void)
+{
+    __asm {
+        cmp dword ptr [ebp - 4], 0
+        jg keep
+        push eax
+        push edx
+        mov eax, [esi + 44h]
+        mov edx, [esi + 54h]
+        cmp eax, edx
+        jge higher
+        mov eax, edx
+    higher:
+        cmp eax, 1
+        jge positive
+        mov eax, 1
+    positive:
+        mov [ebp - 4], eax
+        pop edx
+        pop eax
+    keep:
+        fild dword ptr [ebp - 4]
+        mov ecx, g_scorebar_ecx
+        mov ecx, [ecx]
+        jmp dword ptr [g_scorebar_back]
+    }
+}
+
+static int install_scorebar_guard(void)
+{
+    static const unsigned char expect[9] = {0xDB, 0x45, 0xFC, 0x8B, 0x0D, 0x5C, 0x3B, 0x2C, 0x08};
+    unsigned char code[9] = {0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90};
+    unsigned char *p = (unsigned char *)A(EA319_SCOREBAR_SITE);
+    DWORD old;
+    int rel;
+    if (memcmp(p, expect, sizeof expect))
+        return 0;
+    g_scorebar_back = A(EA319_SCOREBAR_BACK);
+    g_scorebar_ecx = A(EA319_SCOREBAR_ECX);
+    rel = (int)((uintptr_t)scorebar_guard - ((uintptr_t)p + 5));
+    memcpy(code + 1, &rel, 4);
+    if (!VirtualProtect(p, sizeof code, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    memcpy(p, code, sizeof code);
+    VirtualProtect(p, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, sizeof code);
+    return 1;
+}
+
 void checksum_install_319(void)
 {
     void *orig = NULL;
     int a, b;
     if (!install_hudname_guard())
         out("r1-mod: 3.19 HUD weapon-name site not recognised; an unregistered weapon can still crash the HUD\n");
+    if (!install_scorebar_guard())
+        out("r1-mod: 3.19 score bar site not recognised; without a score limit the bars run past the HUD\n");
     /* both sites call the same function: the original is set before either call can reach the hook */
     g_orig_ncs_build = (void *)A(EA319_NCS_BUILD);
     a = patch_call(EA319_NCS_BUILD_SITE1, EA319_NCS_BUILD, (void *)ncs_build_hook_gamestate, &orig);
