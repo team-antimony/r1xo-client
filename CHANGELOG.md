@@ -5,10 +5,11 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
 
 ## Unreleased
 
-- 3.19: `bg_legacyAnims` (set by the server, 0 in the lobby) gives MW2 guns MW2's weapon behaviour: MW2's times
+- 3.19: legacy (MW2) weapon behaviour, three switches set by the server (0 in the lobby): `bg_legacyTimings` gives MW2 guns MW2's times
   (reload, add-ammo point, rechamber and bolt point, raise / drop / quick raise and drop, ADS in / out, sprint,
-  melee) for every 3.19 gun that is an MW2 gun, its skins and attachment builds included; switching back to the gun
-  being put away cancels the change and the gun is ready at once (double tap); a bolt-action reload rebolts the gun
+  melee, the empty reload's add-ammo point) for every 3.19 gun that is an MW2 gun, its skins and attachment builds
+  included; `bg_legacyDoubleTap`: switching back to the gun being put away cancels the change and the gun is ready
+  at once (double tap); `bg_legacyAnims`: a bolt-action reload rebolts the gun
   at its bolt point, so a reload cut after it leaves the gun ready; quick drop and quick raise play the below-the-hip
   clip where `iw4_quick_xanims.bin` has one. `cx_legacyanims [weapon]` shows what it does.
 - `cx_weaptimes319` also dumps the sprint and ADS times.
