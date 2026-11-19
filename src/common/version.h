@@ -17,4 +17,16 @@
 #define R1_VERSION_LONG R1_VERSION
 #endif
 
+/* The banner's "build <n> <branch> <stamp>" fields (premake5.lua defines them): commits on the branch, the branch,
+ * and the build time like "Wed Nov 18 2026 11:45:12PM". A build made outside git still gets a stamp. */
+#ifndef R1_BUILD_NUM
+#define R1_BUILD_NUM "0"
+#endif
+#ifndef R1_BRANCH
+#define R1_BRANCH "nogit"
+#endif
+#ifndef R1_STAMP
+#define R1_STAMP __DATE__ " " __TIME__
+#endif
+
 #endif

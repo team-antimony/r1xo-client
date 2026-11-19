@@ -45,7 +45,8 @@ typedef const char *(__cdecl *DrawText_t)(const char *, int, int, float, float, 
                                           int, int);
 static void *g_orig_frame;
 static volatile LONG g_show_version = 1;
-static char g_banner[160];
+static char g_banner[200];
+static float g_banner_color[4] = {255 / 255.0f, 218 / 255.0f, 233 / 255.0f, 0.90f}; /* pink, rgb (255, 218, 233), alpha 0.9 */
 
 static void __cdecl draw_banner(void)
 {
@@ -68,9 +69,11 @@ static void __cdecl draw_banner(void)
     if (!g_show_version || font == 0 || font == -1)
         return;
     if (g_engine->build == BUILD_RETAIL_319) /* its dvars have numbers for names: no player name to show */
-        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod %s | %s", R1_VERSION_LONG, engine_build_label());
+        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod MP %s build %s %s %s win-x86 | %s", R1_VERSION_LONG, R1_BUILD_NUM,
+                  R1_BRANCH, R1_STAMP, engine_build_label());
     else
-        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod %s | %s | %s", R1_VERSION_LONG, engine_build_label(), name_dvar_value());
+        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod MP %s build %s %s %s win-x86 | %s | %s", R1_VERSION_LONG,
+                  R1_BUILD_NUM, R1_BRANCH, R1_STAMP, engine_build_label(), name_dvar_value());
     g_banner[sizeof g_banner - 1] = 0;
     /* bottom-left, in pixels: sc[8], sc[9] are the screen width/height (1920 x 1080 here), sc[0],
      * sc[1] the pixel scale of the 853 x 480 virtual space; sc[14..17] are the safe-area margins
@@ -78,10 +81,10 @@ static void __cdecl draw_banner(void)
     if (top) /* first line at the top, centred: margin 6 + one 12-unit line, as hudinfo.c lays out its lines */
         ((DrawText_t)A(b->draw_text))(g_banner, 0x7FFFFFFF, font,
                                       (sc[8] - hudinfo_text_width(g_banner, font) * sc[0] * 0.5f) * 0.5f,
-                                      sc[1] * 18.0f, sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)A(b->color_white), 0);
+                                      sc[1] * 18.0f, sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)g_banner_color, 0);
     else
         ((DrawText_t)A(b->draw_text))(g_banner, 0x7FFFFFFF, font, sc[0] * 6.0f, sc[9] - sc[1] * 6.0f,
-                                      sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)A(b->color_white), 0);
+                                      sc[0] * 0.5f, sc[1] * 0.5f, 0.0f, (int)g_banner_color, 0);
     /* cx_textcolors show: one line of every colour code above the banner (at the bottom left either way) */
     if (sample)
         ((DrawText_t)A(b->draw_text))(sample, 0x7FFFFFFF, font, sc[0] * 6.0f, sc[9] - sc[1] * (top ? 6.0f : 18.0f),

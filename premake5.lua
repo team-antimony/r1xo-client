@@ -30,6 +30,17 @@ workspace "r1-mod"
 			end
 			defines { 'R1_GIT="' .. id .. '"' }
 		end
+		-- the banner's "build <n> <branch> <stamp>" fields (render.c): commits on this branch, branch name, and when
+		-- premake ran (build.bat runs it before every build), written like "Wed Nov 18 2026 11:45:12PM"
+		local count = os.outputof('git -C "' .. root .. '" rev-list --count HEAD 2>nul')
+		if count and count:match("^%d+") then
+			defines { 'R1_BUILD_NUM="' .. count:match("^%d+") .. '"' }
+		end
+		local branch = os.outputof('git -C "' .. root .. '" rev-parse --abbrev-ref HEAD 2>nul')
+		if branch and branch:match("^[%w%._/-]+") then
+			defines { 'R1_BRANCH="' .. branch:match("^[%w%._/-]+") .. '"' }
+		end
+		defines { 'R1_STAMP="' .. os.date("%a %b %d %Y %I:%M:%S%p") .. '"' }
 	end
 
 	targetdir "build/bin/%{cfg.platform}/%{cfg.buildcfg}"
