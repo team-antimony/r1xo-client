@@ -27,6 +27,8 @@ if not exist "%VCVARS%" if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`
 call "%VCVARS%" x86 >nul || exit /b 1
 msbuild "%~dp0build\r1-mod.sln" /nologo /v:minimal /m %TARGETS% /p:Configuration=%CONFIG% /p:Platform=Win32
 if errorlevel 1 exit /b %errorlevel%
+rem the optional pony skin (launcher pictures) sits beside the exe in skins\pony
+xcopy /e /i /y /q "%~dp0assets\launcher\pony" "%~dp0build\bin\Win32\%CONFIG%\skins\pony" >nul
 if not defined DEPLOY exit /b 0
 rem started from PowerShell 7, Windows PowerShell inherits a module path it cannot load its own cmdlets from
 rem (Get-FileHash not found); unset, it uses its defaults

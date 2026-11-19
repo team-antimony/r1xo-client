@@ -124,10 +124,16 @@ int profile_switch(const char *name)
             return 0;
         }
         say("profiles: switched to \"%s\"\n", name);
+        WritePrivateProfileStringA(LAUNCHER_SECTION, "profile", name, g_ini);
+        account_ensure(1); /* a profile from before accounts keeps its name's progress */
     } else {
         say("profiles: new profile \"%s\", copied from \"%s\"\n", name, active);
+        WritePrivateProfileStringA(LAUNCHER_SECTION, "profile", name, g_ini);
+        /* a new profile is a new player with its own account key, not the copied one's */
+        WritePrivateProfileStringA(LAUNCHER_SECTION, "account", NULL, g_ini);
+        WritePrivateProfileStringA(LAUNCHER_SECTION, "account_from", NULL, g_ini);
+        account_ensure(0);
     }
-    WritePrivateProfileStringA(LAUNCHER_SECTION, "profile", name, g_ini);
     return profile_save();
 }
 

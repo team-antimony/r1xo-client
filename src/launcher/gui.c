@@ -5,6 +5,7 @@
  * text (coloured through WM_CTLCOLOREDIT) and the read-only log. No WebView, .NET, GDI+ or DWM dependency (the
  * Windows 11 rounded corners are asked for when dwmapi has them), so it looks the same under Wine and Proton. */
 #include "launcher.h"
+#include "skin.h"
 #include "version.h"
 
 #include <commdlg.h>
@@ -23,45 +24,79 @@
 #define WM_APP_LOG (WM_APP + 1)
 #define WM_APP_DONE (WM_APP + 2)
 
-/* ---- palette: sampled from CoD Online 3.19's own menus (the loadout / pre-match screen) ----
- * charcoal background darkening to the top, a dark slate panel with a steel-blue frame and a blue stripe on its top
- * edge, blue captions, blue selection fill with a light-blue edge, square corners everywhere, and
- * dark grey gradient buttons. The game's orange main-action button is left out on purpose: Play is blue. */
-#define C_BG_TOP RGB(0x0b, 0x0b, 0x0c)
-#define C_BG_BOTTOM RGB(0x24, 0x24, 0x24)
-#define C_BORDER RGB(0x2b, 0x35, 0x3b)
-#define C_PANEL RGB(0x1d, 0x23, 0x27)
-#define C_PANEL_LINE RGB(0x4d, 0x69, 0x77)
-#define C_STRIPE RGB(0x2e, 0x8c, 0xb2)
-#define C_FIELD RGB(0x11, 0x15, 0x18)
-#define C_FIELD_LINE RGB(0x28, 0x50, 0x5c)
-#define C_FIELD_HOT RGB(0x40, 0x95, 0xbe)
-#define C_FOCUS RGB(0x42, 0xc3, 0xfd)
-#define C_SELECT RGB(0x11, 0x55, 0x84)
-#define C_SELECT_LINE RGB(0x40, 0x95, 0xbe)
-#define C_CHECK RGB(0x1f, 0x8f, 0xd0)
-#define C_TEXT RGB(0xea, 0xec, 0xed)
-#define C_CAPTION RGB(0x49, 0x86, 0xa2)
-#define C_DIM RGB(0x86, 0x95, 0x9c)
-#define C_FAINT RGB(0x55, 0x63, 0x6a)
-#define C_LOG_TEXT RGB(0x9f, 0xb3, 0xbd)
-/* Play: the game's slot blue as a button gradient (no orange: dark and blue only) */
-#define C_PRIMARY_TOP RGB(0x2b, 0x8f, 0xd0)
-#define C_PRIMARY_BOTTOM RGB(0x13, 0x5c, 0x92)
-#define C_PRIMARY_HOT_TOP RGB(0x3e, 0xa8, 0xe8)
-#define C_PRIMARY_HOT_BOTTOM RGB(0x1a, 0x6e, 0xab)
-#define C_PRIMARY_DOWN_TOP RGB(0x13, 0x5c, 0x92)
-#define C_PRIMARY_DOWN_BOTTOM RGB(0x0e, 0x48, 0x74)
-#define C_PRIMARY_OFF_TOP RGB(0x22, 0x33, 0x40)
-#define C_PRIMARY_OFF_BOTTOM RGB(0x1a, 0x27, 0x31)
-#define C_PRIMARY_FRAME RGB(0x08, 0x26, 0x3b)
-#define C_GREY_TOP RGB(0x39, 0x39, 0x39)
-#define C_GREY_BOTTOM RGB(0x2a, 0x2c, 0x2b)
-#define C_GREY_HOT_TOP RGB(0x47, 0x48, 0x49)
-#define C_GREY_HOT_BOTTOM RGB(0x34, 0x36, 0x36)
-#define C_GREY_LINE RGB(0x0b, 0x0b, 0x0b)
-#define C_CLOSE_HOT RGB(0x11, 0x55, 0x84)
-#define C_TITLE_HOT RGB(0x26, 0x2c, 0x30)
+/* ---- palettes ----
+ * "plain" (the default) is sampled from CoD Online 3.19's own menus (the loadout / pre-match screen): charcoal
+ * background darkening to the top, a dark slate panel with a steel-blue frame and a blue stripe on its top edge, blue
+ * captions, blue selection fill with a light-blue edge, square corners everywhere, dark grey gradient buttons. The
+ * game's orange main-action button is left out on purpose: Play is blue.
+ * "pony" is the optional skin (skin.c + skins\pony\*.bmp, [launcher] theme_pony=1): light lilac and pink, a
+ * translucent panel and a character beside it, in the manner of the CrystalDiskMark / CrystalDiskInfo editions. */
+struct palette {
+    COLORREF bg_top, bg_bottom, border, panel, panel_line, stripe, field, field_line, field_hot, focus, select,
+        select_line, check, text, caption, dim, faint, log_text, primary_top, primary_bottom, primary_hot_top,
+        primary_hot_bottom, primary_down_top, primary_down_bottom, primary_off_top, primary_off_bottom, primary_frame,
+        grey_top, grey_bottom, grey_hot_top, grey_hot_bottom, grey_line, close_hot, title_hot, check_text, grey_edge,
+        grey_hot_edge, primary_edge, primary_hot_edge, primary_off_edge, primary_text, check_mark;
+};
+#define PAL(...) {__VA_ARGS__}
+#define H(v) RGB(((v) >> 16) & 255, ((v) >> 8) & 255, (v) & 255)
+static const struct palette PAL_PLAIN = PAL(
+    H(0x0b0b0c), H(0x242424), H(0x2b353b), H(0x1d2327), H(0x4d6977), H(0x2e8cb2), H(0x111518), H(0x28505c),
+    H(0x4095be), H(0x42c3fd), H(0x115584), H(0x4095be), H(0x1f8fd0), H(0xeaeced), H(0x4986a2), H(0x86959c),
+    H(0x55636a), H(0x9fb3bd), H(0x2b8fd0), H(0x135c92), H(0x3ea8e8), H(0x1a6eab), H(0x135c92), H(0x0e4874),
+    H(0x223340), H(0x1a2731), H(0x08263b), H(0x393939), H(0x2a2c2b), H(0x474849), H(0x343636), H(0x0b0b0b),
+    H(0x115584), H(0x262c30), H(0xc6cdd0), H(0x4a4a4a), H(0x585a5c), H(0x6cc4f5), H(0x8ad4fa), H(0x2e4454),
+    H(0xffffff), H(0xffffff));
+static const struct palette PAL_PONY = PAL(
+    H(0xeaf8e0), H(0xc9ecb4), H(0x9ccb86), H(0xffffff), H(0x8fc07a), H(0x4fae3a), H(0xffffff), H(0xb4d8a4),
+    H(0x4fae3a), H(0x2f8a1f), H(0xd6f0c8), H(0x4fae3a), H(0x3f9a2c), H(0x252a24), H(0x3f7a30), H(0x56654f),
+    H(0x8a9a84), H(0x2e3a2a), H(0x7fd45e), H(0x4fae3a), H(0x92e272), H(0x5cbc45), H(0x4fae3a), H(0x358a24),
+    H(0xcfe0c6), H(0xbfd2b4), H(0x2a5a1e), H(0xf3faee), H(0xdcecd2), H(0xffffff), H(0xe8f4e0), H(0xa9c89a),
+    H(0xb8d8a8), H(0xe0f2d6), H(0x2e3a2a), H(0xffffff), H(0xffffff), H(0xa8ee8c), H(0xc0f4a8), H(0xdceed2),
+    H(0xffffff), H(0xffffff));
+static const struct palette *g_pal = &PAL_PLAIN;
+#define C_BG_TOP (g_pal->bg_top)
+#define C_BG_BOTTOM (g_pal->bg_bottom)
+#define C_BORDER (g_pal->border)
+#define C_PANEL (g_pal->panel)
+#define C_PANEL_LINE (g_pal->panel_line)
+#define C_STRIPE (g_pal->stripe)
+#define C_FIELD (g_pal->field)
+#define C_FIELD_LINE (g_pal->field_line)
+#define C_FIELD_HOT (g_pal->field_hot)
+#define C_FOCUS (g_pal->focus)
+#define C_SELECT (g_pal->select)
+#define C_SELECT_LINE (g_pal->select_line)
+#define C_CHECK (g_pal->check)
+#define C_TEXT (g_pal->text)
+#define C_CAPTION (g_pal->caption)
+#define C_DIM (g_pal->dim)
+#define C_FAINT (g_pal->faint)
+#define C_LOG_TEXT (g_pal->log_text)
+#define C_PRIMARY_TOP (g_pal->primary_top)
+#define C_PRIMARY_BOTTOM (g_pal->primary_bottom)
+#define C_PRIMARY_HOT_TOP (g_pal->primary_hot_top)
+#define C_PRIMARY_HOT_BOTTOM (g_pal->primary_hot_bottom)
+#define C_PRIMARY_DOWN_TOP (g_pal->primary_down_top)
+#define C_PRIMARY_DOWN_BOTTOM (g_pal->primary_down_bottom)
+#define C_PRIMARY_OFF_TOP (g_pal->primary_off_top)
+#define C_PRIMARY_OFF_BOTTOM (g_pal->primary_off_bottom)
+#define C_PRIMARY_FRAME (g_pal->primary_frame)
+#define C_GREY_TOP (g_pal->grey_top)
+#define C_GREY_BOTTOM (g_pal->grey_bottom)
+#define C_GREY_HOT_TOP (g_pal->grey_hot_top)
+#define C_GREY_HOT_BOTTOM (g_pal->grey_hot_bottom)
+#define C_GREY_LINE (g_pal->grey_line)
+#define C_CLOSE_HOT (g_pal->close_hot)
+#define C_TITLE_HOT (g_pal->title_hot)
+#define C_CHECK_TEXT (g_pal->check_text)
+#define C_GREY_EDGE (g_pal->grey_edge)
+#define C_GREY_HOT_EDGE (g_pal->grey_hot_edge)
+#define C_PRIMARY_EDGE (g_pal->primary_edge)
+#define C_PRIMARY_HOT_EDGE (g_pal->primary_hot_edge)
+#define C_PRIMARY_OFF_EDGE (g_pal->primary_off_edge)
+#define C_PRIMARY_TEXT (g_pal->primary_text)
+#define C_CHECK_MARK (g_pal->check_mark)
 
 enum { VIEW_MAIN, VIEW_SETTINGS };
 enum { F_TEXT, F_CHECK };
@@ -78,7 +113,7 @@ struct field {
 
 enum {
     FI_NAME, FI_DIR, FI_EXE, FI_ARGS, FI_DIR319, FI_EXE319, FI_ARGS319, FI_SERVER319, FI_BACKEND,
-    FI_SKIP_INTRO, FI_CLOSE, FI_START_BACKEND, FI_NOADMIN, FI_AUTOSTART, NFIELDS
+    FI_SKIP_INTRO, FI_CLOSE, FI_START_BACKEND, FI_NOADMIN, FI_AUTOSTART, FI_PONY, NFIELDS
 };
 
 static struct field g_fields[NFIELDS] = {
@@ -90,14 +125,22 @@ static struct field g_fields[NFIELDS] = {
     {SECTION, "game_dir_319", "", "Folder", F_TEXT, B_DIR, -1, VIEW_SETTINGS},
     {SECTION, "game_exe_319", "cod319_1649370_unpacked.exe", "Executable", F_TEXT, B_EXE, FI_DIR319, VIEW_SETTINGS},
     {SECTION, "extra_args_319", "", "Arguments", F_TEXT, B_NONE, -1, VIEW_SETTINGS},
-    {SECTION, "game_server_319", "none", "Match server", F_TEXT, B_NONE, -1, VIEW_SETTINGS},
-    {SECTION, "backend_dir", "", "Folder", F_TEXT, B_DIR, -1, VIEW_SETTINGS},
+    {SECTION, "game_server_319", "none", "Match server", F_TEXT, B_NONE, -1, VIEW_SETTINGS},    {SECTION, "backend_dir", "", "Folder", F_TEXT, B_DIR, -1, VIEW_SETTINGS},
     {SECTION, "skip_intro", "0", "Skip intro videos", F_CHECK, B_NONE, -1, VIEW_MAIN},
     {LAUNCHER_SECTION, "close_on_launch", "0", "Close after launch", F_CHECK, B_NONE, -1, VIEW_MAIN},
     {SECTION, "start_backend", "1", "Start the local backend", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
     {SECTION, "iips_noadmin_319", "1", "3.19 without admin", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
     {SECTION, "auto_start", "0", "QA rooms auto-start", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
+    {LAUNCHER_SECTION, "theme_pony", "0", "Pony theme", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
 };
+
+#define SIDE_W 230
+#define N_CHARS 5
+static int g_side;
+static struct sprite g_char, g_char_fit, g_avatar, g_avatar_fit;
+static int g_fit_w, g_fit_h, g_av_w, g_av_h;
+static const char *const CHAR_FILES[N_CHARS] = {"char_sit", "char_bust", "char_point", "char_shrug", "char_stand"};
+static const struct sprite *fit_sprite(const struct sprite *src, struct sprite *cache, int *cw, int *ch, int maxw, int maxh);
 
 /* ---- widgets: everything drawn and clicked on the window itself ---- */
 enum {
@@ -122,7 +165,7 @@ static int g_nw, g_hot = -1, g_down = -1, g_tracking;
 static int g_view = VIEW_MAIN, g_show_log, g_is319, g_running, g_width;
 static int g_inline; /* 0, MENU_NEW or MENU_RENAME: the profile name is being typed */
 static HWND g_wnd, g_log, g_inline_edit;
-static HFONT g_font, g_font_small, g_font_bold, g_font_title, g_font_log;
+static HFONT g_font_mark, g_font, g_font_small, g_font_bold, g_font_title, g_font_log;
 static HBRUSH g_field_brush, g_bg_brush;
 static int g_font_h;
 static double g_scale = 1.0;
@@ -377,7 +420,15 @@ static void draw_widget(HDC dc, int i)
         RECT t = r;
         char sub[128], wine[64];
         RECT mark = {r.left, r.top + (r.bottom - r.top) / 2 - S(8), r.left + S(4), r.top + (r.bottom - r.top) / 2 + S(8)};
-        fill(dc, &mark, C_STRIPE);
+        if (g_side && g_avatar.bmp) {
+            int sz = S(34);
+            const struct sprite *av = fit_sprite(&g_avatar, &g_avatar_fit, &g_av_w, &g_av_h, sz, sz);
+            if (av)
+                sprite_draw(dc, av, r.left, r.top + (r.bottom - r.top - av->h) / 2, 255);
+            t.left += sz + S(4);
+        } else {
+            fill(dc, &mark, C_STRIPE);
+        }
         t.left += S(12);
         text(dc, g_font_title, C_TEXT, t, "R1-MOD", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         _snprintf(sub, sizeof sub, "%s%s%s", R1_VERSION_LONG, wine_version(wine, sizeof wine) ? "   |   Wine " : "",
@@ -454,7 +505,7 @@ static void draw_widget(HDC dc, int i)
         RECT b = {r.left, (r.top + r.bottom - size) / 2, r.left + size, (r.top + r.bottom + size) / 2}, t = r;
         box(dc, &b, on ? C_CHECK : C_FIELD, on ? C_FOCUS : hot ? C_FIELD_HOT : C_PANEL_LINE);
         if (on) {
-            HPEN p = CreatePen(PS_SOLID, S(2), RGB(255, 255, 255));
+            HPEN p = CreatePen(PS_SOLID, S(2), C_CHECK_MARK);
             HGDIOBJ op = SelectObject(dc, p);
             POINT pts[3] = {{b.left + S(3), b.top + S(8)}, {b.left + S(6), b.top + S(11)}, {b.left + S(12), b.top + S(4)}};
             Polyline(dc, pts, 3);
@@ -462,7 +513,7 @@ static void draw_widget(HDC dc, int i)
             DeleteObject(p);
         }
         t.left += size + S(9);
-        text(dc, g_font, hot ? C_TEXT : RGB(0xc6, 0xcd, 0xd0), t, w->text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        text(dc, g_font, hot ? C_TEXT : C_CHECK_TEXT, t, w->text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         break;
     }
     case W_BUTTON:
@@ -471,9 +522,9 @@ static void draw_widget(HDC dc, int i)
         if (down)
             bevel(dc, &r, C_GREY_BOTTOM, C_GREY_TOP, C_GREY_LINE, C_GREY_BOTTOM);
         else if (hot)
-            bevel(dc, &r, C_GREY_HOT_TOP, C_GREY_HOT_BOTTOM, C_GREY_LINE, RGB(0x58, 0x5a, 0x5c));
+            bevel(dc, &r, C_GREY_HOT_TOP, C_GREY_HOT_BOTTOM, C_GREY_LINE, C_GREY_HOT_EDGE);
         else
-            bevel(dc, &r, C_GREY_TOP, C_GREY_BOTTOM, C_GREY_LINE, RGB(0x4a, 0x4a, 0x4a));
+            bevel(dc, &r, C_GREY_TOP, C_GREY_BOTTOM, C_GREY_LINE, C_GREY_EDGE);
         if (w->kind == W_BACK) {
             chevron(dc, C_TEXT, r.left + S(16), (r.top + r.bottom) / 2, S(4), 0);
             t.left += S(14);
@@ -483,14 +534,14 @@ static void draw_widget(HDC dc, int i)
     }
     case W_PRIMARY:
         if (disabled)
-            bevel(dc, &r, C_PRIMARY_OFF_TOP, C_PRIMARY_OFF_BOTTOM, C_PRIMARY_FRAME, RGB(0x2e, 0x44, 0x54));
+            bevel(dc, &r, C_PRIMARY_OFF_TOP, C_PRIMARY_OFF_BOTTOM, C_PRIMARY_FRAME, C_PRIMARY_OFF_EDGE);
         else if (down)
             bevel(dc, &r, C_PRIMARY_DOWN_TOP, C_PRIMARY_DOWN_BOTTOM, C_PRIMARY_FRAME, C_PRIMARY_DOWN_TOP);
         else if (hot)
-            bevel(dc, &r, C_PRIMARY_HOT_TOP, C_PRIMARY_HOT_BOTTOM, C_PRIMARY_FRAME, RGB(0x8a, 0xd4, 0xfa));
+            bevel(dc, &r, C_PRIMARY_HOT_TOP, C_PRIMARY_HOT_BOTTOM, C_PRIMARY_FRAME, C_PRIMARY_HOT_EDGE);
         else
-            bevel(dc, &r, C_PRIMARY_TOP, C_PRIMARY_BOTTOM, C_PRIMARY_FRAME, RGB(0x6c, 0xc4, 0xf5));
-        text(dc, g_font_bold, disabled ? C_DIM : RGB(255, 255, 255), r,
+            bevel(dc, &r, C_PRIMARY_TOP, C_PRIMARY_BOTTOM, C_PRIMARY_FRAME, C_PRIMARY_EDGE);
+        text(dc, g_font_bold, disabled ? C_DIM : C_PRIMARY_TEXT, r,
              g_running ? "RUNNING" : w->text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
     case W_STATUS: {
@@ -509,6 +560,56 @@ static void draw_widget(HDC dc, int i)
 
 /* the backdrop: charcoal gradient, then the slate panel the content sits on, with the game's blue stripe along its
  * top edge and a corner triangle at its bottom left */
+/* a sprite fitted inside w x h (logical px scaled by g_scale), kept as a pre-scaled copy so it is never stretched */
+static const struct sprite *fit_sprite(const struct sprite *src, struct sprite *cache, int *cw, int *ch, int maxw, int maxh)
+{
+    int w = maxw, h;
+    if (!src->bmp)
+        return NULL;
+    h = (int)((double)src->h * w / src->w);
+    if (h > maxh) {
+        h = maxh;
+        w = (int)((double)src->w * h / src->h);
+    }
+    if (w < 1 || h < 1)
+        return NULL;
+    if (*cw != w || *ch != h) {
+        sprite_free(cache);
+        if (!sprite_scaled(cache, src, w, h))
+            return NULL;
+        *cw = w, *ch = h;
+    }
+    return cache;
+}
+
+/* the pony backdrop: lilac to pink, the profile's cutie mark large and faint behind everything, the character in the
+ * left column, then the panel as a translucent white sheet so the colours show through */
+static void draw_backdrop_pony(HDC dc, const RECT *rc)
+{
+    RECT panel = {rc->left + S(g_side), rc->top + S(46), rc->right - S(10), rc->bottom - S(10)};
+    const struct sprite *sp;
+    HBRUSH b;
+    gradient(dc, rc, C_BG_TOP, C_BG_BOTTOM);
+    {   /* the faint "?" behind the character: her cutie mark */
+        RECT q = {rc->left, rc->top + S(40), rc->left + S(g_side), rc->top + S(330)};
+        text(dc, g_font_mark, C_BORDER, q, "?", DT_CENTER | DT_TOP | DT_SINGLELINE);
+    }
+    sp = fit_sprite(&g_char, &g_char_fit, &g_fit_w, &g_fit_h, S(g_side) - S(8), rc->bottom - S(120));
+    if (sp)
+        sprite_draw(dc, sp, rc->left + (S(g_side) - sp->w) / 2, rc->bottom - S(10) - sp->h, 255);
+    blend_rect(dc, &panel, C_PANEL, 205);
+    b = CreateSolidBrush(C_BORDER);
+    FrameRect(dc, &panel, b);
+    DeleteObject(b);
+    {
+        RECT stripe = {panel.left, panel.top - S(3), panel.right, panel.top};
+        fill(dc, &stripe, C_STRIPE);
+    }
+    b = CreateSolidBrush(C_BORDER);
+    FrameRect(dc, rc, b);
+    DeleteObject(b);
+}
+
 static void draw_backdrop(HDC dc, const RECT *rc)
 {
     RECT panel = {rc->left + S(10), rc->top + S(46), rc->right - S(10), rc->bottom - S(10)};
@@ -526,11 +627,10 @@ static void draw_backdrop(HDC dc, const RECT *rc)
     }
 }
 
-static void paint(HWND hwnd)
+static void paint_dc(HWND hwnd, HDC dc)
 {
-    PAINTSTRUCT ps;
     RECT rc;
-    HDC dc = BeginPaint(hwnd, &ps), mem;
+    HDC mem;
     HBITMAP bmp;
     HGDIOBJ old;
     int i;
@@ -539,14 +639,78 @@ static void paint(HWND hwnd)
     bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
     old = SelectObject(mem, bmp);
     SetBkMode(mem, TRANSPARENT);
-    draw_backdrop(mem, &rc);
+    if (g_side)
+        draw_backdrop_pony(mem, &rc);
+    else
+        draw_backdrop(mem, &rc);
     for (i = 0; i < g_nw; i++)
         draw_widget(mem, i);
     BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
     SelectObject(mem, old);
     DeleteObject(bmp);
     DeleteDC(mem);
+}
+
+static void paint(HWND hwnd)
+{
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    paint_dc(hwnd, dc);
     EndPaint(hwnd, &ps);
+}
+
+/* ---- pony theme ----
+ * g_side is the width (logical px) of the character column left of the panel; 0 in the plain theme. The pictures
+ * live in skins/pony/ next to the exe; if they are missing the theme is just the pony palette. */
+
+static void skin_unload(void)
+{
+    sprite_free(&g_char), sprite_free(&g_char_fit), sprite_free(&g_avatar), sprite_free(&g_avatar_fit);
+    g_fit_w = g_fit_h = g_av_w = g_av_h = 0;
+}
+
+/* the profile name picks the character, so each profile has its own anon (the first, "default", sits) */
+static void skin_pick(void)
+{
+    char name[PROFILE_NAME_MAX], path[MAX_PATH + 64];
+    unsigned h = 5381;
+    const char *c;
+    profile_active(name, sizeof name);
+    for (c = name; *c; c++)
+        h = h * 33 + (unsigned char)*c;
+    if (!_stricmp(name, "default"))
+        h = 0;
+    sprite_free(&g_char), sprite_free(&g_char_fit);
+    g_fit_w = g_fit_h = 0;
+    _snprintf(path, sizeof path, "%sskins/pony/%s.bmp", g_dir, CHAR_FILES[h % N_CHARS]);
+    path[sizeof path - 1] = 0;
+    sprite_load(&g_char, path);
+}
+
+static void skin_load_all(void)
+{
+    char path[MAX_PATH + 64];
+    skin_unload();
+    _snprintf(path, sizeof path, "%sskins/pony/avatar.bmp", g_dir);
+    path[sizeof path - 1] = 0;
+    sprite_load(&g_avatar, path);
+    skin_pick();
+    if (!g_char.bmp)
+        say("skin: pictures not found in %sskins/pony/ (the palette is used alone)\n", g_dir);
+}
+
+static void apply_theme(void)
+{
+    int pony = g_fields[FI_PONY].on;
+    g_pal = pony ? &PAL_PONY : &PAL_PLAIN;
+    g_side = pony ? SIDE_W : 0;
+    if (g_field_brush)
+        DeleteObject(g_field_brush);
+    g_field_brush = CreateSolidBrush(C_FIELD);
+    if (pony)
+        skin_load_all();
+    else
+        skin_unload();
 }
 
 /* ---- layout ---- */
@@ -559,7 +723,7 @@ static struct widget *add_w(int kind, int cmd, int x0, int y0, int x1, int y1, c
     struct widget *w = &g_w[g_nw < 63 ? g_nw++ : 63];
     w->kind = kind;
     w->cmd = cmd;
-    SetRect(&w->r, S(x0), S(y0), S(x1), S(y1));
+    SetRect(&w->r, S(x0 + g_side), S(y0), S(x1 + g_side), S(y1));
     w->text = t;
     w->field = field;
     return w;
@@ -632,7 +796,7 @@ static int layout(void)
         add_w(W_LINK, CMD_LOG, WIN_W - PAD - 70, y, WIN_W - PAD, y + 20, NULL, -1);
         y += 20 + 14;
         if (g_show_log) {
-            SetWindowPos(g_log, NULL, S(PAD), S(y), S(WIN_W - 2 * PAD), S(170), SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(g_log, NULL, S(PAD + g_side), S(y), S(WIN_W - 2 * PAD), S(170), SWP_NOZORDER | SWP_NOACTIVATE);
             ShowWindow(g_log, SW_SHOWNA);
             y += 170 + PAD;
         }
@@ -667,6 +831,7 @@ static int layout(void)
               FI_NOADMIN);
         y += 30;
         add_w(W_CHECK, CMD_CHECK + FI_AUTOSTART, PAD, y, WIN_W / 2, y + 26, g_fields[FI_AUTOSTART].label, FI_AUTOSTART);
+        add_w(W_CHECK, CMD_CHECK + FI_PONY, WIN_W / 2 + 4, y, WIN_W - PAD, y + 26, g_fields[FI_PONY].label, FI_PONY);
         y += 26 + 20;
         add_w(W_BUTTON, CMD_EDIT_INI, PAD, y, WIN_W / 2 - 5, y + 36, "Edit r1-mod.ini", -1);
         add_w(W_BUTTON, CMD_OPEN_DIR, WIN_W / 2 + 5, y, WIN_W - PAD, y + 36, "Open folder", -1);
@@ -678,7 +843,7 @@ static int layout(void)
 static void relayout(void)
 {
     int h = layout();
-    SetWindowPos(g_wnd, NULL, 0, 0, S(WIN_W), S(h), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(g_wnd, NULL, 0, 0, S(WIN_W + g_side), S(h), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(g_wnd, NULL, FALSE);
 }
 
@@ -939,6 +1104,10 @@ static void run_cmd(int cmd, int x)
     } else if (cmd >= CMD_CHECK && cmd < CMD_CHECK + NFIELDS) {
         g_fields[cmd - CMD_CHECK].on = !g_fields[cmd - CMD_CHECK].on;
         save_fields();
+        if (cmd - CMD_CHECK == FI_PONY) {
+            apply_theme();
+            relayout();
+        }
         InvalidateRect(g_wnd, NULL, FALSE);
     } else if (cmd >= CMD_FOCUS && cmd < CMD_FOCUS + NFIELDS) {
         SetFocus(g_fields[cmd - CMD_FOCUS].hwnd);
@@ -950,6 +1119,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_PAINT:
         paint(hwnd);
+        return 0;
+    case WM_PRINTCLIENT: /* R1_LAUNCHER_SHOT, below */
+        paint_dc(hwnd, (HDC)wp);
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -1122,6 +1294,7 @@ int gui_run(void)
     g_font = make_font(14, FW_NORMAL, "Segoe UI");
     g_font_small = make_font(12, FW_SEMIBOLD, "Segoe UI");
     g_font_log = make_font(12, FW_NORMAL, "Segoe UI");
+    g_font_mark = make_font(260, FW_BOLD, "Segoe UI");
     g_font_bold = make_font(19, FW_BOLD, "Bahnschrift");
     g_font_title = make_font(19, FW_BOLD, "Bahnschrift");
     SelectObject(dc, g_font);
@@ -1141,7 +1314,7 @@ int gui_run(void)
     wc.lpszClassName = "r1-mod-launcher";
     RegisterClassExA(&wc);
 
-    g_width = S(WIN_W);
+    g_width = S(WIN_W + g_side);
     g_wnd = CreateWindowExA(WS_EX_APPWINDOW, wc.lpszClassName, "r1-mod launcher",
                             WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
                             CW_USEDEFAULT, CW_USEDEFAULT, g_width, S(500), NULL, NULL, wc.hInstance, NULL);
@@ -1180,6 +1353,7 @@ int gui_run(void)
                 wine);
     }
     say("settings: %s\n", g_ini);
+    apply_theme();
     g_quiet = 0;
 
     h = layout();
@@ -1187,9 +1361,46 @@ int gui_run(void)
         RECT work;
         int x, y;
         SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
-        x = work.left + (work.right - work.left - S(WIN_W)) / 2;
+        x = work.left + (work.right - work.left - S(WIN_W + g_side)) / 2;
         y = work.top + (work.bottom - work.top - S(h)) / 2;
-        SetWindowPos(g_wnd, NULL, x, y, S(WIN_W), S(h), SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(g_wnd, NULL, x, y, S(WIN_W + g_side), S(h), SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    {   /* R1_LAUNCHER_SHOT=<file.bmp>: draw the window into a bitmap without showing it, write it, quit (for checking the
+         * look on a machine nobody is sitting at) */
+        char shot[MAX_PATH];
+        if (GetEnvironmentVariableA("R1_LAUNCHER_SHOT", shot, sizeof shot)) {
+            RECT cr;
+            BITMAPINFO bi;
+            void *bits = NULL;
+            HDC mdc = CreateCompatibleDC(NULL);
+            HBITMAP bmp;
+            GetClientRect(g_wnd, &cr);
+            memset(&bi, 0, sizeof bi);
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+            bi.bmiHeader.biWidth = cr.right;
+            bi.bmiHeader.biHeight = cr.bottom; /* bottom-up, as a BMP file is */
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bmp = CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+            if (bmp) {
+                BITMAPFILEHEADER fh;
+                FILE *f;
+                SelectObject(mdc, bmp);
+                SendMessageA(g_wnd, WM_PRINTCLIENT, (WPARAM)mdc, PRF_CLIENT);
+                memset(&fh, 0, sizeof fh);
+                fh.bfType = 0x4d42;
+                fh.bfOffBits = sizeof fh + sizeof bi.bmiHeader;
+                fh.bfSize = fh.bfOffBits + cr.right * cr.bottom * 4;
+                f = fopen(shot, "wb");
+                if (f) {
+                    fwrite(&fh, sizeof fh, 1, f);
+                    fwrite(&bi.bmiHeader, sizeof bi.bmiHeader, 1, f);
+                    fwrite(bits, 4, (size_t)cr.right * cr.bottom, f);
+                    fclose(f);
+                }
+            }
+            return 0;
+        }
     }
     ShowWindow(g_wnd, SW_SHOWDEFAULT); /* a shortcut's "Run: minimized" applies */
     UpdateWindow(g_wnd);

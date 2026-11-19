@@ -19,6 +19,9 @@ extern void (*g_say_sink)(const char *text);
 
 void cfg(const char *key, const char *def, char *out, DWORD n);
 void write_default_ini(void);
+/* [launcher] account= / account_from= of the active profile, made when missing; adopt_current_name = 0 for a new
+ * profile, which must not take over the progress of the name it was copied with */
+int account_ensure(int adopt_current_name);
 int wine_version(char *out, size_t n); /* 1 under Wine / Proton, with its version */
 
 struct launch_opts {

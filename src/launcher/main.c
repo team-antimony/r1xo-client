@@ -33,6 +33,8 @@
 #include "inject.h"
 #include "launcher.h"
 #pragma comment(lib, "iphlpapi.lib")
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
 
 char g_dir[MAX_PATH], g_ini[MAX_PATH];
 void (*g_say_sink)(const char *text);
@@ -104,6 +106,8 @@ void write_default_ini(void)
         "extra_args_319=\r\n"
         "; where a room's start sends you (ip:port, e.g. 127.0.0.1:28962); none = only a startgame.trigger file\r\n"
         "game_server_319=none\r\n"
+        "; where a Zombies room (gametype zm) goes instead (ip:port of a codoMP_319 set up for zm); empty = game_server_319\r\n"
+        "zm_game_server_319=\r\n"
         "; the backend for the 3.19 client (auth 8443, lobby 3075, discovery 3074, STUN 8000); empty = the default\r\n"
         "backend_cmd_319=\r\n"
         "; 1 = the 3.19 client runs without administrator rights: r1-iips.dll gives Tencent's IIPS file system\r\n"
@@ -340,6 +344,60 @@ static int check_running_backend(const char *dir, unsigned short auth_port)
     return stop_backend(owner, auth_port) ? 0 : -1;
 }
 
+/* [launcher] account= in r1-mod.ini: the key the backend keeps this player's user id (the game's xuid) under, so
+ * stats and classes, stored by that id on servers and in the backend, survive a change of name. Made once per
+ * profile (16 random hex digits); the backend gets it as R1MOD_ACCOUNT, which works with a custom backend_cmd too.
+ * account_from= is the player name the profile had when the key was made, before anything could change it: on its
+ * first use the backend hands the key the profile that name already had (R1MOD_ADOPT_NAME), so nothing is lost
+ * even when the name was changed before the first launch. Empty = adopt nothing (a new launcher profile). */
+static int read_account(char *account, size_t n)
+{
+    int i;
+    GetPrivateProfileStringA(LAUNCHER_SECTION, "account", "", account, (DWORD)n, g_ini);
+    for (i = 0; account[i]; i++)
+        if (!strchr("0123456789abcdefABCDEF", account[i]))
+            return 0;
+    return i > 0 && i <= 64;
+}
+
+int account_ensure(int adopt_current_name)
+{
+    char account[80], name[64] = "";
+    unsigned char raw[8];
+    int i;
+    if (read_account(account, sizeof account))
+        return 1;
+    if (BCryptGenRandom(NULL, raw, sizeof raw, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+        say("account: no random source; the backend keys this player by name\n");
+        return 0;
+    }
+    for (i = 0; i < (int)sizeof raw; i++)
+        _snprintf(account + 2 * i, 3, "%02x", raw[i]);
+    if (adopt_current_name)
+        cfg("name", "player", name, sizeof name);
+    WritePrivateProfileStringA(LAUNCHER_SECTION, "account", account, g_ini);
+    WritePrivateProfileStringA(LAUNCHER_SECTION, "account_from", name, g_ini);
+    profile_save();
+    say("account: new account key %s for this profile%s%s%s\n", account, name[0] ? " (keeps the progress of \"" : "",
+        name, name[0] ? "\")" : "");
+    return 1;
+}
+
+static void set_account_env(void)
+{
+    char account[80], from[64];
+    if (!read_account(account, sizeof account) && !account_ensure(1)) {
+        SetEnvironmentVariableA("R1MOD_ACCOUNT", NULL);
+        SetEnvironmentVariableA("R1MOD_ADOPT_NAME", NULL);
+        return;
+    }
+    read_account(account, sizeof account);
+    GetPrivateProfileStringA(LAUNCHER_SECTION, "account_from", "", from, sizeof from, g_ini);
+    SetEnvironmentVariableA("R1MOD_ACCOUNT", account);
+    /* set even when empty: an empty value tells the backend not to adopt by the current name */
+    SetEnvironmentVariableA("R1MOD_ADOPT_NAME", from);
+}
+
 /* auth_port / lobby_port: what the build's client dials (QA 443 / 3074, 3.19 8443 / 3075); cmd_key names the
  * r1-mod.ini command line, cmd_default is used when it is not set. Returns 1 when r1-mod's backend is up, 0 when it
  * could not be started, -1 when something else holds its port (the launch must stop). */
@@ -363,6 +421,7 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
             lobby_port);
         return 0;
     }
+    set_account_env();
     have_dir = backend_dir(dir, sizeof dir);
     state = check_running_backend(have_dir ? dir : NULL, auth_port);
     if (state != 0)
@@ -374,7 +433,20 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
     cfg(cmd_key, cmd_default, tmpl, sizeof tmpl);
     if (!tmpl[0]) /* "backend_cmd_319=" with nothing after it */
         _snprintf(tmpl, sizeof tmpl, "%s", cmd_default);
-    replace_all(cmd, sizeof cmd, tmpl, "{name}", name);
+    {
+        /* the line runs through cmd.exe, which eats ^ (the colour-code prefix, e.g. ^:yuzu for a rainbow name) and
+         * reads & | < > ( ) as its own: each gets a ^ in front so the backend sees the name as written */
+        char quoted[160];
+        size_t q = 0;
+        const char *p;
+        for (p = name; *p && q + 2 < sizeof quoted; p++) {
+            if (strchr("^&|<>()", *p))
+                quoted[q++] = '^';
+            quoted[q++] = *p;
+        }
+        quoted[q] = 0;
+        replace_all(cmd, sizeof cmd, tmpl, "{name}", quoted);
+    }
     {
         /* the server a room is sent to when its host starts the match (r1-mod.ini game_server_319, "ip:port").
          * "none" leaves only startgame.trigger, which was lost whenever it was read before the room existed. */
@@ -383,6 +455,17 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
         if (!game_server[0]) _snprintf(game_server, sizeof game_server, "none");
         replace_all(expanded, sizeof expanded, cmd, "{game_server}", game_server);
         _snprintf(cmd, sizeof cmd, "%s", expanded);
+    }
+    {
+        /* r1-mod.ini zm_game_server_319 ("ip:port"): the codoMP_319 set up for Zombies; rooms on gametype zm go
+         * there (backend --zm-game-server). Only for the 3.19 backend command, the one that takes --game-server. */
+        char zm_server[64];
+        cfg("zm_game_server_319", "", zm_server, sizeof zm_server);
+        if (zm_server[0] && strstr(cmd, "--game-server") && strlen(cmd) + strlen(zm_server) + 20 < sizeof cmd &&
+            strspn(zm_server, "0123456789.:abcdefghijklmnopqrstuvwxyz-") == strlen(zm_server)) {
+            strcat(cmd, " --zm-game-server ");
+            strcat(cmd, zm_server);
+        }
     }
     _snprintf(line, sizeof line, "cmd.exe /c %s", cmd);
     _snprintf(log, sizeof log, "%sbackend.log", g_dir);
@@ -767,6 +850,7 @@ int main(int argc, char **argv)
             say("running under Wine %s\n", wine);
     }
     write_default_ini();
+    account_ensure(1); /* before --set or the window can change the name (account_from) */
     if (list) {
         char names[PROFILE_MAX][PROFILE_NAME_MAX], active[PROFILE_NAME_MAX];
         int n = profile_list(names, PROFILE_MAX);
