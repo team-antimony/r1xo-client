@@ -351,7 +351,8 @@ static void wlog_snapshot(const unsigned char *snap_ps, const unsigned char *pre
     /* +0x298 hold-breath / scope sway scale (float), +0x29C breath timer, +0x56C..0x57C the 3.19 block 1388..1404
      * (fields 148..152), for the scope sway reset (2026-11-18) */
     static const unsigned short f[] = {0x3F8, 0x2BC, 0x2C0, 0x2C4, 0x2CC, 0x2D4, 0x404, 0x400, 0x0C, 0x3E4,
-                                       0x298, 0x29C, 0x56C, 0x570, 0x574, 0x578, 0x57C};
+                                       0x298, 0x29C, 0x56C, 0x570, 0x574, 0x578, 0x57C,
+                                       0x16C, 0x170, 0x174, 0x178}; /* view height target, current, lerp time / target */
     char row[1024];
     int len = 0;
     unsigned i, r;
@@ -374,7 +375,7 @@ static void wlog_snapshot(const unsigned char *snap_ps, const unsigned char *pre
         len = wlog_append(row, len, sizeof row, "%lu\t%d\t%d", (unsigned long)GetTickCount(), *(const int *)snap_ps,
                           *(const int *)pred);
         for (i = 0; i < sizeof f / sizeof f[0]; i++) {
-            if (f[i] == 0x404 || f[i] == 0x298 || f[i] == 0x56C) {
+            if (f[i] == 0x404 || f[i] == 0x298 || f[i] == 0x56C || f[i] == 0x170) {
                 /* ADS fraction 0..1 as x.xxx without float formatting */
                 float a = *(const float *)(snap_ps + f[i]), b = *(const float *)(pred + f[i]);
                 int ai = (int)(a * 1000.0f + (a < 0 ? -0.5f : 0.5f)), bi = (int)(b * 1000.0f + (b < 0 ? -0.5f : 0.5f));
