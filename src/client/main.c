@@ -574,6 +574,8 @@ static DWORD run_retail_319(void)
     crashdump_register();
     hudinfo_register();
     thirdperson_register();
+    animclothing_install_319();
+    animclothing_register();
     binds_register();
     rawmouse_register();
     chat_register();

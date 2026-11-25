@@ -192,6 +192,8 @@ void movement_keep(void);                  /* timescale guard: defaults back in 
 
 /* legacy_anims.c (3.19): bg_legacyAnims, MW2 weapon behaviour for MW2 guns (the server sends the value) */
 void legacy_anims_register(void);
+void animclothing_register(void);     /* animclothing.c: a vest's animated piece (dog) in a match, cx_animclothing */
+void animclothing_install_319(void);
 void legacy_anims_start(void);           /* queues the install on the game thread */
 void legacy_anims_keep(void);              /* keep_thread_319: apply / restore, 0 in the lobby */
 /* weapon_anims.c: the clip bundles (R1XA), also for 3.19 */
