@@ -95,6 +95,7 @@ struct tracked {
     unsigned id;      /* its slot in bg_weaponDefs */
     int gun;          /* iw4t_gun index */
     int orig[IW4T_FIELDS];
+    float orig_rate[2];
 };
 
 static unsigned char *g_dvar;      /* bg_legacyAnims: (c) hip holster clips, (d) rebolt by reload */
@@ -176,12 +177,31 @@ static int gun_of(const unsigned *table, const char *name, unsigned char **base_
     return iw4t_find(name);
 }
 
+
+/* 3.19's ADS code reads the rates (+0xD08 in, +0xD0C out: 1 / ms, float), not the ms fields (+0xC28 / +0xC2C); the
+ * definition loader derives them once. Writing only the times left every loaded gun on 3.19's ADS speed, while an
+ * attachment build the client composes after the write derived MW2's (composed CheyTac out: client 1/600, server
+ * 1/400: the zoom-out ran at two speeds; 2026-11-25). Both sides now write the rates with the times. */
+#define IW4T_RATE_IN 0xD08
+#define IW4T_RATE_OUT 0xD0C
+static float iw4t_rate(int gun, unsigned ms_off)
+{
+    int f;
+    for (f = 0; f < IW4T_FIELDS; ++f)
+        if (iw4t_off319[f] == ms_off) return iw4t_gun[gun].ms[f] > 0 ? 1.0f / (float)iw4t_gun[gun].ms[f] : 0.0f;
+    return 0.0f;
+}
+
 static int holds_iw4(const unsigned char *def, int gun)
 {
     int f;
     for (f = 0; f < IW4T_FIELDS; f++)
         if (*(const int *)(def + iw4t_off319[f]) != iw4t_gun[gun].ms[f])
             return 0;
+    if (iw4t_rate(gun, 0xC28) > 0.0f && *(const float *)(def + IW4T_RATE_IN) != iw4t_rate(gun, 0xC28))
+        return 0;
+    if (iw4t_rate(gun, 0xC2C) > 0.0f && *(const float *)(def + IW4T_RATE_OUT) != iw4t_rate(gun, 0xC2C))
+        return 0;
     return 1;
 }
 
@@ -229,6 +249,14 @@ static void walk_apply(void)
                 t->orig[f] = base && base->gun == gun && v == iw4t_gun[gun].ms[f] ? base->orig[f] : v;
                 *(int *)(def + iw4t_off319[f]) = iw4t_gun[gun].ms[f];
             }
+            for (f = 0; f < 2; f++) {
+                unsigned roff = f ? IW4T_RATE_OUT : IW4T_RATE_IN;
+                float want = iw4t_rate(gun, f ? 0xC2C : 0xC28), r = *(const float *)(def + roff);
+                if (want <= 0.0f)
+                    continue;
+                t->orig_rate[f] = base && base->gun == gun && r == want ? base->orig_rate[f] : r;
+                *(float *)(def + roff) = want;
+            }
             InterlockedIncrement(&g_written);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             g_skip[i] = (unsigned char *)table[i];
@@ -253,6 +281,12 @@ static void restore_all(void)
                 for (f = 0; f < IW4T_FIELDS; f++)
                     if (*(const int *)(t->def + iw4t_off319[f]) == iw4t_gun[t->gun].ms[f])
                         *(int *)(t->def + iw4t_off319[f]) = t->orig[f];
+                for (f = 0; f < 2; f++) {
+                    unsigned roff = f ? IW4T_RATE_OUT : IW4T_RATE_IN;
+                    float want = iw4t_rate(t->gun, f ? 0xC2C : 0xC28);
+                    if (want > 0.0f && *(const float *)(t->def + roff) == want && t->orig_rate[f] > 0.0f)
+                        *(float *)(t->def + roff) = t->orig_rate[f];
+                }
                 InterlockedIncrement(&g_restored);
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
