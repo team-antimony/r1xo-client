@@ -10,8 +10,8 @@ It replaces no game type: it works in whatever mode the server runs.
 cx_mod r1dbg
 ```
 
-`cx_mod` makes the mod folder the server's native overlay and restarts the map (see `docs\CLIENT.md`, "GSC mods");
-`cx_mod off` goes back and resets the client dvars the mod set (`client_off.cfg`). The server prints
+`cx_mod` puts the mod folder into the server's script mods (`codol_scriptMods`) and restarts the map (see
+`docs\CLIENT.md`, "GSC mods"); `cx_mod off` goes back and resets the client dvars the mod set (`client_off.cfg`). The server prints
 `r1dbg: ready on <map> ...` to its console when the scripts started.
 
 How it starts: r1-server runs `maps/mp/gametypes/_r1_main::init()` after every game type's start-up and reads its own
@@ -192,7 +192,8 @@ command with a script error if the model really was not precached). Weapons: `r1
 - QA's menu emotes (`emo_*`, `emote_*` in `common_marketplace_lite`) are item records, not clips the match zones
   hold; the emote clips reachable in a match are the end-of-match ones above.
 - Inspect animations are client-side: use the client's `cx_inspect` (or the inspect key) on a gun the mod gave you.
-- The mod and another GSC mod (`hns`) cannot run together: `cx_mod` sets one overlay.
+- Mods layer on a server with script mods (`cx_mod add hns`); `hns` and r1dbg run together. On an older server binary
+  `cx_mod` has the one native-overlay slot, so only one mod at a time.
 
 ## Files
 

@@ -15,7 +15,7 @@ CI runs that check.
 | Side | Where | Since |
 |---|---|---|
 | Client | the connect userinfo: `r1_compat` (the number) and `r1_version` (r1-mod's release, e.g. `2026.11.11.3`) | 1 |
-| Server | its `getinfo` reply: `r1_compat` | to be added by r1-server |
+| Server | its `getinfo` reply: `r1_compat` | codoMP_319 / r1-server builds from 2026-11-26 |
 
 Before a join (`cx_match`, the server browser) the client reads the server's `getinfo` reply. A server that declares
 no number, or a different one, gets a console line; the join goes ahead either way. The server browser marks servers
@@ -35,8 +35,10 @@ server's.
 | Chat | client → server | `say "<text>"` and `say_team "<text>"` reliable commands while in a match | 1 |
 | Player names | client → server | the game's base64 `name` in the userinfo. Colour codes `^0`..`^K` (IW4x's set: `^:` rainbow, `^;` server colour, `^=`..`^K` fixed colours) may be in it. A name cannot hold `;`, so the server turns `^;` into `^<`, which the client draws as `^;` | 1 |
 | Host commands | client → server, rcon | `god`, `noclip`, `ufo` `[slot]`; `endgame`; `devmap <map>` (after `g_gametype` when one is given) | 1 |
-| GSC mods (`cx_mod`) | client → server, rcon | reads `codol_scriptNativeOverlay` and `codol_scriptOverlay`, sets `codol_scriptNativeOverlay "<folder>"`, then `map_restart` | 1 |
+| GSC mods (`cx_mod`) | client → server, rcon | server with script mods: reads `codol_scriptMods`, `codol_scriptModInit`, `codol_scriptDialect`; asks `codol_scriptmodcheck <folder>`; sets `codol_scriptMods "<folder>\|<folder>"` and `codol_scriptModInit "<script> ..."`; `map_restart`; reads `codol_scriptModsLoaded`. Older server: reads `codol_scriptNativeOverlay` and `codol_scriptOverlay`, sets `codol_scriptNativeOverlay "<folder>"`, then `map_restart` | 1 |
 | Compatibility number | both | client: userinfo `r1_compat`, `r1_version`; server: `getinfo` `r1_compat` | 1 |
+| Join check | client → server | `getinfo` keys `gamename` (`CoDOL319` for codoMP_319, `CoDOLQA` for the QA build), `r1_wfirst` (codoMP_319: the first composed weapon number) and `r1_ncs` (FNV-1a of the net-const weapon names before it). The browser refuses a server for the other build, or one whose `r1_wfirst` differs from the client's own table for that map. `pswrd` is 1 when `r1_joinPassword` is set too | 1 |
+| Reachability | server ↔ master, client → master | the master sends a listed server `getinfo r1probe-<token>` from a second port; `getreach <port>` answers `reachResponse <ip>:<port> reachable\|unreachable\|probing\|unknown` (r1-mod `host public`) | 1 |
 
 Everything else the client does (inspect animations, the stats overlay, `cx_loc`, playerdata) stays on the client and
 does not depend on the server.

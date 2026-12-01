@@ -4,13 +4,17 @@
  *   ui_enable_supply_drops  PersistentView top bar "Supply Drops" and the drop counter (SupplyDropsEnabled)
  *   ui_enable_crafting      LoadoutView "Crafting" tab (CraftingEnabled)
  *   cl_demo_enabled         MatchSelectView "Theater" tab (TheaterEnabled)
- *   ui_lockESports          PersistentView "Esports" button, hidden when 1 (UIUnlockController.isESportsLocked)
+ *   ui_lockESports          PersistentView "Esports" button, hidden when 1 (UIUnlockController.isESportsLocked);
+ *                           the button only opens a hosted web page (WebImgData.ESPORTS, id 24), nothing local
+ *   dw_lockGlobalChat       ChattingController: 1 = the client does not join the global / big-speaker channels and the chat
+ *                           view shows "not in service" (the backend relays no global chat; room chat is untouched)
+ * cl_demo_enabled is left at the game's default (1) on purpose: Theater stays visible.
  *   ui_theme                ThemeController: 0 CODO, 1 ESport, 2 SDP, 3 Dystopic, 4 Battle City, 5 Space Station.
  *                           A theme swaps the logo, top bar, social button background, control panel, chat panel,
  *                           chat list, speak button, popup frame, plain background and web image refresh button,
  *                           and sets the main colour. Read once when the menus start.
  * r1-mod.ini [r1-mod]:
- *   ui_hide_unsupported=1 (default) hides supply drops, crafting, theater and esports, which have nothing behind them
+ *   ui_hide_unsupported=1 (default) hides supply drops, crafting, esports and global chat, which have nothing behind them
  *     yet (rewards319 answers 8001 for drops); 0 leaves the game's values. Mail, clan, leaderboard, live,
  *     recruitment, Battle City and War God have no switch in the movie; see private\ui319\UI_INVENTORY_319.md.
  *   ui_theme=0..5 picks a theme; unset or empty leaves the game's own value.
@@ -32,8 +36,8 @@ static const struct {
 } g_switches[] = {
     {"ui_enable_supply_drops", "0", 0x7658744u},
     {"ui_enable_crafting", "0", 0x33821ACu},
-    {"cl_demo_enabled", "0", 0x826A9CCu},
     {"ui_lockESports", "1", 0x849B9B8u},
+    {"dw_lockGlobalChat", "1", 0x849B8E8u},
 };
 #define SWITCH_COUNT (sizeof g_switches / sizeof g_switches[0])
 
@@ -79,7 +83,7 @@ static DWORD WINAPI menu_features_thread(LPVOID unused)
     cmd[len] = 0;
     Cbuf_AddText(cmd);
     if (g_hide)
-        out("menu_features: hid supply drops, crafting, theater and esports\n");
+        out("menu_features: hid supply drops, crafting, esports and global chat\n");
     if (g_theme >= 0)
         out("menu_features: menu theme %d (%s)\n", g_theme, g_theme_names[g_theme]);
     return 0;

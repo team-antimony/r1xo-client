@@ -6,16 +6,21 @@
  * colour codes skipped, font units).
  *
  * Dvars (registered on the game thread by `cx_hudinfo install`, queued once at start; flags 0):
- *   r1_drawFps     0 off, 1 fps, 2 + frame time, 3 + the worst frame of the last second
+ *   r1_drawFps     0 off, 1 fps, 2 + frame time, 3 + the worst frame of the last second, 4 IW4 verbose layout:
+ *                  "(lowest-highest, hitches) N FPS" over "(shortest-longest) X.XX cg ms/frame", over the last
+ *                  second; a hitch is a frame longer than twice that second average
  *   r1_drawNet     0 off, 1 ping, 2 + jitter and packet loss, 3 + packets per second each way,
  *                  4 + bytes per second each way and the server, map and game type            (in a match)
  *   r1_drawSpeed   0 off, 1 horizontal speed (units/s), 2 + vertical speed and the peak of the last 2 s (in a match)
  *   r1_drawCamera  0 off, 1 camera position, angles and field of view, 2 + view axis, viewport and the fov dvars,
  *                  3 + the predicted player state (origin, view angles, velocity, view height)  (in a match)
- *   r1_hudInfoCorner  0 top right, 1 top left, 2 bottom right, 3 bottom left (above the banner), 4 top centre
- *                  (default since 2026-11-18: the 3.19 match HUD has its score panel and kill feed top right and the
- *                  minimap top left; on 3.19 in a match the banner sits there too, these lines go under it)
+ *   r1_hudInfoCorner  0 top right, 1 top left, 2 bottom right (default), 3 bottom left (above the banner),
+ *                  4 top centre, 5 bottom centre (default). The 3.19 match HUD has its score panel and kill
+ *                  feed top right, the minimap top left, the red broadcast notice top centre and the ammo / weapon
+ *                  readout bottom right (it blended with the text there); the bottom centre, between the version
+ *                  banner and the ammo block, is free (2026-11-20).
  *   r1_hudInfoScale   text scale, 0.5 = the banner's
+ *   r1_drawVersion    1 (default) the r1-mod version line at the bottom left (render.c), 0 off; cx_version toggles
  * Saved in r1-mod.ini as draw_fps, draw_ping (the net mode, the old key), draw_speed, draw_camera, hud_corner,
  * hud_scale when they change; until the dvars exist the .ini values are used. cx_drawfps / cx_drawping set the first
  * two; cx_camera prints the camera and copies it to the clipboard; cx_hudinfo shows all of them.
@@ -79,20 +84,23 @@ typedef unsigned char *(__cdecl *reg_int_fn)(const char *, int, int, int, int, c
 typedef unsigned char *(__cdecl *reg_float_fn)(const char *, float, float, float, int, const char *);
 
 /* ---- settings: the dvars once registered, else the .ini values ---- */
-enum { S_FPS, S_NET, S_SPEED, S_CAMERA, S_CORNER, S_COUNT };
+enum { S_FPS, S_NET, S_SPEED, S_CAMERA, S_CORNER, S_VERSION, S_SCORES, S_COUNT };
 static const struct {
     const char *dvar, *ini;
     int max;
     const char *desc;
 } g_set[S_COUNT] = {
-    {"r1_drawFps", "draw_fps", 3, "Draw the frame rate: 0 off, 1 fps, 2 + frame time, 3 + worst frame of the last second"},
+    {"r1_drawFps", "draw_fps", 4, "Draw the frame rate: 0 off, 1 fps, 2 + frame time, 3 + worst frame of the last second, 4 IW4 style (ranges and ms/frame)"},
     {"r1_drawNet", "draw_ping", 4,
      "Draw network info in a match: 0 off, 1 ping, 2 + jitter and loss, 3 + packets/s, 4 + bytes/s and server"},
     {"r1_drawSpeed", "draw_speed", 2, "Draw the player's speed in a match: 0 off, 1 horizontal, 2 + vertical and peak"},
     {"r1_drawCamera", "draw_camera", 3,
      "Draw camera debug info in a match: 0 off, 1 position/angles/fov, 2 + axis/viewport/fov dvars, 3 + player state"},
-    {"r1_hudInfoCorner", "hud_corner", 4,
-     "Place of the r1_draw* text: 0 top right, 1 top left, 2 bottom right, 3 bottom left, 4 top centre"},
+    {"r1_hudInfoCorner", "hud_corner", 5,
+     "Place of the r1_draw* text: 0 top right, 1 top left, 2 bottom right, 3 bottom left, 4 top centre, 5 bottom centre"},
+    {"r1_drawVersion", "draw_version", 1, "Draw the r1-mod version line at the bottom left: 0 off, 1 on (cx_version toggles)"},
+    {"r1_hudInfoOnScores", "hud_on_scores", 1,
+     "In a match, draw the r1_draw* text only while the scoreboard key is held: 0 always, 1 scoreboard only"},
 };
 static volatile LONG g_val[S_COUNT];
 static LONG g_saved[S_COUNT];
@@ -111,7 +119,7 @@ static void save_int(const char *key, LONG value)
     char ini[MAX_PATH], text[16];
     ini_path(ini);
     _snprintf(text, sizeof text, "%ld", value);
-    WritePrivateProfileStringA("r1-mod", key, text, ini);
+    ini_save(key, text);
 }
 
 static void save_float(const char *key, float value)
@@ -119,7 +127,7 @@ static void save_float(const char *key, float value)
     char ini[MAX_PATH], text[32];
     ini_path(ini);
     _snprintf(text, sizeof text, "%g", (double)value);
-    WritePrivateProfileStringA("r1-mod", key, text, ini);
+    ini_save(key, text);
 }
 
 static LONG clamp(LONG v, LONG max)
@@ -173,6 +181,10 @@ static void set_setting(int which, LONG v)
 static LARGE_INTEGER g_freq, g_window_start, g_last_frame, g_worst_start;
 static int g_window_frames;
 static float g_fps, g_frame_ms, g_worst_ms, g_worst_cur;
+/* the last full second, for r1_drawFps 4: shortest / longest / average frame and hitches; and the second being counted */
+static float g_sec_min, g_sec_max, g_sec_avg, g_cur_min = 1e9f, g_cur_max, g_cur_sum;
+static int g_sec_hitches, g_cur_frames;
+static float g_cur_dt[1024];
 
 static void count_frame(void)
 {
@@ -188,6 +200,14 @@ static void count_frame(void)
     g_last_frame = now;
     if ((float)dt > g_worst_cur)
         g_worst_cur = (float)dt;
+    if ((float)dt < g_cur_min)
+        g_cur_min = (float)dt;
+    if ((float)dt > g_cur_max)
+        g_cur_max = (float)dt;
+    g_cur_sum += (float)dt;
+    if (g_cur_frames < (int)(sizeof g_cur_dt / sizeof g_cur_dt[0]))
+        g_cur_dt[g_cur_frames] = (float)dt;
+    g_cur_frames++;
     g_window_frames++;
     elapsed = (double)(now.QuadPart - g_window_start.QuadPart) / (double)g_freq.QuadPart;
     if (elapsed >= 0.25) {
@@ -197,9 +217,23 @@ static void count_frame(void)
         g_window_start = now;
     }
     if ((double)(now.QuadPart - g_worst_start.QuadPart) >= (double)g_freq.QuadPart) {
+        int i, kept = g_cur_frames < (int)(sizeof g_cur_dt / sizeof g_cur_dt[0]) ? g_cur_frames
+                                                                                  : (int)(sizeof g_cur_dt / sizeof g_cur_dt[0]);
         g_worst_ms = g_worst_cur;
         g_worst_cur = 0.0f;
         g_worst_start = now;
+        if (g_cur_frames) {
+            g_sec_min = g_cur_min;
+            g_sec_max = g_cur_max;
+            g_sec_avg = g_cur_sum / (float)g_cur_frames;
+            g_sec_hitches = 0;
+            for (i = 0; i < kept; i++)
+                if (g_cur_dt[i] > 2.0f * g_sec_avg)
+                    g_sec_hitches++;
+        }
+        g_cur_min = 1e9f;
+        g_cur_max = g_cur_sum = 0.0f;
+        g_cur_frames = 0;
     }
 }
 
@@ -467,9 +501,15 @@ static void build_fps(int mode)
         line("^%c%.0f^7 fps", grade(g_fps, 60, 30, 1), g_fps);
     else if (mode == 2)
         line("^%c%.0f^7 fps  %.1f ms", grade(g_fps, 60, 30, 1), g_fps, g_frame_ms);
-    else
+    else if (mode == 3)
         line("^%c%.0f^7 fps  %.1f ms  worst ^%c%.1f^7 ms", grade(g_fps, 60, 30, 1), g_fps, g_frame_ms,
              grade(g_worst_ms, 17.0f, 34.0f, 0), g_worst_ms);
+    else { /* IW4's verbose cg_drawFPS layout, over the last full second */
+        int lo = g_sec_max > 0.0f ? (int)(1000.0f / g_sec_max) : 0, hi = g_sec_min > 0.0f ? (int)(1000.0f / g_sec_min) : 0;
+        line("(%d-%d, %d) ^%c%.0f^7 FPS", lo, hi, g_sec_hitches, grade(g_fps, 60, 30, 1), g_fps);
+        line("(%d-%d) %.2f cg ms/frame", (int)g_sec_min, (int)(g_sec_max + 0.5f),
+             g_sec_avg > 0.0f ? g_sec_avg : g_frame_ms);
+    }
 }
 
 static void build_net(int mode)
@@ -564,7 +604,7 @@ static void build_camera(int mode)
 
 static int g_sync_frames;
 
-float hudinfo_text_width(const char *text, int font)
+static float text_width(const char *text, int font)
 {
     float w = 0.0f;
     __try {
@@ -575,10 +615,41 @@ float hudinfo_text_width(const char *text, int font)
     return w;
 }
 
+int hudinfo_version_on(void)
+{
+    return g_val[S_VERSION] != 0;
+}
+
+void hudinfo_set_version(int on)
+{
+    set_setting(S_VERSION, on != 0);
+}
+
+/* Text with a drop shadow: a copy without colour codes in black, one pixel down and right (a little more on a
+ * large screen), then the text itself. The game's colour codes would colour the copy too, so they are stripped
+ * first ("^" and the code character that follows). color points at the text's float[4] colour. */
+void hudinfo_draw_shadowed(uintptr_t draw_text, const char *text, int font, float x, float y, float xs, float ys,
+                           const void *color, const float *sc)
+{
+    static const float shadow[4] = {0.0f, 0.0f, 0.0f, 0.75f};
+    char plain[256];
+    size_t i = 0, n = 0;
+    float off = sc[0] * 0.75f < 1.0f ? 1.0f : sc[0] * 0.75f;
+    while (text[i] && n < sizeof plain - 1) {
+        if (text[i] == '^' && text[i + 1] && text[i + 1] != '^') {
+            i += 2;
+            continue;
+        }
+        plain[n++] = text[i++];
+    }
+    plain[n] = 0;
+    ((draw_text_fn)draw_text)(plain, 0x7FFFFFFF, font, x + off, y + off, xs, ys, 0.0f, (int)shadow, 0);
+    ((draw_text_fn)draw_text)(text, 0x7FFFFFFF, font, x, y, xs, ys, 0.0f, (int)color, 0);
+}
+
 /* called every frame on the main thread (render.c); draw_text/font/sc are the banner's, banner_lines how many lines
- * the banner takes at the bottom left, banner_top 1 when the banner is at the top centre (3.19 in a match), so the
- * top-centre lines go under it */
-void hudinfo_draw(uintptr_t draw_text, int font, const float *sc, int connstate, int banner_lines, int banner_top)
+ * the banner takes at the bottom left */
+void hudinfo_draw(uintptr_t draw_text, int font, const float *sc, int connstate, int banner_lines)
 {
     float scale, line_h, margin, x, y, w;
     int i, corner, in_match = connstate == CONNSTATE_ACTIVE;
@@ -590,6 +661,8 @@ void hudinfo_draw(uintptr_t draw_text, int font, const float *sc, int connstate,
         sample_jitter(read_ping());
     if (font == 0 || font == -1)
         return;
+    if (in_match && g_val[S_SCORES] && !binds_scores_held())
+        return; /* like CS:GO: the numbers come with the scoreboard */
     g_nlines = 0;
     build_fps(g_val[S_FPS]);
     if (in_match) {
@@ -607,32 +680,32 @@ void hudinfo_draw(uintptr_t draw_text, int font, const float *sc, int connstate,
         const char *t = g_lines[i];
         if (corner == 0 || corner == 1)
             y = sc[1] * (margin + line_h * (i + 1));
-        else if (corner == 4) /* the banner's line is 12 virtual units */
-            y = sc[1] * (margin + (banner_top ? 12.0f : 0.0f) + line_h * (i + 1));
+        else if (corner == 4)
+            y = sc[1] * (margin + line_h * (i + 1));
         else
             y = sc[9] - sc[1] * (margin + line_h * (g_nlines - 1 - i + (corner == 3 ? banner_lines : 0)));
         if (corner == 1 || corner == 3)
             x = sc[0] * margin;
         else {
-            w = hudinfo_text_width(t, font);
-            if (corner == 4)
+            w = text_width(t, font);
+            if (corner == 4 || corner == 5)
                 x = (sc[8] - w * sc[0] * scale) * 0.5f;
             else
                 x = sc[8] - sc[0] * margin - w * sc[0] * scale;
         }
-        ((draw_text_fn)draw_text)(t, 0x7FFFFFFF, font, x, y, sc[0] * scale, sc[1] * scale, 0.0f,
-                                  (int)A(hb()->color_white), 0);
+        hudinfo_draw_shadowed(draw_text, t, font, x, y, sc[0] * scale, sc[1] * scale, (const void *)A(hb()->color_white), sc);
     }
 }
 
 /* ---- commands ---- */
-/* cx_drawfps [0-3] */
+/* cx_drawfps [0-4] */
 static void __cdecl cmd_cx_drawfps(void)
 {
     if (Cmd_Argc() >= 2)
         set_setting(S_FPS, atoi(Cmd_Argv(1)));
-    out("r1_drawFps %ld (0 off, 1 fps, 2 + frame time, 3 + worst frame), now %.0f fps / %.1f ms, worst %.1f ms\n",
-        g_val[S_FPS], g_fps, g_frame_ms, g_worst_ms);
+    out("r1_drawFps %ld (0 off, 1 fps, 2 + frame time, 3 + worst frame, 4 IW4 style), now %.0f fps / %.1f ms, worst "
+        "%.1f ms; last second %.1f-%.1f ms, average %.2f, %d hitches\n", g_val[S_FPS], g_fps, g_frame_ms, g_worst_ms,
+        (double)g_sec_min, (double)g_sec_max, (double)g_sec_avg, g_sec_hitches);
 }
 
 /* cx_drawping [0-4] */
@@ -690,6 +763,13 @@ static void __cdecl cmd_cx_hudinfo(void)
         g_scale_dvar = reg_float("r1_hudInfoScale", g_scale, 0.2f, 2.0f, 0,
                                  "Scale of the r1_draw* text (0.5 = the version banner's)");
         g_installed = g_dvar[0] && g_scale_dvar ? 1 : -1;
+        /* 3.19's Zombie Siege HUD (sub_466450, the cyborg energy bar) divides by (battery_multiplier * 1000) and the
+         * client never registers that dvar: a zm match crashed it with 0xC0000094 (divide by zero at 0x4665EC) on
+         * the first HUD frame (2026-11-18, codoMP_319 zm). The retail server must supply it; ours does not, so
+         * register it here: 1 = 1000 energy units per bar block. The minimum keeps it above 0. A server value
+         * replaces this one. */
+        reg_float("battery_multiplier", 1.0f, 0.01f, 1000.0f, 0,
+                  "Zombie Siege energy bar: 1000 * this energy units per block (r1-mod: the retail server sets it)");
         if (g_installed < 0)
             out("r1-mod: the r1_draw* dvars could not be registered; cx_drawfps / cx_drawping still work\n");
         return;
@@ -702,6 +782,34 @@ static void __cdecl cmd_cx_hudinfo(void)
         g_resyncs);
 }
 
+/* cx_crosshair: the gates of 3.19's hip crosshair draw (in sub_5722B0 from 0x5892C3, read-only), to find why no
+ * reticle shows. It is skipped when: aiming down sights, sub_42E7C0 (cg byte +0x180C1C == 2), cg_drawCrosshair 0,
+ * sub_51F530 (ui_drawCrosshair 0, cl_buttonFocus != 0 or cl_shoutcastHideAllHud), weapon state (ps +0x2CC) 1..5,
+ * 8 or 13..15 under extra conditions, or sub_4569B0 (host as spectator in camera mode 1). */
+static void __cdecl cmd_cx_crosshair(void)
+{
+    static const struct { const char *name; unsigned ptr; } d[] = {
+        {"cg_drawCrosshair", 0x1C1D130u}, {"ui_drawCrosshair", 0x333AC70u}, {"cl_buttonFocus", 0x340289Cu},
+        {"cg_drawGun", 0x1C1DB5Cu}, {"cl_ishostasspectator", 0x765EA60u}, {"cl_SpectatorCameraMode", 0x333A108u}};
+    int i;
+    __try {
+        unsigned key = *(const unsigned *)A(0x82C3B58u);
+        const unsigned char *cg = key <= 7 ? (const unsigned char *)(((const unsigned *)A(0x1C1D188u))[key] ^ 0xFBB2C97Au) : NULL;
+        out("cx_crosshair: connstate %d", *(const int *)A(0x76446B0u));
+        if (cg && !IsBadReadPtr(cg, 0x180C20))
+            out(", weapon state %d (1..5 hide it), weapon %d, cg +0x180C1C = %d (2 hides it)", *(const int *)(cg + 0x2CC),
+                *(const int *)(cg + 0x3F8), cg[0x180C1C]);
+        out("\n");
+        for (i = 0; i < (int)(sizeof d / sizeof d[0]); i++) {
+            const unsigned char *v = *(const unsigned char *const *)A(d[i].ptr);
+            if (v)
+                out("  %-22s %d\n", d[i].name, *(const int *)(v + 0x0C));
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("cx_crosshair: a read faulted\n");
+    }
+}
+
 void hudinfo_register(void)
 {
     char ini[MAX_PATH], text[32];
@@ -709,7 +817,7 @@ void hudinfo_register(void)
     ini_path(ini);
     for (i = 0; i < S_COUNT; i++)
         g_val[i] = g_saved[i] =
-            clamp(GetPrivateProfileIntA("r1-mod", g_set[i].ini, i == S_CORNER ? 4 : 0, ini), g_set[i].max);
+            clamp(GetPrivateProfileIntA("r1-mod", g_set[i].ini, i == S_CORNER ? 5 : i == S_VERSION ? 1 : 0, ini), g_set[i].max);
     GetPrivateProfileStringA("r1-mod", "hud_scale", "", text, sizeof text, ini);
     if (text[0])
         g_scale = (float)atof(text);
@@ -720,6 +828,8 @@ void hudinfo_register(void)
     command_add("cx_drawping", cmd_cx_drawping);
     command_add("cx_camera", cmd_cx_camera);
     command_add("cx_hudinfo", cmd_cx_hudinfo);
+    if (g_engine && g_engine->build == BUILD_RETAIL_319)
+        command_add("cx_crosshair", cmd_cx_crosshair);
 }
 
 void hudinfo_start(void)

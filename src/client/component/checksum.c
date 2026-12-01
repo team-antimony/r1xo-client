@@ -91,14 +91,28 @@ static int g_ncs319_have_last;
  * mp_killhouse_sh; 1055 slots differ). r1-server needs the gamestate's, so the lobby's goes to *_lobby files. */
 static int g_ncs319_lobby;
 
-static int ncs319_dump(void)
+static int ncs319_dump(int force)
 {
-    char path[MAX_PATH];
+    char path[MAX_PATH], binpath[MAX_PATH];
     FILE *f;
     int t, rows = 0, ok = 1;
-    unsigned checksum;
+    unsigned checksum = 0;
     const char *suffix = g_ncs319_lobby ? "_lobby" : "";
+    int slot = g_ncs319_lobby ? 1 : 0;
+    static unsigned g_ncs319_dumped_cs[2];
+
     _snprintf(path, sizeof path, "%sr1-mod_ncs319%s.tsv", g_dir, suffix);
+    _snprintf(binpath, sizeof binpath, "%sr1-mod_cstypes319%s.bin", g_dir, suffix);
+    __try {
+        checksum = *(const unsigned *)A(0x77D8240u);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        checksum = 0;
+    }
+    if (!force && checksum && checksum == g_ncs319_dumped_cs[slot] &&
+        GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesA(binpath) != INVALID_FILE_ATTRIBUTES)
+        return 0;
+
     f = fopen(path, "wb");
     if (!f)
         return -1;
@@ -128,8 +142,7 @@ static int ncs319_dump(void)
         checksum = 0;
     }
     fclose(f);
-    _snprintf(path, sizeof path, "%sr1-mod_cstypes319%s.bin", g_dir, suffix);
-    f = fopen(path, "wb");
+    f = fopen(binpath, "wb");
     if (f) {
         __try {
             fwrite((const void *)A(EA319_CS_TYPES), 1, NCS319_CS_COUNT, f);
@@ -138,6 +151,8 @@ static int ncs319_dump(void)
         }
         fclose(f);
     }
+    if (ok && checksum)
+        g_ncs319_dumped_cs[slot] = checksum;
     {
         int changed = -1, i;
         __try {
@@ -174,6 +189,74 @@ static volatile LONG g_weappredict;   /* below: cx_weappredict */
 #define CONNSTATE_ACTIVE 10   /* as hudinfo.c / thirdperson.c */
 #endif
 static volatile LONG g_weappredict_pending;
+
+/* The table a server reads (r1-mod_ncs319.tsv) is the last map this client joined, but where composed guns start
+ * depends on the map: mp_mogadishu_sh adds a level weapon (turret_minigun_mp, 7184), so a server that started from
+ * another map's table numbered its guns one slot early and the join ended with "181 *a ... 1233 1234" (2026-11-21).
+ * Once the serverinfo has arrived, a copy goes to r1-mod_ncs319_<map>.tsv, which codoMP_319 reads for its own map. */
+/* The browser's join check (overlay.cpp): where this client will start composed weapons on `map`, read from its own
+ * r1-mod_ncs319_<map>.tsv (the last gamestate it built on that map): one past the highest net-const weapon (configstring
+ * 5960 + n), and the FNV-1a checksum codoMP_319 reports as r1_ncs (names of weapons 1..first-1, "\n" after each).
+ * -> first, 0 when the client has never been on that map (nothing to compare). Any thread. */
+#define NCS319_WEAPON_BASE 5960
+#define NCS319_WEAPONS 2048
+int ncs319_expected_first(const char *map, unsigned *checksum)
+{
+    static char names[NCS319_WEAPONS][48];
+    static CRITICAL_SECTION cs;
+    static volatile LONG cs_ready;
+    char path[MAX_PATH], line[512];
+    FILE *f;
+    int top = 0, i;
+    unsigned h = 2166136261u;
+    const char *c;
+    if (checksum)
+        *checksum = 0;
+    if (!map || !map[0] || strlen(map) > 63 || strpbrk(map, "\\/.:"))
+        return 0;
+    _snprintf(path, sizeof path, "%sr1-mod_ncs319_%s.tsv", g_dir, map);
+    path[sizeof path - 1] = 0;
+    if (!(f = fopen(path, "rb")))
+        return 0;
+    if (InterlockedCompareExchange(&cs_ready, 1, 0) == 0) {
+        InitializeCriticalSection(&cs);
+        InterlockedExchange(&cs_ready, 2);
+    }
+    while (cs_ready != 2)
+        Sleep(1);
+    EnterCriticalSection(&cs);
+    memset(names, 0, sizeof names);
+    while (fgets(line, sizeof line, f)) {
+        char *cat, *str, *end;
+        long index = strtol(line, &cat, 10);
+        if (*cat != '\t' || strncmp(cat + 1, "wep\t", 4))
+            continue;
+        if (index <= NCS319_WEAPON_BASE || index >= NCS319_WEAPON_BASE + NCS319_WEAPONS)
+            continue;
+        str = cat + 5;
+        if ((end = strchr(str, '\t')) != NULL)
+            *end = 0;
+        if ((end = strpbrk(str, "\r\n")) != NULL)
+            *end = 0;
+        _snprintf(names[index - NCS319_WEAPON_BASE], sizeof names[0] - 1, "%s", str);
+        if ((int)(index - NCS319_WEAPON_BASE) > top)
+            top = (int)(index - NCS319_WEAPON_BASE);
+    }
+    fclose(f);
+    for (i = 1; i <= top; i++) {
+        for (c = names[i]; *c; c++) {
+            h ^= (unsigned char)*c;
+            h *= 16777619u;
+        }
+        h ^= 10u;
+        h *= 16777619u;
+    }
+    LeaveCriticalSection(&cs);
+    if (checksum)
+        *checksum = top ? h : 0;
+    return top ? top + 1 : 0;
+}
+
 static int weappredict_from_serverinfo(void)
 {
     char info[1024];
@@ -206,14 +289,14 @@ void weappredict_frame(int connstate)
 
 static void __cdecl ncs319_after_build(int lobby)
 {
+    g_ncs319_lobby = lobby;
     if (!lobby) {
         InterlockedExchange(&g_weappredict_pending, 1);
         weappredict_from_serverinfo();
     }
-    if (*(const int *)A(0x77DB42Cu)) {
-        g_ncs319_lobby = lobby;
-        ncs319_dump();
-    }
+    /* Automatic r1-mod_ncs319*.tsv / r1-mod_cstypes319*.bin dumping retired (codoMP_319 loads v461 zones natively).
+     * Manual `cx_ncs319` console command still calls ncs319_dump(1) for offline diagnostics. */
+    (void)ncs319_dump;
 }
 
 /* sub_661A30 takes its only argument in dil and returns in eax; the caller ignores the result */
@@ -293,6 +376,25 @@ static __declspec(naked) void cs_reject_hook(void)
     }
 }
 
+/* The same check in the run-time configstring setter (sub_514540, the server's "d <index> <string>" commands): a slot
+ * with a net-const category (< 23, not 21) ends the match with XBOXLIVE_CANTJOINSESSION (seen 2026-11-21 with
+ * "d 2665 defaultweapon" and "d 2769 wea_acr_acr_07" right after a spawn). With cs_accept_netconst the `jnb` at
+ * 0x5145CE (73 xx: category >= 23, skip the error) becomes a `jmp` (EB xx), so the string is stored like any other. */
+#define EA319_CS_SET_JNB 0x5145CEu
+static void cs319_runtime_check(int accept)
+{
+    unsigned char *p = (unsigned char *)A(EA319_CS_SET_JNB);
+    DWORD old;
+    if (p[0] != 0x73 && p[0] != 0xEB)
+        return;
+    if (p[-2] != 0x3C || p[-1] != 0x17) /* cmp al, 17h */
+        return;
+    if (VirtualProtect(p, 1, PAGE_EXECUTE_READWRITE, &old)) {
+        p[0] = accept ? 0xEB : 0x73;
+        VirtualProtect(p, 1, old, &old);
+    }
+}
+
 /* cx_csaccept [0|1] */
 static void __cdecl cmd_cx_csaccept(void)
 {
@@ -301,6 +403,7 @@ static void __cdecl cmd_cx_csaccept(void)
         InterlockedExchange(&g_cs_accept, atoi(Cmd_Argv(1)) != 0);
         _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
         WritePrivateProfileStringA("r1-mod", "cs_accept_netconst", g_cs_accept ? "1" : "0", ini);
+        cs319_runtime_check(g_cs_accept);
     }
     out("cx_csaccept: %s (%ld slot(s) kept so far)\n",
         g_cs_accept ? "a server string for a net-const slot is kept and the join goes on"
@@ -411,6 +514,8 @@ static void wlog_snapshot(const unsigned char *snap_ps, const unsigned char *pre
 static void __cdecl ps319_keep_weapon(unsigned char *snap_ps)
 {
     unsigned char *pred;
+    if (!g_wlog && !g_weappredict)
+        return;
     __try {
         unsigned key_index = *(const unsigned *)A(0x82C3B58u);
         /* the slot is drawn at start-up from 8 (sub_44B310: dword_1C1D188[0..7]); > 3 turned the hook off in about
@@ -1300,7 +1405,7 @@ static void __cdecl cmd_cx_ncs319(void)
         out("cx_ncs319: the net-const tables are built when a gamestate arrives; join a server first\n");
         return;
     }
-    ncs319_dump();
+    ncs319_dump(1);
 }
 
 /* 3.19 HUD weapon name (sub_458190, called every frame): it measures the held weapon's display name
@@ -1407,6 +1512,47 @@ static int install_scorebar_guard(void)
     return 1;
 }
 
+/* The match HUD normally shown (ui_hudkitreplacemenu 0) is not the Scaleform score view above but the menu HUD: its
+ * team bars are team( "score" ) / dvarint( "ui_scorelimit" ) (menu expression team() 0x5A0590 reads the scores at
+ * cg + 0xC6A34). On 2026-11-18 the client had ui_scorelimit 150 (pushed by the server's replicated-dvar table, a QA
+ * capture) against 3400 / 1600 points, and the server itself ran without a limit, so both bars ran across the
+ * screen. Each frame of a team match the limit is kept at least at the higher team score: a real limit above that
+ * is untouched, a missing, zero or too-small one makes the leader's bar full and the other in proportion.
+ * Free-for-all bars count kills (ui_DMKillScore) and have no team score, so they are left alone. */
+#define CG319_TABLE      0x1C1D188u
+#define CG319_KEY        0x82C3B58u
+#define CG319_XOR        0xFBB2C97Au
+#define CG319_TEAMSCORES 0xC6A34u /* int[]: [1] and [2] are the two teams */
+#define DVAR_TYPE_INT    5
+
+void scorebar_frame_319(int connstate)
+{
+    static unsigned char *dvar;
+    if (connstate != 10) {
+        dvar = NULL; /* looked up again next match */
+        return;
+    }
+    __try {
+        unsigned key = *(volatile unsigned *)A(CG319_KEY);
+        const int *team;
+        int hi;
+        uintptr_t cg;
+        if (!dvar)
+            dvar = Dvar_FindVar("ui_scorelimit");
+        if (!dvar || key > 64 || (dvar[8] != DVAR_TYPE_INT && dvar[8] != DVAR_TYPE_INT + 1))
+            return;
+        cg = ((volatile unsigned *)A(CG319_TABLE))[key] ^ CG319_XOR;
+        if (cg < 0x10000)
+            return;
+        team = (const int *)(cg + CG319_TEAMSCORES);
+        hi = team[1] > team[2] ? team[1] : team[2];
+        if (hi > 0 && *(int *)(dvar + 0x0C) < hi)
+            *(int *)(dvar + 0x0C) = hi;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        dvar = NULL;
+    }
+}
+
 void checksum_install_319(void)
 {
     void *orig = NULL;
@@ -1435,6 +1581,7 @@ void checksum_install_319(void)
             out("r1-mod: 3.19 gamestate store path not recognised; cx_csaccept off\n");
         }
     }
+    cs319_runtime_check(g_cs_accept);
     if (!patch_call(EA319_CS_REJECT_SITE, EA319_NCS_CLEAR, (void *)cs_reject_hook, &orig))
         out("r1-mod: 3.19 gamestate reject call not recognised; a rejected slot is not named\n");
     command_add("cx_ncs319", cmd_cx_ncs319);

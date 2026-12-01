@@ -1,0 +1,10 @@
+/* Embedded fallback copies of the optional launcher skin BMPs (assets/launcher/).
+ * Loose files in skins/<skin>/<name>.bmp beside r1-mod.exe take precedence when present. */
+
+SKIN_ANON_AVATAR     RCDATA "../../assets/launcher/anon/avatar.bmp"
+SKIN_ANON_CHAR_SIT   RCDATA "../../assets/launcher/anon/char_sit.bmp"
+SKIN_ANON_CHAR_BUST  RCDATA "../../assets/launcher/anon/char_bust.bmp"
+SKIN_ANON_CHAR_POINT RCDATA "../../assets/launcher/anon/char_point.bmp"
+SKIN_ANON_CHAR_SHRUG RCDATA "../../assets/launcher/anon/char_shrug.bmp"
+SKIN_ANON_CHAR_STAND RCDATA "../../assets/launcher/anon/char_stand.bmp"
+SKIN_NIGHT_BACKDROP  RCDATA "../../assets/launcher/night/backdrop.bmp"

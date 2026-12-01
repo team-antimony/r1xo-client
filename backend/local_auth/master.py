@@ -8,6 +8,12 @@ The reply is kept, so the master knows each server's map, players and protocol. 
 stays listed for HEARTBEAT_TTL seconds after its last answer. A flatline is checked the same way:
 the server is dropped only if it does not answer, so a forged flatline cannot remove a live server.
 
+Reachability probe: when a server is listed (and again every REPROBE_INTERVAL seconds while it stays listed) the
+master sends it `getinfo r1probe-<token>` from a second socket on another port. A server behind a NAT or firewall that
+only lets in answers to the master's own address does not answer that; one that players can reach does. A host asks
+`getreach <port>` and gets `reachResponse <ip>:<port> reachable|unreachable|probing|unknown` for (its own source IP,
+port): r1-mod's `host` command reports it.
+
 `getservers [gamename] <protocol> [full] [empty]` is answered with one or more `getserversResponse`
 datagrams that list the matching servers as `\\` + 4-byte IPv4 + 2-byte port (network order) and end
 with `\\EOT\\0\\0\\0`. The browser then asks each server for its map and players with `getinfo` itself.
@@ -23,6 +29,7 @@ Runs inside `local_auth.server` (--master-port, default 20810) or on its own:
 import argparse
 import json
 import secrets
+import select
 import socket
 import threading
 import time
@@ -44,6 +51,9 @@ HEARTBEAT_RATE = (1 / 3, 20)
 GETSERVERS_RATE = (1 / 3, 6)
 GLOBAL_HEARTBEAT_RATE = (200, 400)
 GLOBAL_GETSERVERS_RATE = (200, 400)
+PROBE_TTL = 5.0                 # a probe not answered by then: unreachable
+REPROBE_INTERVAL = 300.0        # probe a listed server again after this long
+MAX_PROBES = 4096
 HOUSEKEEPING_INTERVAL = 10.0
 DROP_REPORT_INTERVAL = 60.0
 
@@ -266,6 +276,12 @@ class MasterServer(threading.Thread):
         self._socket.bind((bind, port))
         self._socket.settimeout(1.0)
         self.bind_address = self._socket.getsockname()
+        # the reachability probe goes out from here: another source port than the one servers heartbeat to
+        self._probe_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._probe_socket.bind((bind, 0))
+        self._probe_socket.settimeout(0)
+        self._probes = {}           # address -> [state, token, sent]
+        self._probe_lock = threading.Lock()
         self._stop = threading.Event()
 
     def _drop(self, reason):
@@ -293,6 +309,16 @@ class MasterServer(threading.Thread):
                 return []
             self.log('master_challenge', server=f'{source[0]}:{source[1]}', game=game)
             return [OOB + b'getinfo ' + challenge.encode('ascii')]
+        if command == 'getreach':
+            # the host's own reachability: (its source IP, the port it names)
+            if not self._lists.allow(source[0]) or not self._all_lists.allow():
+                return self._drop('getservers_rate')
+            if not args or not args[0].isdigit() or not 0 < int(args[0]) < 65536:
+                return self._drop('malformed')
+            address = (source[0], int(args[0]))
+            state = self.reach_state(address)
+            self.log('master_getreach', server=f'{address[0]}:{address[1]}', state=state)
+            return [OOB + ('reachResponse %s:%d %s' % (address[0], address[1], state)).encode('ascii')]
         if command == 'getservers':
             if not self._lists.allow(source[0]) or not self._all_lists.allow():
                 return self._drop('getservers_rate')
@@ -312,12 +338,69 @@ class MasterServer(threading.Thread):
             if state == 'added':
                 self.log('master_server_added', server=f'{source[0]}:{source[1]}',
                          hostname=info.get('hostname', ''), map=info.get('mapname', ''))
+            self._maybe_probe(source, force=state == 'added')
             return []
         return self._drop('info_' + state)
+
+    # ---- reachability probe ----
+    def _maybe_probe(self, address, force=False):
+        now = self._clock()
+        with self._probe_lock:
+            entry = self._probes.get(address)
+            if not force and entry is not None and now - entry[2] < REPROBE_INTERVAL:
+                return
+            if entry is None and len(self._probes) >= MAX_PROBES:
+                return
+            token = secrets.token_hex(8)
+            self._probes[address] = ['probing', token, now]
+        try:
+            self._probe_socket.sendto(OOB + b'getinfo r1probe-' + token.encode('ascii'), address)
+        except OSError as exc:
+            self.log('master_probe_error', server=f'{address[0]}:{address[1]}', reason=str(exc))
+
+    def probe_answer(self, data, source):
+        """An infoResponse on the probe socket: the server is reachable when it echoes the probe's token."""
+        if len(data) > MAX_INFO_RESPONSE or not data.startswith(OOB + b'infoResponse'):
+            return
+        body = data[len(OOB) + len(b'infoResponse'):].lstrip(b'\r\n')
+        info = parse_info(body.split(b'\n', 1)[0].decode('latin-1'))
+        if not info:
+            return
+        with self._probe_lock:
+            entry = self._probes.get(source)
+            if entry is None or info.get('challenge') != 'r1probe-' + entry[1]:
+                return
+            changed = entry[0] != 'reachable'
+            entry[0] = 'reachable'
+        if changed:
+            self.log('master_server_reachable', server=f'{source[0]}:{source[1]}')
+
+    def reach_state(self, address):
+        """reachable / unreachable / probing / unknown (never listed, or forgotten)"""
+        with self._probe_lock:
+            entry = self._probes.get(address)
+            if entry is None:
+                return 'unknown'
+            if entry[0] == 'probing' and self._clock() - entry[2] > PROBE_TTL:
+                entry[0] = 'unreachable'
+                self.log('master_server_unreachable', server=f'{address[0]}:{address[1]}')
+            return entry[0]
+
+    def _poll_probe_socket(self):
+        while True:
+            try:
+                data, source = self._probe_socket.recvfrom(65535)
+            except (BlockingIOError, ConnectionResetError):
+                return
+            except OSError:
+                return
+            self.probe_answer(data, source)
 
     def housekeeping(self):
         for address in self.servers.expire():
             self.log('master_server_removed', server=f'{address[0]}:{address[1]}')
+            with self._probe_lock:
+                self._probes.pop(address, None)
         for buckets in (self._heartbeats, self._lists):
             buckets.prune()
 
@@ -334,6 +417,16 @@ class MasterServer(threading.Thread):
                     self.log('master_dropped', **self.dropped)
                     self.dropped = {}
                 next_report = now + DROP_REPORT_INTERVAL
+            try:
+                ready, _, _ = select.select([self._socket, self._probe_socket], [], [], 1.0)
+            except (OSError, ValueError):
+                if self._stop.is_set():
+                    break
+                continue
+            if self._probe_socket in ready:
+                self._poll_probe_socket()
+            if self._socket not in ready:
+                continue
             try:
                 data, source = self._socket.recvfrom(65535)
             except socket.timeout:
@@ -354,10 +447,11 @@ class MasterServer(threading.Thread):
 
     def stop(self):
         self._stop.set()
-        try:
-            self._socket.close()
-        except OSError:
-            pass
+        for sock in (self._socket, self._probe_socket):
+            try:
+                sock.close()
+            except OSError:
+                pass
 
 
 def make_master_server(bind='127.0.0.1', port=20810, log=None):

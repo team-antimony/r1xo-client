@@ -13,7 +13,9 @@
 
 HMODULE g_self;
 char g_dir[MAX_PATH];
-static int g_redirects, g_scaleform, g_onboarding, g_intro, g_fsmod, g_menu_scene;
+static int g_redirects, g_scaleform, g_onboarding, g_intro = -1, g_fsmod, g_menu_scene;
+static volatile LONG g_early_319_done;
+static PVOID g_unpack_notify_cookie;
 
 /* p .. p+size readable committed memory (asked of the system: a read that faults inside the crash logger would
  * enter it again) */
@@ -48,6 +50,27 @@ static const char *object_name(uintptr_t p, char *buf, size_t size)
     return buf;
 }
 
+/* codoMP_client_shipRetailBase.dll carries Tencent's protection VM (a .tvm0 code-virtualisation section),
+ * which raises and catches its own access violations in the course of normal operation. On the packed 3.19
+ * client (runtime unpack) these first-chance faults pass through this vectored handler by the thousands
+ * (15k+ in one lobby session, logged at ida 0x7badad54 / in codoMP_client_shipRetailBase.dll) though the
+ * process never dies. addr .. addr is inside that module's image. The module loads after we are injected,
+ * so the range is resolved lazily and cached. PE header read matches the SizeOfImage walk used below. */
+static int in_protection_module(uintptr_t addr)
+{
+    static uintptr_t lo, hi;
+    if (!hi) {
+        HMODULE m = GetModuleHandleA("codoMP_client_shipRetailBase.dll");
+        if (m) {
+            const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)m;
+            const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)((const unsigned char *)m + dos->e_lfanew);
+            lo = (uintptr_t)m;
+            hi = (uintptr_t)m + nt->OptionalHeader.SizeOfImage;
+        }
+    }
+    return hi && addr >= lo && addr < hi;
+}
+
 /* log fatal exceptions with IDA-relative addresses, then let the process die as usual */
 static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
 {
@@ -55,6 +78,17 @@ static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     if (g_fault_expected_tid && g_fault_expected_tid == GetCurrentThreadId())
         return EXCEPTION_CONTINUE_SEARCH; /* a guarded read's own __except takes it */
+    /* the protection VM's own handled first-chance access violations: expected, recoverable, and far too
+     * many to log. A genuine fatal crash is still caught by the unhandled-exception filter + minidump
+     * (crashdump.c); this only drops the first-chance noise. One line the first time, then silence. */
+    if (code == EXCEPTION_ACCESS_VIOLATION &&
+        in_protection_module((uintptr_t)ep->ExceptionRecord->ExceptionAddress)) {
+        static volatile LONG seen;
+        if (InterlockedIncrement(&seen) == 1)
+            out("r1-mod: suppressing first-chance access violations inside codoMP_client_shipRetailBase.dll "
+                "(protection VM self-handles them; real crashes still logged via the minidump filter)\n");
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     if (InterlockedCompareExchange(&busy, 1, 0) != 0)
         return EXCEPTION_CONTINUE_SEARCH; /* a fault while logging one */
     /* 0xC0000417: the C runtime's invalid-parameter handler (__invoke_watson) ends the process; 0xC0000409 a
@@ -176,6 +210,12 @@ static void error_log(const char *name, const uintptr_t *args, int first_fmt)
             len += (size_t)_snprintf(line + len, sizeof line - len, ", 0x%x", (unsigned)args[i]);
     }
     out("%s) from ida 0x%06x\n", line, (unsigned)(args[-1] - 5 - g_delta));
+    if (first_fmt == 1)
+        match_state_dump("Com_Error");
+    /* the log is written by a thread every 100 ms; an error may end the process, so it is written out now */
+    log_flush();
+    if (log_error_test_armed())
+        TerminateProcess(GetCurrentProcess(), 0); /* cx_logtest <n> error: the file must already hold every line */
 }
 
 static void __stdcall com_error_log(const uintptr_t *args)
@@ -274,6 +314,7 @@ static void __stdcall watson_log(const uintptr_t *sp)
                 shown++;
             }
     }
+    log_flush(); /* __invoke_watson ends the process next */
 }
 
 static __declspec(naked) void watson_stub(void)
@@ -543,10 +584,12 @@ static DWORD run_retail_319(void)
     }
     menu_scene_report(g_menu_scene);
     menu_scene_register();
+    intro_report(g_intro);
     if (g_fsmod != 4)
         g_fsmod = fsmod_install_319(); /* not recognised at DllMain: cx_clientmod still applies a mod in the lobby */
     fsmod_report(g_fsmod);
     fsmod_register();
+    mod_register(); /* cx_mod: GSC mods on the server over rcon (both builds) */
     unlock_startup();
     unlock_register();
     checksum_startup();
@@ -564,31 +607,45 @@ static DWORD run_retail_319(void)
     stats_register();
     console_register();
     render_register();
-    steam_register();
     discord_register();
     movement_register();
     legacy_anims_register();
     turn_speed_register();
     fps_register();
     textcolor_register();
+    localize_register(); /* r1_english(_319).txt; english= in r1-mod.ini, cx_loc on / off */
     crashdump_register();
     hudinfo_register();
+    cgaz_register();
+    collision_register();
+    path_register();
+    devgui_register();
+    zone_register(); /* cx_zone: load a fastfile by name (Atlas test zones, map ports) */
     thirdperson_register();
     animclothing_install_319();
     animclothing_register();
     binds_register();
     rawmouse_register();
+    gamepad_register();
+    pumpstats_register_319(); /* cx_pumpstats: message pump, UI lock and Scaleform key timing */
     chat_register();
+    card319_register(); /* cx_card: the killcam playercard sent to the server */
+    emoji_register();
+    backend_ctl_register(); /* cx_backend: the backend's control channel */
+    entlog_register();      /* cx_entlog: entity position diagnostic */
     match_register(); /* cx_match / cx_room / cx_start: the server browser joins through them */
     rcon_register();  /* cx_rcon, cx_devmap, cx_god / cx_noclip / cx_ufo, cx_endgame */
     command_register_all();
     movement_start();
+    fsmod_start(); /* r1_clientMod: the client mod a server names */
     legacy_anims_start();
     hudinfo_start();
+    cgaz_start();
+    collision_start();
+    path_start();
     turn_speed_load_config();
     fps_load_config();
     CreateThread(NULL, 0, keep_thread_319, NULL, 0, NULL);
-    steam_start();
     discord_start();
     menu_features_start_319();
     CreateThread(NULL, 0, name_thread_319, NULL, 0, NULL);
@@ -613,6 +670,7 @@ static void register_commands(void)
     playerdata_register();
     unlock_register();
     checksum_register();
+    backend_ctl_register();
     match_register();
     stats_register();
     fps_register();
@@ -637,6 +695,46 @@ static void register_commands(void)
     command_register_all();
 }
 
+/* Early 3.19 patches that must land before Com_Init / FS_InitFilesystem / ui_mp load. On a statically
+ * unpacked exe these run straight from DllMain; on a packed exe (runtime_unpack_319=1) .text is still
+ * compressed in DllMain, so a loader DLL notification triggers this synchronously as soon as .text unpacks
+ * (before Com_Init, e.g. when IIPS\iips.dll loads), with a fallback in main_thread right after wait_for_build(). */
+static void install_early_319(void)
+{
+    if (InterlockedCompareExchange(&g_early_319_done, 1, 0) != 0)
+        return;
+    g_menu_scene = menu_scene_install_319(); /* the ui_mp zone list is built during start-up */
+    g_fsmod = fsmod_install_319();          /* before FS_InitFilesystem, as on QA */
+    matsort_install_319();                  /* converted maps: material sort / missing texture / missing asset */
+    texsearch_install_319();
+    default_asset_log_install_319();
+    g_intro = intro_install(0);             /* before the start-up autocinematic test */
+    multi_instance_install_319();           /* multi_instance=1: a second client (tests), before the CRT */
+}
+
+typedef VOID(CALLBACK *r1_ldr_notify_fn)(ULONG reason, const void *data, PVOID ctx);
+typedef LONG(NTAPI *r1_ldr_reg_notify_fn)(ULONG flags, r1_ldr_notify_fn fn, PVOID ctx, PVOID *cookie);
+#define R1_LDR_NOTIFY_LOADED 1
+
+static VOID CALLBACK runtime_unpack_dll_notify(ULONG reason, const void *data, PVOID ctx)
+{
+    (void)data;
+    (void)ctx;
+    if (reason != R1_LDR_NOTIFY_LOADED || g_early_319_done)
+        return;
+    if (engine_detect() && g_engine && g_engine->build == BUILD_RETAIL_319)
+        install_early_319();
+}
+
+static void register_unpack_notify(void)
+{
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    r1_ldr_reg_notify_fn reg =
+        ntdll ? (r1_ldr_reg_notify_fn)GetProcAddress(ntdll, "LdrRegisterDllNotification") : NULL;
+    if (reg)
+        reg(0, runtime_unpack_dll_notify, NULL, &g_unpack_notify_cookie);
+}
+
 static DWORD WINAPI main_thread(LPVOID unused)
 {
     int last;
@@ -651,6 +749,11 @@ static DWORD WINAPI main_thread(LPVOID unused)
         out("r1-mod: this exe is neither QA 3.3.3.3 nor 3.19.26.22 (code signatures differ); refusing to hook\n");
         return 1;
     }
+    if (g_engine->build == BUILD_RETAIL_319)
+        install_early_319(); /* fallback if no DLL loaded between unpack and wait_for_build */
+#ifdef R1_PRIVATE
+    private_background_early(); /* background=1 (tests): before any window, so even a start-up error stays hidden */
+#endif
     console_open_window();
     crashdump_install();
     if (g_engine->build == BUILD_RETAIL_319) {
@@ -709,18 +812,33 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(inst);
         /* only memory patches here (no loader calls beyond GetModuleHandle/GetProcAddress of loaded modules) */
         g_delta = (uintptr_t)GetModuleHandleA(NULL) - IDA_BASE;
+        /* runtime unpack: the real packed 3.19 exe has not decompressed its code yet (engine_detect fails),
+         * so this is gated on the launcher's env var, not the build. Hooks kernel32 before the entry point so
+         * the Tencent protection module is neutered as it unpacks (tersafe_bypass.c). */
+        {
+            char ru[8] = {0};
+            if (GetEnvironmentVariableA("R1MOD_RUNTIME_UNPACK_319", ru, sizeof ru) && ru[0] == '1') {
+                tersafe_bypass_install_319();
+                /* .text is still compressed here at the packer entry point; watch DLL loads so the early
+                 * 3.19 patches (intro, menu_scene, fsmod, matsort, ...) apply synchronously as soon as
+                 * .text unpacks (before Com_Init, e.g. when IIPS\iips.dll loads). */
+                register_unpack_notify();
+            }
+        }
         if (engine_detect() && g_engine->build == BUILD_QA_3333) {
             g_redirects = redirects_install();
             g_scaleform = scaleform_install();
             g_fsmod = fsmod_install();
             g_onboarding = onboarding_install();
-            g_intro = intro_install();
+            g_intro = intro_install(0);
+            matsort_install();
+            texsearch_install();
+            default_asset_log_install();
 #ifdef R1_PRIVATE
             private_early();
 #endif
         } else if (g_engine && g_engine->build == BUILD_RETAIL_319) {
-            g_menu_scene = menu_scene_install_319(); /* the ui_mp zone list is built during start-up */
-            g_fsmod = fsmod_install_319();          /* before FS_InitFilesystem, as on QA */
+            install_early_319();
         }
         CreateThread(NULL, 0, main_thread, NULL, 0, NULL);
     }

@@ -1,30 +1,105 @@
-/* ---- an English text file over the game's Chinese strings ----
- * The QA client's text is LocalizeEntry assets (type 27: {value, name}) from its Chinese localized_*.ff zones; menus
+/* ---- an English text file over the game's Chinese strings, both builds ----
+ * The client's text is LocalizeEntry assets (type 27: {value, name}) from its Chinese localized_*.ff zones; menus
  * ask for "@KEY", the Scaleform UI for "@SF_UI_...". r1-mod ships no game text. A player can put r1_english.txt in
- * the client mod's folder or next to r1-mod.dll: one string per line,
+ * the client mod's folder or next to r1-mod.dll (on 3.19 r1_english_319.txt is read first when it is there): one
+ * string per line,
  *     KEY<TAB>text
- * with \n, \t and \\ as escapes, '#' starting a comment line. Each string found in memory gets the file's text
- * (value pointer swapped to r1-mod's own copy). New zones bring new strings (a map's gametype zones), so the file is
- * applied at start and again on the game thread each time the connection state changes; a string already showing the
- * file's text is left alone.
- *   cx_loc            how many strings the file has and how many are in use
+ * with \n, \t and \\ as escapes, '#' starting a comment line. Each string found in memory gets the file's text (value
+ * pointer swapped to r1-mod's own copy; the game's own pointer is kept so it can be put back). New zones bring new
+ * strings (a map's gametype zones), so the file is applied at start and again on the game thread each time the
+ * connection state changes; a string already showing the file's text is left alone.
+ *
+ * localization=<file>;<file>;<folder> in r1-mod.ini (the launcher's "Text files" field, default
+ * custom_localization.txt, read when it is there) names more files in the same form, read in that order after the
+ * English one; an empty value reads none; a folder gives every *.txt in it by name. A path is absolute or
+ * relative to the client mod's folder, then the DLL's. For a key in more than one file the last file wins, so a small
+ * file of fixes or another language can sit over r1_english.txt (or be used without it).
+ *
+ * english=0 in r1-mod.ini (the launcher's "Custom text" box) leaves the game's own text; cx_loc on / off switch at
+ * any time and save the choice. It covers every file.
+ *   cx_loc            whether it is on, how many strings the files have and how many are in use
+ *   cx_loc files [<list>|none]  the files read and their line counts; with a list, set localization= and reload
+ *   cx_loc on | off   apply the file / put the game's own text back
  *   cx_loc reload     read the file again and apply it
  *   cx_loc apply      apply it now
- *   cx_loc <KEY>      the text a string shows now */
+ *   cx_loc dump <file> [all]  every loaded string the file has no line for (all: every loaded string), as KEY<TAB>text
+ *                     in the file's own form, to translate; nothing of it is shipped
+ *   cx_loc <KEY>      the text a string shows now
+ *
+ * The asset table: QA buckets 0x1BC9F20 (0x13880 of them, match.c localize_slot); 3.19 (IDA 2026-11-19,
+ * DB_FindXAssetHeader 0x49D3B0 -> 0x49CA70) buckets 0x1E2D338 (0x1D4C0), entries 0x239B120, 28 bytes each {type,
+ * ?, header, ?, ?, next index, ?}; the name hash is the same (seeded with the type, lower case, '\' as '/'), and type
+ * 27's name getter (0x4833E0) reads LocalizeEntry +4, so the layout is QA's. */
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
 
 #define LOC_FILE       "r1_english.txt"
+#define LOC_FILE_319   "r1_english_319.txt"
+#define LOC_CUSTOM_DEFAULT "custom_localization.txt" /* localization= when r1-mod.ini has no such key */
 #define VA_CONNSTATE   0x1A2E7ECu
+#define ASSET_LOCALIZE 27
+#define A319_DB_BUCKETS 0x1E2D338u
+#define A319_DB_ENTRIES 0x239B120u
+#define A319_DB_HASH    0x1D4C0u
 
 struct loc_entry {
     char *key, *text;
+    const char **slot; /* where the file's text was put, and what the game had there */
+    const char *orig;
+    int order;         /* line order in the file, for keeping the last of duplicate keys */
 };
 
+static int cmp_entry(const void *a, const void *b)
+{
+    const struct loc_entry *x = (const struct loc_entry *)a, *y = (const struct loc_entry *)b;
+    int c = _stricmp(x->key, y->key);
+    return c ? c : x->order - y->order;
+}
+
+#define LOC_MAX_FILES 32
+
 static struct loc_entry *g_loc;
-static int g_loc_n, g_loc_cap, g_loc_applied;
-static char g_loc_path[MAX_PATH];
+static int g_loc_n, g_loc_cap, g_loc_applied, g_loc_skipped, g_on = 1;
+static char g_loc_path[MAX_PATH];          /* scratch for open_file */
+static char g_custom[2048];                /* localization= in r1-mod.ini: more files over the English one */
+static struct { char path[MAX_PATH]; int lines; } g_files[LOC_MAX_FILES];
+static int g_nfiles;
+static SRWLOCK g_lock = SRWLOCK_INIT; /* valid before *_register runs: frames start earlier */ /* the table: cx_loc runs on the game thread, the keep thread only queues */
+
+static int is_319(void)
+{
+    return g_engine && g_engine->build == BUILD_RETAIL_319;
+}
+
+static unsigned connstate_va(void)
+{
+    return is_319() ? EA319_CONNSTATE : VA_CONNSTATE;
+}
+
+/* 3.19: the value field of a loaded LocalizeEntry, NULL when the key is not loaded */
+static const char **slot_319(const char *key)
+{
+    const unsigned *buckets = (const unsigned *)A(A319_DB_BUCKETS), *entries = (const unsigned *)A(A319_DB_ENTRIES);
+    unsigned h = ASSET_LOCALIZE, i, guard;
+    const char *c;
+    if (!key || !*key)
+        return NULL;
+    for (c = key; *c; c++)
+        h = (*c == '\\' ? '/' : (unsigned)tolower((unsigned char)*c)) + 31u * h;
+    for (i = buckets[h % A319_DB_HASH], guard = 0; i && guard < 4096; i = entries[7 * i + 5], guard++) {
+        const unsigned *e = &entries[7 * i];
+        const char **loc = (const char **)e[2];
+        if (e[0] == ASSET_LOCALIZE && loc && loc[1] && !_stricmp(loc[1], key))
+            return loc;
+    }
+    return NULL;
+}
+
+static const char **slot_of(const char *key)
+{
+    return is_319() ? slot_319(key) : localize_slot(key);
+}
 
 static void unescape(char *s)
 {
@@ -40,33 +115,55 @@ static void unescape(char *s)
     *w = 0;
 }
 
+/* game thread: every string the file put in shows the game's own text again */
+static int loc_restore(void)
+{
+    int i, put_back = 0;
+    for (i = 0; i < g_loc_n; i++) {
+        __try {
+            if (g_loc[i].slot && *g_loc[i].slot == g_loc[i].text) { /* still ours: the zone did not go away */
+                *g_loc[i].slot = g_loc[i].orig;
+                put_back++;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        g_loc[i].slot = NULL;
+        g_loc[i].orig = NULL;
+    }
+    g_loc_applied = 0;
+    return put_back;
+}
+
 static void loc_free(void)
 {
     /* the strings stay allocated: the game may hold pointers to them */
+    loc_restore();
     free(g_loc);
     g_loc = NULL;
     g_loc_n = g_loc_cap = 0;
 }
 
-static int loc_load(void)
+static FILE *open_file(const char *name)
 {
     FILE *f = NULL;
-    static char line[8192];
-    loc_free();
     if (fsmod_dir()) {
-        _snprintf(g_loc_path, sizeof g_loc_path, "%s\\%s", fsmod_dir(), LOC_FILE);
+        _snprintf(g_loc_path, sizeof g_loc_path, "%s\\%s", fsmod_dir(), name);
         g_loc_path[sizeof g_loc_path - 1] = 0;
         f = fopen(g_loc_path, "rb");
     }
     if (!f) {
-        _snprintf(g_loc_path, sizeof g_loc_path, "%s%s", g_dir, LOC_FILE);
+        _snprintf(g_loc_path, sizeof g_loc_path, "%s%s", g_dir, name);
         g_loc_path[sizeof g_loc_path - 1] = 0;
         f = fopen(g_loc_path, "rb");
     }
-    if (!f) {
-        g_loc_path[0] = 0;
-        return 0;
-    }
+    return f;
+}
+
+/* one file's lines onto the table (later lines, and later files, win over earlier ones for the same key) */
+static void read_file(FILE *f, const char *path)
+{
+    static char line[8192];
+    int before = g_loc_n;
     while (fgets(line, sizeof line, f)) {
         char *tab, *end = line + strlen(line);
         while (end > line && (end[-1] == '\n' || end[-1] == '\r'))
@@ -83,69 +180,378 @@ static int loc_load(void)
             g_loc = grown;
             g_loc_cap = cap;
         }
+        memset(&g_loc[g_loc_n], 0, sizeof g_loc[g_loc_n]);
         g_loc[g_loc_n].key = _strdup(line);
         g_loc[g_loc_n].text = _strdup(tab + 1);
+        g_loc[g_loc_n].order = g_loc_n;
         if (g_loc[g_loc_n].key && g_loc[g_loc_n].text)
             g_loc_n++;
     }
     fclose(f);
+    if (g_nfiles < LOC_MAX_FILES) {
+        strncpy(g_files[g_nfiles].path, path, MAX_PATH - 1);
+        g_files[g_nfiles].path[MAX_PATH - 1] = 0;
+        g_files[g_nfiles++].lines = g_loc_n - before;
+    }
+}
+
+static int cmp_name(const void *a, const void *b)
+{
+    return _stricmp((const char *)a, (const char *)b);
+}
+
+/* one entry of localization=: a file or a folder (every *.txt in it, by name), absolute or relative to the client
+ * mod's folder, then to the DLL's */
+static void read_custom(const char *name)
+{
+    char path[MAX_PATH];
+    DWORD attr = INVALID_FILE_ATTRIBUTES;
+    int absolute = name[0] == '\\' || name[0] == '/' || (name[0] && name[1] == ':');
+    if (absolute) {
+        strncpy(path, name, sizeof path - 1);
+        path[sizeof path - 1] = 0;
+        attr = GetFileAttributesA(path);
+    } else {
+        if (fsmod_dir()) {
+            _snprintf(path, sizeof path, "%s\\%s", fsmod_dir(), name);
+            path[sizeof path - 1] = 0;
+            attr = GetFileAttributesA(path);
+        }
+        if (attr == INVALID_FILE_ATTRIBUTES) {
+            _snprintf(path, sizeof path, "%s%s", g_dir, name);
+            path[sizeof path - 1] = 0;
+            attr = GetFileAttributesA(path);
+        }
+    }
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        if (_stricmp(name, LOC_CUSTOM_DEFAULT)) /* the default file is optional: no noise when it is not there */
+            out("r1-mod: localization: %s not found\n", name);
+        return;
+    }
+    if (attr & FILE_ATTRIBUTE_DIRECTORY) {
+        static char names[LOC_MAX_FILES][MAX_PATH];
+        char pattern[MAX_PATH], full[MAX_PATH];
+        WIN32_FIND_DATAA fd;
+        HANDLE h;
+        int n = 0, i;
+        _snprintf(pattern, sizeof pattern, "%s\\*.txt", path);
+        pattern[sizeof pattern - 1] = 0;
+        h = FindFirstFileA(pattern, &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            return;
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n < LOC_MAX_FILES) {
+                strncpy(names[n], fd.cFileName, MAX_PATH - 1);
+                names[n++][MAX_PATH - 1] = 0;
+            }
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+        qsort(names, n, sizeof names[0], cmp_name);
+        for (i = 0; i < n; i++) {
+            FILE *f;
+            _snprintf(full, sizeof full, "%s\\%s", path, names[i]);
+            full[sizeof full - 1] = 0;
+            if ((f = fopen(full, "rb")) != NULL)
+                read_file(f, full);
+        }
+        return;
+    }
+    {
+        FILE *f = fopen(path, "rb");
+        if (f)
+            read_file(f, path);
+        else
+            out("r1-mod: localization: cannot read %s\n", path);
+    }
+}
+
+static int loc_load(void)
+{
+    FILE *f = NULL;
+    char list[sizeof g_custom], *tok, *next;
+    loc_free();
+    g_nfiles = 0;
+    if (is_319())
+        f = open_file(LOC_FILE_319);
+    if (!f)
+        f = open_file(LOC_FILE);
+    if (f)
+        read_file(f, g_loc_path);
+    /* localization=a.txt;b.txt;folder in r1-mod.ini, read in that order over the English file */
+    strcpy(list, g_custom);
+    for (tok = list; tok && *tok; tok = next) {
+        char *end;
+        next = strchr(tok, ';');
+        if (next)
+            *next++ = 0;
+        while (*tok == ' ' || *tok == '\t' || *tok == '"')
+            tok++;
+        end = tok + strlen(tok);
+        while (end > tok && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '"'))
+            *--end = 0;
+        if (*tok)
+            read_custom(tok);
+    }
+    /* Sorted by key (the game's lookup ignores case), one line per key: the last one in the file. Two lines for one
+     * string would each keep the other's text as "the game's own", and off would leave English behind. */
+    if (g_loc_n > 1) {
+        int i, kept = 0;
+        qsort(g_loc, g_loc_n, sizeof *g_loc, cmp_entry);
+        for (i = 0; i < g_loc_n; i++) {
+            if (i + 1 < g_loc_n && !_stricmp(g_loc[i].key, g_loc[i + 1].key))
+                continue; /* a later line for the same key follows (order sorts last) */
+            g_loc[kept++] = g_loc[i];
+        }
+        g_loc_n = kept;
+    }
     return g_loc_n;
+}
+
+/* the game fills "&&1".."&&9" with its arguments: a text whose placeholders differ from the game's own (a string
+ * the build changed) could show the wrong values or make the engine complain, so it is not used */
+static unsigned placeholders(const char *s)
+{
+    unsigned set = 0;
+    for (; s && *s; s++)
+        if (s[0] == '&' && s[1] == '&' && s[2] >= '1' && s[2] <= '9')
+            set |= 1u << (s[2] - '0');
+    return set;
 }
 
 /* game thread: every string of the file that is loaded gets its text; returns how many show it */
 static int loc_apply(void)
 {
-    int i, shown = 0;
+    int i, shown = 0, skipped = 0;
+    if (!g_on)
+        return 0;
     for (i = 0; i < g_loc_n; i++) {
         __try {
-            const char **slot = localize_slot(g_loc[i].key);
+            const char **slot = slot_of(g_loc[i].key);
             if (!slot)
                 continue;
-            if (*slot != g_loc[i].text)
+            if (*slot != g_loc[i].text) {
+                if (placeholders(*slot) != placeholders(g_loc[i].text)) {
+                    skipped++;
+                    continue;
+                }
+                g_loc[i].slot = slot; /* a reloaded zone gives a new slot: keep its own text to put back */
+                g_loc[i].orig = *slot;
                 *slot = g_loc[i].text;
+            }
             shown++;
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
     }
     g_loc_applied = shown;
+    g_loc_skipped = skipped;
     return shown;
+}
+
+static void save_on(int on)
+{
+    char ini[MAX_PATH];
+    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    ini[sizeof ini - 1] = 0;
+    WritePrivateProfileStringA("r1-mod", "english", on ? "1" : "0", ini);
+}
+
+/* the file's form of a string: \ n and tab escaped */
+static void write_escaped(FILE *f, const char *s)
+{
+    for (; *s; s++) {
+        if (*s == '\n')
+            fputs("\\n", f);
+        else if (*s == '\t')
+            fputs("\\t", f);
+        else if (*s == '\\')
+            fputs("\\\\", f);
+        else if (*s != '\r')
+            fputc(*s, f);
+    }
+}
+
+/* the file's line for a key (binary search: the table is sorted by key at load), NULL when there is none */
+static struct loc_entry *find_key(const char *key)
+{
+    int lo = 0, hi = g_loc_n - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2, c = _stricmp(key, g_loc[mid].key);
+        if (!c)
+            return &g_loc[mid];
+        if (c < 0)
+            hi = mid - 1;
+        else
+            lo = mid + 1;
+    }
+    return NULL;
+}
+
+/* every loaded LocalizeEntry: the game's own text (the one before ours when ours is in) */
+static void loc_dump(const char *path, int all)
+{
+    const unsigned *entries, *buckets;
+    unsigned b, i, guard, written = 0, total = 0;
+    FILE *f;
+    if (!is_319()) {
+        out("cx_loc dump: 3.19 only (QA's strings were taken from its zones)\n");
+        return;
+    }
+    f = fopen(path, "wb");
+    if (!f) {
+        out("cx_loc dump: cannot write %s\n", path);
+        return;
+    }
+    entries = (const unsigned *)A(A319_DB_ENTRIES);
+    buckets = (const unsigned *)A(A319_DB_BUCKETS);
+    fputs("# loaded strings of the running 3.19 client (cx_loc dump); KEY<TAB>text, game text: never commit\n", f);
+    for (b = 0; b < A319_DB_HASH; b++) {
+        __try {
+            i = buckets[b];
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            break;
+        }
+        for (guard = 0; i && guard < 4096; guard++) {
+            unsigned next = 0;
+            __try {
+                const unsigned *e = &entries[7 * i];
+                const char **loc;
+                const char *key, *text;
+                struct loc_entry *mine;
+                next = e[5]; /* the chain step, inside the guard too */
+                if (e[0] == ASSET_LOCALIZE && (loc = (const char **)e[2]) != NULL && (key = loc[1]) != NULL &&
+                    (text = loc[0]) != NULL && !IsBadStringPtrA(key, 256) && !IsBadStringPtrA(text, 65536)) {
+                    mine = find_key(key);
+                    if (mine && text == mine->text) /* our text is in: write the game's own */
+                        text = mine->orig ? mine->orig : "";
+                    total++;
+                    if (all || !mine) {
+                        fputs(key, f);
+                        fputc('\t', f);
+                        write_escaped(f, text);
+                        fputc('\n', f);
+                        written++;
+                    }
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                next = 0; /* a broken chain: on to the next bucket */
+            }
+            i = next;
+        }
+    }
+    fclose(f);
+    out("cx_loc dump: %u of %u loaded strings written to %s%s\n", written, total, path,
+        all ? "" : " (those your files have no line for)");
+}
+
+/* the files read at the last load: "r1_english.txt" or "3 files" */
+static const char *files_summary(void)
+{
+    static char s[MAX_PATH + 32];
+    if (!g_nfiles)
+        return "(no " LOC_FILE " and no localization= files)";
+    if (g_nfiles == 1)
+        return g_files[0].path;
+    _snprintf(s, sizeof s, "%d files (cx_loc files)", g_nfiles);
+    s[sizeof s - 1] = 0;
+    return s;
+}
+
+static void list_files(void)
+{
+    int i;
+    out("cx_loc files: localization=%s\n", g_custom[0] ? g_custom : "(none)");
+    for (i = 0; i < g_nfiles; i++)
+        out("  %5d  %s\n", g_files[i].lines, g_files[i].path);
+    out("  %5d  strings after merging (a later file wins for the same key)\n", g_loc_n);
 }
 
 static void __cdecl cmd_cx_loc(void)
 {
     const char *arg = Cmd_Argc() >= 2 ? Cmd_Argv(1) : "";
+    if (!strcmp(arg, "files")) {
+        if (Cmd_Argc() >= 3) {
+            char ini[MAX_PATH];
+            int i;
+            g_custom[0] = 0;
+            for (i = 2; i < Cmd_Argc(); i++) { /* a list with spaces arrives as several arguments */
+                if (i > 2)
+                    strncat(g_custom, " ", sizeof g_custom - strlen(g_custom) - 1);
+                strncat(g_custom, Cmd_Argv(i), sizeof g_custom - strlen(g_custom) - 1);
+            }
+            if (!strcmp(g_custom, "none") || !strcmp(g_custom, "\"\""))
+                g_custom[0] = 0;
+            else if (!strcmp(g_custom, "default"))
+                strcpy(g_custom, LOC_CUSTOM_DEFAULT);
+            _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+            ini[sizeof ini - 1] = 0;
+            WritePrivateProfileStringA("r1-mod", "localization", g_custom, ini);
+            AcquireSRWLockExclusive(&g_lock);
+            loc_load();
+            loc_apply();
+            ReleaseSRWLockExclusive(&g_lock);
+        }
+        list_files();
+        return;
+    }
+    if (!strcmp(arg, "on") || !strcmp(arg, "off")) {
+        int on = !strcmp(arg, "on");
+        AcquireSRWLockExclusive(&g_lock);
+        g_on = on;
+        save_on(on);
+        if (on)
+            out("cx_loc: English on, %d strings in use\n", loc_apply());
+        else
+            out("cx_loc: English off, %d strings show the game's own text again\n", loc_restore());
+        ReleaseSRWLockExclusive(&g_lock);
+        return;
+    }
     if (!strcmp(arg, "reload")) {
+        AcquireSRWLockExclusive(&g_lock);
         loc_load();
-        out("cx_loc: %d strings from %s, %d in use\n", g_loc_n, g_loc_path[0] ? g_loc_path : "(no " LOC_FILE ")",
-            loc_apply());
+        out("cx_loc: %d strings from %s, %d in use%s\n", g_loc_n, files_summary(), loc_apply(),
+            g_on ? "" : " (custom text is off: cx_loc on)");
+        ReleaseSRWLockExclusive(&g_lock);
         return;
     }
     if (!strcmp(arg, "apply")) {
+        AcquireSRWLockExclusive(&g_lock);
         loc_apply();
+        ReleaseSRWLockExclusive(&g_lock);
+        return;
+    }
+    if (!strcmp(arg, "dump")) {
+        if (Cmd_Argc() < 3) {
+            out("usage: cx_loc dump <file> [all]\n");
+            return;
+        }
+        AcquireSRWLockExclusive(&g_lock);
+        loc_dump(Cmd_Argv(2), Cmd_Argc() >= 4 && !strcmp(Cmd_Argv(3), "all"));
+        ReleaseSRWLockExclusive(&g_lock);
         return;
     }
     if (arg[0]) {
-        const char **slot = localize_slot(arg);
         __try {
+            const char **slot = slot_of(arg);
             out("%s = \"%s\"\n", arg, slot && *slot ? *slot : "(not loaded)");
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
         return;
     }
-    out("cx_loc: %d strings from %s, %d in use at the last apply\n", g_loc_n,
-        g_loc_path[0] ? g_loc_path : "(no " LOC_FILE ")", g_loc_applied);
+    out("cx_loc: custom text %s; %d strings from %s, %d in use at the last apply, %d left out (their &&n "
+        "placeholders differ from the game's string)\n", g_on ? "on" : "off (english=0)", g_loc_n, files_summary(),
+        g_loc_applied, g_loc_skipped);
 }
 
-/* timescale guard (50 ms): a changed connection state (a map loading, the lobby again) may have brought new zones */
+/* keep thread (50 ms): a changed connection state (a map loading, the lobby again) may have brought new zones */
 void localize_keep(void)
 {
     static int last = -1;
     static DWORD again;
     int state;
-    if (!g_loc_n)
+    if (!g_loc_n || !g_on)
         return;
     __try {
-        state = *(volatile int *)A(VA_CONNSTATE);
+        state = *(volatile int *)A(connstate_va());
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return;
     }
@@ -161,7 +567,13 @@ void localize_keep(void)
 
 void localize_register(void)
 {
+    char ini[MAX_PATH];
+    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    ini[sizeof ini - 1] = 0;
+    g_on = GetPrivateProfileIntA("r1-mod", "english", 1, ini) != 0;
+    GetPrivateProfileStringA("r1-mod", "localization", LOC_CUSTOM_DEFAULT, g_custom, sizeof g_custom, ini);
     command_add("cx_loc", cmd_cx_loc);
     if (loc_load())
-        out("r1-mod: %d English strings from %s\n", g_loc_n, g_loc_path);
+        out("r1-mod: %d custom strings from %s%s\n", g_loc_n, files_summary(),
+            g_on ? "" : " (english=0: not applied)");
 }

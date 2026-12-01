@@ -3,7 +3,7 @@ rem Builds r1-mod.dll and the r1-mod.exe launcher (x86) with the VS 2022 Build T
 rem   build.bat                 Release build -> build\bin\Win32\Release\
 rem   build.bat debug           Debug build   -> build\bin\Win32\Debug\
 rem   build.bat dll dev1_       only the DLL, renamed (e.g. dev1_r1-mod.dll while r1-mod.dll is loaded in the game)
-rem   build.bat deploy [folder] Release build, then copy r1-mod.dll / .exe / -steam.exe / r1-iips.dll into the game folder
+rem   build.bat deploy [folder] Release build, then copy r1-mod.dll / .exe / r1-iips.dll into the game folder
 rem                             (default: game_dir_319 in build\bin\Win32\Release\r1-mod.ini; tools\deploy.ps1)
 setlocal
 set CONFIG=Release
@@ -27,8 +27,8 @@ if not exist "%VCVARS%" if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`
 call "%VCVARS%" x86 >nul || exit /b 1
 msbuild "%~dp0build\r1-mod.sln" /nologo /v:minimal /m %TARGETS% /p:Configuration=%CONFIG% /p:Platform=Win32
 if errorlevel 1 exit /b %errorlevel%
-rem the optional pony skin (launcher pictures) sits beside the exe in skins\pony
-xcopy /e /i /y /q "%~dp0assets\launcher\pony" "%~dp0build\bin\Win32\%CONFIG%\skins\pony" >nul
+rem the optional pony skin (launcher pictures) sits beside the exe in skins\anon and skins\night
+xcopy /e /i /y /q "%~dp0assets\launcher" "%~dp0build\bin\Win32\%CONFIG%\skins" >nul
 if not defined DEPLOY exit /b 0
 rem started from PowerShell 7, Windows PowerShell inherits a module path it cannot load its own cmdlets from
 rem (Get-FileHash not found); unset, it uses its defaults

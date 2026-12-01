@@ -9,6 +9,7 @@
  *                         (c) quick drop / quick raise play the gun's below-the-hip "_quick" clip where the bundle has
  *                         one; the normal drop / raise keep the over-the-shoulder putaway / pullout, as in MW2;
  *                         (e) any offhand (a throwing knife too) may cut a melee short, as in MW2
+ *   bg_legacyTimings 1 or bg_legacyAnims 1: (f) switching to an MW2 gun is a quick drop only when MW2 calls it a pistol
  * codoMP_319 does (a), (b) and (d) in its own copy of the 3.19 weapon code, so prediction and server agree; (c) is the
  * client's view model only.
  *
@@ -25,6 +26,12 @@
  * frags and flashes do not), a rule MW2's PM_Weapon_CheckForOffHand (retail 0x579030) lacks, so a knife could be cut
  * with a frag but not with a throwing knife. With bg_legacyAnims at 1 the test at 0x429EB3 is skipped; codoMP_319
  * skips it in its copy (FIXUP 429E10).
+ *
+ * (f) Quick drop by class: switching to a weaponClass "pistol" gun makes the change a quick drop in both games (MW2
+ * retail 0x575F70, 3.19 0x423CF0). 3.19 files the machine pistols (tmp, g18, pp2000) as pistols, MW2 as SMGs, so a
+ * CheyTac -> TMP swap took the quick path (with (c), the below-the-hip clip and quickDropTime) where MW2 puts the
+ * CheyTac away over the shoulder. With either switch at 1 the test at 0x423DDD asks MW2's class for an MW2 gun
+ * (iw4t_gun[].pistol); codoMP_319 does the same (FIXUP 423CF0, CODOL_319SwitchQuickClass).
  *
  * (c) Holster clips: 3.19 fills the quick slots with the normal clips (cheytac slot 24 viewmodel_cheytac_pullout, 25
  * viewmodel_cheytac_putaway), as QA does. iw4_quick_xanims.bin (the 1.1.1.13 zones' "_quick" clips, built by
@@ -64,6 +71,7 @@
 
 #define VA_DVAR_REG_INT 0x770940u /* 3.19 Dvar_RegisterInt (name, value, min, max, flags, desc) */
 #define VA_CONNSTATE    0x76446B0u
+#define CONNSTATE_ACTIVE 10 /* in a map (cx_frametime prints the state) */
 #define VA_WEAPON_DEFS  0x1988B50u /* bg_weaponDefs: 2048 definition pointers */
 #define WEAPON_SLOTS    2048
 #define WEAPON_DEF_SIZE 4124
@@ -88,6 +96,10 @@
 #define VA_OFFHAND_RULE 0x429EB3u /* cmp byte ptr [ecx+0F07h], 0; jz 0x429ED7 (9 bytes) */
 #define VA_OFFHAND_OK   0x429ED7u /* the offhand goes ahead */
 #define VA_OFFHAND_MELEE 0x429EBCu /* cmp eax, 0Dh: the melee-state test */
+#define VA_QUICK_CLASS  0x423DDDu /* cmp dword ptr [eax+58Ch], 5; jnz 0x423DEA (9 bytes), eax = the new gun's record */
+#define VA_QUICK_YES    0x423DE6u /* mov [ebp+a3], 1: a quick drop */
+#define VA_QUICK_NO     0x423DEAu
+#define DEF_WEAP_CLASS  0x58C
 
 struct tracked {
     unsigned char *def;
@@ -121,6 +133,10 @@ static int g_rebolt_hooked;
 static const unsigned char g_offhand_rule[9] = {0x80, 0xB9, 0x07, 0x0F, 0x00, 0x00, 0x00, 0x74, 0x1B};
 static uintptr_t g_offhand_ok, g_offhand_melee;
 static int g_offhand_hooked;
+static const unsigned char g_quick_class[9] = {0x83, 0xB8, 0x8C, 0x05, 0x00, 0x00, 0x05, 0x75, 0x04};
+static uintptr_t g_quick_yes, g_quick_no;
+static int g_quick_hooked;
+static volatile LONG g_quick_mw2; /* changes whose answer MW2's class decided */
 static struct tracked g_track[TRACK_SIZE];
 static int g_track_n;
 static volatile LONG g_written, g_restored;
@@ -205,6 +221,28 @@ static int holds_iw4(const unsigned char *def, int gun)
     return 1;
 }
 
+static int is_writable_mem(const void *p, size_t len)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    uintptr_t start = (uintptr_t)p, end = start + len;
+    if (start < 0x10000 || end < start)
+        return 0;
+    while (start < end) {
+        uintptr_t r_end;
+        if (!VirtualQuery((const void *)start, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT)
+            return 0;
+        if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))
+            return 0;
+        if (!(mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+            return 0;
+        r_end = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+        if (r_end <= start)
+            return 0;
+        start = r_end;
+    }
+    return 1;
+}
+
 static void walk_apply(void)
 {
     const unsigned *table = (const unsigned *)A(VA_WEAPON_DEFS);
@@ -219,12 +257,12 @@ static void walk_apply(void)
             int gun, f;
             if (!def || def == g_skip[i])
                 continue;
-            if (IsBadWritePtr(def, WEAPON_DEF_SIZE)) {
+            if (!is_writable_mem(def, WEAPON_DEF_SIZE)) {
                 g_skip[i] = def;
                 continue;
             }
             name = *(const char *const *)def;
-            if (!name || IsBadStringPtrA(name, 96)) {
+            if (!name || (uintptr_t)name < 0x10000) {
                 g_skip[i] = def;
                 continue;
             }
@@ -276,7 +314,7 @@ static void restore_all(void)
         if (!t->def)
             continue;
         __try {
-            if ((unsigned char *)table[t->id] == t->def && !IsBadWritePtr(t->def, WEAPON_DEF_SIZE) &&
+            if ((unsigned char *)table[t->id] == t->def && is_writable_mem(t->def, WEAPON_DEF_SIZE) &&
                 *(const char *const *)t->def == t->name) {
                 for (f = 0; f < IW4T_FIELDS; f++)
                     if (*(const int *)(t->def + iw4t_off319[f]) == iw4t_gun[t->gun].ms[f])
@@ -297,10 +335,42 @@ static void restore_all(void)
     g_track_n = 0;
 }
 
+/* Diagnostic ring (cx_legacyanims log): the last view model clip plays and switch-back cancels with their time, to see
+ * what the view model is asked to do around a double tap (a gun left in the drop pose after a cancel, 2026-11-20). */
+#define LOG_SIZE 128
+struct anim_event {
+    DWORD tick;
+    int kind; /* 1 clip play, 2 switch-back cancel */
+    int weapon, hand, slot, a, b;
+    float blend;
+    char clip[48];
+};
+static struct anim_event g_log[LOG_SIZE];
+static volatile LONG g_log_n;
+static volatile LONG g_log_play_on;
+
+static struct anim_event *log_next(int kind)
+{
+    LONG i = InterlockedIncrement(&g_log_n) - 1;
+    struct anim_event *e = &g_log[i % LOG_SIZE];
+    memset(e, 0, sizeof *e);
+    e->tick = GetTickCount();
+    e->kind = kind;
+    return e;
+}
+
 /* (b) MW2's sub_5777A0 on every hand: ready, no time, no delay; the offhand-in-use flag and pm_flags 0x200 cleared */
 static void __cdecl cancel_change(unsigned char *ps, int last_hand)
 {
     int hand;
+    {
+        struct anim_event *e = log_next(2);
+        e->hand = last_hand;
+        e->a = *(int *)(ps + 700 + 16); /* hand 0 weaponstate before the cancel */
+        e->b = *(int *)(ps + 700 + 4);  /* its weaponTime */
+        e->weapon = *(int *)(ps + 1016);
+        e->slot = *(int *)(ps + 700); /* hand 0 anim word (id | toggle << 10) */
+    }
     *(unsigned *)(ps + 1024) &= ~2u;
     *(unsigned *)(ps + 12) &= ~0x200u;
     for (hand = 0; hand <= last_hand && hand < 2; hand++) {
@@ -335,7 +405,29 @@ static __declspec(naked) void change_back_stub(void)
 }
 
 /* (c) before a clip plays: with the dvar at 1, a quick raise / quick drop gets the gun's hip clip */
-static void __cdecl before_play(int hand, int slot)
+static void log_play(int weapon, int hand, int slot, float blend)
+{
+    struct anim_event *e = log_next(1);
+    e->weapon = weapon;
+    e->hand = hand;
+    e->slot = slot;
+    e->blend = blend;
+    __try {
+        unsigned key = *(volatile unsigned *)A(VA_VM_KEY);
+        unsigned base = ((volatile unsigned *)A(VA_VM_TABLE))[key] ^ VM_XOR;
+        unsigned char **pp = hand >= 0 && hand <= 1 ? *(unsigned char ***)(base + 24u * (unsigned)hand + 4) : 0;
+        if (pp && *pp && slot >= 0 && slot < 64) {
+            const char *const *clip = *(const char *const **)(*pp + 20 + 12 * slot);
+            const char *name = clip ? *clip : 0;
+            if (name) {
+                strncpy_s(e->clip, sizeof e->clip, name, _TRUNCATE);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+static void __cdecl before_play(int weapon, int hand, int slot, float blend)
 {
     void **entry, *clip, *quick;
     const char *name;
@@ -343,6 +435,8 @@ static void __cdecl before_play(int hand, int slot)
     size_t n;
     unsigned key, base;
     int i;
+    if (g_log_play_on)
+        log_play(weapon, hand, slot, blend);
     if ((slot != SLOT_QUICK_RAISE && slot != SLOT_QUICK_DROP) || dvar_value() != 1 || hand < 0 || hand > 1)
         return;
     __try {
@@ -385,10 +479,12 @@ static void __cdecl before_play(int hand, int slot)
 static __declspec(naked) void play_clip_stub(void)
 {
     __asm {
-        push dword ptr [esp + 12]
-        push dword ptr [esp + 12]
+        push dword ptr [esp + 16]
+        push dword ptr [esp + 16]
+        push dword ptr [esp + 16]
+        push dword ptr [esp + 16]
         call before_play
-        add esp, 8
+        add esp, 16
         push ebp
         mov ebp, esp
         sub esp, 0x14
@@ -413,6 +509,8 @@ static int install_play_hook(void)
 
 /* the dvar went to 0: every swapped slot that still holds the hip clip gets its own clip back; in the lobby the
  * slots are only forgotten (the anim sets are rebuilt per map) */
+static volatile LONG g_refreshes, g_refresh_changed; /* map entries, ids put right on the last one */
+
 static void holster_restore(int forget_only)
 {
     int i;
@@ -496,11 +594,112 @@ static int install_offhand_hook(void)
     return 1;
 }
 
+/* (f) 1 when switching to def is a quick drop: 3.19's weaponClass pistol test, or with a legacy switch on, MW2's class
+ * for an MW2 gun (the same answer as codoMP_319's CODOL_319SwitchQuickClass) */
+static int __cdecl switch_quick_class(unsigned char *def)
+{
+    int pistol = 0, gun;
+    unsigned char *base_def;
+    const char *name;
+    __try {
+        pistol = *(const int *)(def + DEF_WEAP_CLASS) == 5;
+        if (dvar_value() != 1 && !(g_timings && *(volatile int *)(g_timings + DVAR_VALUE) == 1))
+            return pistol;
+        name = *(const char *const *)def;
+        if (name && (gun = gun_of((const unsigned *)A(VA_WEAPON_DEFS), name, &base_def)) >= 0) {
+            pistol = iw4t_gun[gun].pistol;
+            InterlockedIncrement(&g_quick_mw2);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return pistol;
+}
+
+static __declspec(naked) void quick_class_stub(void)
+{
+    __asm {
+        push eax
+        call switch_quick_class
+        add esp, 4
+        test eax, eax
+        jnz l_quick
+        jmp dword ptr [g_quick_no]
+    l_quick:
+        jmp dword ptr [g_quick_yes]
+    }
+}
+
+static int install_quick_class_hook(void)
+{
+    unsigned char *p = (unsigned char *)A(VA_QUICK_CLASS);
+    DWORD old;
+    int i;
+    if (memcmp(p, g_quick_class, sizeof g_quick_class) || !VirtualProtect(p, 9, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    g_quick_yes = A(VA_QUICK_YES);
+    g_quick_no = A(VA_QUICK_NO);
+    p[0] = 0xE9;
+    *(int *)(p + 1) = (int)((uintptr_t)quick_class_stub - ((uintptr_t)p + 5));
+    for (i = 5; i < 9; i++)
+        p[i] = 0x90;
+    VirtualProtect(p, 9, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 9);
+    return 1;
+}
+
+/* (g) weapnext / weapprev (3.19 0x594980) only reach weapons up to the SECOND filled slot of the cycled types: the
+ * slot scan counts matches (cmp eax, 2 at 0x594B55) and stores the second one as the highest slot a switch may land
+ * on. That made a class's third weapon (swordWpn: nailbat_mp, swords) replace the secondary. The count limit is raised
+ * to 127 so the scan never finishes early and the cap stays at its start value 15 (every slot). */
+static int install_cycle_cap_patch(void)
+{
+    static const unsigned char expect[] = {0x83, 0xF8, 0x02, 0x7D, 0x0B};
+    unsigned char *p = (unsigned char *)A(0x594B55u);
+    DWORD old;
+    if (memcmp(p, expect, sizeof expect) || !VirtualProtect(p + 2, 1, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    p[2] = 0x7F;
+    VirtualProtect(p + 2, 1, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 5);
+    return 1;
+}
+
+/* (h) weapprev (key 2) cycled type 0 only, weapnext (key 1) types 0 and 6, so the class melee weapon (inventoryType 6)
+ * took three presses of the one key from the primary (primary -> secondary -> melee). 3.19 has no bind for it. The
+ * second inventory type of the scan (0x594AC8: eax = (a4 ? 0 : 6), built as "neg; sbb; and eax, -6; add eax, 6") is
+ * made 6 for both directions: from the primary key 1 now goes to the secondary and key 2 to the melee weapon, one press
+ * each, and both keys walk the same ring in opposite directions. Without a melee weapon nothing changes. */
+static int install_prev_melee_patch(void)
+{
+    static const unsigned char expect[] = {0xF7, 0xD8, 0x1B, 0xC0, 0x83, 0xE0, 0xFA, 0x83, 0xC0, 0x06};
+    unsigned char *p = (unsigned char *)A(0x594ACBu);
+    DWORD old;
+    if (memcmp(p, expect, sizeof expect) || !VirtualProtect(p + 6, 1, PAGE_EXECUTE_READWRITE, &old))
+        return 0;
+    p[6] = 0x00; /* and eax, 0: the added 6 is then the type for both directions */
+    VirtualProtect(p + 6, 1, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, sizeof expect);
+    return 1;
+}
+
+static unsigned weapon_table_fingerprint(void)
+{
+    const unsigned *table = (const unsigned *)A(VA_WEAPON_DEFS);
+    unsigned h = 2166136261u, i;
+    __try {
+        for (i = 1; i < WEAPON_SLOTS; i++)
+            h = (h ^ table[i]) * 16777619u;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return h;
+}
+
 /* called by keep_thread_319 every 50 ms */
 void legacy_anims_keep(void)
 {
-    static int was_connected;
+    static int was_connected, was_active, was_timings;
     static DWORD last_walk;
+    static unsigned last_fp;
     int state;
     if (g_installed <= 0)
         return;
@@ -511,20 +710,44 @@ void legacy_anims_keep(void)
     }
     if (state > 0) {
         was_connected = 1;
+        if (state >= CONNSTATE_ACTIVE && !was_active) {
+            /* in a map (a join or a map change): the bundle clips' names may have lost their ids in the load
+             * (weapon_anims_bundle_refresh), and the anim sets the swapped slots lived in were rebuilt */
+            int checked = 0, changed = g_holster_clips > 0 ? weapon_anims_bundle_refresh(&checked) : 0;
+            InterlockedExchange(&g_refresh_changed, changed);
+            InterlockedIncrement(&g_refreshes);
+            holster_restore(1);
+            last_fp = 0; /* force a fresh weapon-table walk on map entry */
+            if (changed)
+                out("r1-mod: legacy hip clips: %d of %d name id(s) had changed in the map load, claimed again\n",
+                    changed, checked);
+        }
+        was_active = state >= CONNSTATE_ACTIVE;
         if (*(volatile int *)(g_timings + DVAR_VALUE) == 1) {
             DWORD now = GetTickCount();
-            if (now - last_walk >= WALK_MS) {
+            if (!was_timings || now - last_walk >= WALK_MS) {
+                unsigned fp = weapon_table_fingerprint();
                 last_walk = now;
-                walk_apply();
+                if (!was_timings || fp != last_fp) {
+                    last_fp = fp;
+                    walk_apply();
+                }
             }
-        } else if (g_track_n) {
-            restore_all();
+            was_timings = 1;
+        } else {
+            was_timings = 0;
+            last_fp = 0;
+            if (g_track_n)
+                restore_all();
         }
         if (dvar_value() != 1 && g_holster_n)
             holster_restore(0);
     } else if (was_connected) {
         /* back in the lobby: the next server may not send it */
         was_connected = 0;
+        was_active = 0;
+        was_timings = 0;
+        last_fp = 0;
         memset(g_skip, 0, sizeof g_skip); /* records are rebuilt per map */
         *(int *)(g_dvar + DVAR_VALUE) = *(int *)(g_dvar + DVAR_LATCHED) = 0;
         *(int *)(g_timings + DVAR_VALUE) = *(int *)(g_timings + DVAR_LATCHED) = 0;
@@ -564,6 +787,13 @@ static void __cdecl cmd_cx_legacyanims(void)
         g_holster_hooked = install_play_hook();
         g_rebolt_hooked = install_rebolt_hook();
         g_offhand_hooked = install_offhand_hook();
+        g_quick_hooked = install_quick_class_hook();
+        if (!install_prev_melee_patch())
+            out("r1-mod: weapprev melee slot NOT patched (0x594ACB not recognised)\n");
+        if (!install_cycle_cap_patch())
+            out("r1-mod: weapon cycle cap (third weapon slot) NOT patched (0x594B55 not recognised)\n");
+        if (!g_quick_hooked)
+            out("r1-mod: legacy quick drop by MW2 class NOT hooked (0x423DDD not recognised)\n");
         if (!g_offhand_hooked)
             out("r1-mod: bg_legacyAnims: offhand out of a melee NOT hooked (0x429EB3 not recognised)\n");
         if (!g_rebolt_hooked)
@@ -575,6 +805,12 @@ static void __cdecl cmd_cx_legacyanims(void)
     }
     if (g_installed <= 0) {
         out("cx_legacyanims: not installed\n");
+        return;
+    }
+    if (Cmd_Argc() >= 2 && !_stricmp(Cmd_Argv(1), "trace")) {
+        if (Cmd_Argc() >= 3)
+            InterlockedExchange(&g_log_play_on, atoi(Cmd_Argv(2)) != 0);
+        out("cx_legacyanims trace: %s\n", g_log_play_on ? "on" : "off");
         return;
     }
     if (Cmd_Argc() >= 2) {
@@ -613,8 +849,12 @@ static void __cdecl cmd_cx_legacyanims(void)
         g_change_back ? "hooked" : "not hooked", g_cancels);
     out("bg_legacyAnims %d: rebolt by reload %s, offhand out of a melee %s\n", dvar_value(),
         g_rebolt_hooked ? "hooked" : "not hooked", g_offhand_hooked ? "hooked" : "not hooked");
+    out("quick drop by MW2 class: %s, %ld change(s) decided by MW2's class\n", g_quick_hooked ? "hooked" : "not hooked",
+        g_quick_mw2);
     out("hip holster: %d clip(s) in the bundle, clip player %s, %ld played, %ld slot(s) swapped now\n", g_holster_clips,
         g_holster_hooked ? "hooked" : "not hooked", g_holster_played, g_holster_n);
+    out("hip holster names: claimed again on %ld map entr%s, %ld id(s) had changed on the last\n", g_refreshes,
+        g_refreshes == 1 ? "y" : "ies", g_refresh_changed);
 }
 
 void legacy_anims_register(void)

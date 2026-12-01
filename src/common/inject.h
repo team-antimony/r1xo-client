@@ -25,19 +25,24 @@ static int inject_dlls(PROCESS_INFORMATION *pi, const char *const *dlls, int cou
 
     for (i = 0; ok && i < count; i++)
         ok[i] = 0;
+    if (!load)
+        return 0;
     ctx.ContextFlags = CONTEXT_FULL;
     if (!GetThreadContext(pi->hThread, &ctx)) /* a new suspended process: eax = image entry point */
         return 0;
     entry = (void *)(uintptr_t)ctx.Eax;
-    if (!ReadProcessMemory(pi->hProcess, entry, saved, 2, &done) ||
+    if (!ReadProcessMemory(pi->hProcess, entry, saved, 2, &done) || done != 2 ||
         !VirtualProtectEx(pi->hProcess, entry, 2, PAGE_EXECUTE_READWRITE, &old) ||
-        !WriteProcessMemory(pi->hProcess, entry, spin, 2, &done))
+        !WriteProcessMemory(pi->hProcess, entry, spin, 2, &done) || done != 2)
         return 0;
     FlushInstructionCache(pi->hProcess, entry, 2);
     ResumeThread(pi->hThread);
     for (i = 0; i < 400; i++) {
         Sleep(25);
-        SuspendThread(pi->hThread);
+        if (WaitForSingleObject(pi->hProcess, 0) != WAIT_TIMEOUT)
+            return 0;
+        if (SuspendThread(pi->hThread) == (DWORD)-1)
+            return 0;
         ctx.ContextFlags = CONTEXT_CONTROL;
         reached = GetThreadContext(pi->hThread, &ctx) && (void *)(uintptr_t)ctx.Eip == entry;
         if (reached)
@@ -51,23 +56,32 @@ static int inject_dlls(PROCESS_INFORMATION *pi, const char *const *dlls, int cou
         size_t len = strlen(dlls[i]) + 1;
         code = 0;
         remote = VirtualAllocEx(pi->hProcess, NULL, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        if (remote && WriteProcessMemory(pi->hProcess, remote, dlls[i], len, &done)) {
+        if (remote && WriteProcessMemory(pi->hProcess, remote, dlls[i], len, &done) && done == len) {
             th = CreateRemoteThread(pi->hProcess, NULL, 0, load, remote, 0, NULL);
             if (th) {
-                WaitForSingleObject(th, 20000);
-                GetExitCodeThread(th, &code); /* low 32 bits of the module handle */
-                CloseHandle(th);
+                if (WaitForSingleObject(th, 20000) == WAIT_OBJECT_0) {
+                    GetExitCodeThread(th, &code); /* low 32 bits of the module handle */
+                    CloseHandle(th);
+                    VirtualFreeEx(pi->hProcess, remote, 0, MEM_RELEASE);
+                } else {
+                    CloseHandle(th);
+                    /* Timed out or failed: do not free remote while thread may still read it */
+                    code = 0;
+                }
+            } else {
+                VirtualFreeEx(pi->hProcess, remote, 0, MEM_RELEASE);
             }
-        }
-        if (remote)
+        } else if (remote) {
             VirtualFreeEx(pi->hProcess, remote, 0, MEM_RELEASE);
+        }
         if (code) {
             loaded++;
             if (ok)
                 ok[i] = 1;
         }
     }
-    WriteProcessMemory(pi->hProcess, entry, saved, 2, &done);
+    if (!WriteProcessMemory(pi->hProcess, entry, saved, 2, &done) || done != 2)
+        return 0;
     VirtualProtectEx(pi->hProcess, entry, 2, old, &old);
     FlushInstructionCache(pi->hProcess, entry, 2);
     ResumeThread(pi->hThread);

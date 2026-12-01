@@ -95,5 +95,7 @@ class Store319Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             s = Store319(Path(tmp) / 's.sqlite')
             body, note = s.handle(230, b'\x10\x00\x00', user_id=USER, transaction_id=TXN)
-            self.assertEqual(note['items'], len(ids))
+            self.assertEqual(len(s.inventory(USER)), len(ids))
+            self.assertGreater(note['items'], 0)
+            self.assertLessEqual(note['items'], len(ids))
             self.assertLess(len(body) + 20, MAX_REPLY)

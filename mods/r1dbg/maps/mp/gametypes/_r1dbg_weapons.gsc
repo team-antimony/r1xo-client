@@ -11,6 +11,7 @@
 init()
 {
 	maps\mp\gametypes\_r1dbg::addVerb( "give", "player", ::verbGive, "weapons", "give <weapon> [nosw]: give, fill and raise a weapon (nosw: do not raise it); it comes back on respawn" );
+	maps\mp\gametypes\_r1dbg::addVerb( "killstreak", "player", ::verbKillstreak, "weapons", "killstreak <name>: give a killstreak reward (on action slot 1, key 8 by default), e.g. missile_drone, uav, ac130" );
 	maps\mp\gametypes\_r1dbg::addVerb( "take", "player", ::verbTake, "weapons", "take [weapon|all]: take the held weapon, one by name, or all" );
 	maps\mp\gametypes\_r1dbg::addVerb( "weapons", "player", ::verbWeapons, "weapons", "weapons: every weapon the target holds" );
 	maps\mp\gametypes\_r1dbg::addVerb( "switch", "player", ::verbSwitch, "weapons", "switch <weapon>: raise a weapon the target holds" );
@@ -104,6 +105,23 @@ giveListWeapon( weapon, prefix )
 		self takeWeapon( self.r1dbg_listWeapon );
 	self.r1dbg_listWeapon = weapon;
 	self giveTo( weapon, prefix, true );
+}
+
+
+verbKillstreak( args )
+{
+	if ( !args.size )
+	{
+		dbgOut( level.r1dbg_verbs["killstreak"].usage );
+		return;
+	}
+	if ( !isDefined( level.killstreakFuncs[ args[0] ] ) )
+	{
+		dbgOut( "killstreak " + args[0] + " has no handler on this server" );
+		return;
+	}
+	self maps\mp\killstreaks\_killstreaks::giveKillstreak( args[0], false, false );
+	dbgOut( self.name + ": " + args[0] + " given" );
 }
 
 

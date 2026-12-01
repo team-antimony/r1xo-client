@@ -31,6 +31,7 @@
 #include "game/game.h"
 #include "utils/hook.h"
 #include "component/components.h"
+#include "cfgpath.h"
 
 #define VA_FS_PATHS        0x627D30u  /* cdecl void (void): FS_Startup's search paths */
 #define VA_FS_ADD_GAME_DIR 0x627430u  /* usercall: ecx = directory, push base path */
@@ -154,10 +155,16 @@ static void set_prefix(const char *mod_dir)
     InterlockedExchange(&g_prefix_len, (LONG)strlen(g_prefix));
 }
 
+/* 3.19: "<usermaps_dir>\" spelled like g_prefix: loose files of the usermap folders (images\*.iwi a map's zone streams) */
+static char g_um_prefix[MAX_PATH * 2];
+static size_t g_um_prefix_len;
+
 static int __cdecl in_mod(const char *path)
 {
     LONG len = g_prefix_len;
     __try {
+        if (path && g_um_prefix_len && !_strnicmp(path, g_um_prefix, g_um_prefix_len))
+            return 1;
         return len > 0 && path && !_strnicmp(path, g_prefix, (size_t)len);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
@@ -228,10 +235,138 @@ static uintptr_t g_zone_iips_orig, g_zone_disk_orig, g_zone_exists_orig;
 static int g_zone_sites;
 static volatile LONG g_zones_served;
 
-/* <mod>\zone\<file> when the loaded mod has it; file is "<name>.ff", one plain file name */
+/* ---- usermaps: <usermaps_dir>\<folder>\*.ff ----
+ * A folder per ported map (or weapon pack): every .ff in it is served by its file name, whichever client mod is loaded,
+ * so usermaps\mp_foo\ holds mp_foo.ff, mp_foo_load.ff, localized_mp_foo.ff and whatever else the map's zone list names.
+ * The folders are indexed once at start-up and again by `cx_usermaps rescan` (a new zone is picked up without a restart;
+ * the loader asks for a zone by name every time it loads one). A client mod's own zone\ folder is looked at first. A
+ * usermap zone named like a game zone replaces it, the same as a mod's does (r1-mod.log says so when it is served).
+ *
+ * Zones written by Atlas are unsigned ("IWffu100"); the loader refuses those at sub_483DB0 0x483EC1, a `jz` taken when
+ * the header is not the signed magic (edi is 0 there, so the unsigned flag in eax is compared with 0). Two NOPs let it
+ * through to sub_483B40 with mode 0, which sets up plain inflate on the stream instead of the signed reader.
+ * unsigned_zones=0 in r1-mod.ini leaves the check as the game has it. */
+#define VA319_ZONE_UNSIGNED_JZ 0x483EC1u /* 74 1C: jz error, when the header is not the signed magic */
+#define VA_QA_ZONE_UNSIGNED_JZ 0x4848F1u /* QA 3.3.3.3, sub_4847E0: the same `74 1C` after the same header compare */
+#define UM_MAX 1024
+
+struct um_zone {
+    char name[72]; /* file name without ".ff", lower case */
+    char path[MAX_PATH];
+};
+
+static char g_um_root[MAX_PATH];    /* <usermaps_dir>, no trailing slash */
+static int g_um_image_dirs;          /* usermaps folders with images added as search paths (3.19) */
+static struct um_zone *g_um_zones;  /* UM_MAX entries, allocated once */
+static int g_um_count, g_um_folders;
+static int g_unsigned_ok;           /* ini unsigned_zones (default 1) */
+static int g_unsigned_patched;
+
+/* the zone name of a file name "<name>.ff", lower case; 0 when it is not a plain .ff name */
+static int zone_base_name(const char *file, char *name, size_t n)
+{
+    size_t len = strlen(file);
+    if (len < 4 || len - 3 >= n || _stricmp(file + len - 3, ".ff"))
+        return 0;
+    memcpy(name, file, len - 3);
+    name[len - 3] = 0;
+    _strlwr(name);
+    return 1;
+}
+
+static void um_rescan(int verbose)
+{
+    WIN32_FIND_DATAA dir, ff;
+    HANDLE hd, hf;
+    char pattern[MAX_PATH * 2];
+    struct um_zone *fresh;
+    int count = 0, folders = 0, dupes = 0, i;
+
+    if (!g_um_zones) {
+        g_um_zones = (struct um_zone *)calloc(UM_MAX, sizeof *g_um_zones);
+        if (!g_um_zones)
+            return;
+    }
+    fresh = (struct um_zone *)calloc(UM_MAX, sizeof *fresh);
+    if (!fresh)
+        return;
+    _snprintf(pattern, sizeof pattern, "%s\\*", g_um_root);
+    pattern[sizeof pattern - 1] = 0;
+    hd = FindFirstFileA(pattern, &dir);
+    if (hd != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(dir.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !valid_name(dir.cFileName))
+                continue;
+            folders++;
+            _snprintf(pattern, sizeof pattern, "%s\\%s\\*.ff", g_um_root, dir.cFileName);
+            pattern[sizeof pattern - 1] = 0;
+            hf = FindFirstFileA(pattern, &ff);
+            if (hf == INVALID_HANDLE_VALUE)
+                continue;
+            do {
+                struct um_zone z;
+                if ((ff.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !zone_base_name(ff.cFileName, z.name, sizeof z.name))
+                    continue;
+                for (i = 0; i < count; i++)
+                    if (!strcmp(fresh[i].name, z.name))
+                        break;
+                if (i < count) { /* the first folder (alphabetical) keeps the name */
+                    dupes++;
+                    if (verbose)
+                        out("usermaps: %s\\%s is hidden by %s\n", dir.cFileName, ff.cFileName, fresh[i].path);
+                    continue;
+                }
+                if (count >= UM_MAX)
+                    continue;
+                _snprintf(z.path, sizeof z.path, "%s\\%s\\%s", g_um_root, dir.cFileName, ff.cFileName);
+                z.path[sizeof z.path - 1] = 0;
+                fresh[count++] = z;
+            } while (FindNextFileA(hf, &ff));
+            FindClose(hf);
+        } while (FindNextFileA(hd, &dir));
+        FindClose(hd);
+    }
+    EnterCriticalSection(&g_lock);
+    memcpy(g_um_zones, fresh, sizeof *fresh * UM_MAX);
+    g_um_count = count;
+    g_um_folders = folders;
+    LeaveCriticalSection(&g_lock);
+    free(fresh);
+    if (verbose || count)
+        out("usermaps: %d zone(s) in %d folder(s) of %s%s\n", count, folders, g_um_root,
+            dupes ? " (some names are taken twice)" : "");
+}
+
+/* path of the usermap zone called name (lower case); 1 when there is one and it is still on disk */
+static int um_zone_path(const char *name, char *path, size_t n)
+{
+    int i, ok = 0;
+    char lower[72];
+    DWORD attr;
+    if (!g_um_zones || strlen(name) >= sizeof lower)
+        return 0;
+    strcpy(lower, name);
+    _strlwr(lower);
+    EnterCriticalSection(&g_lock);
+    for (i = 0; i < g_um_count; i++)
+        if (!strcmp(g_um_zones[i].name, lower)) {
+            _snprintf(path, n, "%s", g_um_zones[i].path);
+            path[n - 1] = 0;
+            ok = 1;
+            break;
+        }
+    LeaveCriticalSection(&g_lock);
+    if (!ok)
+        return 0;
+    attr = GetFileAttributesA(path);
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* the zone file for "<name>.ff": the loaded mod's zone\ folder, then the usermaps; one plain file name */
 static int mod_zone_path(const char *file, char *path, size_t n)
 {
     DWORD attr;
+    char name[72];
     int ok = 0;
     __try {
         if (!file || !*file || strpbrk(file, "\\/:") || strstr(file, ".."))
@@ -243,13 +378,30 @@ static int mod_zone_path(const char *file, char *path, size_t n)
             ok = 1;
         }
         LeaveCriticalSection(&g_lock);
+        if (ok) {
+            attr = GetFileAttributesA(path);
+            if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY))
+                return 1;
+        }
+        return zone_base_name(file, name, sizeof name) && um_zone_path(name, path, n);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
-    if (!ok)
+}
+
+static int patch_unsigned_zones(unsigned va)
+{
+    unsigned char *p = (unsigned char *)A(va);
+    DWORD old;
+    if (g_unsigned_patched)
+        return 1;
+    if (p[0] != 0x74 || p[1] != 0x1C || !VirtualProtect(p, 2, PAGE_EXECUTE_READWRITE, &old))
         return 0;
-    attr = GetFileAttributesA(path);
-    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+    p[0] = p[1] = 0x90;
+    VirtualProtect(p, 2, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 2);
+    g_unsigned_patched = 1;
+    return 1;
 }
 
 /* the mod's zone opened the way sub_776F00 opens one, or NULL to leave it to the game */
@@ -357,12 +509,53 @@ static int install_zone_hooks_319(void)
     return n;
 }
 
+/* ---- usermaps: loose files beside a map's zones ----
+ * A CoD4 map streams most of its textures: the zone names them with an empty load definition and the client reads
+ * images/<name>.iwi (sub_C20270, "IWi" version 9) through the search paths. Atlas writes those as
+ * usermaps\<map>\images\<name>.iwi. Every usermaps folder with an images\ subfolder is added as a search path on each
+ * path build (FS_InitFilesystem / FS_Restart), after the engine's, and the reader hooks open it as plain files (mode 0)
+ * like the client mod folder. A folder made after start-up is seen at the next file system restart. */
+static void add_usermap_dirs_319(void)
+{
+    WIN32_FIND_DATAA fd;
+    HANDLE h;
+    char pattern[MAX_PATH], images[MAX_PATH];
+    int n = 0;
+    if (!g_um_root[0])
+        return;
+    _snprintf(pattern, sizeof pattern, "%s\\*", g_um_root);
+    pattern[sizeof pattern - 1] = 0;
+    h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
+            continue;
+        _snprintf(images, sizeof images, "%s\\%s\\images", g_um_root, fd.cFileName);
+        images[sizeof images - 1] = 0;
+        if (!is_dir(images))
+            continue;
+        add_game_dir_319(fd.cFileName, g_um_root);
+        n++;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    if (n && !g_um_prefix_len) {
+        char raw[MAX_PATH * 2];
+        _snprintf(raw, sizeof raw, "%s\\", g_um_root);
+        raw[sizeof raw - 1] = 0;
+        fs_spelling(g_um_prefix, sizeof g_um_prefix, raw);
+        g_um_prefix_len = strlen(g_um_prefix);
+    }
+    g_um_image_dirs = n;
+}
+
 static void __cdecl paths_hook(void)
 {
-    char mod[sizeof g_mod], path[MAX_PATH];
+    char mod[sizeof g_mod], path[MAX_PATH], left[MAX_PATH];
     g_orig_paths();
     EnterCriticalSection(&g_lock);
     strcpy(mod, g_mod);
+    strcpy(left, g_added); /* the mod this build drops, if it is another one */
     g_added[0] = 0;
     if (mod[0]) {
         _snprintf(path, sizeof path, "%s\\%s", g_root, mod);
@@ -377,23 +570,31 @@ static void __cdecl paths_hook(void)
     }
     if (g_319)
         set_prefix(g_added[0] ? g_added : NULL);
+    if (g_319)
+        add_usermap_dirs_319();
+    if (left[0] && _stricmp(left, g_added))
+        strcpy(path, left); /* reused as the "run client_off.cfg of" buffer below */
+    else
+        path[0] = 0;
     LeaveCriticalSection(&g_lock);
     InterlockedIncrement(&g_builds);
+    /* the client dvars a mod's scripts set stay set when it goes (client_off.cfg undoes them), whichever command, the
+     * server's r1_clientMod or a restart of the file system took it away */
+    if (path[0])
+        mod_client_off(path);
 }
 
 /* [r1-mod] mods_dir and client_mod from the r1-mod.ini next to the DLL */
 static void load_config(void)
 {
-    char dll[MAX_PATH], ini[MAX_PATH], def[MAX_PATH], mod[sizeof g_mod], *slash;
+    char dll[MAX_PATH], ini[MAX_PATH], def[MAX_PATH], mod[sizeof g_mod];
     size_t len;
-    GetModuleFileNameA(g_self, dll, sizeof dll);
-    slash = strrchr(dll, '\\');
-    if (slash)
-        slash[1] = 0;
+    r1_home_dir(dll, sizeof dll);
     ini_file(ini, sizeof ini, dll);
     _snprintf(def, sizeof def, "%smods", dll);
     def[sizeof def - 1] = 0;
     GetPrivateProfileStringA("r1-mod", "mods_dir", def, g_root, sizeof g_root, ini);
+    cfgpath_resolve(dll, g_root, sizeof g_root);
     len = strlen(g_root);
     while (len && (g_root[len - 1] == '\\' || g_root[len - 1] == '/'))
         g_root[--len] = 0;
@@ -401,6 +602,14 @@ static void load_config(void)
     _strlwr(mod);
     if (valid_name(mod))
         strcpy(g_mod, mod);
+    _snprintf(def, sizeof def, "%susermaps", dll);
+    def[sizeof def - 1] = 0;
+    GetPrivateProfileStringA("r1-mod", "usermaps_dir", def, g_um_root, sizeof g_um_root, ini);
+    cfgpath_resolve(dll, g_um_root, sizeof g_um_root);
+    len = strlen(g_um_root);
+    while (len && (g_um_root[len - 1] == '\\' || g_um_root[len - 1] == '/'))
+        g_um_root[--len] = 0;
+    g_unsigned_ok = GetPrivateProfileIntA("r1-mod", "unsigned_zones", 1, ini) != 0;
 }
 
 /* 3.19.26.22: the two path-builder calls and the two reader calls in the open loop. Patches once:
@@ -426,8 +635,12 @@ int fsmod_install_319(void)
     g_sites = readers == 2 ? builders + readers : builders;
     /* the zone hooks only matter with a mod folder; each one works on its own (the opens without the installed
      * check still override existing zones), and fsmod_report says how many were recognised */
-    if (g_sites == 4)
+    if (g_sites == 4) {
         g_zone_sites = install_zone_hooks_319();
+        um_rescan(0);
+        if (g_unsigned_ok && !patch_unsigned_zones(VA319_ZONE_UNSIGNED_JZ))
+            out("r1-mod: unsigned zone check not recognised at 0x%X, only signed zones load\n", VA319_ZONE_UNSIGNED_JZ);
+    }
     return g_sites;
 }
 
@@ -437,12 +650,20 @@ int fsmod_install(void)
     load_config();
     g_sites = patch_call(VA_FS_INIT_CALL, VA_FS_PATHS, (void *)paths_hook, (void **)&g_orig_paths);
     g_sites += patch_call(VA_FS_RESTART_CALL, VA_FS_PATHS, (void *)paths_hook, NULL);
+    /* Atlas zones are unsigned (IWffu100): the same refusal as on 3.19 (see "Zones written by Atlas" above) */
+    if (g_unsigned_ok && !patch_unsigned_zones(VA_QA_ZONE_UNSIGNED_JZ))
+        out("r1-mod: unsigned zone check not recognised at 0x%X, only signed zones load\n", VA_QA_ZONE_UNSIGNED_JZ);
     return g_sites;
 }
 
 const char *fsmod_dir(void)
 {
     return g_added[0] ? g_added : NULL;
+}
+
+const char *fsmod_current(void)
+{
+    return g_added[0] ? g_mod : NULL;
 }
 
 void fsmod_report(int sites)
@@ -454,6 +675,8 @@ void fsmod_report(int sites)
     if (g_319 && g_zone_sites != ZONE_SITES)
         out("r1-mod: zone open calls not recognised (%d of %d), mod folders serve no zones\n", g_zone_sites,
             ZONE_SITES);
+    if (g_319 && g_um_image_dirs)
+        out("r1-mod: %d usermaps folder(s) with images\\ added as search paths\n", g_um_image_dirs);
     if (g_added[0])
         out("r1-mod: client mod '%s' loaded from %s\n", g_mod, g_added);
     else if (g_mod[0] && !g_builds)
@@ -485,13 +708,71 @@ static void list_client_mods(void)
         out("  (no mod folders in %s)\n", g_root);
 }
 
-/* cx_clientmod                list the mods and show the loaded one
- * cx_clientmod <name> | off   load or unload a client mod now (vid_restart) and keep it for the next start */
-static void __cdecl cmd_cx_clientmod(void)
+/* Loads (want = a folder name) or unloads (want = "") the client mod. save: keep it in r1-mod.ini (client_mod=). In the
+ * lobby the file system restarts and vid_restart is queued; in a match the change waits for the lobby or the next start.
+ * Returns 0 when the hook is missing or the name is not a mod folder (the reason is printed), 1 when it was taken, 2 when
+ * the file system restarted too (the renderer reloads for a few seconds). */
+int fsmod_apply(const char *name, int save)
 {
     char want[sizeof g_mod], ini[MAX_PATH], path[MAX_PATH];
     int state;
     LONG before;
+    if (g_sites != g_expect) {
+        out("cx_clientmod: the file system hook is not installed (see r1-mod.log)\n");
+        return 0;
+    }
+    strncpy(want, name, sizeof want - 1);
+    want[sizeof want - 1] = 0;
+    _strlwr(want);
+    if (!strcmp(want, "off"))
+        want[0] = 0;
+    else if (!valid_name(want)) {
+        out("cx_clientmod: '%s' is not a folder name\n", name);
+        return 0;
+    } else {
+        _snprintf(path, sizeof path, "%s\\%s", g_root, want);
+        path[sizeof path - 1] = 0;
+        if (!is_dir(path)) {
+            out("cx_clientmod: no folder %s\n", path);
+            return 0;
+        }
+    }
+    EnterCriticalSection(&g_lock);
+    strcpy(g_mod, want);
+    LeaveCriticalSection(&g_lock);
+    if (save) {
+        ini_file(ini, sizeof ini, g_dir);
+        WritePrivateProfileStringA("r1-mod", "client_mod", want, ini);
+    }
+    __try {
+        state = *(volatile int *)va_connstate();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        state = -1;
+    }
+    if (state != 0) {
+        out("cx_clientmod: %s; it takes effect in the lobby (vid_restart) or at the next start\n",
+            save ? "saved" : "noted");
+        return 1;
+    }
+    before = g_builds;
+    __try {
+        ((void(__cdecl *)(int, int))A(g_319 ? VA319_FS_RESTART : VA_FS_RESTART))(0, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    if (g_builds == before) {
+        out("cx_clientmod: saved; the file system did not restart, so it takes effect at the next start\n");
+        return 1;
+    }
+    out("cx_clientmod: %s; file system restarted, reloading the renderer (vid_restart)\n",
+        g_added[0] ? g_added : "off");
+    Cbuf_AddText("vid_restart\n");
+    return 2;
+}
+
+/* cx_clientmod                list the mods and show the loaded one
+ * cx_clientmod <name> | off   load or unload a client mod now (vid_restart) and keep it for the next start */
+static void __cdecl cmd_cx_clientmod(void)
+{
     if (g_sites != g_expect) {
         out("cx_clientmod: the file system hook is not installed (see r1-mod.log)\n");
         return;
@@ -503,50 +784,8 @@ static void __cdecl cmd_cx_clientmod(void)
         out("cx_clientmod <name> loads one (vid_restart), cx_clientmod off unloads it\n");
         return;
     }
-    strncpy(want, Cmd_Argv(1), sizeof want - 1);
-    want[sizeof want - 1] = 0;
-    _strlwr(want);
-    if (!strcmp(want, "off"))
-        want[0] = 0;
-    else if (!valid_name(want)) {
-        out("cx_clientmod: '%s' is not a folder name\n", Cmd_Argv(1));
-        return;
-    } else {
-        _snprintf(path, sizeof path, "%s\\%s", g_root, want);
-        path[sizeof path - 1] = 0;
-        if (!is_dir(path)) {
-            out("cx_clientmod: no folder %s\n", path);
-            return;
-        }
-    }
-    EnterCriticalSection(&g_lock);
-    strcpy(g_mod, want);
-    LeaveCriticalSection(&g_lock);
-    if (Cmd_Argc() < 3 || strcmp(Cmd_Argv(2), "server")) { /* "server": asked for by r1_clientMod, not saved */
-        ini_file(ini, sizeof ini, g_dir);
-        WritePrivateProfileStringA("r1-mod", "client_mod", want, ini);
-    }
-    __try {
-        state = *(volatile int *)va_connstate();
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        state = -1;
-    }
-    if (state != 0) {
-        out("cx_clientmod: saved; it takes effect in the lobby (vid_restart) or at the next start\n");
-        return;
-    }
-    before = g_builds;
-    __try {
-        ((void(__cdecl *)(int, int))A(g_319 ? VA319_FS_RESTART : VA_FS_RESTART))(0, 0);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    if (g_builds == before) {
-        out("cx_clientmod: saved; the file system did not restart, so it takes effect at the next start\n");
-        return;
-    }
-    out("cx_clientmod: %s; file system restarted, reloading the renderer (vid_restart)\n",
-        g_added[0] ? g_added : "off");
-    Cbuf_AddText("vid_restart\n");
+    /* "server" as a third word: asked for by r1_clientMod, not saved */
+    fsmod_apply(Cmd_Argv(1), Cmd_Argc() < 3 || strcmp(Cmd_Argv(2), "server"));
 }
 
 /* Search path list (sub_626230 walks it, first node first): node {next, dir, iwd, ?, language}; a directory node
@@ -625,6 +864,27 @@ static int engine_fopen_read(const char *name, int *handle)
     return r;
 }
 
+/* cx_usermaps            list the usermap zones (usermaps_dir\<folder>\*.ff) and say whether unsigned zones load
+ * cx_usermaps rescan     index the folders again (a zone added while the game runs) */
+static void __cdecl cmd_cx_usermaps(void)
+{
+    int i;
+    if (!g_319 || g_zone_sites != ZONE_SITES) {
+        out("cx_usermaps: needs the 3.19 zone hooks (see r1-mod.log)\n");
+        return;
+    }
+    if (Cmd_Argc() >= 2 && !_stricmp(Cmd_Argv(1), "rescan"))
+        um_rescan(1);
+    out("usermaps in %s; unsigned zones %s\n", g_um_root,
+        g_unsigned_patched ? "load" : g_unsigned_ok ? "are refused (check not patched)" : "are refused (unsigned_zones=0)");
+    EnterCriticalSection(&g_lock);
+    for (i = 0; i < g_um_count; i++)
+        out("  %-32s %s\n", g_um_zones[i].name, g_um_zones[i].path);
+    if (!g_um_count)
+        out("  (no zones; put <map>.ff in %s\\<map>\\)\n", g_um_root);
+    LeaveCriticalSection(&g_lock);
+}
+
 /* cx_fspath   the search paths, highest priority first */
 static void __cdecl cmd_cx_fspath(void)
 {
@@ -698,7 +958,7 @@ static DWORD WINAPI server_mod_thread(LPVOID param)
     target[sizeof target - 1] = 0;
     out("r1-mod: this server uses client mod '%s': loading it and rejoining\n", name);
     Cbuf_AddText("disconnect\n");
-    for (waited = 0; *(volatile int *)A(VA_CONNSTATE) != 0 && waited < 15000; waited += 100)
+    for (waited = 0; *(volatile int *)va_connstate() != 0 && waited < 15000; waited += 100)
         Sleep(100);
     Sleep(1500);
     builds = g_builds;
@@ -729,7 +989,7 @@ void fsmod_keep(void)
     if (!g_server_mod_dvar || g_sites != g_expect)
         return;
     __try {
-        state = *(volatile int *)A(VA_CONNSTATE);
+        state = *(volatile int *)va_connstate();
         value = *(const char **)(g_server_mod_dvar + 0x0C);
         strncpy(want, value ? value : "", sizeof want - 1);
         want[sizeof want - 1] = 0;
@@ -762,14 +1022,15 @@ void fsmod_keep(void)
 }
 
 /* cx_fsmodinit: registers r1_clientMod on the game thread (queued once at start: Dvar_Register* keeps state in the
- * caller's thread-local storage). QA only: on 3.19 the dvar is not registered, so fsmod_keep does nothing there. */
+ * caller's thread-local storage). Both builds: the dvar value is at +0x0C in each, and the server's "s r1_clientMod"
+ * match variable sets it like the movement dvars. */
 static void __cdecl cmd_cx_fsmodinit(void)
 {
     typedef unsigned char *(__cdecl *reg_string_t)(const char *, const char *, int, const char *);
-    if (g_server_mod_dvar || g_319) /* the registrar address is QA's */
+    if (g_server_mod_dvar || g_sites != g_expect)
         return;
-    g_server_mod_dvar = ((reg_string_t)A(VA_DVAR_REGISTER_STRING))("r1_clientMod", "", 0,
-                                                                    "Client mod the server uses (set by the server)");
+    g_server_mod_dvar = ((reg_string_t)A(g_319 ? EA319_DVAR_REGISTER_STRING : VA_DVAR_REGISTER_STRING))(
+        "r1_clientMod", "", 0, "Client mod the server uses (set by the server)");
 }
 
 void fsmod_start(void)
@@ -781,6 +1042,7 @@ void fsmod_register(void)
 {
     command_add("cx_clientmod", cmd_cx_clientmod);
     command_add("cx_fspath", cmd_cx_fspath);
+    command_add("cx_usermaps", cmd_cx_usermaps);
     command_add("cx_fsfind", cmd_cx_fsfind);
     command_add("cx_fsmodinit", cmd_cx_fsmodinit);
 }

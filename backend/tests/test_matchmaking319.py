@@ -41,11 +41,13 @@ def ds_args(target, text):
 class SessionRecordTests(unittest.TestCase):
     def test_advertised_room(self):
         self.assertEqual(mm.parse_session(ADVERTISE, mm.ADVERTISE_TASK),
-                         {'capacity': 12, 'map_crc': MP_HIGHRISE, 'mode_crc': CHA, 'channel': 0xd0242a38009ba471})
+                         {'capacity': 12, 'map_crc': MP_HIGHRISE, 'mode_crc': CHA, 'playlist': 0xFFFFFFFF,
+                          'channel': 0xd0242a38009ba471})
 
     def test_updated_room(self):
         self.assertEqual(mm.parse_session(UPDATE, mm.UPDATE_TASK),
-                         {'capacity': 6, 'map_crc': MP_VILLAGE, 'mode_crc': DM, 'channel': 0xd0242a38009ba470})
+                         {'capacity': 6, 'map_crc': MP_VILLAGE, 'mode_crc': DM, 'playlist': 0xFFFFFFFF,
+                          'channel': 0xd0242a38009ba470})
 
     def test_garbage_is_none(self):
         self.assertIsNone(mm.parse_session(b'\x08\x01', mm.ADVERTISE_TASK))
@@ -137,11 +139,19 @@ class RoomMessageTests(unittest.TestCase):
 class HandlerTests(unittest.TestCase):
     def setUp(self):
         self.events = []
-        server = types.SimpleNamespace(game_server=('127.0.0.1', 28963), join_password='', rcon_password='pw')
+        patch = mock.patch.object(lobby, 'PRIVATE_SERVER', lobby.PRIVATE_SERVER.with_name('no-such-private.txt'))
+        patch.start()
+        self.addCleanup(patch.stop)
+        server = types.SimpleNamespace(game_server=('127.0.0.1', 28963), join_password='', rcon_password='pw',
+                                       prepare_game_server=True)
         self.sent = []
         self.handler = types.SimpleNamespace(server=server, _send=lambda t, body: self.sent.append((t, body)))
         self.handler._answer_server_search = \
             lambda *a: lobby.LobbyHandler._answer_server_search(self.handler, *a)
+        self.handler._private_override = lambda: lobby.LobbyHandler._private_override(self.handler)
+        self.handler._private_job = lambda *a: lobby.LobbyHandler._private_job(self.handler, *a)
+        self.handler._owned = lambda *a: lobby.LobbyHandler._owned(self.handler, *a)
+        self.handler._private_settings = lambda *a: lobby.LobbyHandler._private_settings(self.handler, *a)
         self.player = types.SimpleNamespace(name='tetra')
 
     def call(self, service, task, args):
@@ -190,6 +200,34 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual([c.args[2] for c in rcon.call_args_list],
                          ['scr_cha_timelimit 20'])
 
+    def test_devmap_room_keeps_the_devmap_map(self):
+        # the client's devmap: its room names the room's default map and no mode; the server keeps mp_nuked / war
+        import tempfile, pathlib
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'private_server.txt'
+            path.write_text('127.0.0.1 28970 secret mp_nuked war\n', encoding='utf-8')
+            with mock.patch.object(lobby, 'PRIVATE_SERVER', path), \
+                    mock.patch.object(mm, 'query_status', return_value={'mapname': 'mp_nuked'}):
+                self.call(21, 1, ADVERTISE)                     # cha on mp_highrise
+                self.search()
+                self.assertEqual(self.prepare_call.args[:4], (('127.0.0.1', 28970), 'secret', 'mp_nuked', 'war'))
+                self.assertEqual(self.prepare_call.kwargs['map_command'], 'devmap')
+                with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+                    self.call(6, 14, ds_args(1, MMSTART))       # names mp_highrise / cha
+                self.assertEqual([c.args[1:] for c in rcon.call_args_list], [('secret', 'scr_war_timelimit 20')])
+
+    def test_private_override_file_forms(self):
+        import tempfile, pathlib
+        alive = lambda server, timeout: True
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'p.txt'
+            path.write_text('127.0.0.1 28970 pw\n', encoding='utf-8')
+            self.assertEqual(mm.private_override(path, alive), (('127.0.0.1', 28970), 'pw', None))
+            path.write_text('127.0.0.1 28970 - mp_nuked war\n', encoding='utf-8')
+            self.assertEqual(mm.private_override(path, alive), (('127.0.0.1', 28970), '', ('mp_nuked', 'war')))
+            path.write_text('127.0.0.1 28970 pw mp;quit war\n', encoding='utf-8')
+            self.assertEqual(mm.private_override(path, alive)[2], None)
+
     def test_prepare_server(self):
         clock = iter(range(100))
         states = iter([{'mapname': 'mp_raid', 'g_gametype': 'war'}, None, None, {'mapname': 'mp_dome'}])
@@ -213,6 +251,219 @@ class HandlerTests(unittest.TestCase):
                                    rcon=lambda *a: None, clock=lambda: next(clock), sleep=lambda s: None)
         self.assertEqual(result, 'failed')
 
+    def test_zombies_room_goes_to_zm_server(self):
+        self.handler.server.zm_game_server = ('127.0.0.1', 28966)
+        self.call(21, 1, ADVERTISE)
+        self.handler.room_choice = ('zm_prototype_sh', 'zm')
+        reply = self.search()
+        self.assertEqual(self.prepare_call.args[:4], (('127.0.0.1', 28966), 'pw', 'zm_prototype_sh', 'zm'))
+        self.assertEqual(self.handler.match_server, ('127.0.0.1', 28966))
+        self.assertEqual(len(reply), 1)
+        # an mp room still goes to --game-server
+        self.handler.room_choice = ('mp_dome', 'dm')
+        self.search()
+        self.assertEqual(self.prepare_call.args[0], ('127.0.0.1', 28963))
+
+    def on_demand(self):
+        """--game-server auto: no fixed server, a stub custom game manager."""
+        calls = []
+
+        class Custom:
+            addr = ('127.0.0.1', 28971)
+            password = 'r1cfresh'
+
+            def owns(self, addr):
+                return tuple(addr) == self.addr
+
+            def ensure(self, map_name, mode):
+                calls.append((map_name, mode))
+                return self.addr, self.password, 'started'
+
+        self.handler.server.game_server = None
+        self.handler.server.custom_games = Custom()
+        return calls
+
+    def test_custom_game_starts_its_own_server(self):
+        calls = self.on_demand()
+        self.call(21, 1, ADVERTISE)
+        self.call(21, 12, UPDATE)
+        reply = self.search()
+        self.assertEqual(calls, [('mp_village', 'dm')])
+        self.assertIsNone(self.prepare_call)                    # started on the map: no rcon map change
+        self.assertEqual(self.handler.match_server, ('127.0.0.1', 28971))
+        self.assertEqual(len(reply), 1)
+        prepared = [kw for name, kw in self.events if name == 'server_prepared']
+        self.assertEqual((prepared[-1]['state'], prepared[-1]['on_demand']), ('started', True))
+        # mmstart on that server uses its own rcon password
+        with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            self.call(6, 14, ds_args(reply[0][6][1], MMSTART))
+        self.assertTrue(rcon.call_args_list)
+        self.assertEqual({c.args[:2] for c in rcon.call_args_list}, {(('127.0.0.1', 28971), 'r1cfresh')})
+        # its mmstart names mp_highrise / cha; the server stays on the map it was started on (no map command)
+        self.assertEqual([c.args[2] for c in rcon.call_args_list], ['scr_dm_timelimit 20'])
+
+    def test_custom_game_without_a_map_gets_no_server(self):
+        calls = self.on_demand()
+        self.handler.room_session = {'map_crc': 0xFFFFFFFF, 'mode_crc': 1, 'capacity': 12, 'playlist': 0}
+        with mock.patch.object(mm, 'query_status', return_value={'mapname': 'mp_raid', 'g_gametype': 'war'}):
+            self.assertEqual(self.search(), [])
+        self.assertEqual(calls, [])
+
+    def test_custom_game_failure_is_no_server(self):
+        self.on_demand()
+
+        def fail(map_name, mode):
+            raise RuntimeError('did not start')
+        self.handler.server.custom_games.ensure = fail
+        self.call(21, 1, ADVERTISE)
+        self.assertEqual(self.search(), [])
+        self.assertIn('server_search_failed', [name for name, _ in self.events])
+
+    def test_custom_zombies_needs_the_zm_server(self):
+        calls = self.on_demand()
+        self.call(21, 1, ADVERTISE)
+        self.handler.room_choice = ('zm_prototype_sh', 'zm')
+        self.assertEqual(self.search(), [])
+        self.assertEqual(calls, [])
+        self.handler.server.zm_game_server = ('127.0.0.1', 28966)
+        self.assertEqual(len(self.search()), 1)
+        self.assertEqual(self.prepare_call.args[:2], (('127.0.0.1', 28966), 'pw'))
+        self.assertEqual(calls, [])
+
+    def test_map_command_room_is_readied_and_starts_on_its_map(self):
+        import threading
+        from local_auth import control
+        calls = self.on_demand()
+        server = self.handler.server
+        server.private_lock = threading.Lock()
+        server.private_record, server.private_inactive_since = None, 0.0
+        job = control.Job('c1', 'custom_game')
+        server.custom_record = {'choice': ('mp_overgrown', 'dm'), 'job': job, 'active': True}
+        self.handler.user_id, self.handler.channel_id = 7, 9
+        results, pushes = self.call(21, 1, ADVERTISE)                  # the room names mp_highrise / cha
+        self.assertEqual(len(pushes), 1)                                # Ready consent from the backend
+        self.assertEqual(len(self.search()), 1)
+        self.assertEqual(calls, [('mp_overgrown', 'dm')])
+        self.assertEqual([s for _, s, _ in job.states], ['prepared'])
+
+    def test_devmap_wins_over_on_demand(self):
+        import tempfile, pathlib
+        calls = self.on_demand()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'private_server.txt'
+            path.write_text('127.0.0.1 28970 secret mp_nuked war\n', encoding='utf-8')
+            with mock.patch.object(lobby, 'PRIVATE_SERVER', path), \
+                    mock.patch.object(mm, 'query_status', return_value={'mapname': 'mp_nuked'}):
+                self.call(21, 1, ADVERTISE)
+                self.search()
+        self.assertEqual(self.prepare_call.args[:2], (('127.0.0.1', 28970), 'secret'))
+        self.assertEqual(calls, [])
+
+    PLAYLISTS = ('version 2712\ngametype zm\nname MPUI_ZOMBIE\nscript zm\nplaylist 244\ncategory 22\n'
+                 'name english "Factory - Normal"\nrule 3265 4\nzm_factory_sh,zm,1\n'
+                 'playlist 236\ncategory 22\nname english "Random Map - Normal"\nzm_asylum_sh,zm,1\n'
+                 'zm_prototype_sh,zm,1\nplaylist 31\ncategory 102\nmp_crash_tropical,ffa,1\n')
+
+    def test_playlist_choice(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'pl.info')
+            with open(path, 'w') as f:
+                f.write(self.PLAYLISTS)
+            self.assertEqual(mm.playlist_choice(path, 244), ('zm_factory_sh', 'zm'))
+            self.assertEqual(mm.playlist_choice(path, 31), ('mp_crash_tropical', 'ffa'))
+            self.assertIn(mm.playlist_choice(path, 236), [('zm_asylum_sh', 'zm'), ('zm_prototype_sh', 'zm')])
+            self.assertIsNone(mm.playlist_choice(path, 999))
+            self.assertIsNone(mm.playlist_choice(os.path.join(d, 'missing.info'), 244))
+        self.assertIsInstance(mm.parse_session(ADVERTISE, 1)['playlist'], int)
+
+    def test_zombie_siege_room_resolved_by_playlist(self):
+        # live 2026-11-18: Zombie Siege / Factory - Normal advertises map 0xFFFFFFFF, a mode crc no name matches and
+        # playlist 244; the backend used to fall back to what the multiplayer server ran (Zombie Hunter -> 181)
+        import tempfile, pathlib
+        self.handler.server.zm_game_server = ('127.0.0.1', 28966)
+        self.call(21, 1, ADVERTISE)
+        self.handler.room_session = dict(self.handler.room_session, map_crc=0xFFFFFFFF, mode_crc=3615625517,
+                                         playlist=244)
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / 'mp_playlists_shipRetail_release.info').write_text(self.PLAYLISTS)
+            with mock.patch.object(lobby, 'PUBLISHER_ROOT_319', pathlib.Path(d)), \
+                    mock.patch.object(mm, 'query_status', return_value={'mapname': 'mp_deathmarch_chap1',
+                                                                         'g_gametype': 'zhunt'}):
+                reply = self.search()
+        self.assertEqual(self.prepare_call.args[:4], (('127.0.0.1', 28966), 'pw', 'zm_factory_sh', 'zm'))
+        self.assertEqual(len(reply), 1)
+        self.assertEqual(self.handler.prepared, ('zm_factory_sh', 'zm'))
+        self.assertIn('room_playlist_resolved', [name for name, _ in self.events])
+
+    def test_unsupported_mode_from_server_state_gets_no_server(self):
+        # "any" room, no playlist we know: the fallback would take the zhunt the mp server happens to run
+        import tempfile, pathlib
+        self.call(21, 1, ADVERTISE)
+        self.handler.room_session = dict(self.handler.room_session, map_crc=0xFFFFFFFF, mode_crc=3615625517,
+                                         playlist=0)
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(lobby, 'PUBLISHER_ROOT_319', pathlib.Path(d)), \
+                    mock.patch.object(mm, 'query_status', return_value={'mapname': 'mp_deathmarch_chap1',
+                                                                         'g_gametype': 'zhunt'}):
+                self.assertEqual(self.search(), [])
+        self.assertIsNone(self.prepare_call)
+
+    def test_unsupported_mode_gets_no_server(self):
+        # a Zombie Hunter room (live 2026-11-18: sent to the mp server, the join ended in 181 ... 1159 1224)
+        self.call(21, 1, ADVERTISE)
+        self.handler.room_choice = ('mp_deathmarch_chap1', 'zhunt')
+        self.assertEqual(self.search(), [])
+        self.assertIsNone(self.prepare_call)
+        self.assertIn('room_mode_unsupported', [name for name, _ in self.events])
+        # and an mmstart naming it changes nothing on the server
+        with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            self.call(6, 14, ds_args(1, 'mmstart sv_resetServer; g_gametype zhunt; map mp_deathmarch_chap1;'))
+        rcon.assert_not_called()
+        self.assertIn('match_start_refused', [name for name, _ in self.events])
+
+    def test_shared_server_room_for_another_map_gets_no_server(self):
+        # --shared-game-server: no rcon, and a room for another map than the server runs gets no server (the client
+        # would load the room's map against the server's: WIN_MAPBSP_ERROR)
+        self.handler.server.prepare_game_server = False
+        self.call(21, 1, ADVERTISE)
+        self.call(21, 12, UPDATE)                                # the room asks for mp_village / dm
+        with mock.patch.object(mm, 'query_status', return_value={'mapname': 'mp_nuked', 'g_gametype': 'war'}), \
+                mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            reply = self.search()
+        self.assertEqual(reply, [])
+        self.assertIsNone(self.prepare_call)
+        rcon.assert_not_called()
+        self.assertIn('room_map_differs_shared_server', [name for name, _ in self.events])
+
+    def test_shared_server_room_on_its_map_joins_without_rcon(self):
+        self.handler.server.prepare_game_server = False
+        self.call(21, 1, ADVERTISE)
+        self.call(21, 12, UPDATE)                                # mp_village / dm
+        with mock.patch.object(mm, 'query_status', return_value={'mapname': 'mp_village', 'g_gametype': 'dm'}), \
+                mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            reply = self.search()
+            self.assertEqual(len(reply), 1)
+            self.assertIsNone(self.prepare_call)
+            self.call(6, 14, ds_args(reply[0][6][1], MMSTART))
+        rcon.assert_not_called()
+        self.assertIn('match_start_not_owned', [name for name, _ in self.events])
+
+    def test_game_server_is_owned_by_default(self):
+        del self.handler.server.prepare_game_server
+        self.assertTrue(lobby.LobbyHandler._owned(self.handler, ('127.0.0.1', 28963)))
+
+    def test_zombies_server_is_always_owned(self):
+        self.handler.server.prepare_game_server = False
+        self.handler.server.zm_game_server = ('127.0.0.1', 28966)
+        handler = self.handler
+        self.assertTrue(lobby.LobbyHandler._owned(handler, ('127.0.0.1', 28966)))
+        self.assertFalse(lobby.LobbyHandler._owned(handler, ('127.0.0.1', 28963)))
+        self.assertTrue(lobby.LobbyHandler._owned(handler, ('127.0.0.1', 28970),
+                                                  (('127.0.0.1', 28970), 'pw', None)))
+        handler.server.prepare_game_server = True
+        self.assertTrue(lobby.LobbyHandler._owned(handler, ('127.0.0.1', 28963)))
+
     def test_failed_map_gives_no_server(self):
         self.call(21, 1, ADVERTISE)
         self.assertEqual(self.search(prepare='failed'), [])
@@ -221,6 +472,21 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(mm.name_for_crc(MP_VILLAGE, mm.KNOWN_MAPS), 'mp_village')
         self.assertEqual(mm.name_for_crc(CHA, mm.KNOWN_MODES), 'cha')
         self.assertIsNone(mm.name_for_crc(1, mm.KNOWN_MAPS))
+
+    def test_zombies_names(self):
+        import tempfile, os, zlib
+        # a Zombie Siege room names zm_prototype_sh / zm by CRC; both must resolve
+        self.assertEqual(mm.name_for_crc(zlib.crc32(b'zm_prototype_sh'), mm.KNOWN_MAPS), 'zm_prototype_sh')
+        self.assertEqual(mm.name_for_crc(zlib.crc32(b'zm'), mm.KNOWN_MODES), 'zm')
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'pl.info')
+            with open(path, 'w') as f:
+                f.write('gametype zm\nname MPUI_ZOMBIE\nscript zm\nplaylist 1\nzm_asylum_sh,zm,1\nmp_dome,dm,1\n')
+            maps, modes = mm.names_from_playlists(path)
+        self.assertEqual(maps, {'zm_asylum_sh', 'mp_dome'})
+        self.assertIn('zm', modes)
+        # a settings message naming a zm map (bit-packed names: unshifted here)
+        self.assertEqual(mm.room_choice(b'\x00\x00zm_sumpf_sh\x00zm\x00\x00'), ('zm_sumpf_sh', 'zm'))
 
     def test_server_messages_routed_by_host(self):
         # 6/14 is also the friends service's player-message task; only the handed-out host's go to matchmaking

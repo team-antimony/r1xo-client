@@ -21,7 +21,7 @@ Handle() returns the reply results, an error code and a list of pushes (recipien
 lobby delivers to whichever of those players are connected.
 """
 import base64
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 import sqlite3
 import threading
@@ -71,30 +71,62 @@ def presence_push(user_id, status, data):
 
 
 class Friends319:
-    def __init__(self, path, *, is_online=None):
+    def __init__(self, path, *, is_online=None, persistent=False):
         """is_online(user_id) -> bool: whether that player has a lobby connection now."""
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.is_online = is_online or (lambda user_id: False)
         self.presence = {}                    # user id -> (status, data), from 68/3
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.executescript(
-                'CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, name TEXT NOT NULL);'
-                'CREATE TABLE IF NOT EXISTS friendships (low_id INTEGER, high_id INTEGER, created INTEGER,'
-                ' PRIMARY KEY (low_id, high_id));'
-                'CREATE TABLE IF NOT EXISTS proposals (requester INTEGER, recipient INTEGER, message BLOB,'
-                ' created INTEGER, PRIMARY KEY (requester, recipient));'
-                'CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient INTEGER,'
-                ' sender INTEGER, kind INTEGER, created INTEGER);')
+        self._conn = None
+        conn = sqlite3.connect(self.path, check_same_thread=False)
+        try:
+            conn.execute('PRAGMA journal_mode=WAL')
+            conn.execute('PRAGMA synchronous=NORMAL')
+            conn.execute('PRAGMA busy_timeout=5000')
+            with conn:
+                conn.executescript(
+                    'CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, name TEXT NOT NULL);'
+                    'CREATE TABLE IF NOT EXISTS friendships (low_id INTEGER, high_id INTEGER, created INTEGER,'
+                    ' PRIMARY KEY (low_id, high_id));'
+                    'CREATE TABLE IF NOT EXISTS proposals (requester INTEGER, recipient INTEGER, message BLOB,'
+                    ' created INTEGER, PRIMARY KEY (requester, recipient));'
+                    'CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient INTEGER,'
+                    ' sender INTEGER, kind INTEGER, created INTEGER);')
+            if persistent:
+                self._conn = conn
+                conn = None
+        finally:
+            if conn is not None:
+                conn.close()
+
+    @contextmanager
+    def _use_conn(self):
+        if self._conn is not None:
+            with self._conn:
+                yield self._conn
+        else:
+            with closing(sqlite3.connect(self.path)) as conn, conn:
+                conn.execute('PRAGMA synchronous=NORMAL')
+                conn.execute('PRAGMA busy_timeout=5000')
+                yield conn
+
+    def close(self):
+        with self.lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     # ---------- state ----------
-    def _db(self):
-        return closing(sqlite3.connect(self.path))
-
     def register(self, user_id, name):
         """Remember a player's name when they log in (the name lookup and friend records use it)."""
-        with self.lock, self._db() as conn, conn:
+        with self.lock, self._use_conn() as conn:
             conn.execute('INSERT OR REPLACE INTO users VALUES (?, ?)', (user_id, clean_name(name)))
 
     @staticmethod
@@ -106,8 +138,17 @@ class Friends319:
         row = conn.execute('SELECT name FROM users WHERE user_id = ?', (user_id,)).fetchone()
         return row[0] if row else 'player'
 
+    @staticmethod
+    def _names(conn, user_ids):
+        ids = sorted(set(user_ids))
+        if not ids:
+            return {}
+        placeholders = ','.join('?' * len(ids))
+        rows = conn.execute('SELECT user_id, name FROM users WHERE user_id IN (%s)' % placeholders, ids).fetchall()
+        return {uid: name for uid, name in rows}
+
     def friends_of(self, user_id):
-        with self.lock, self._db() as conn:
+        with self.lock, self._use_conn() as conn:
             return self._friends(conn, user_id)
 
     @staticmethod
@@ -162,7 +203,7 @@ class Friends319:
             values = read_values(args) if (service, task) != (9, 29) else []
         except (ValueError, IndexError):
             values = []
-        with self.lock, self._db() as conn, conn:
+        with self.lock, self._use_conn() as conn:
             return self._handle(conn, service, task, values, user_id, name, now)
 
     def _handle(self, conn, service, task, values, me, my_name, now):
@@ -171,14 +212,16 @@ class Friends319:
         if service == 9 and task in (5, 30):               # friends list
             limit = values[0] if values else MAX_FRIENDS
             ids = self._friends(conn, me)[:max(0, min(limit, MAX_FRIENDS))]
-            records = tuple(friend_record(f, self._name(conn, f), self.is_online(f)) for f in ids)
+            names = self._names(conn, ids)
+            records = tuple(friend_record(f, names.get(f, 'player'), self.is_online(f)) for f in ids)
             return records, 0, [], {'friends': len(records)}
         if service == 9 and task in (14, 33, 12, 32):      # incoming / outgoing proposals
             incoming = task in (14, 33)
             col, other = ('recipient', 'requester') if incoming else ('requester', 'recipient')
             rows = conn.execute('SELECT %s, message FROM proposals WHERE %s = ? ORDER BY created LIMIT 100'
                                 % (other, col), (me,)).fetchall()
-            records = tuple(proposal_record(o, self._name(conn, o), m) for o, m in rows)
+            names = self._names(conn, [o for o, _ in rows])
+            records = tuple(proposal_record(o, names.get(o, 'player'), m) for o, m in rows)
             return records, 0, [], {'proposals': len(records), 'incoming': incoming}
         if service == 9 and task == 1:                     # propose
             if not u64s:
@@ -189,9 +232,10 @@ class Friends319:
                 return (), ERR_SELF, [], {}
             if not conn.execute('SELECT 1 FROM users WHERE user_id = ?', (target,)).fetchone():
                 return (), ERR_SERVICE, [], {'reason': 'unknown player'}
-            if target in self._friends(conn, me):
+            my_friends = self._friends(conn, me)
+            if target in my_friends:
                 return (), ERR_EXISTS, [], {}
-            if len(self._friends(conn, me)) >= MAX_FRIENDS:
+            if len(my_friends) >= MAX_FRIENDS:
                 return (), ERR_FULL, [], {}
             if len(self._friends(conn, target)) >= MAX_FRIENDS:
                 return (), ERR_REMOTE_FULL, [], {}
@@ -240,7 +284,8 @@ class Friends319:
             consume = len(ints) > 2 and ints[2]
             rows = conn.execute('SELECT id, sender, kind FROM notices WHERE recipient = ? ORDER BY id LIMIT ? '
                                 'OFFSET ?', (me, max(1, min(limit, 100)), offset)).fetchall()
-            records = tuple(notice_record(k, i, s, self._name(conn, s)) for i, s, k in rows)
+            names = self._names(conn, [s for _, s, _ in rows])
+            records = tuple(notice_record(k, i, s, names.get(s, 'player')) for i, s, k in rows)
             if consume and rows:
                 conn.executemany('DELETE FROM notices WHERE recipient = ? AND id = ?', [(me, r[0]) for r in rows])
             return records, 0, [], {'notices': len(records)}

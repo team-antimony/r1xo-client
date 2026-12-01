@@ -1,17 +1,23 @@
 <!DOCTYPE html>
 <!-- r1-mod welcome page: the body of one notice in the 3.19 client's notice ("mail") panel, which draws its own
-     title bar above it and lists other notices beside it. So it reads like a letter: one column, top to bottom,
-     scrolling when it is long. The panel is Chromium 49 (probe 2026-11-17): ES6, CSS animations and flexbox yes;
-     CSS grid and async no. motd.py replaces the R1_DATA marker below with this session's JSON. English only. -->
+     title bar above it and lists other notices beside it. The panel is Chromium 49 (probe 2026-11-17: ES6, CSS
+     animations and flexbox yes; CSS grid and async no; viewport reported 1024x768).
+     The page fills the web view exactly and never scrolls: every size is in rem, and fit() picks the root font
+     size from the viewport (designed at 1024x768 = 15px), then steps it down until nothing overflows.
+     No text on the page names a version: motd.py replaces the R1_DATA marker below with this session's JSON
+     (release, channel, game build, page strings, notes, tips). English only. -->
 <html><head><meta charset="utf-8"><title>r1-mod</title>
 <style>
 /* Themed after the game's splash and key art: near-black, cold blue-grey smoke, slow snow, a heavy white
    wordmark, one vivid royal-blue accent, wide-tracked capitals like its "O N L I N E". */
 :root { --bg: #05080c; --line: rgba(150,185,210,0.16); --blue: #2f6cff; --blue2: #5b8cff; --ice: #a9c3d4;
   --text: #c9d3da; --dim: #6c7c88; --green: #5fd38a; --red: #e5555f; }
+html { font-size: 15px; }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text);
-  font: 15px/1.4 Bahnschrift, "Arial Narrow", "Segoe UI", sans-serif; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+  font-family: Bahnschrift, "Arial Narrow", "Segoe UI", sans-serif; line-height: 1.4; }
+body { font-size: 1rem; }
+::-webkit-scrollbar { display: none; }
 #smoke { position: fixed; left: -15%; top: 0; width: 130%; height: 100%; z-index: 0; pointer-events: none;
   will-change: transform; animation: drift 46s ease-in-out infinite alternate; }
 @keyframes drift { from { transform: translate3d(-4%, 0, 0); } to { transform: translate3d(4%, -2%, 0); } }
@@ -19,49 +25,60 @@ html, body { margin: 0; background: var(--bg); color: var(--text);
 body::after { content: ""; position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 0; pointer-events: none;
   background: radial-gradient(ellipse at 50% 120%, rgba(120,160,190,0.16), transparent 60%),
               radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.7) 100%); }
-.letter { position: relative; z-index: 1; max-width: 900px; padding: 12px 24px 14px; }
+
+/* the letter is exactly the viewport: header, two columns that take the rest, footer on the bottom edge */
+.letter { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 1; display: flex; flex-direction: column;
+  padding: 0.8rem 1.6rem 0.75rem; }
+.cols { flex: 1; min-height: 0; display: flex; margin-top: 0.2rem; }
+.col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.col + .col { margin-left: 2rem; }
+.col.main { flex: 1.25; }
 
 /* header line */
-.top { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--dim);
-  letter-spacing: 3px; }
-.tag { font: 900 15px "Arial Black", Impact, sans-serif; letter-spacing: 1px; color: #fff; }
+.top { flex: none; display: flex; align-items: center; justify-content: space-between; font-size: 0.87rem;
+  color: var(--dim); letter-spacing: 0.2rem; }
+.tag { font: 900 1rem "Arial Black", Impact, sans-serif; letter-spacing: 0.07rem; color: #fff; }
 .tag b { color: var(--blue2); font-weight: inherit; }
-.rule { position: relative; height: 1px; margin: 7px 0 10px; background: var(--line); overflow: hidden; }
+.chan { margin-left: 0.6rem; padding: 0 0.4rem; font: 0.8rem Bahnschrift, "Arial Narrow", sans-serif;
+  letter-spacing: 0.15rem; color: #fff; background: var(--blue); vertical-align: 0.1rem; }
+.rule { flex: none; position: relative; height: 1px; margin: 0.47rem 0 0.67rem; background: var(--line); overflow: hidden; }
 .rule::after { content: ""; position: absolute; top: 0; bottom: 0; width: 160px; left: -160px;
   background: linear-gradient(90deg, transparent, var(--ice), transparent); animation: sweep 7s ease-in-out 1s infinite; }
 @keyframes sweep { 0% { left: -160px; } 30%, 100% { left: 100%; } }
 
-h1 { margin: 0; font: 900 26px/1.15 "Arial Black", Impact, sans-serif; color: #fff; letter-spacing: 0.5px;
-  text-shadow: 0 2px 14px rgba(0,0,0,0.8); }
+h1 { flex: none; margin: 0; font: 900 1.73rem/1.15 "Arial Black", Impact, sans-serif; color: #fff;
+  letter-spacing: 0.03rem; text-shadow: 0 2px 14px rgba(0,0,0,0.8); }
 h1 .name { color: var(--blue2); text-shadow: 0 0 18px rgba(47,108,255,0.55); }
-.intro { margin: 2px 0 0; color: var(--dim); letter-spacing: 0.3px; }
+.intro { flex: none; margin: 0.15rem 0 0; color: var(--dim); letter-spacing: 0.02rem; }
 
-h2 { display: flex; align-items: center; margin: 14px 0 5px; font-size: 13px; font-weight: normal; color: #fff;
-  letter-spacing: 6px; text-transform: uppercase; }
-h2::after { content: ""; flex: 1; height: 1px; margin-left: 12px; background: var(--line); }
+h2 { display: flex; align-items: center; margin: 0.93rem 0 0.33rem; font-size: 0.87rem; font-weight: normal;
+  color: #fff; letter-spacing: 0.4rem; text-transform: uppercase; }
+h2::after { content: ""; flex: 1; height: 1px; margin-left: 0.8rem; background: var(--line); }
 
 /* info table */
-.kv { display: flex; padding: 1px 0; }
-.kv .k { width: 130px; flex: none; color: var(--dim); font-size: 13px; letter-spacing: 2px; text-transform: uppercase;
-  padding-top: 2px; }
+.kv { display: flex; padding: 0.07rem 0; }
+.kv .k { width: 8.7rem; flex: none; color: var(--dim); font-size: 0.87rem; letter-spacing: 0.13rem;
+  text-transform: uppercase; padding-top: 0.13rem; }
 .kv .v { flex: 1; min-width: 0; color: #fff; word-break: break-all; }
-.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; vertical-align: 1px;
-  background: currentColor; box-shadow: 0 0 6px currentColor; animation: pulse 2.4s ease-in-out infinite; }
+.dot { display: inline-block; width: 0.47rem; height: 0.47rem; border-radius: 50%; margin-right: 0.47rem;
+  vertical-align: 0.07rem; background: currentColor; box-shadow: 0 0 6px currentColor;
+  animation: pulse 2.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.35; } }
-kbd { padding: 0 6px; border: 1px solid rgba(91,140,255,0.45); background: rgba(47,108,255,0.12); font: inherit;
-  color: var(--blue2); }
+kbd { padding: 0 0.4rem; border: 1px solid rgba(91,140,255,0.45); background: rgba(47,108,255,0.12); font: inherit;
+  color: var(--blue2); white-space: nowrap; }
 
-/* news and tips */
-.item { position: relative; padding: 1px 0 5px 18px; }
-.item::before { content: ""; position: absolute; left: 2px; top: 8px; width: 6px; height: 6px; background: var(--blue);
-  transform: rotate(45deg); box-shadow: 0 0 6px rgba(47,108,255,0.7); }
+/* notes and tips */
+.item { position: relative; padding: 0.07rem 0 0.33rem 1.2rem; }
+.item::before { content: ""; position: absolute; left: 0.13rem; top: 0.53rem; width: 0.4rem; height: 0.4rem;
+  background: var(--blue); transform: rotate(45deg); box-shadow: 0 0 6px rgba(47,108,255,0.7); }
 .item .t { color: #fff; }
-.item .when { margin-left: 10px; font-size: 13px; color: var(--dim); }
-.item .new { margin-left: 10px; padding: 0 6px; font-size: 12px; letter-spacing: 1px; color: #fff; background: var(--blue); }
-.item .d { color: var(--dim); font-size: 14px; }
+.item .when { margin-left: 0.67rem; font-size: 0.87rem; color: var(--dim); }
+.item .new { margin-left: 0.67rem; padding: 0 0.4rem; font-size: 0.8rem; letter-spacing: 0.07rem; color: #fff;
+  background: var(--blue); }
+.item .d { color: var(--dim); font-size: 0.93rem; }
 
-.sign { margin-top: 12px; padding-top: 7px; border-top: 1px solid var(--line); font-size: 13px; color: #4a5863;
-  letter-spacing: 2px; }
+.sign { flex: none; margin-top: 0.6rem; padding-top: 0.47rem; border-top: 1px solid var(--line); font-size: 0.87rem;
+  color: #4a5863; letter-spacing: 0.13rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* the letter waits hidden until the intro hands over (body.go); then its parts rise in order */
 .rise { opacity: 0; transform: translateY(6px); }
@@ -73,25 +90,25 @@ kbd { padding: 0 6px; border: 1px solid rgba(91,140,255,0.45); background: rgba(
    letter's header tag. Click or any key skips it. ---------- */
 #boot { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column;
   align-items: center; justify-content: center; }
-#boot .bmark { font: 900 64px "Arial Black", Impact, sans-serif; letter-spacing: 4px; color: #fff;
+#boot .bmark { font: 900 4.27rem "Arial Black", Impact, sans-serif; letter-spacing: 0.27rem; color: #fff;
   text-shadow: 0 0 30px rgba(47,108,255,0.35); transform-origin: 0 0;
   animation: markin 0.75s cubic-bezier(.2,.8,.2,1) both; }
 #boot .bmark b { color: var(--blue2); font-weight: inherit; }
-@keyframes markin { from { opacity: 0; letter-spacing: 34px; -webkit-filter: blur(8px); filter: blur(8px); }
-                    to { opacity: 1; letter-spacing: 4px; -webkit-filter: none; filter: none; } }
-#boot .bsub { margin-top: 2px; font-size: 12px; letter-spacing: 11px; color: var(--ice);
+@keyframes markin { from { opacity: 0; letter-spacing: 2.27rem; -webkit-filter: blur(8px); filter: blur(8px); }
+                    to { opacity: 1; letter-spacing: 0.27rem; -webkit-filter: none; filter: none; } }
+#boot .bsub { margin-top: 0.13rem; font-size: 0.8rem; letter-spacing: 0.73rem; color: var(--ice);
   animation: fade 0.5s ease-out 0.45s both; }
-#boot .bbar { width: 340px; height: 2px; margin-top: 20px; background: var(--line); overflow: hidden;
+#boot .bbar { width: 22.7rem; height: 2px; margin-top: 1.33rem; background: var(--line); overflow: hidden;
   animation: fade 0.4s ease-out 0.5s both; }
 #boot .bbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--blue), var(--blue2));
   box-shadow: 0 0 8px rgba(47,108,255,0.8); transform-origin: 0 0; transform: scaleX(0);
   transition: transform 0.3s ease-out; }
-#blog { width: 340px; margin-top: 10px; min-height: 76px; font-size: 12px; letter-spacing: 2px; color: var(--dim); }
-#blog .bl { display: flex; padding: 1px 0; animation: fade 0.25s ease-out both; }
-#blog .bl span { flex: none; width: 110px; text-transform: uppercase; }
+#blog { width: 22.7rem; margin-top: 0.67rem; min-height: 5rem; font-size: 0.8rem; letter-spacing: 0.13rem; color: var(--dim); }
+#blog .bl { display: flex; padding: 0.07rem 0; animation: fade 0.25s ease-out both; }
+#blog .bl span { flex: none; width: 7.3rem; text-transform: uppercase; }
 #blog .bl em { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  font-style: normal; letter-spacing: 1px; color: var(--text); }
-#blog .bl b { flex: none; margin-left: 10px; font-weight: normal; color: var(--blue2); }
+  font-style: normal; letter-spacing: 0.07rem; color: var(--text); }
+#blog .bl b { flex: none; margin-left: 0.67rem; font-weight: normal; color: var(--blue2); }
 @keyframes fade { from { opacity: 0; } }
 /* hand-over: everything but the mark fades, the mark flies (transform set by the script) */
 #boot.out .bsub, #boot.out .bbar, #boot.out #blog { opacity: 0; transition: opacity 0.3s; }
@@ -100,28 +117,34 @@ kbd { padding: 0 6px; border: 1px solid rgba(91,140,255,0.45); background: rgba(
 <body class="booting">
 <canvas id="smoke"></canvas><canvas id="fx"></canvas>
 <div id="boot">
-  <div class="bmark" id="bmark">R1<b>-</b>MOD</div>
-  <div class="bsub">LOCAL BACKEND</div>
+  <div class="bmark" id="bmark"></div>
+  <div class="bsub" id="bsub"></div>
   <div class="bbar"><i id="bfill"></i></div>
   <div id="blog"></div>
 </div>
-<div class="letter">
-  <div class="top"><div class="tag" id="tag">R1<b>-</b>MOD</div><span id="date" class="rise"></span></div>
+<div class="letter" id="letter">
+  <div class="top"><div><span class="tag" id="tag"></span><span class="chan rise" id="chan"></span></div>
+    <span id="date" class="rise"></span></div>
   <div class="rule"></div>
-  <h1 class="rise">Welcome back, <span class="name" id="name">player</span></h1>
-  <p class="intro rise">You are playing CoD Online on r1-mod's local backend. The basics are below.</p>
-
-  <h2 class="rise">Info</h2>
-  <div id="info"></div>
-
-  <div id="news-section"><h2 class="rise">What's new</h2><div id="news"></div></div>
-
-  <div id="tips-section"><h2 class="rise">Tips</h2><div id="tips"></div></div>
-
+  <h1 class="rise"><span id="greeting"></span><span class="name" id="name"></span></h1>
+  <p class="intro rise" id="intro"></p>
+  <div class="cols">
+    <div class="col main">
+      <h2 class="rise" id="h-info"></h2>
+      <div id="info"></div>
+      <div id="news-section"><h2 class="rise" id="h-news"></h2><div id="news"></div></div>
+    </div>
+    <div class="col" id="tips-section">
+      <h2 class="rise" id="h-tips"></h2><div id="tips"></div>
+    </div>
+  </div>
   <div class="sign rise" id="build"></div>
 </div>
 <script>
-var R1 = /*R1_DATA*/{"name": "player", "server": {"state": "none", "text": "not set", "detail": ""},
+var R1 = /*R1_DATA*/{"name": "player", "product": "r1-mod", "release": "preview", "channel": "Public Testing Branch", "game": "3.19.26.22",
+  "server": {"state": "none", "text": "not set", "detail": ""},
+  "text": {"greeting": "Welcome, ", "intro": "preview", "boot_sub": "LOCAL BACKEND", "info": "Info",
+           "news": "Release notes", "tips": "Tips"},
   "news": [{"title": "preview", "body": "", "when": "", "new": true}], "tips": ["preview"],
   "info": [["Release", "preview"], ["Uptime", ""], ["Server", "not set"]], "uptime": 0,
   "build": "r1-mod preview"}/*R1_END*/;
@@ -132,18 +155,61 @@ var R1 = /*R1_DATA*/{"name": "player", "server": {"state": "none", "text": "not 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls;
     if (text !== undefined) e.textContent = text; return e; }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
+  var T = R1.text || {};
+  function txt(key, fallback) { return T[key] !== undefined ? T[key] : fallback; }
   // `x` in a text becomes a key cap
   function keys(into, text) {
     String(text).split('`').forEach(function (p, i) { into.appendChild(i % 2 ? el('kbd', '', p) : document.createTextNode(p)); });
     return into;
   }
+  // the wordmark from the product name: "r1-mod" -> R1<b>-</b>MOD (the first '-' in the accent colour)
+  function wordmark(into) {
+    var name = String(R1.product || 'r1-mod').toUpperCase(), at = name.indexOf('-');
+    if (at < 0) { into.textContent = name; return into; }
+    into.appendChild(document.createTextNode(name.slice(0, at)));
+    into.appendChild(el('b', '', '-'));
+    into.appendChild(document.createTextNode(name.slice(at + 1)));
+    return into;
+  }
+
+  // ---------- fit: the page is exactly the viewport ----------
+  // Root size from the viewport against the 1024x768 design (15px), then smaller until the columns and the
+  // letter hold everything; never below 8px. Runs again on resize and once the fonts have settled.
+  var BASE_W = 1024, BASE_H = 768, BASE_PX = 15, MIN_PX = 8;
+  function overflows() {
+    var letter = $('letter');
+    if (letter.scrollHeight > letter.clientHeight + 1 || letter.scrollWidth > letter.clientWidth + 1) return true;
+    var cols = document.querySelectorAll('.col');
+    for (var c = 0; c < cols.length; c++)
+      if (cols[c].scrollHeight > cols[c].clientHeight + 1) return true;
+    return false;
+  }
+  function fit() {
+    var w = window.innerWidth || document.documentElement.clientWidth || BASE_W;
+    var h = window.innerHeight || document.documentElement.clientHeight || BASE_H;
+    var px = Math.max(MIN_PX, BASE_PX * Math.min(w / BASE_W, h / BASE_H));
+    var root = document.documentElement;
+    root.style.fontSize = px.toFixed(2) + 'px';
+    while (px > MIN_PX && overflows()) { px = Math.max(MIN_PX, px - 0.25); root.style.fontSize = px.toFixed(2) + 'px'; }
+  }
+
+  // ---------- fill ----------
+  wordmark($('tag')); wordmark($('bmark'));
+  $('chan').textContent = String(R1.channel || '').toUpperCase();
+  if (!R1.channel) $('chan').style.display = 'none';
+  $('bsub').textContent = txt('boot_sub', 'LOCAL BACKEND');
+  $('greeting').textContent = txt('greeting', 'Welcome, ');
+  $('name').textContent = R1.name;
+  $('intro').textContent = txt('intro', '');
+  $('h-info').textContent = txt('info', 'Info');
+  $('h-news').textContent = txt('news', 'Release notes');
+  $('h-tips').textContent = txt('tips', 'Tips');
+  document.title = R1.product + ' ' + R1.release;
 
   // staggered fade-in, in document order (static elements first, then the generated rows)
   var delay = 0.05;
   function rise(e) { e.classList.add('rise'); e.style.animationDelay = delay.toFixed(2) + 's'; delay += 0.06; return e; }
   Array.prototype.forEach.call(document.querySelectorAll('.rise'), function (e) { rise(e); });
-
-  $('name').textContent = R1.name;
 
   var colours = { online: 'var(--green)', offline: 'var(--red)', none: 'var(--dim)' };
   var uptimeEl = null;
@@ -165,7 +231,7 @@ var R1 = /*R1_DATA*/{"name": "player", "server": {"state": "none", "text": "not 
     if (n.when) head.appendChild(el('span', 'when', n.when));
     if (n['new']) head.appendChild(el('span', 'new', 'NEW'));
     item.appendChild(head);
-    if (n.body) item.appendChild(el('div', 'd', n.body));
+    if (n.body) item.appendChild(keys(el('div', 'd'), n.body));
     $('news').appendChild(rise(item));
   });
   R1.tips.forEach(function (text) { $('tips').appendChild(rise(keys(el('div', 'item'), text))); });
@@ -186,6 +252,9 @@ var R1 = /*R1_DATA*/{"name": "player", "server": {"state": "none", "text": "not 
     }
   }
   tick(); setInterval(tick, 1000);
+  // .letter is visibility:hidden while booting, which still lays it out, so it can be measured now
+  fit();
+  setTimeout(fit, 300);
 
   // ---------- intro ----------
   // Check-in lines come from the same data as the letter, one every 260 ms while the bar fills; then the
@@ -196,7 +265,7 @@ var R1 = /*R1_DATA*/{"name": "player", "server": {"state": "none", "text": "not 
       lines.push({ k: kv[0], v: String(kv[1]).replace(/`/g, ''), server: kv[0] === 'Server' });
   });
   lines.push({ k: 'Player', v: R1.name });
-  var timers = [], shown = 0, done = false;
+  var timers = [], shown = 0, done = false, i;
   function showLine() {
     var ln = lines[shown++], row = el('div', 'bl'), mark = el('b', '', 'OK');
     row.appendChild(el('span', '', ln.k)); row.appendChild(el('em', '', ln.v));
@@ -212,6 +281,7 @@ var R1 = /*R1_DATA*/{"name": "player", "server": {"state": "none", "text": "not 
     var boot = $('boot');
     if (boot.parentNode) boot.parentNode.removeChild(boot);
     document.body.className = 'go';
+    fit();
   }
   function handOver(fast) {
     if (done) return; done = true;
@@ -236,7 +306,7 @@ var R1 = /*R1_DATA*/{"name": "player", "server": {"state": "none", "text": "not 
   // no gradient is drawn per frame.
   var smokeCanvas = $('smoke'), sg = smokeCanvas.getContext('2d');
   var puffs = [];
-  for (var i = 0; i < 8; i++)
+  for (i = 0; i < 8; i++)
     puffs.push({ x: Math.random(), y: 0.3 + Math.random() * 0.8, r: 0.22 + Math.random() * 0.3,
                  a: 0.05 + Math.random() * 0.05 });
   function paintSmoke() {
@@ -275,7 +345,7 @@ var R1 = /*R1_DATA*/{"name": "player", "server": {"state": "none", "text": "not 
     flakes.push({ x: Math.random(), y: Math.random(), l: layer, phase: Math.random() * 6.283,
                   freq: 0.0004 + Math.random() * 0.0005, v: 0.8 + Math.random() * 0.4 });
   }
-  function resize() { W = fx.width = window.innerWidth; H = fx.height = window.innerHeight; paintSmoke(); }
+  function resize() { W = fx.width = window.innerWidth; H = fx.height = window.innerHeight; paintSmoke(); fit(); }
   resize(); window.addEventListener('resize', resize);
 
   var last = 0;

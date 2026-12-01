@@ -293,7 +293,7 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
   the name path differs. Find the overhead-name function and its team reference.
 - Smoothness: confirmed smooth by the player at their frame rate with `sv_fps 60` (2026-11-10). QA's `CL_AdjustTimeDelta` (0x4FA5B0) keeps the client clock 16 ms behind the
   newest snapshot, so at `sv_fps 20` (50 ms spacing) it extrapolates most of each interval and a replayed view steps;
-  the archive is recorded at `sv_fps` too. `run_native.ps1` defaults to `sv_fps 60`; measure the killcam view with
+  the archive is recorded at `sv_fps` too. `run_native.ps1` defaults to `sv_fps 30` (was 60; 18 players cost ~17 ms a frame to snapshot, over the 60 Hz budget); measure the killcam view with
   `cx_frametime` at each cap and, if it still steps, widen the client's interpolation delay as a match variable.
 - Grenade and explosive killcams (`killCamEntity` is sent now; not yet seen in a match), the look-at entity (137) and
   `killCamClientNum` (138).

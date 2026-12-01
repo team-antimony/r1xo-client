@@ -103,8 +103,28 @@ def parse_session(args, task):
     if len(ints) < 18 or len(u32s) < 2:
         return None
     # i32 order after the names: game id, 2, (u32), 3, (key), 4, map, 5, mode, (u64 channel), 5
-    return {'capacity': u32s[1], 'map_crc': ints[10], 'mode_crc': ints[16],
+    # ints[11] is the playlist file version (2712), ints[12] the id of the playlist the room is set to: a PvE room
+    # advertises map 0xFFFFFFFF and a mode crc no name matches, but names its playlist (244 = Factory - Normal)
+    return {'capacity': u32s[1], 'map_crc': ints[10], 'mode_crc': ints[16], 'playlist': ints[12],
             'channel': u64s[1] if len(u64s) > 1 else 0}
+
+
+def playlist_choice(path, playlist_id, *, rng=None):
+    """The (map, mode) a playlist of the playlists .info file plays; a "Random Map" playlist lists several maps and
+    one is drawn. None when the file or the playlist is not there."""
+    import random
+    import re
+    rng = rng or random
+    try:
+        with open(path, encoding='latin-1') as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    for pid, body in re.findall(r'^playlist (\d+)\r?\n(.*?)(?=^playlist \d+\r?$|\Z)', text, re.M | re.S):
+        if int(pid) == playlist_id:
+            entries = re.findall(r'^([a-z0-9_]+),([a-z0-9_]+),\d+[ \t]*\r?$', body, re.M)
+            return rng.choice(entries) if entries else None
+    return None
 
 
 def server_addr(ip, port):
@@ -196,10 +216,10 @@ def room_choice(message):
     map_name = mode = None
     for shift in range(8):
         data = (value >> shift).to_bytes(len(message), 'little')
-        found = re.search(rb'mp_[a-z0-9_]{2,}', data)
+        found = re.search(rb'(?:mp|zm)_[a-z0-9_]{2,}', data)
         if found and not map_name:
             map_name = found.group().decode()
-        found = re.search(rb'(?<![a-z_])(' + b'|'.join(m.encode() for m in KNOWN_MODES) + rb')\x00', data)
+        found = re.search(rb'(?<![a-z_])(' + b'|'.join(m.encode() for m in (KNOWN_MODES + UNSUPPORTED_MODES)) + rb')\x00', data)
         if found and not mode:
             mode = found.group(1).decode()
     return (map_name, mode) if map_name and mode else None
@@ -280,27 +300,62 @@ KNOWN_MAPS = ('mp_abandon_sh_mk', 'mp_afghan', 'mp_ambush_sh', 'mp_arkaden_sh', 
               'mp_qadeem_sh', 'mp_radiation_sh', 'mp_raid', 'mp_resistance_sh', 'mp_rust_long', 'mp_sd_jardin',
               'mp_sd_proto1', 'mp_seatown', 'mp_shipment_long', 'mp_showdown', 'mp_storm_spring', 'mp_streamline',
               'mp_strike_sh', 'mp_subbase_sh', 'mp_suburbs', 'mp_terminal_cls', 'mp_tunisia', 'mp_underground_sh',
-              'mp_village', 'mp_wasteland_sh')
-KNOWN_MODES = ('dm', 'war', 'dom', 'sd', 'conf', 'cha', 'koth', 'sab', 'ctf', 'dd', 'gun', 'oic', 'infect')
+              'mp_village', 'mp_wasteland_sh',
+              # Zombies (gametype zm): zones only inside the client's .ifs archives; codoMP_319 needs them in
+              # codol_319MapZonePath and a table set per map in codol_319CategoryTables
+              'zm_prototype_sh', 'zm_asylum_sh', 'zm_sumpf_sh', 'zm_factory_sh')
+KNOWN_MODES = ('dm', 'war', 'dom', 'sd', 'sr', 'conf', 'cha', 'koth', 'sab', 'ctf', 'dd', 'gun', 'oic', 'infect',
+               'zm')
+# 3.19 modes (mp/coGameTypesTable.csv) no codoMP_319 can run: no server scripts, and the client loads their own
+# gametype zones, so a join numbers weapons differently ("181 *a ... 1159 1224" on a Zombie Hunter room sent to the mp
+# server, 2026-11-18). A room on one gets no server; an mmstart naming one is not applied.
+UNSUPPORTED_MODES = ('zhunt', 'zsurv', 'zarena', 'zchamp', 'td', 'spy', 'dmz', 'tdmz', 'hostage', 'clash', 'asym',
+                     'borg', 'sdp', 'vip', 'robbery', 'chicken', 'ph', 'coop', 'nftbl', 'tjugg', 'mugger', 'tag', 'sas',
+                     'collect', 'role', 'des', 'train', 'test')
+
+
+_PLAYLIST_CACHE = {}
+_CRC_CACHE = {}
 
 
 def names_from_playlists(path):
     """-> (map names, gametype script names) mentioned in a playlists .info file (empty if unreadable)."""
+    import os
     import re
+    key_path = str(path)
     try:
-        with open(path, encoding='utf-8', errors='replace') as handle:
+        st = os.stat(key_path)
+    except OSError:
+        return set(), set()
+    sig = (st.st_mtime_ns, st.st_size)
+    cached = _PLAYLIST_CACHE.get(key_path)
+    if cached and cached[0] == sig:
+        return cached[1]
+    try:
+        with open(key_path, encoding='utf-8', errors='replace') as handle:
             text = handle.read()
     except OSError:
         return set(), set()
-    return set(re.findall(r'\bmp_[a-z0-9_]+', text)), set(re.findall(r'^script +([a-z0-9_]+)', text, re.M))
+    result = (frozenset(re.findall(r'\b(?:mp|zm)_[a-z0-9_]+', text)),
+              frozenset(re.findall(r'^script +([a-z0-9_]+)', text, re.M)))
+    _PLAYLIST_CACHE[key_path] = (sig, result)
+    return result
 
 
 def name_for_crc(crc, candidates):
     import zlib
-    for name in candidates:
-        if zlib.crc32(name.encode()) == crc:
-            return name
-    return None
+    key = tuple(candidates)
+    table = _CRC_CACHE.get(key)
+    if table is None:
+        table = {zlib.crc32(name.encode()): name for name in key}
+        _CRC_CACHE[key] = table
+    return table.get(crc)
+
+
+def name_crc(name):
+    """The CRC a session record carries for a map or mode name (name_for_crc's inverse)."""
+    import zlib
+    return zlib.crc32(name.encode())
 
 
 def query_status(server, timeout=0.5):
@@ -319,8 +374,31 @@ def query_status(server, timeout=0.5):
     return dict(zip(fields[0::2], fields[1::2]))
 
 
+PRIVATE_MAX_AGE = 2 * 3600      # seconds a private_server.txt stays valid (devmap rewrites it at every join)
+
+
+def private_override(path, status=None):
+    """The client's `devmap` private server: the file holds "ip port rcon_password [map mode]" ("-" = no password).
+    -> ((ip, port), password, (map, mode) or None), or None when there is no file or that server does not answer (a
+    stale file from an earlier game). The map and mode are the devmap's: the room it starts names none of its own
+    (mode crc 0 and the room's default map), so they win over the room's."""
+    try:
+        import os
+        import time
+        if time.time() - os.path.getmtime(path) > PRIVATE_MAX_AGE:
+            return None                     # written by an earlier session: not this player's devmap
+        with open(path, encoding='utf-8') as f:
+            parts = f.read().split()
+        server = (parts[0], int(parts[1]))
+        password = parts[2] if len(parts) > 2 and parts[2] != '-' else ''
+    except (OSError, ValueError, IndexError):
+        return None
+    choice = (parts[3], parts[4]) if len(parts) > 4 and _safe(parts[3]) and _safe(parts[4]) else None
+    return (server, password, choice) if (status or query_status)(server, 1.0) else None
+
+
 def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, failed_after=4.0,
-                   status=query_status, rcon=None, clock=None, sleep=None):
+                   status=query_status, rcon=None, clock=None, sleep=None, map_command='map'):
     """Load map_name / mode on the server unless it already runs them, and wait until it answers on that map
     (Ember Forge answers the search only once its server has the map; the client gives up ~30 s after searching).
     -> 'restarted' (was on it: fresh match), 'loaded', 'failed' (the server kept answering on its old map: it cannot load this
@@ -343,7 +421,7 @@ def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, 
         return 'timeout'
     old_map = current.get('mapname') if current else None
     rcon(server, password, 'g_gametype %s' % mode)
-    rcon(server, password, 'map %s' % map_name)
+    rcon(server, password, '%s %s' % (map_command, map_name))
     started = clock()
     deadline = started + timeout
     sleep(poll)

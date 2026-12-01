@@ -19,6 +19,8 @@ PUBLISHER_ROOT = Path(__file__).resolve().parent.parent / 'publisher'
 PUBLISHER_ROOT_319 = PUBLISHER_ROOT / '319'
 # Create this file (optionally "ip port") to push a dwRoomMessageStartGame to the client.
 STARTGAME_TRIGGER = Path(__file__).resolve().parent.parent / 'startgame.trigger'
+# written by the client's `devmap`: "ip port rcon_password [map mode]" of its private cheats server (see private_override)
+PRIVATE_SERVER = Path(__file__).resolve().parent.parent / 'private_server.txt'
 STARTGAME_SENDER_ID = 69420
 # dwRoomMessageText and dwRoomSpyMessageText (3.19 sub_62B870)
 ROOM_TEXT_TYPE_IDS = (2, 44)
@@ -36,7 +38,7 @@ def store_319():
     global _store_319
     if _store_319 is None:
         from .store319 import Store319
-        _store_319 = Store319(STORE_319_PATH)
+        _store_319 = Store319(STORE_319_PATH, persistent=True)
     return _store_319
 
 
@@ -49,7 +51,7 @@ def rewards_319():
     global _rewards_319
     if _rewards_319 is None:
         from .rewards319 import Rewards319
-        _rewards_319 = Rewards319(REWARDS_319_PATH)
+        _rewards_319 = Rewards319(REWARDS_319_PATH, persistent=True)
     return _rewards_319
 
 
@@ -63,7 +65,7 @@ def friends_319(server=None):
     global _friends_319
     if _friends_319 is None:
         from .friends319 import Friends319
-        _friends_319 = Friends319(FRIENDS_319_PATH)
+        _friends_319 = Friends319(FRIENDS_319_PATH, persistent=True)
     if server is not None:
         _friends_319.is_online = lambda user_id: user_id in getattr(server, 'sessions', {})
     return _friends_319
@@ -100,7 +102,13 @@ def _is_loopback(ip):
 
 
 def match_session(ip, port, password, event, *, fetch=None):
-    """The (security id, security key) a StartGame to ip:port carries, or None when the join cannot go ahead.
+    """The (security id, security key) a StartGame to ip:port carries, or None when the join cannot go ahead."""
+    return match_session_result(ip, port, password, event, fetch=fetch)[1]
+
+
+def match_session_result(ip, port, password, event, *, fetch=None):
+    """-> (state, (security id, security key) or None, reason). state: matchkey_ok, refused (wrong join password),
+    unreachable (no answer), failed (the server hands out no key).
 
     r1-server hands out its own match key (getmatchkey), which is what makes a server on another machine
     joinable. A loopback server that does not answer (an older build) gets today's local key instead: a fresh
@@ -112,23 +120,24 @@ def match_session(ip, port, password, event, *, fetch=None):
     except MatchKeyRefused as exc:
         event('startgame_refused', host=f'{ip}:{port}', reason=str(exc))
         print(f'r1-mod backend: {ip}:{port} refused the join: {exc}', flush=True)
-        return None
+        kind = getattr(exc, 'kind', 'refused')
+        return ('refused' if kind == 'refused' else 'failed'), None, str(exc)
     except OSError as exc:
         reply = None
         event('matchkey_unreachable', host=f'{ip}:{port}', reason=str(exc))
     if reply is not None:
         key, session_id = reply
         event('matchkey_received', host=f'{ip}:{port}')
-        return session_id, key
+        return 'matchkey_ok', (session_id, key), None
     if not _is_loopback(ip):
         event('startgame_no_matchkey', host=f'{ip}:{port}')
         print(f'r1-mod backend: {ip}:{port} did not answer getmatchkey (not an r1-server, or not reachable); '
               'join not started', flush=True)
-        return None
+        return 'unreachable', None, '%s:%d did not answer (down, firewalled, or not an r1-server)' % (ip, port)
     security_key = secrets.token_bytes(16)
     SECURITY_KEY_FILE.parent.mkdir(exist_ok=True)
     SECURITY_KEY_FILE.write_bytes(security_key)
-    return STARTGAME_SESSION_ID, security_key
+    return 'matchkey_ok', (STARTGAME_SESSION_ID, security_key), None
 
 
 @dataclass(frozen=True)
@@ -219,6 +228,16 @@ def _read_frame(conn):
     return prefix + _read_exact(conn, length)
 
 
+def _reset_match_state(handler, keep_server=False):
+    """Forget the previous room's match: prepared map, search host id and a pending start countdown must not
+    carry into the next room; so must its server (chat was still forwarded there) unless keep_server."""
+    if not keep_server:
+        handler.match_server = None
+        handler.ds_host = None
+    handler.prepared = None
+    handler.start_at = None
+
+
 class LobbyHandler(socketserver.BaseRequestHandler):
     def handle(self):
         event = self.server.event
@@ -247,6 +266,9 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             idle_checks = 0
             # The client build: QA says protocol 210 in its opening header, 3.19.26.22 says 220.
             self.client_version = struct.unpack_from('<I', initial, 12)[0]
+            # the control channel (control.py) sends its StartGame pushes through the newest game connection
+            with self.server.sessions_lock:
+                self.server.active = self
             # Room chat channels handed out by 11/13; the last one is where pushes go.
             self.channel_id = ROOM_CHANNEL_BASE
             # monotonic time at which the room's own start countdown ends (None: no start pending)
@@ -331,7 +353,8 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                     if self.client_version == 220:
                         from .motd import BROADCAST_NAME, MOTD_NAME, debug_broadcast, debug_motd
                         generate = {MOTD_NAME: lambda: debug_motd(player=player, client_version=self.client_version,
-                                                                  game_server=self.server.game_server),
+                                                                  game_server=self.server.game_server or (
+                                                                      'on demand' if custom_games(self.server) else None)),
                                     BROADCAST_NAME: debug_broadcast}
                     results, note = publisher_file_reply(args, root, generate=generate)
                     event('publisher_file_served', player=player.name, **note)
@@ -347,6 +370,7 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                     # a new room starts with no map / mode picked: an older room's choice must not carry over
                     # (it sent a Dwarf room to Nuketown on 2026-11-17)
                     self.room_choice = None
+                    _reset_match_state(self)
                     results = (build_channel_record(self.channel_id),)
                     event('room_channel_created', player=player.name, channel_id=self.channel_id)
                     # --room-autostart (a StartGame push ~3 s after the room's channel) is no longer used for 3.19:
@@ -354,6 +378,11 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                     # (matchmaking319.py), and an early push sent it to whatever map the server had loaded.
                     if getattr(self.server, 'room_autostart', None) is not None and self.client_version == 220:
                         event('room_autostart_ignored', player=player.name, channel_id=self.channel_id)
+                elif service == CHANNEL_SERVICE and task == SEND_MESSAGE_TASK and custom_games(self.server) \
+                        and not self.server.game_server:
+                    # custom games on a server started for the room: the 3.19 room's own server search (21/5)
+                    # starts it and the match; nothing to schedule here (the room messages are relayed below)
+                    pass
                 elif service == CHANNEL_SERVICE and task == SEND_MESSAGE_TASK and self.server.game_server:
                     # The room host starts the match by broadcasting StartCountingDown (0 s when every
                     # member is Ready or dw_autoStartGame's enter-room countdown ran out); a real
@@ -398,6 +427,12 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                                 if choice:
                                     self.room_choice = choice
                                     event('room_choice', player=player.name, map=choice[0], mode=choice[1])
+                                    # Pre-warm the on-demand custom server in the background while the host is still
+                                    # in the lobby, so 21/5 answers well within the client's ~25 s search timeout.
+                                    custom = custom_games(self.server)
+                                    if (custom is not None and not self.server.game_server
+                                            and not self._private_override() and not custom_record(self.server)):
+                                        custom.prewarm(choice[0], choice[1])
                             elif type_id == mm.STARTGAME_TYPE_ID:
                                 # the host's StartGame (after mmstart/mmban): the room service delivers it to the
                                 # members, the host included, and that is what makes the client join
@@ -406,6 +441,16 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                                                                         channel=room_channel))
                                 event('room_startgame_relayed', player=player.name, channel_id=room_channel,
                                       bytes=len(m))
+                                match = getattr(self, 'match_server', None)
+                                job = self._private_job(match) if match else None
+                                pending = custom_record(self.server)
+                                if job is None and pending and match:
+                                    job = pending.get('job')
+                                if job is None and match:
+                                    job = getattr(self, '_custom_job', None)
+                                    self._custom_job = None
+                                if job:
+                                    job.add('pushed', host='%s:%d' % tuple(match))
                         if any(mm.is_ready_on(type_id, m) for type_id, m in flat):
                             # Ember Forge answers a Ready with this room message; the client then searches (21/5)
                             ds_pushes.append(mm.build_room_push_319(mm.READY_CONSENT, sender_id=player.user_id,
@@ -423,7 +468,7 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                         for message in echoes:
                             chat = room_chat_text(message)
                             if chat:
-                                sent = forward_chat(match, self.server.rcon_password, player.name, *chat)
+                                sent = forward_chat(match, rcon_password_for(self.server, match), player.name, *chat)
                                 event('room_chat_forwarded', player=player.name, host='%s:%d' % match,
                                       team=chat[1], sent=sent)
                         echoes = []
@@ -458,6 +503,9 @@ class LobbyHandler(socketserver.BaseRequestHandler):
         except (ValueError, OSError) as exc:
             event('lobby_closed', reason=str(exc))
         finally:
+            with self.server.sessions_lock:
+                if getattr(self.server, 'active', None) is self:
+                    self.server.active = None
             user_id = getattr(self, 'registered_user', None)
             if user_id is not None:
                 with self.server.sessions_lock:
@@ -479,15 +527,26 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             event('room_session_%s' % ('advertised' if task == mm.ADVERTISE_TASK else 'updated'),
                   player=player.name, parsed=session is not None, **(session or {}))
             if task == mm.ADVERTISE_TASK:
-                return (w_blob(secrets.token_bytes(8)),), []
+                pushes = []
+                if self._private_override() or custom_record(self.server):
+                    # the player's `devmap` / `map` room: answer as if Ready was pressed (the room's own start path, which
+                    # searches, preloads the mode's zones and joins), so no Start press is needed
+                    pushes.append(mm.build_room_push_319(mm.READY_CONSENT, sender_id=getattr(player, 'user_id', 0),
+                                                         sender_name=player.name,
+                                                         channel=getattr(self, 'channel_id', 0)))
+                    event('room_ready_consent', player=player.name, private=True)
+                return (w_blob(secrets.token_bytes(8)),), pushes
             return (), []
         if service == mm.SESSION_SERVICE and task == mm.DELETE_TASK:
             self.room_session = None
+            self.room_choice = None
+            # the delete arrives while the match is starting: keep match_server (in-match chat goes there)
+            _reset_match_state(self, keep_server=True)
             event('room_session_deleted', player=player.name)
             return (), []
         if service == mm.SESSION_SERVICE and task == mm.SEARCH_TASK:
             room = getattr(self, 'room_session', None)
-            if room is None or not self.server.game_server:
+            if room is None or not (self.server.game_server or custom_games(self.server)):
                 # quick play / the room browser: nothing to offer
                 event('server_search_empty', player=player.name, room=room is not None)
                 return (), []
@@ -508,14 +567,50 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             return (), [mm.build_ds_push(target, 'mmbook accepted')]
         if command == 'mmstart':
             match = getattr(self, 'match_server', None) or self.server.game_server
+            private = self._private_override()
+            rcon_password = rcon_password_for(self.server, match, private) if match else self.server.rcon_password
             start = mm.parse_mmstart(text)
+            if private and private[0] == match and private[2]:
+                # the devmap room's start names the room's default map: the server stays on the devmap's
+                start = dict(start, map=private[2][0], gametype=private[2][1])
+            custom = custom_games(self.server)
+            prepared = getattr(self, 'prepared', None)
+            if custom and match and custom.owns(match) and prepared:
+                # the room's own server was started on the map the search answered with, which the client
+                # preloaded; a room made without the menu names its default map here (mp_crash_tropical)
+                start = dict(start, map=prepared[0], gametype=prepared[1])
+            if start['gametype'] in mm.UNSUPPORTED_MODES:
+                event('match_start_refused', player=player.name, host='%s:%d' % match if match else None,
+                      gametype=start['gametype'], map=start['map'])
+                return (), []
+            if match and not self._owned(match, private):
+                # a shared server: its map, mode and limits belong to the players already on it
+                event('match_start_not_owned', player=player.name, host='%s:%d' % match,
+                      gametype=start['gametype'], map=start['map'])
+                return (), []
             loaded = getattr(self, 'prepared', None) == (start['map'], start['gametype'])
             commands = mm.mmstart_commands(start, load_map=not loaded)
-            sent = [mm.send_rcon(match, self.server.rcon_password, line) for line in commands] if match else []
+            sent = [mm.send_rcon(match, rcon_password, line) for line in commands] if match else []
             event('match_start_applied', player=player.name, host='%s:%d' % match if match else None,
                   gametype=start['gametype'], map=start['map'], timelimit=start['timelimit'],
                   scorelimit=start['scorelimit'], commands=commands, sent=sum(sent))
         return (), []
+
+    def _owned(self, server_addr, private=None):
+        """True for a server this backend may move to another map or mode: the player's devmap / host server, the
+        Zombies server (--zm-game-server), and --game-server unless started with --shared-game-server. A shared server
+        gets no map, devmap or limit commands; a room for another map than it runs gets no server."""
+        server_addr = tuple(server_addr)
+        if private and tuple(private[0]) == server_addr:
+            return True
+        custom = custom_games(self.server)
+        if custom and custom.owns(server_addr):
+            return True
+        zm = getattr(self.server, 'zm_game_server', None)
+        if zm and tuple(zm) == server_addr:
+            return True
+        game = getattr(self.server, 'game_server', None)
+        return bool(game and tuple(game) == server_addr and getattr(self.server, 'prepare_game_server', True))
 
     def _to_match_server(self, args):
         """True when 6/14 args address the host id of the server handed out by the last 21/5."""
@@ -534,19 +629,52 @@ class LobbyHandler(socketserver.BaseRequestHandler):
         from . import matchmaking319 as mm
         results = ()
         try:
-            ip, port = self.server.game_server
+            custom = custom_games(self.server)
+            # with no fixed --game-server the room gets a server of its own (custom_server.py), decided below
+            ip, port = self.server.game_server or custom.addr
+            on_demand = not self.server.game_server
+            rcon_password, map_command = self.server.rcon_password, 'map'
+            private_join_password = ''
+            private = self._private_override()
+            if private:
+                # the player's own `devmap` server: its password, and `devmap` so a map change keeps sv_cheats 1
+                # (a `host` match: `map`, no cheats)
+                (ip, port), rcon_password = private[0], private[1]
+                map_command, private_join_password = self._private_settings((ip, port))
+                on_demand = False
+                event('private_server_used', player=player.name, host='%s:%d' % (ip, port))
             maps, modes = mm.names_from_playlists(PUBLISHER_ROOT_319 / 'mp_playlists_shipRetail_release.info')
             map_name = mm.name_for_crc(room['map_crc'], maps | set(mm.KNOWN_MAPS))
-            mode = mm.name_for_crc(room['mode_crc'], modes | set(mm.KNOWN_MODES))
+            mode = mm.name_for_crc(room['mode_crc'], modes | set(mm.KNOWN_MODES) | set(mm.UNSUPPORTED_MODES))
             choice = getattr(self, 'room_choice', None)
+            from .control import consume_custom_record
+            pending = None if private else consume_custom_record(self.server)
+            self._custom_job = pending.get('job') if pending else None
+            if pending:
+                # the console's `map <map> [mode]`: its room names its default map and no mode
+                choice = pending['choice']
+            if private and private[2]:
+                choice = private[2]
             if choice:
                 # the room settings message names them; it is current when the session record is not
                 map_name, mode = choice
+            if not (map_name and mode) and room.get('playlist'):
+                # A PvE room (Zombie Siege) advertises map "any" and a mode crc no name matches, but names its
+                # playlist: Factory - Normal is 244, which plays zm_factory_sh / zm. Taken before the "whatever
+                # the server runs" fallback below, which sent a Zombie Siege room to the multiplayer server
+                # (live 2026-11-18). Only Zombies: the playlist's other modes are PvP ids, not script names.
+                picked = mm.playlist_choice(PUBLISHER_ROOT_319 / 'mp_playlists_shipRetail_release.info',
+                                            room['playlist'])
+                if picked and picked[1] == 'zm':
+                    map_name, mode = picked
+                    event('room_playlist_resolved', player=player.name, playlist=room['playlist'],
+                          map=map_name, mode=mode)
             self.prepared = None
-            if not (map_name and mode):
+            if not (map_name and mode) and not on_demand:
                 # The room names no map we can resolve: with Ember Forge's playlist a fresh room advertises map
                 # 0xFFFFFFFF ("any") and a mode CRC that is no gametype or script name. Start on what the server
-                # already runs rather than refuse the match.
+                # already runs rather than refuse the match. (A server started for the room has nothing to fall
+                # back on: no server rather than a guessed map, which the client would not load.)
                 current = mm.query_status((ip, port)) or {}
                 if not map_name and current.get('mapname'):
                     map_name = current['mapname']
@@ -555,20 +683,74 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 if map_name and mode:
                     event('room_map_fallback', player=player.name, map=map_name, mode=mode,
                           map_crc=room['map_crc'], mode_crc=room['mode_crc'])
-            if map_name and mode:
+            if mode in mm.UNSUPPORTED_MODES:
+                # no server runs it: answering with one would end the join in error 181 (see UNSUPPORTED_MODES).
+                # After the fallback above: a mode taken from what 28962 happens to run counts too
+                event('room_mode_unsupported', player=player.name, map=map_name, mode=mode)
+                raise RuntimeError('no server runs gametype %s' % mode)
+            zm_server = getattr(self.server, 'zm_game_server', None)
+            zombies = bool(map_name and mode and (mode == 'zm' or map_name.startswith('zm_')))
+            if zm_server and zombies:
+                # Zombies goes to its own codoMP_319 (--zm-game-server: zm zones, per-map 3.19 tables), so the
+                # multiplayer server keeps its map and match
+                ip, port = zm_server
+                on_demand = False
+            elif on_demand and zombies:
+                # the private-match launcher starts multiplayer servers only (mp zones and tables)
+                event('room_zombies_no_server', player=player.name, map=map_name, mode=mode)
+                raise RuntimeError('no Zombies server (r1-mod.ini zm_game_server_319) for %s %s' % (map_name, mode))
+            owned = self._owned((ip, port), private)
+            if on_demand and map_name and mode:
+                # the room's own server: started (or reused) with the room's map and mode
                 started = time.monotonic()
-                state = mm.prepare_server((ip, port), self.server.rcon_password, map_name, mode)
+                try:
+                    (ip, port), rcon_password, state = custom.ensure(map_name, mode)
+                except RuntimeError as exc:
+                    event('server_prepared', player=player.name, host='%s:%d' % custom.addr, map=map_name, mode=mode,
+                          state='failed', reason=str(exc), seconds=round(time.monotonic() - started, 1))
+                    raise
+                event('server_prepared', player=player.name, host='%s:%d' % (ip, port), map=map_name, mode=mode,
+                      state=state, on_demand=True, seconds=round(time.monotonic() - started, 1))
+                self.prepared = (map_name, mode)
+                if pending and pending.get('job'):
+                    pending['job'].add('prepared', map=map_name, mode=mode, host='%s:%d' % (ip, port))
+            elif map_name and mode and not owned:
+                # A shared server: no map change. The room's own start loads the ROOM's map on the client (the
+                # session record's map does not change that: live 2026-11-26, mp_afghan room -> 28962 on mp_raid ->
+                # WIN_MAPBSP_ERROR), so a room for another map than the server runs gets no server at all.
+                current = mm.query_status((ip, port)) or {}
+                if not (current.get('mapname') and current.get('g_gametype')):
+                    raise RuntimeError('shared server %s:%d did not answer getstatus' % (ip, port))
+                if current['mapname'] != map_name:
+                    event('room_map_differs_shared_server', player=player.name, host='%s:%d' % (ip, port),
+                          room_map=map_name, room_mode=mode, map=current['mapname'], mode=current['g_gametype'])
+                    raise RuntimeError('shared server %s:%d runs %s, the room picked %s' % (
+                        ip, port, current['mapname'], map_name))
+                self.prepared = (map_name, mode)
+            elif map_name and mode:
+                started = time.monotonic()
+                state = mm.prepare_server((ip, port), rcon_password, map_name, mode, map_command=map_command)
                 event('server_prepared', player=player.name, host='%s:%d' % (ip, port), map=map_name, mode=mode,
                       state=state, seconds=round(time.monotonic() - started, 1))
+                job = self._private_job((ip, port)) if private else None
                 if state in ('timeout', 'failed'):
                     # the server is not on the room's map: no server rather than the wrong map (the client dies
                     # with WIN_MAPBSP_ERROR on a map it does not have)
+                    if job:
+                        job.add('failed', reason='the private server could not load %s (%s)' % (map_name, state))
                     raise RuntimeError('server could not load %s (%s)' % (map_name, state))
                 self.prepared = (map_name, mode)
+                if job is None and pending:
+                    job = pending.get('job')
+                if job:
+                    job.add('prepared', map=map_name, mode=mode)
             else:
                 # a map or mode we cannot name cannot be put on the server first
                 raise RuntimeError('unknown room map/mode crc %d/%d' % (room['map_crc'], room['mode_crc']))
-            session = match_session(ip, port, getattr(self.server, 'join_password', ''), event)
+            join_password = getattr(self.server, 'join_password', '')
+            if private and (ip, port) == tuple(private[0]) and private_join_password:
+                join_password = private_join_password
+            session = match_session(ip, port, join_password, event)
             if session is not None:
                 session_id, security_key = session
                 self.ds_host = int.from_bytes(secrets.token_bytes(8), 'little')
@@ -581,6 +763,11 @@ class LobbyHandler(socketserver.BaseRequestHandler):
         except Exception as exc:                # never leave the client's search unanswered
             event('server_search_failed', player=player.name, reason=repr(exc))
             results = ()
+            pending = custom_record(self.server)
+            job = pending.get('job') if pending else getattr(self, '_custom_job', None)
+            self._custom_job = None
+            if job:
+                job.add('failed', reason=str(exc))
         return results
 
     def _send_raw(self, data):
@@ -602,14 +789,89 @@ class LobbyHandler(socketserver.BaseRequestHandler):
         from .frames import w_u32
         return self._send(0x02, w_u32(push_type) + payload)
 
+    def _private_override(self):
+        """The devmap private server rooms start on -> ((ip, port), rcon password, (map, mode) or None), or None.
+        Set by the control channel's host_private (control.py); private_server.txt is the older clients' way and is
+        honoured only when it is newer than the last explicit join, which no longer deletes it."""
+        from . import matchmaking319 as mm
+        server = self.server
+        lock = getattr(server, 'private_lock', None)
+        if lock is not None:
+            with lock:
+                record = server.private_record
+                inactive_since = server.private_inactive_since
+            if record and record['active']:
+                if mm.query_status(record['server'], 1.0):
+                    return record['server'], record['password'], record['choice']
+                return None
+        else:
+            inactive_since = 0
+        try:
+            if PRIVATE_SERVER.stat().st_mtime <= inactive_since:
+                return None
+        except OSError:
+            return None
+        return mm.private_override(PRIVATE_SERVER)
+
+    def _private_settings(self, server_addr):
+        """(map command, join password) for the private server at server_addr: devmap and no password for a devmap
+        (or private_server.txt), map and the server's r1_joinPassword for a `host` match."""
+        lock = getattr(self.server, 'private_lock', None)
+        if lock is not None:
+            with lock:
+                record = self.server.private_record
+            if record and record['active'] and tuple(record['server']) == tuple(server_addr):
+                return ('devmap' if record.get('cheats', True) else 'map'), record.get('join_password', '')
+        return 'devmap', ''
+
+    def _private_job(self, server_addr):
+        """The host_private job of the active private record when it is for server_addr, else None."""
+        lock = getattr(self.server, 'private_lock', None)
+        if lock is None:
+            return None
+        with lock:
+            record = self.server.private_record
+        if record and record['active'] and tuple(record['server']) == tuple(server_addr):
+            return record.get('job')
+        return None
+
+    def push_startgame(self, ip, port, session, event, job=None):
+        """Send a StartGame room push for ip:port with the session from match_session_result. Thread safe."""
+        from .rooms import QA_ADDR_SLOTS, RETAIL_319_ADDR_SLOTS, build_room_push, build_startgame_record
+        session_id, security_key = session
+        player = getattr(self, 'player_name', None)
+        slots = RETAIL_319_ADDR_SLOTS if getattr(self, 'client_version', 210) == 220 else QA_ADDR_SLOTS
+        record = build_startgame_record(ip, port, session_id, security_key, slots=slots)
+        inner_type, application = build_room_push(record, sender_id=STARTGAME_SENDER_ID,
+                                                  sender_name='CODOL', room_id=self.channel_id)
+        frame = self._send(inner_type, application)
+        self.match_server = (ip, port)
+        event('room_startgame_pushed', player=player, host=f'{ip}:{port}', job=job.id if job else None,
+              session_id=session_id.hex(), security_key=security_key.hex(),
+              record_hex=record.hex(), frame_bytes=len(frame))
+
     def _send_queued_startgame(self, player, event):
         """Send a StartGame room push when the room's start countdown has ended (to --game-server) or
-        STARTGAME_TRIGGER exists ("ip port [password]", default 127.0.0.1 28960; the file is consumed).
+        STARTGAME_TRIGGER exists ("ip port [password]", default 127.0.0.1 28960; the file is consumed). The trigger is
+        the fallback of clients that cannot reach the control channel (control.py).
         """
         password = getattr(self.server, 'join_password', '')
+        self.player_name = player.name
         if STARTGAME_TRIGGER.exists():
+            try:
+                stale = time.time() - STARTGAME_TRIGGER.stat().st_mtime > 60
+            except OSError:
+                stale = True
             target = STARTGAME_TRIGGER.read_text(encoding='utf-8').split(maxsplit=2)
             STARTGAME_TRIGGER.unlink()
+            # an explicit target is not the devmap server: its override must not steer this room too (the file
+            # stays; it counts again once devmap rewrites it)
+            from .control import deactivate_private
+            deactivate_private(self.server)
+            if stale:
+                event('startgame_trigger_stale', player=player.name)
+                return
+            event('startgame_trigger_used', player=player.name)
             ip, port = (target[0], int(target[1])) if len(target) >= 2 else ('127.0.0.1', 28960)
             if len(target) == 3:
                 password = target[2].strip()
@@ -618,20 +880,10 @@ class LobbyHandler(socketserver.BaseRequestHandler):
         else:
             return
         self.start_at = None
-        from .rooms import QA_ADDR_SLOTS, RETAIL_319_ADDR_SLOTS, build_room_push, build_startgame_record
         session = match_session(ip, port, password, event)
         if session is None:
             return
-        session_id, security_key = session
-        slots = RETAIL_319_ADDR_SLOTS if getattr(self, 'client_version', 210) == 220 else QA_ADDR_SLOTS
-        record = build_startgame_record(ip, port, session_id, security_key, slots=slots)
-        inner_type, application = build_room_push(record, sender_id=STARTGAME_SENDER_ID,
-                                                  sender_name='CODOL', room_id=self.channel_id)
-        frame = self._send(inner_type, application)
-        self.match_server = (ip, port)
-        event('room_startgame_pushed', player=player.name, host=f'{ip}:{port}',
-              session_id=session_id.hex(), security_key=security_key.hex(),
-              record_hex=record.hex(), frame_bytes=len(frame))
+        self.push_startgame(ip, port, session, event)
 
 
 class LobbyServer(socketserver.ThreadingTCPServer):
@@ -642,6 +894,14 @@ class LobbyServer(socketserver.ThreadingTCPServer):
         super().__init__(*args, **kwargs)
         self.sessions = {}                  # user id -> LobbyHandler of a connected 3.19 player
         self.sessions_lock = threading.Lock()
+        self.active = None                  # newest authenticated game connection (control channel pushes)
+        self.custom_games = None            # custom_server.CustomGameServers with --game-server auto
+        self.control = None                 # control.ControlServer, when one runs
+        # devmap private server (control.py host_private): rooms start there while active; an explicit join only
+        # makes it inactive (private_inactive_since also outranks an older private_server.txt)
+        self.private_lock = threading.Lock()
+        self.private_record = None
+        self.private_inactive_since = 0.0
 
     def deliver(self, pushes, event=None):
         """Send (recipient id, push type, payload) pushes to the recipients that are connected."""
@@ -656,6 +916,27 @@ class LobbyServer(socketserver.ThreadingTCPServer):
                     event('friends_push', recipient=user_id, push_type=push_type, bytes=len(payload))
             except OSError:
                 pass                        # the recipient's own thread closes it
+
+
+def custom_record(server):
+    """The console's pending `map <map> [mode]` ({'choice', 'job'}, control.py custom_game) or None."""
+    from .control import custom_record as record
+    return record(server)
+
+
+def custom_games(server):
+    """The on-demand custom game server manager (custom_server.py, --game-server auto) of a lobby server, or None."""
+    return getattr(server, 'custom_games', None)
+
+
+def rcon_password_for(server, server_addr, private=None):
+    """The rcon password of server_addr: the custom game server's own, the devmap / host server's, or --game-server's."""
+    custom = custom_games(server)
+    if custom and server_addr is not None and custom.owns(server_addr):
+        return custom.password
+    if private and server_addr is not None and tuple(private[0]) == tuple(server_addr):
+        return private[1]
+    return server.rcon_password
 
 
 def room_chat_text(message):

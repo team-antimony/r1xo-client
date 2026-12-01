@@ -10,6 +10,8 @@
  * The games set their own filter (QA 0x63FB20 / 0x641E10, and the C runtime's); the exe's import of
  * SetUnhandledExceptionFilter is pointed at a stub that keeps r1-mod's in place and remembers theirs, which r1-mod
  * calls when it does not recover. A debugger attached to the game sees the crash first, so nothing here runs then.
+ * On the packed 3.19 exe that import is only reachable once the game has started, so crashdump_register hooks it
+ * there; until then keep_filter alone takes the filter back.
  *
  * r1-mod.ini: crash_dumps=0 writes no dumps, crash_recovery=0 never recovers. cx_crashtest makes a deliberate
  * crash on the main thread to try it. */
@@ -18,6 +20,7 @@
 #include "game/game.h"
 #include "component/components.h"
 #include "component/overlay.h"
+#include "utils/imports.h"
 
 #define EA_QA_MAIN_THREAD_ID  0x2F24558u /* Com_Error compares GetCurrentThreadId() with it */
 #define EA319_MAIN_THREAD_ID  0x7886E68u
@@ -25,6 +28,9 @@
  * error dvar "1846" for code 2 and calls Sys_Error("ERR_SCRIPT_FATAL") for code 1 (seen 2026-11-17 23:42: the first
  * live recovery used 1, h1-mod's number, and the game closed) */
 #define ERR_DROP 2
+/* 3.19's import slot for SetUnhandledExceptionFilter and one call through it, for the packed exe (utils/imports.h) */
+#define FILTER_SLOT_319 0xCA8210u
+#define FILTER_CALL_319 0x77CBADu
 
 typedef BOOL(WINAPI *minidump_fn)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, PMINIDUMP_EXCEPTION_INFORMATION,
                                   PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
@@ -37,6 +43,7 @@ static LPTOP_LEVEL_EXCEPTION_FILTER g_prev_filter;
 static int g_dumps = 1, g_recovery = 1;
 static volatile LONG g_recoveries, g_in_filter;
 static DWORD g_last_recovery;
+static int g_import_hooked;
 static char g_message[512];
 
 static int is_319(void)
@@ -159,9 +166,11 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
         why ? "" : "; returning to the menu");
     if (why) {
         out("r1-mod: not recovering (%s); the game's own crash handling follows\n", why);
+        log_flush(); /* the writer thread may never run again */
         InterlockedExchange(&g_in_filter, 0);
         return g_prev_filter ? g_prev_filter(ep) : EXCEPTION_CONTINUE_SEARCH;
     }
+    log_flush();
     InterlockedIncrement(&g_recoveries);
     g_last_recovery = GetTickCount();
     _snprintf(g_message, sizeof g_message - 1,
@@ -187,28 +196,28 @@ static LPTOP_LEVEL_EXCEPTION_FILTER WINAPI set_filter_stub(LPTOP_LEVEL_EXCEPTION
 
 static int hook_set_filter_import(void)
 {
-    unsigned char *base = (unsigned char *)GetModuleHandleA(NULL);
-    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
-    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress);
     FARPROC target = GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetUnhandledExceptionFilter");
+    DWORD *slot;
     int hooked = 0;
-    if (!dir.VirtualAddress || !target)
-        return 0;
-    for (; imp->Name; imp++) {
-        IMAGE_THUNK_DATA *t = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
-        for (; t->u1.Function; t++) {
-            DWORD old;
-            if ((FARPROC)t->u1.Function != target)
-                continue;
-            if (VirtualProtect(&t->u1.Function, sizeof t->u1.Function, PAGE_READWRITE, &old)) {
-                t->u1.Function = (DWORD)(uintptr_t)set_filter_stub;
-                VirtualProtect(&t->u1.Function, sizeof t->u1.Function, old, &old);
-                hooked++;
-            }
-        }
-    }
+    /* every slot that holds it: a hooked one no longer does, so the search moves on to the next */
+    while ((slot = import_slot(target)) != NULL && import_slot_set(slot, (const void *)set_filter_stub))
+        hooked++;
     return hooked;
+}
+
+/* the packed 3.19 exe, once it has started: its slot taken from the code */
+static void hook_set_filter_import_319(void)
+{
+    FARPROC target = GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetUnhandledExceptionFilter");
+    DWORD *slot = import_slot_319(FILTER_SLOT_319, FILTER_CALL_319);
+    int held_system = slot && *slot == (DWORD)(uintptr_t)target;
+    if (!slot || !import_slot_set(slot, (const void *)set_filter_stub)) {
+        out("r1-mod: crash handler: the exe's filter import was not found\n");
+        return;
+    }
+    g_import_hooked = 1;
+    out("r1-mod: crash handler: filter import slot taken from the code (it held %s)\n",
+        held_system ? "kernel32's function" : "another address");
 }
 
 /* another module may still set a filter: take it back every 2 s, keeping theirs to fall back on */
@@ -236,7 +245,6 @@ void crashdump_install(void)
 {
     char ini[MAX_PATH];
     HMODULE dbghelp;
-    int hooked;
     _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
     g_dumps = GetPrivateProfileIntA("r1-mod", "crash_dumps", 1, ini) != 0;
     g_recovery = GetPrivateProfileIntA("r1-mod", "crash_recovery", 1, ini) != 0;
@@ -246,16 +254,18 @@ void crashdump_install(void)
         GetModuleHandleA("kernel32.dll"), "SetUnhandledExceptionFilter");
     if (!g_real_set_filter)
         return;
-    hooked = hook_set_filter_import();
+    g_import_hooked = hook_set_filter_import() > 0;
     g_prev_filter = g_real_set_filter(crash_filter);
     if (g_prev_filter == crash_filter)
         g_prev_filter = NULL;
     CreateThread(NULL, 0, keep_filter, NULL, 0, NULL);
     out("r1-mod: crash handler on (minidumps %s, recovery %s%s)\n", g_dumps && g_minidump ? "on" : "off",
-        g_recovery ? "on" : "off", hooked ? "" : "; the exe's filter import was not found");
+        g_recovery ? "on" : "off", g_import_hooked || is_319() ? "" : "; the exe's filter import was not found");
 }
 
 void crashdump_register(void)
 {
     command_add("cx_crashtest", cmd_cx_crashtest);
+    if (is_319() && g_real_set_filter && !g_import_hooked)
+        hook_set_filter_import_319();
 }

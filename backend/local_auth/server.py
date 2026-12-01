@@ -66,6 +66,54 @@ class AuthHandler(BaseHTTPRequestHandler):
         self.reply(200, {'service': 'codol-qa-local-auth', 'lobby_implemented': False})
 
 
+def ensure_certificate(cert_path):
+    """Create a local CA (ca.pem) and 127.0.0.1 server certificate (cert_path) if missing."""
+    cert_path = Path(cert_path)
+    ca_path = cert_path.parent / 'ca.pem'
+    if cert_path.is_file() and ca_path.is_file():
+        return
+    import datetime
+    import ipaddress
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    start, end = now - datetime.timedelta(days=2), now + datetime.timedelta(days=3650)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'codol-local-ca')])
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name).issuer_name(ca_name).public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(start).not_valid_after(end)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    srv_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    srv_cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, '127.0.0.1')]))
+        .issuer_name(ca_name).public_key(srv_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(start).not_valid_after(end)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.IPv4Address('127.0.0.1'))]),
+                       critical=False)
+        .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    cert_path.parent.mkdir(parents=True, exist_ok=True)
+    ca_path.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
+    cert_path.write_bytes(
+        srv_cert.public_bytes(serialization.Encoding.PEM)
+        + srv_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                                serialization.NoEncryption())
+    )
+
+
 def make_server(player, *, port=443, certfile=None, event=None):
     server = ThreadingHTTPServer(('127.0.0.1', port), AuthHandler)
     server.player = player
@@ -105,10 +153,56 @@ def remove_pid_record(state, port):
         pass
 
 
+class RotatingJsonlLog:
+    """Thread-safe rotating JSONL logger with persistent open handle."""
+
+    def __init__(self, path, *, max_bytes=10 * 1024 * 1024, echo=True):
+        self.path = Path(path)
+        self.max_bytes = int(max_bytes)
+        self.echo = echo
+        self.lock = threading.Lock()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._stream = self.path.open('a', encoding='utf-8')
+        try:
+            self._size = self._stream.tell()
+        except OSError:
+            self._size = 0
+
+    def write_line(self, line):
+        data = line + '\n'
+        data_bytes = len(data.encode('utf-8'))
+        with self.lock:
+            if self._stream is None:
+                self._stream = self.path.open('a', encoding='utf-8')
+                self._size = self._stream.tell()
+            if self.max_bytes > 0 and self._size + data_bytes > self.max_bytes and self._size > 0:
+                self._stream.close()
+                self._stream = None
+                backup = Path(str(self.path) + '.1')
+                os.replace(self.path, backup)
+                self._stream = self.path.open('a', encoding='utf-8')
+                self._size = 0
+            self._stream.write(data)
+            self._stream.flush()
+            self._size += data_bytes
+            if self.echo:
+                print(line, flush=True)
+
+    def close(self):
+        with self.lock:
+            if self._stream is not None:
+                self._stream.close()
+                self._stream = None
+
+
 def main():
     root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--player', required=True)
+    parser.add_argument('--player', required=True, help='The name the player is shown as')
+    parser.add_argument('--account', default=os.environ.get('R1MOD_ACCOUNT') or None,
+                        help='Stable account key the player\'s user id (xuid), stats and classes belong to, so '
+                             '--player can change without losing them (default: $R1MOD_ACCOUNT, set by the '
+                             'launcher; unset = the name is the key, as before accounts)')
     parser.add_argument('--port', type=int, default=443)
     parser.add_argument('--lobby-port', type=int, help='Enable the QA lobby handshake on this loopback port')
     parser.add_argument('--discovery-port', type=int,
@@ -119,12 +213,40 @@ def main():
                              'client address discovery (use 0 to disable)')
     parser.add_argument('--game-server', default='127.0.0.1:28960',
                         help='ip:port a room joins when its host starts the match (Ready, or the enter-room '
-                             'countdown); "none" leaves starts to startgame.trigger')
+                             'countdown); "auto" = 3.19 custom games start a server of their own for each match '
+                             '(custom_server.py, like an IW4x private match) and stop it when idle; "none" leaves '
+                             'starts to startgame.trigger')
+    parser.add_argument('--custom-game-launcher', default=None,
+                        help='--game-server auto: the server launcher (the r1-mod.ini private_server= contract, or a '
+                             'start-server.ps1); default: start-server.ps1 above --custom-game-dir, else '
+                             'tools/dev/private_match.cmd')
+    parser.add_argument('--custom-game-port', type=int, default=28971,
+                        help='--game-server auto: UDP port of the custom game server')
+    parser.add_argument('--custom-game-bind', default='127.0.0.1',
+                        help='--game-server auto: address it listens on (a VPN address or 0.0.0.0 lets friends join)')
+    parser.add_argument('--custom-game-idle', type=float, default=300.0,
+                        help='--game-server auto: seconds with no players before the server stops')
+    parser.add_argument('--custom-game-dir', default=None,
+                        help='--game-server auto: the 3.19 game folder; a map with no r1-mod_ncs319_<map>.tsv there '
+                             'gets one before its first match (tools/r319/gen_map_ncs319.py)')
+    parser.add_argument('--atlas', default=os.environ.get('R1_ATLAS') or None,
+                        help='atlas.exe, which reads a map\'s level net-const lists for that table (default: $R1_ATLAS)')
+    parser.add_argument('--shared-game-server', action='store_true',
+                        help='3.19 client: --game-server is shared with other players, so a room start never changes '
+                             'its map, mode or limits; a room that picked another map gets no server (the client '
+                             'would load the room\'s map against a server on another one: WIN_MAPBSP_ERROR). Default: '
+                             'the server is this player\'s own and a room start loads the room\'s map on it')
+    parser.add_argument('--zm-game-server', default=None,
+                        help='3.19 client: ip:port of a codoMP_319 set up for Zombies; a room on gametype zm or a '
+                             'zm_* map is sent there instead of --game-server (unset = all rooms to --game-server)')
     parser.add_argument('--room-autostart', type=float, default=None,
                         help='3.19 client: send a new room to --game-server this many seconds after the room is '
                              'made (its own Ready countdown never reaches the backend); unset = off')
     parser.add_argument('--join-password', default='',
                         help='Password sent to a game server (getmatchkey) when a join names none')
+    parser.add_argument('--control-port', type=int, default=20812,
+                        help='Loopback TCP port of the control channel the game client sends its joins and devmap '
+                             'starts to (control.py; the client reads [r1-mod] backend_port); 0 disables it')
     parser.add_argument('--master-port', type=int, default=20810,
                         help='UDP port of the server list master the r1-mod server browser reads '
                              '(game servers heartbeat to it through sv_master1; use 0 to disable)')
@@ -136,19 +258,28 @@ def main():
                              'debug MOTD); 0 disables it')
     parser.add_argument('--database', type=Path, default=root / 'data' / 'profiles.sqlite3')
     parser.add_argument('--certificate', type=Path, default=root / 'pki' / 'server.pem')
+    parser.add_argument('--adopt-name', default=os.environ.get('R1MOD_ADOPT_NAME'),
+                        help='A new --account takes over the profile this name had before accounts (default: '
+                             '$R1MOD_ADOPT_NAME, the name the launcher profile had when its key was made; empty = '
+                             'none; unset = --player)')
+    parser.add_argument('--verbose-log', action='store_true',
+                        help='Keep full RPC hex payloads (args_hex/reply_hex) in local-auth.jsonl')
     args = parser.parse_args()
-    player = ProfileStore(args.database).get_or_create(args.player)
+    try:
+        player = ProfileStore(args.database).get_or_create(args.player, args.account, adopt_name=args.adopt_name)
+    except (ValueError, TypeError) as exc:
+        parser.error(str(exc))
     logfile = root / 'logs' / 'local-auth.jsonl'
-    logfile.parent.mkdir(exist_ok=True)
-    lock = threading.Lock()
+    log_writer = RotatingJsonlLog(logfile)
     def event(kind, /, **fields):
+        if not args.verbose_log:
+            fields.pop('args_hex', None)
+            fields.pop('reply_hex', None)
         row = json.dumps({'time': time.time(), 'event': kind, **fields}, ensure_ascii=True)
-        with lock:
-            with logfile.open('a', encoding='utf-8') as stream:
-                stream.write(row + '\n')
-            print(row, flush=True)
+        log_writer.write_line(row)
+    ensure_certificate(args.certificate)
     server = make_server(player, port=args.port, certfile=str(args.certificate), event=event)
-    lobby = lobby_thread = stun = discovery = master = content = None
+    lobby = lobby_thread = stun = discovery = master = content = control = None
     try:
         if args.content_port:
             from . import motd
@@ -175,15 +306,39 @@ def main():
             # The DW live manager probes the lobby address over UDP (types 30/20/14).
             discovery = make_stun_server(port=args.discovery_port or args.lobby_port, log=event, name='discovery')
             game_server = None
-            if args.game_server.lower() != 'none':
+            if args.game_server.lower() not in ('none', 'auto'):
                 host, _, game_port = args.game_server.rpartition(':')
                 game_server = (host, int(game_port))
             lobby = make_lobby_server(server, port=args.lobby_port, event=event, game_server=game_server,
                                       join_password=args.join_password)
+            if args.game_server.lower() == 'auto':
+                from .custom_server import CustomGameServers, find_launcher
+                launcher = find_launcher(args.custom_game_launcher, args.custom_game_dir)
+                zones = [str(p) for p in (root.parent / 'private' / 'zones319_ifs',) if p.is_dir()]
+                lobby.custom_games = CustomGameServers(
+                    launcher, port=args.custom_game_port, bind=args.custom_game_bind, idle=args.custom_game_idle,
+                    game_dir=args.custom_game_dir, zone_dirs=zones, atlas=args.atlas, event=event,
+                    connected=lambda: lobby.active is not None)
+                event('custom_games_on_demand', launcher=launcher, port=args.custom_game_port,
+                      bind=args.custom_game_bind, idle=args.custom_game_idle, game_dir=args.custom_game_dir,
+                      atlas=args.atlas)
             lobby.room_autostart = args.room_autostart
+            lobby.prepare_game_server = not args.shared_game_server
+            if args.zm_game_server:
+                zm_host, _, zm_port = args.zm_game_server.rpartition(':')
+                lobby.zm_game_server = (zm_host, int(zm_port))
             lobby_thread = threading.Thread(target=lobby.serve_forever, daemon=True)
             lobby_thread.start()
             event('lobby_listening', endpoint=f'127.0.0.1:{args.lobby_port}')
+            if args.control_port:
+                from .control import make_control_server
+                try:
+                    control = make_control_server(lobby, port=args.control_port, event=event)
+                    threading.Thread(target=control.serve_forever, daemon=True).start()
+                    event('control_listening', endpoint=f'127.0.0.1:{args.control_port}')
+                except OSError as exc:
+                    # the client falls back to startgame.trigger
+                    event('control_unavailable', port=args.control_port, reason=str(exc))
         record = write_pid_record(root / 'state', args.port)
         event('listening', endpoint=f'127.0.0.1:{args.port}', player=player.name, pid_record=str(record))
         server.serve_forever()
@@ -192,6 +347,9 @@ def main():
     finally:
         remove_pid_record(root / 'state', args.port)
         server.server_close()
+        if control is not None:
+            control.shutdown()
+            control.server_close()
         if content is not None:
             content.shutdown()
             content.server_close()
@@ -202,10 +360,13 @@ def main():
         if discovery is not None:
             discovery.stop()
         if lobby is not None:
+            if getattr(lobby, 'custom_games', None) is not None:
+                lobby.custom_games.close()
             lobby.shutdown()
             lobby.server_close()
             if lobby_thread is not None:
                 lobby_thread.join(3)
+        log_writer.close()
 
 
 if __name__ == '__main__':

@@ -10,6 +10,14 @@
  * and each IN_MouseMove takes and clears the sum. The game's own recentring and menu handling are unchanged.
  * Absolute devices (tablets, remote desktop) send no relative counts; for them the game's own deltas stay.
  *
+ * Where the messages go matters: Windows never merges WM_INPUT (one message per mouse report, 1000-8000 a second for
+ * gaming mice), and the 3.19 message loop (0xBE01C0) is costly per message (a lock other game threads share,
+ * ImmGetDefaultIMEWnd / ShowOwnedPopups / ImmIsUIMessageA, then the window procedures) and does not return until the
+ * queue is empty, so a fast mouse kept the game's thread in that loop and the game lagged badly. (Taking the messages
+ * out just before the loop was tried first: it caught a quarter of them, new ones arrive while the loop runs.)
+ * So the raw input goes to a hidden message-only window on a thread of r1-mod's own (RIDEV_INPUTSINK, dropped unless the
+ * game's window is in front) and the game's queue only ever holds the usual merged mouse moves.
+ *
  * r1-mod.ini raw_input=0|1 (default 1); cx_rawinput 0|1 switches at run time and saves it. */
 #include "std_include.h"
 #include "game/game.h"
@@ -27,11 +35,14 @@ static volatile LONG g_on = 1;       /* setting */
 static volatile LONG g_dx, g_dy;     /* counts since the last IN_MouseMove */
 static volatile LONG g_live;         /* relative WM_INPUT seen since the registration */
 static volatile LONG g_absolute;     /* the device reports absolute positions */
-static HWND g_registered;            /* window the device is registered for (main thread) */
+static HWND volatile g_game_hwnd;    /* the game's window (set every frame by rawmouse_frame) */
+static HWND g_raw_hwnd;              /* hidden window on the raw input thread */
+static volatile LONG g_registered;   /* the device is registered for g_raw_hwnd (raw input thread) */
 static int g_installed;
-static long g_events;
+static volatile LONG g_events;
+static volatile LONG g_dropped;      /* reports ignored because the game's window was not in front */
 
-/* window hook, main thread: one WM_INPUT */
+/* one WM_INPUT (raw input thread) */
 void rawmouse_input(intptr_t lparam)
 {
     RAWINPUT ri;
@@ -47,7 +58,7 @@ void rawmouse_input(intptr_t lparam)
     InterlockedExchangeAdd(&g_dx, ri.data.mouse.lLastX);
     InterlockedExchangeAdd(&g_dy, ri.data.mouse.lLastY);
     InterlockedExchange(&g_live, 1);
-    g_events++;
+    InterlockedIncrement(&g_events);
 }
 
 /* window hook, main thread: focus changes drop what was summed, so a refocus does not snap the view */
@@ -57,20 +68,23 @@ void rawmouse_focus(void)
     InterlockedExchange(&g_dy, 0);
 }
 
-/* main thread, every frame (overlay_game_frame): keep the registration on the game's window */
+/* main thread, every frame (overlay_game_frame): only tells the raw input thread which window is the game's */
 void rawmouse_frame(void *hwnd_ptr)
 {
-    HWND hwnd = (HWND)hwnd_ptr;
+    g_game_hwnd = (HWND)hwnd_ptr;
+}
+
+/* raw input thread: register or remove the device to match the setting */
+static void raw_sync(void)
+{
     RAWINPUTDEVICE rid;
-    if (!g_installed || !hwnd)
-        return;
-    if (g_on && hwnd != g_registered) {
+    if (g_on && !g_registered) {
         rid.usUsagePage = 0x01; /* generic desktop */
         rid.usUsage = 0x02;     /* mouse */
-        rid.dwFlags = 0;        /* only while the window has focus; legacy messages stay */
-        rid.hwndTarget = hwnd;
+        rid.dwFlags = RIDEV_INPUTSINK; /* this window is never in front; the game's legacy mouse messages stay */
+        rid.hwndTarget = g_raw_hwnd;
         if (RegisterRawInputDevices(&rid, 1, sizeof rid)) {
-            g_registered = hwnd;
+            InterlockedExchange(&g_registered, 1);
             InterlockedExchange(&g_live, 0);
             out("r1-mod: raw mouse input on (cx_rawinput)\n");
         } else {
@@ -84,9 +98,56 @@ void rawmouse_frame(void *hwnd_ptr)
         rid.dwFlags = RIDEV_REMOVE;
         rid.hwndTarget = NULL;
         RegisterRawInputDevices(&rid, 1, sizeof rid);
-        g_registered = NULL;
+        InterlockedExchange(&g_registered, 0);
         InterlockedExchange(&g_live, 0);
     }
+}
+
+static LRESULT CALLBACK raw_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    switch (m) {
+    case WM_INPUT: {
+        HWND game = g_game_hwnd;
+        if (game && GetForegroundWindow() == game)
+            rawmouse_input((intptr_t)l);
+        else
+            InterlockedIncrement(&g_dropped); /* other program in front: not for the game */
+        return DefWindowProcA(h, m, w, l);    /* the system frees the report */
+    }
+    case WM_TIMER:
+    case WM_APP:
+        raw_sync();
+        return 0;
+    }
+    return DefWindowProcA(h, m, w, l);
+}
+
+/* the thread that owns the hidden window: its queue takes every raw mouse report, the game's never sees one */
+static DWORD WINAPI raw_thread(LPVOID unused)
+{
+    WNDCLASSA wc;
+    HINSTANCE inst = GetModuleHandleA(NULL);
+    MSG msg;
+    (void)unused;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = raw_wndproc;
+    wc.hInstance = inst;
+    wc.lpszClassName = "r1mod_rawmouse";
+    RegisterClassA(&wc);
+    g_raw_hwnd = CreateWindowExA(0, wc.lpszClassName, "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, inst, NULL);
+    if (!g_raw_hwnd) {
+        out("r1-mod: raw mouse input: the hidden window could not be made (error %lu); the game's own mouse stays\n",
+            GetLastError());
+        InterlockedExchange(&g_on, 0);
+        return 0;
+    }
+    SetTimer(g_raw_hwnd, 1, 500, NULL); /* picks up a changed setting even if the post below is missed */
+    raw_sync();
+    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+    return 0;
 }
 
 /* the deltas for this IN_MouseMove: 1 = use dx/dy (raw), 0 = keep the game's */
@@ -122,6 +183,14 @@ static __declspec(naked) void mouse_event_hook(void)
         mov [esp + 10h], eax        /* dy, one push deeper */
         pop eax
     keep:
+        pushad
+        call chat_line_open_319     /* typing in the IW chat line: the view stays put */
+        test eax, eax
+        popad
+        jz go
+        xor edi, edi
+        mov dword ptr [esp + 0Ch], 0
+    go:
         jmp dword ptr [g_orig_mouse_event]
     }
 }
@@ -139,14 +208,17 @@ static void __cdecl cmd_cx_rawinput(void)
     if (Cmd_Argc() >= 2) {
         InterlockedExchange(&g_on, atoi(Cmd_Argv(1)) != 0);
         save();
+        if (g_raw_hwnd)
+            PostMessageA(g_raw_hwnd, WM_APP, 0, 0);
     }
     if (!g_installed)
         out("raw mouse input: not available (the mouse call was not recognised on this build)\n");
     else
-        out("raw mouse input: %s%s (%ld raw events so far)\n", g_on ? "on" : "off",
+        out("raw mouse input: %s%s (%ld raw events so far, %ld ignored while another window was in front)\n",
+            g_on ? "on" : "off",
             !g_on ? "" : g_absolute ? ", but the device reports absolute positions: the game's own mouse is used"
                        : g_live ? "" : ", waiting for the first raw event",
-            g_events);
+            g_events, g_dropped);
 }
 
 void rawmouse_register(void)
@@ -160,4 +232,6 @@ void rawmouse_register(void)
                              (void *)mouse_event_hook, &g_orig_mouse_event);
     if (!g_installed)
         out("r1-mod: mouse call not recognised; raw mouse input unavailable\n");
+    if (g_installed)
+        CreateThread(NULL, 0, raw_thread, NULL, 0, NULL);
 }

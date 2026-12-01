@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900">
+  <title>R1XO - SteamGrid Vertical (600x900)</title>
+  <rect width="600" height="900" fill="#222226"/>
+  <polygon points="0,780 600,660 600,900 0,900" fill="#19191d"/>
+  <polygon points="0,780 600,660 600,670 0,790" fill="#2f80ff"/>
+  
+  <g transform="translate(300 395) scale(1.34)"
+     font-family="Arial Black" font-weight="900" font-size="186" text-anchor="middle">
+    <!-- Top row: R + 1 (flush baseline y=-16) -->
+    <text x="-76" y="-16" fill="#ffffff">R</text>
+    <text x="72" y="-16" fill="#2f80ff">1</text>
+    <!-- Bottom row: X + O (flush baseline y=148) -->
+    <text x="-76" y="148" fill="#ffffff">X</text>
+    <text x="76" y="148" fill="#ffffff">O</text>
+  </g>
+
+</svg>

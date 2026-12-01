@@ -7,7 +7,9 @@
  * by discord_image= (default "logo"). No Discord SDK is shipped or loaded.
  *
  * What it shows: in the menus "In the menus"; loading or in a match "<mode> on <map>" (g_gametype and mapname
- * dvars, both registered by name on 3.19), with the time since the match (or the menus) started. It checks every
+ * dvars, both registered by name on 3.19), with the time since the match (or the menus) started. The line under
+ * the details names the build: "dev <git commit>" (R1_BRANCH, R1_VERSION_LONG; only a dev build exists so far).
+ * It checks every
  * 5 s and sends only on a change (Discord allows 5 updates per 20 s), and reconnects when Discord restarts.
  *
  * r1-mod.ini [r1-mod] discord=1 turns it on; cx_discord [0|1] toggles it in game, cx_discord alone shows the state. */
@@ -15,6 +17,7 @@
 #include "game/game.h"
 #include "component/components.h"
 #include <time.h>
+#include "version.h"
 
 #define OP_HANDSHAKE 0
 #define OP_FRAME     1
@@ -194,7 +197,19 @@ static void build_activity(char *out_json, size_t size)
     }
     if (map && !strncmp(map, "mp_", 3))
         map += 3;
-    json_escape(map_esc, sizeof map_esc, map ? map : "?");
+    {
+        /* "highrise" -> "Highrise", "crash_tropical" -> "Crash Tropical" */
+        char pretty[64];
+        size_t i = 0;
+        int up = 1;
+        for (; map && map[i] && i + 1 < sizeof pretty; i++) {
+            char c = map[i] == '_' ? ' ' : map[i];
+            pretty[i] = up && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+            up = c == ' ';
+        }
+        pretty[i] = 0;
+        json_escape(map_esc, sizeof map_esc, map ? pretty : "?");
+    }
     json_escape(mode_esc, sizeof mode_esc, gt ? mode_name(gt) : "Match");
     json_escape(image, sizeof image, g_image);
     if (conn == 0 || !map || strstr(map, "ui_viewer")) {
@@ -204,9 +219,20 @@ static void build_activity(char *out_json, size_t size)
         _snprintf(details, sizeof details, "%s on %s", mode_esc, map_esc);
         since = conn == CONNSTATE_ACTIVE ? g_match_since : g_menu_since;
     }
-    _snprintf(out_json, size, "{\"details\":\"%s\",%s\"timestamps\":{\"start\":%lld},"
-              "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"r1-mod\"}}",
-              details, conn > 0 && conn < CONNSTATE_ACTIVE ? "\"state\":\"Loading\"," : "", (long long)since, image);
+    {
+        /* the build, on the line friends see under the details: "<R1_BRANCH> <version>" (without -dirty),
+         * with "Loading - " in front until the match runs. The image hover keeps the full R1_VERSION_LONG. */
+        char ver[48], state[96], *dirty;
+        _snprintf(ver, sizeof ver, "%s", R1_VERSION_LONG);
+        ver[sizeof ver - 1] = 0;
+        if ((dirty = strstr(ver, "-dirty")) != NULL)
+            *dirty = 0;
+        _snprintf(state, sizeof state, "%s%s %s", conn > 0 && conn < CONNSTATE_ACTIVE ? "Loading - " : "", R1_BRANCH, ver);
+        state[sizeof state - 1] = 0;
+        _snprintf(out_json, size, "{\"details\":\"%s\",\"state\":\"%s\",\"timestamps\":{\"start\":%lld},"
+                  "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"r1-mod %s | %s\"}}",
+                  details, state, (long long)since, image, R1_VERSION_LONG, details);
+    }
 }
 
 static int send_activity(const char *activity)

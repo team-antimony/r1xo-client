@@ -631,12 +631,11 @@ static void *__cdecl clipmap_lookup_hook(int type, const char *name)
 
 static void read_config(void)
 {
-    char ini[MAX_PATH], spot[96], *slash;
-    GetModuleFileNameA(g_self, ini, sizeof ini);
-    slash = strrchr(ini, '\\');
-    if (!slash)
+    char ini[MAX_PATH], spot[96];
+    r1_home_dir(ini, sizeof ini);
+    if (strlen(ini) + sizeof "r1-mod.ini" > sizeof ini)
         return;
-    strcpy(slash + 1, "r1-mod.ini");
+    strcat(ini, "r1-mod.ini");
     GetPrivateProfileStringA("r1-mod", "menu_scene", "", g_map, sizeof g_map, ini);
     GetPrivateProfileStringA("r1-mod", "menu_scene_pos", "", g_pos, sizeof g_pos, ini);
     g_use_vision = GetPrivateProfileIntA("r1-mod", "menu_scene_vision", 1, ini) != 0;
@@ -1077,7 +1076,7 @@ static void cmd_camz(void)
     {
         char ini[MAX_PATH];
         _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-        WritePrivateProfileStringA("r1-mod", "menu_scene_camz", text, ini);
+        ini_save("menu_scene_camz", text);
     }
     spot_changed();
     out("cx_menuscene_camz %s saved\n", text);
@@ -1095,7 +1094,7 @@ static void cmd_lobbydist(void)
     _snprintf(text, sizeof text - 1, "%g", g_lobby_dist);
     text[sizeof text - 1] = 0;
     _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    WritePrivateProfileStringA("r1-mod", "menu_scene_lobby_dist", text, ini);
+    ini_save("menu_scene_lobby_dist", text);
     spot_changed();
 }
 
@@ -1118,11 +1117,11 @@ static void save_group(struct scene_group *g)
         g->has_pos = g->has_cam = 1;
         _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
         _snprintf(key, sizeof key, "menu_scene_%s_pos", g->name);
-        WritePrivateProfileStringA("r1-mod", key, g_pos, ini);
+        ini_save(key, g_pos);
         _snprintf(key, sizeof key, "menu_scene_%s_cam", g->name);
         _snprintf(text, sizeof text - 1, "%.1f %.1f %.1f %.1f %.1f", g->cam[0], g->cam[1], g->cam[2], g->cam[3], g->cam[4]);
         text[sizeof text - 1] = 0;
-        WritePrivateProfileStringA("r1-mod", key, text, ini);
+        ini_save(key, text);
         out("cx_menuscene_save %s: pos %s, cam %s written (map %s)\n", g->name, g_pos, text,
             g_save_map[0] ? g_save_map : g_map);
         if (g_save_map[0] && _stricmp(g_save_map, g_map) != 0)
@@ -1173,13 +1172,13 @@ static void cmd_save(void)
         }
     }
     _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    WritePrivateProfileStringA("r1-mod", "menu_scene", g_save_map[0] ? g_save_map : g_map, ini);
-    WritePrivateProfileStringA("r1-mod", "menu_scene_pos", g_pos, ini);
+    ini_save("menu_scene", g_save_map[0] ? g_save_map : g_map);
+    ini_save("menu_scene_pos", g_pos);
     if (g_cam_valid) {
         char cam[96];
         _snprintf(cam, sizeof cam - 1, "%.1f %.1f %.1f %.1f %.1f", g_cam[0], g_cam[1], g_cam[2], g_cam[3], g_cam[4]);
         cam[sizeof cam - 1] = 0;
-        WritePrivateProfileStringA("r1-mod", "menu_scene_cam", cam, ini);
+        ini_save("menu_scene_cam", cam);
         out("cx_menuscene_save: menu_scene_cam=%s (eye x y z, pitch, yaw)\n", cam);
     }
     out("cx_menuscene_save: menu_scene=%s menu_scene_pos=%s written to %s\n", g_save_map[0] ? g_save_map : g_map,

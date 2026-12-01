@@ -23,7 +23,7 @@ secure data, which the game server writes.
 Supply drops: opening one answers 8001 (not found) until r1-mod has reward pools; configs_s keeps
 ui_enable_supply_drops=0 meanwhile.
 """
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -70,16 +70,51 @@ class RewardError(Exception):
 
 
 class Rewards319:
-    def __init__(self, path):
+    def __init__(self, path, *, persistent=False):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.executescript(
-                'CREATE TABLE IF NOT EXISTS daily_selection (user_id INTEGER PRIMARY KEY, window_start INTEGER,'
-                ' end_ts INTEGER, reroll_count INTEGER, ids TEXT);'
-                'CREATE TABLE IF NOT EXISTS reward_receipts (user_id INTEGER, client_tx TEXT, action TEXT,'
-                ' reply TEXT, created_at INTEGER, PRIMARY KEY (user_id, client_tx));')
+        self._conn = None
+        conn = sqlite3.connect(self.path, check_same_thread=False)
+        try:
+            conn.execute('PRAGMA journal_mode=WAL')
+            conn.execute('PRAGMA synchronous=NORMAL')
+            conn.execute('PRAGMA busy_timeout=5000')
+            with conn:
+                conn.executescript(
+                    'CREATE TABLE IF NOT EXISTS daily_selection (user_id INTEGER PRIMARY KEY, window_start INTEGER,'
+                    ' end_ts INTEGER, reroll_count INTEGER, ids TEXT);'
+                    'CREATE TABLE IF NOT EXISTS reward_receipts (user_id INTEGER, client_tx TEXT, action TEXT,'
+                    ' reply TEXT, created_at INTEGER, PRIMARY KEY (user_id, client_tx));')
+            if persistent:
+                self._conn = conn
+                conn = None
+        finally:
+            if conn is not None:
+                conn.close()
+
+    @contextmanager
+    def _use_conn(self):
+        if self._conn is not None:
+            with self._conn:
+                yield self._conn
+        else:
+            with closing(sqlite3.connect(self.path)) as conn, conn:
+                conn.execute('PRAGMA synchronous=NORMAL')
+                conn.execute('PRAGMA busy_timeout=5000')
+                yield conn
+
+    def close(self):
+        with self.lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def _selection(self, conn, user_id, now):
         start, end = window(now)
@@ -142,10 +177,9 @@ class Rewards319:
             return build_task_reply(REWARD_EVENTS_TASK, transaction_id, error=exc.code)[1], \
                 {'error': exc.code, 'reason': str(exc)}
         replies = []
-        with self.lock, closing(sqlite3.connect(self.path)) as conn:
+        with self.lock, self._use_conn() as conn:
             try:
-                with conn:
-                    for event in events:
+                for event in events:
                         tx = str(event.get('ClientTx', ''))
                         stored = conn.execute('SELECT reply FROM reward_receipts WHERE user_id = ? AND client_tx = ?',
                                               (user_id, tx)).fetchone() if tx else None

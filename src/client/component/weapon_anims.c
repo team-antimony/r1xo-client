@@ -116,6 +116,8 @@ static int usable_clip(const unsigned char *parts)
 struct bundle_clip {
     char name[96];
     unsigned char *parts; /* runtime XAnimParts, 88 bytes */
+    char **names;         /* bone names then notify names, kept to claim them again (weapon_anims_bundle_refresh) */
+    unsigned nnames;
 };
 
 static struct bundle_clip g_bundle[MAX_BUNDLE_CLIPS];
@@ -265,14 +267,17 @@ static int load_bundle(const char *file)
             names[i][sl_len] = 0;
         }
         parts = i == nn ? build_clip(name, data, size, names, nn) : NULL;
-        while (i > 0)
-            free(names[--i]);
         free(data);
         data = NULL;
-        if (parts && usable_clip(parts)) {
+        if (parts && usable_clip(parts) && (g_bundle[g_bundle_n].names = (char **)malloc(sizeof(char *) * (nn ? nn : 1)))) {
             strcpy(g_bundle[g_bundle_n].name, name);
             g_bundle[g_bundle_n].parts = parts;
+            memcpy(g_bundle[g_bundle_n].names, names, sizeof(char *) * nn);
+            g_bundle[g_bundle_n].nnames = nn;
             g_bundle_n++;
+        } else {
+            while (i > 0)
+                free(names[--i]);
         }
     }
     free(data);
@@ -293,6 +298,47 @@ static void *bundle_clip(const char *name)
         if (!_stricmp(g_bundle[i].name, name))
             return g_bundle[i].parts;
     return NULL;
+}
+
+/* A bundle clip's bone and notify names are script strings made when the bundle loads (in the menu). A map load hands
+ * the strings of user 4 over and frees the ones the new zones do not ask for again (the IW engines' SL_TransferSystem /
+ * SL_ShutdownSystem pair around a level load). Names only the MW2 clips use (sleeve bones, the third finger joints,
+ * gun tags the 3.19 models lack) can lose their id that way, and a later string can get it: the clip then drives
+ * whatever bone now has that name. Seen 2026-11-25 as the gun drawn at the top left of the screen on a double tap,
+ * on some joins only. Asking for every name again once the client is in a map puts each clip's ids right; a name
+ * still alive gets its own id back (one more reference), so this is safe to run on every map.
+ * Returns the number of ids that had changed. */
+int weapon_anims_bundle_refresh(int *names_checked)
+{
+    int c, changed = 0, checked = 0;
+    unsigned i;
+    for (c = 0; c < g_bundle_n; c++) {
+        unsigned char *h = g_bundle[c].parts;
+        unsigned bones = h[26], notifies = h[27];
+        unsigned short *ids = *(unsigned short **)(h + 48);
+        unsigned char *nt = *(unsigned char **)(h + 80);
+        if (g_bundle[c].nnames != bones + notifies)
+            continue;
+        for (i = 0; ids && i < bones; i++) {
+            unsigned short id = (unsigned short)sl_string(g_bundle[c].names[i]);
+            checked++;
+            if (ids[i] != id) {
+                ids[i] = id;
+                changed++;
+            }
+        }
+        for (i = 0; nt && i < notifies; i++) {
+            unsigned short id = (unsigned short)sl_string(g_bundle[c].names[bones + i]);
+            checked++;
+            if (*(unsigned short *)(nt + 8 * i) != id) {
+                *(unsigned short *)(nt + 8 * i) = id;
+                changed++;
+            }
+        }
+    }
+    if (names_checked)
+        *names_checked = checked;
+    return changed;
 }
 
 /* for legacy_anims.c (3.19): the same bundles and clips; the bundle's XAnimParts header is 3.19's too (88 bytes) */

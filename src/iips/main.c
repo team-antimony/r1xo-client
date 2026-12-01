@@ -36,7 +36,9 @@ static HMODULE g_self;
 static char g_self_path[MAX_PATH];  /* ANSI, for LoadLibraryA in IIPSHostApp */
 static WCHAR g_iips_dir[MAX_PATH];  /* lower case, "...\iips\" */
 static WCHAR g_log_path[MAX_PATH];
-static CRITICAL_SECTION g_lock;
+static CRITICAL_SECTION g_lock;       /* guards __COMPAT_LAYER in start_host */
+static CRITICAL_SECTION g_patch_lock; /* guards g_done + patch_imports (safe under the loader lock) */
+static PVOID g_dll_notify_cookie;
 static LUID g_global_luid;
 static volatile LONG g_renamed, g_priv_faked;
 
@@ -406,15 +408,41 @@ static int patch_imports(HMODULE mod, int first, int last)
     return changed;
 }
 
+/* out = the folder in environment variable var (with a trailing backslash), else fallback (already ends with one) */
+static void env_dir(const WCHAR *var, WCHAR *out, const WCHAR *fallback)
+{
+    DWORD n = GetEnvironmentVariableW(var, out, MAX_PATH - 16);
+    if (!n || n >= MAX_PATH - 16) {
+        wcsncpy(out, fallback, MAX_PATH - 1);
+        out[MAX_PATH - 1] = 0;
+        return;
+    }
+    if (out[n - 1] != L'\\') {
+        out[n] = L'\\';
+        out[n + 1] = 0;
+    }
+}
+
+static int path_in_iips_dir(const WCHAR *path, size_t len)
+{
+    size_t d = wcslen(g_iips_dir);
+    if (!d)
+        return 0;
+    if (len >= 4 && ((path[0] == L'\\' && path[1] == L'\\' && path[2] == L'?' && path[3] == L'\\') ||
+                     (path[0] == L'\\' && path[1] == L'?' && path[2] == L'?' && path[3] == L'\\'))) {
+        path += 4;
+        len -= 4;
+    }
+    return len >= d && _wcsnicmp(path, g_iips_dir, d) == 0;
+}
+
 static int in_iips_dir(HMODULE mod)
 {
     WCHAR path[MAX_PATH];
     DWORD n = GetModuleFileNameW(mod, path, MAX_PATH);
-    size_t d = wcslen(g_iips_dir);
     if (!n || n >= MAX_PATH)
         return 0;
-    _wcslwr(path);
-    return wcsncmp(path, g_iips_dir, d) == 0;
+    return path_in_iips_dir(path, n);
 }
 
 /* Every module from <game>\IIPS\ gets all hooks; the main exe gets only LoadLibrary* (so the IIPS DLLs it
@@ -424,33 +452,45 @@ static int in_iips_dir(HMODULE mod)
 static HMODULE g_done[MAX_DONE];
 static int g_ndone;
 
+/* Patch a single IIPS module. Only acquires g_patch_lock (never g_lock or any loader API), so it is safe to
+ * call both from sweep() and synchronously from the ntdll LdrRegisterDllNotification callback (loader lock held). */
+static void patch_one_module(HMODULE mod, const WCHAR *path)
+{
+    int j, known, slots;
+    if (!mod || mod == g_self)
+        return;
+    EnterCriticalSection(&g_patch_lock);
+    slots = patch_imports(mod, 0, H_COUNT);
+    for (known = 0, j = 0; j < g_ndone; j++)
+        known |= g_done[j] == mod;
+    if (!known) {
+        if (g_ndone < MAX_DONE)
+            g_done[g_ndone++] = mod;
+        iips_log("patched %ls (%d imports)", path, slots);
+    }
+    LeaveCriticalSection(&g_patch_lock);
+}
+
 static void sweep(void)
 {
     HMODULE mods[512];
     DWORD need = 0, i, n;
-    int j, known, slots;
 
-    EnterCriticalSection(&g_lock);
     if (K32EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need)) {
         n = need / sizeof(HMODULE);
         if (n > 512)
             n = 512;
         for (i = 0; i < n; i++) {
-            if (mods[i] == g_self || !in_iips_dir(mods[i]))
+            WCHAR path[MAX_PATH];
+            DWORD len;
+            if (mods[i] == g_self)
                 continue;
-            slots = patch_imports(mods[i], 0, H_COUNT);
-            for (known = 0, j = 0; j < g_ndone; j++)
-                known |= g_done[j] == mods[i];
-            if (!known) {
-                WCHAR path[MAX_PATH];
-                if (g_ndone < MAX_DONE)
-                    g_done[g_ndone++] = mods[i];
-                GetModuleFileNameW(mods[i], path, MAX_PATH);
-                iips_log("patched %ls (%d imports)", path, slots);
-            }
+            len = GetModuleFileNameW(mods[i], path, MAX_PATH);
+            if (!len || len >= MAX_PATH || !path_in_iips_dir(path, len))
+                continue;
+            patch_one_module(mods[i], path);
         }
     }
-    LeaveCriticalSection(&g_lock);
 }
 
 static HMODULE WINAPI h_LoadLibraryA(LPCSTR f)
@@ -500,6 +540,79 @@ static FARPROC WINAPI h_GetProcAddress(HMODULE m, LPCSTR name)
     return real;
 }
 
+/* ---------------------------------------------------------------- ntdll DLL load notification
+ *
+ * patch_imports(exe, ...) above reads the MAIN EXE's own import table directly: on a statically unpacked
+ * exe that watches LoadLibrary*, so the game's LoadLibraryA("IIPS\iips.dll") triggers sweep(). On the
+ * packed retail exe the PE import directory is never populated ("main module: 0 loader imports watched"),
+ * and inline-hooking kernel32!LoadLibraryA collides with r1-mod.dll's own kernel32 hook (and misses any
+ * packer IAT slot that resolves straight to kernelbase/LdrLoadDll).
+ *
+ * Instead, register a documented ntdll!LdrRegisterDllNotification callback (Vista+): it modifies zero
+ * bytes in kernel32.dll, fires synchronously inside the loader for every DLL regardless of how it was
+ * loaded, and patches any <game>\IIPS\ module's imports before its exported init runs. */
+typedef struct {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR Buffer;
+} R1_UNICODE_STRING;
+
+typedef struct {
+    ULONG Flags;
+    const R1_UNICODE_STRING *FullDllName;
+    const R1_UNICODE_STRING *BaseDllName;
+    PVOID DllBase;
+    ULONG SizeOfImage;
+} R1_LDR_DLL_LOADED_DATA;
+
+typedef union {
+    R1_LDR_DLL_LOADED_DATA Loaded;
+    R1_LDR_DLL_LOADED_DATA Unloaded;
+} R1_LDR_DLL_NOTIFICATION_DATA;
+
+typedef VOID(CALLBACK *R1_LDR_DLL_NOTIFICATION_FN)(ULONG reason, const R1_LDR_DLL_NOTIFICATION_DATA *data, PVOID ctx);
+typedef LONG(NTAPI *R1_LdrRegisterDllNotification_fn)(ULONG flags, R1_LDR_DLL_NOTIFICATION_FN fn, PVOID ctx,
+                                                    PVOID *cookie);
+#define R1_LDR_DLL_NOTIFICATION_REASON_LOADED 1
+
+static VOID CALLBACK on_dll_notify(ULONG reason, const R1_LDR_DLL_NOTIFICATION_DATA *data, PVOID ctx)
+{
+    WCHAR path[MAX_PATH];
+    size_t n;
+    (void)ctx;
+    if (reason != R1_LDR_DLL_NOTIFICATION_REASON_LOADED || !data || !data->Loaded.DllBase ||
+        !data->Loaded.FullDllName || !data->Loaded.FullDllName->Buffer)
+        return;
+    if ((HMODULE)data->Loaded.DllBase == g_self)
+        return;
+    n = data->Loaded.FullDllName->Length / sizeof(WCHAR);
+    if (n == 0)
+        return;
+    if (n >= MAX_PATH)
+        n = MAX_PATH - 1;
+    memcpy(path, data->Loaded.FullDllName->Buffer, n * sizeof(WCHAR));
+    path[n] = 0;
+    if (path_in_iips_dir(path, n))
+        patch_one_module((HMODULE)data->Loaded.DllBase, path);
+}
+
+static void install_dll_notification(void)
+{
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    R1_LdrRegisterDllNotification_fn reg =
+        ntdll ? (R1_LdrRegisterDllNotification_fn)GetProcAddress(ntdll, "LdrRegisterDllNotification") : NULL;
+    LONG st;
+    if (!reg) {
+        iips_log("ntdll!LdrRegisterDllNotification not found; relying on IAT hooks only");
+        return;
+    }
+    st = reg(0, on_dll_notify, NULL, &g_dll_notify_cookie);
+    if (st == 0)
+        iips_log("ntdll DLL notification registered (watches all IIPS\\ loads without modifying kernel32)");
+    else
+        iips_log("ntdll!LdrRegisterDllNotification failed (status 0x%08lx)", (unsigned long)st);
+}
+
 /* ---------------------------------------------------------------- start-up */
 
 static int is_elevated(void)
@@ -535,12 +648,20 @@ static void install(void)
     g_orig[H_LoadLibraryExW] = (void *)GetProcAddress(k32, "LoadLibraryExW");
 
     InitializeCriticalSection(&g_lock);
+    InitializeCriticalSection(&g_patch_lock);
     GetModuleFileNameA(g_self, g_self_path, MAX_PATH);
     GetModuleFileNameW(g_self, self, MAX_PATH);
     if ((slash = wcsrchr(self, L'\\')) != NULL)
         slash[1] = 0;
-    _snwprintf(g_log_path, MAX_PATH, L"%lsr1-iips.log", self);
-    _snwprintf(g_iips_dir, MAX_PATH, L"%lsiips\\", self);
+    /* a staged copy runs from %LOCALAPPDATA%\r1-mod\run\...: the launcher says where the log goes (R1MOD_HOME) and
+     * which folder is the game's (R1MOD_GAME_DIR, whose IIPS\ holds the modules that get the hooks) */
+    {
+        WCHAR home[MAX_PATH], game[MAX_PATH];
+        env_dir(L"R1MOD_HOME", home, self);
+        env_dir(L"R1MOD_GAME_DIR", game, self);
+        _snwprintf(g_log_path, MAX_PATH, L"%lsr1-iips.log", home);
+        _snwprintf(g_iips_dir, MAX_PATH, L"%lsiips\\", game);
+    }
     g_log_path[MAX_PATH - 1] = g_iips_dir[MAX_PATH - 1] = 0;
     _wcslwr(g_iips_dir);
     LookupPrivilegeValueW(NULL, L"SeCreateGlobalPrivilege", &g_global_luid);
@@ -552,6 +673,7 @@ static void install(void)
     iips_log("not elevated: IIPS gets Local\\ names and an unelevated IIPSHostApp");
     if (!in_iips_dir(exe))
         iips_log("main module: %d loader imports watched", patch_imports(exe, FIRST_LOADER_HOOK, H_GetProcAddress));
+    install_dll_notification(); /* catches all IIPS\ loads even with 0 loader imports, without touching kernel32 */
     sweep();
 }
 

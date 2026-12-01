@@ -3,15 +3,121 @@
 Versions are release dates: `YYYY.MM.DD`, tagged `vYYYY.MM.DD` (a second release that day adds `.2`, `.3`, ...).
 Between releases `src/common/version.h` holds the last release's date with `-dev`.
 
-## Unreleased
+## 2026.12.01
 
+- Public Testing Branch (`ptb`): version bumped to `2026.12.01` (non-dev release), MOTD channel updated to
+  `Public Testing Branch`, and `broadcast.info` updated to a bilingual English / Simplified Chinese Public Testing
+  Branch notice.
+- Fixed (3.19): in a killcam the killer's card showed level 1 with the default emblem, title, background and name
+  colour. The 3.19 client takes all of them from the killer's client entry in the snapshot (fields 43 rank, 49
+  prestige, 51..55 icon, title, background, nameplate, frame rows), which codoMP_319 never filled: it has no 3.19
+  profile of its own for the player. r1-mod now sends the player's own values once in each match and on a change
+  (`r1card`, `cx_card`), and r1-server puts them in the entry. Needs a codoMP_319 with `r1card`. Built, not yet seen
+  in a match.
+- Client packet rate: r1-mod keeps `cl_maxpackets` (dvar `969` on 3.19) at 100 instead of the game's 30, so inputs
+  leave within 10 ms instead of 33 and reach the server in smaller lumps. `max_packets=` in `r1-mod.ini` sets another
+  value (15 to 100, `0` = the game's own), `cx_packets [n|off]` shows or changes it. Measured on a 30 fps
+  codoMP_319: 29 -> 93 packets a second, server ping 16 -> 6 ms, upstream 1.7 -> 4.2 kB/s (spectating client).
+  Seen working on 3.19; the QA build's dvar address is not yet run.
+
+- The launcher no longer needs a DLL in the game folder: it copies `r1-mod.dll` and `r1-iips.dll` to
+  `%LOCALAPPDATA%\r1-mod\run\<pid>-<tick>\` and injects the copies (`stage_dll=0` in `r1-mod.ini` loads them in place).
+  `r1-mod.exe` can run from `build\bin\Win32\Release\`, a rebuild is not blocked by a running game, and old copies are
+  deleted at the next launch. The DLL finds `r1-mod.ini`, the log and its data through `R1MOD_HOME` (the launcher's
+  folder; `r1_home_dir()`), `r1-iips.dll` takes the game folder from `R1MOD_GAME_DIR`. `build.bat deploy` keeps 2 backups
+  per file instead of 5. Built, not yet run in a client.
+- 3.19 usermaps: `usermaps\<folder>\*.ff` (next to the DLL, or `usermaps_dir` in `r1-mod.ini`) are served by zone
+  name whichever client mod is loaded, so a ported map is `usermaps\mp_foo\mp_foo.ff` plus the zones its list names
+  (`mp_foo_load`, `localized_mp_foo`, ...). The loader no longer refuses unsigned (`IWffu100`) zones, which is what Atlas
+  writes (`unsigned_zones=0` in `r1-mod.ini` puts the check back). `cx_usermaps` lists what was found, `cx_usermaps
+  rescan` indexes again without a restart. codoMP_319 reads the same layout from `codol_usermapsPath`. Built, not yet
+  loaded by a running client.
+- `cx_mod` works on 3.19 and mods layer. A server with `codol_scriptMods` (codoMP_319, r1-server) searches the chosen mod
+  folders first and keeps the native overlay (`overlay319`), the user overlay and its own scripts beneath, so `cx_mod
+  <name>`, `cx_mod add <name>`, `cx_mod remove <name>` and `cx_mod off` replace only the files a mod holds. A mod's
+  `mod.ini` names the script the server starts (`init=`, instead of a copy of `_r1_main.gsc` in every mod), the mods it
+  needs (`requires=`) and the script features it uses (`uses=`, checked against the server's `codol_scriptDialect`).
+  Before it changes anything, `cx_mod` asks the server whether it can see the folder (`codol_scriptmodcheck`), after the
+  restart it reads back what the server loaded (a mod that does not compile still stops the server's level load; `cx_mod`
+  says so after 60 s). A folder with client files is loaded on the client too, and `client_off.cfg` runs
+  whenever a client mod goes away (also for `cx_clientmod` and a server's `r1_clientMod`, which now works on 3.19). Older
+  server binaries keep the one-mod native-overlay mode; `azza` and `codol_prodiigy_v1` need the new build.
+- 3.19 controller rumble: shots (a kick for single shots, a lighter buzz in bursts), damage by how much, death and
+  hard landings, made by r1-mod from the player state (3.19 has no rumble). Xbox pads through XInput, DualSense and
+  DualShock 4 over USB or Bluetooth with no extra program. `cx_gpadset rumble 0..1`, test with `cx_gpad rumble`.
+- 3.19: DevGui (F8, `cx_devgui`): about 80 of the renderer's dvars by group (light grid, primary and hero lighting,
+  surfaces, shadows, film tweaks, glow, depth of field, sun flare, fog) with their own ranges, the sun's direction
+  and colour through the renderer's own sun overrides, and a day cycle (sun height, side and colour, light grid
+  intensity, running at a chosen speed). In a match only on servers with `sv_cheats` 1; every change is put back when
+  you leave the match, cheats go off, or with Reset all. `cx_devgui sun / suncolor / time / set` do the same from the
+  console.
+- 3.19: debug collision draws only chosen brushes (`r1_drawCollisionIndex "12 40-55"`); `cx_collision near` and
+  `aim` give the numbers, and the DevGui's Collision tab lists the nearest brushes and the one under the crosshair.
+- 3.19: path trail (`r1_drawPath`, `cx_path`): your origin over the last seconds as a line coloured by speed, and
+  the velocity; cheats servers only.
+- English text is a setting: `english` in `r1-mod.ini` and an "English text" box in the launcher; `cx_loc on` /
+  `off` switch at any time and put the game's own text back. It now works on 3.19 too (`r1_english_319.txt` first,
+  else `r1_english.txt`); a line whose `&&1` placeholders differ from the game's string is left out, and
+  `cx_loc dump` writes the 3.19 strings your file lacks, to translate.
+- Custom localizations: `custom_localization.txt` (client mod folder or next to the DLL) is read after
+  `r1_english.txt` when it is there, and wins for a key both have, so a file of fixes or another language sits on top.
+  `localization=<file>;<file>;<folder>` in `r1-mod.ini` (the launcher's "Text files" field) names other files instead,
+  read in that order; a folder gives every `*.txt` in it by name, an empty value reads none. `cx_loc files` lists what
+  was read, `cx_loc files "a.txt;b.txt"` (or `default` / `none`) sets the list and reloads. The launcher's "English
+  text" box is now "Custom text" (still `english`) and covers every file. Built, not yet run in a client.
+- 3.19 controller: hints name the pad's buttons while the pad is the input used last (Xbox or PlayStation names,
+  `cx_gpadset prompts`), `menu_cursor 0` keeps the right stick off the menu cursor, and the DevGui has a Controller
+  tab with a drawn pad (live buttons, triggers and sticks), every setting and every binding.
+- `r1_drawFps 4`: IW4's verbose layout, `(lowest-highest, hitches) N FPS` over `(shortest-longest) X.XX cg
+  ms/frame` for the last second.
+- `devmap <map> [gametype]`: a private match with `sv_cheats 1` from the console, as in IW4x. It starts your own server through the launcher named by `private_server=` in `r1-mod.ini` (template `tools/dev/private_match.cmd`), loads the map with `devmap`, then creates a room that the local backend starts on that server; run it again to change map or mode. The server stops when the game closes (`cx_stopserver` stops it sooner).
+- `cx_devmap` no longer ends with "no reply" when the map did load: the server is blocked for several seconds while a map loads, longer than the 3 s the client waited. It now waits for the server to come back and prints the map and the `sv_cheats` value.
+- 3.19: debug collision (`r1_drawCollision`, `cx_collision`): the map's clip brushes near you drawn over the view,
+  faces and edges coloured by what the brush blocks (player, missiles and bullets, both, vehicles, water, solid),
+  see-through. Drawn by the overlay with the camera of the frame being rendered, so it does not flicker.
+  `r1_drawCollisionFilter` picks brushes by material name or contents kind, `r1_drawCollisionDist` /
+  `r1_drawCollisionMax` limit how many, `cx_collision` lists the map's contents kinds and materials.
+- 3.19: the strafe bar and debug collision draw only on servers that allow cheats (`sv_cheats` 1, e.g. after
+  `cx_devmap`), since they are an edge in play; the compass and the plain HUD info are not restricted.
+- 3.19: strafe HUD (`r1_drawCgaz`, `cx_cgaz`), a Quake-style CGaz bar under the crosshair that shows where to aim
+  the wish direction to gain speed in the air (or on the ground too with 2, friction included), worked out from
+  the game's own acceleration, friction and wish-speed rules; it assumes forward when no key is held and hides
+  while spectating another player or below `r1_cgazMinSpeed`; with the horizontal speed under it in green while gaining and red while losing
+  (`r1_drawCgazSpeed`). Position, height and opacity: `r1_cgazY`, `r1_cgazHeight`, `r1_cgazAlpha`. A compass
+  strip (`r1_drawCompass`, `r1_compassY`, `r1_compassHeight`) shows the map's four quadrants and 45-degree ticks
+  turning with your view, with or without the strafe bar.
+- 3.19: game controller support (XInput), after IW4x's design. In a match the buttons run the game's key actions
+  (`cx_gpadbind`), the right stick aims in degrees per second with a deadzone, response curve, hip / ADS turn rates
+  and turn acceleration (`cx_gpadset`), and the left stick moves in 8 directions (the network has no walking speeds).
+  Menus take the pad as arrow keys, Enter and Escape, with the right stick as the mouse cursor. `cx_gpad 0`
+  (`gamepad=0` in `r1-mod.ini`) turns it off.
+  DualSense, DualSense Edge and DualShock 4 work directly over USB or Bluetooth, without DS4Windows.
+- 3.19: raw mouse input (`cx_rawinput`) no longer makes the game lag while the mouse moves. Every mouse report was a
+  window message through the game's message loop, which takes a lock shared with other game threads and runs input
+  method checks for each one; r1-mod now reads those messages itself before the loop runs.
+- Changing your player name no longer resets your classes, rank and stats. The backend used to key your account
+  (user id, the xuid servers store progress under) by name, so a new name was a new player. Each launcher profile
+  now has an account key (`[launcher] account=` in `r1-mod.ini`, made on the first launch and passed to the backend
+  as `R1MOD_ACCOUNT`); the name is only what you are shown as. The first launch keeps the profile your current name
+  already had. A new launcher profile is a new player.
+- 3.19: in a match the chat keys (`chatmodepublic` / `chatmodeteam`) open the IW message line ("Say: ") instead
+  of the Scaleform chat box, and the line goes to the game server as `say` / `say_team`. `cx_chatbox 1` (`chat_box`
+  in `r1-mod.ini`) brings the chat box back. T and Y are chat (public / team) by default, as in MW2: r1-mod
+  bindings set once (`chat_keys_default` in `r1-mod.ini`), `cx_unbind t` / `y` to undo. A key r1-mod takes no
+  longer also types its letter.
+- `mods\azza`: a trickshot lobby menu (`cx_mod azza`, ADS + actionslot 2): bots that stand where you put them,
+  save/load position, explosive bullets, actionslot binds for canswap, instaswap, nac and clip tricks, slow motion,
+  killcam length and final-kill slow motion, lobby movement dvars, crates and bounces, bolt movement. It starts
+  r1dbg too and adds its commands to r1dbg's bus; the build copies r1dbg's scripts into it.
 - 3.19: legacy (MW2) weapon behaviour, three switches set by the server (0 in the lobby): `bg_legacyTimings` gives MW2 guns MW2's times
   (reload, add-ammo point, rechamber and bolt point, raise / drop / quick raise and drop, ADS in / out, sprint,
   melee, the empty reload's add-ammo point) for every 3.19 gun that is an MW2 gun, its skins and attachment builds
   included; `bg_legacyDoubleTap`: switching back to the gun being put away cancels the change and the gun is ready
   at once (double tap); `bg_legacyAnims`: a bolt-action reload rebolts the gun
   at its bolt point, so a reload cut after it leaves the gun ready; quick drop and quick raise play the below-the-hip
-  clip where `iw4_quick_xanims.bin` has one. `cx_legacyanims [weapon]` shows what it does.
+  clip where `iw4_quick_xanims.bin` has one; any offhand (a throwing knife too) may cut a melee short. With either
+  `bg_legacyTimings` or `bg_legacyAnims` on, switching to an MW2 gun is a quick drop only when MW2 calls it a pistol
+  (the TMP, G18 and PP2000 are SMGs there, so a CheyTac -> TMP swap goes over the shoulder).
 - `cx_weaptimes319` also dumps the sprint and ADS times.
 - The launcher has a window: started from Explorer, a shortcut, Steam or Proton, `r1-mod.exe` opens a settings
   window (player name, game folders and exes, extra arguments, backend, intro, 3.19 options) with a log and a Launch

@@ -36,10 +36,42 @@ static unsigned char *dvar(int which)
     return d;
 }
 
+/* 3.19: the client gets no systeminfo (configstring 1 stays empty), so its sv_cheats never follows the server's.
+ * codoMP_319 puts "\sv_cheats\1" in the serverinfo (configstring 0) instead. Read at most every 250 ms. */
+static int serverinfo_cheats_319(void)
+{
+    static DWORD last;
+    static int cached;
+    DWORD now = GetTickCount();
+    char info[1024];
+    const char *v;
+    if (last && now - last < 250)
+        return cached;
+    last = now;
+    info[0] = 0;
+    __try {
+        lstrcpynA(info, (const char *)A(0xC87A48Cu) + ((const unsigned *)A(0xC86DD28u))[0], sizeof info);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        info[0] = 0;
+    }
+    v = strstr(info, "\\sv_cheats\\1");
+    cached = v && (v[12] == 0 || v[12] == '\\');
+    return cached;
+}
+
 static int cheats_allowed(void)
 {
     unsigned char *d = dvar(TP_CHEATS);
-    return d && d[0x0C] != 0;
+    if (d && d[0x0C] != 0)
+        return 1;
+    return g_engine && g_engine->build == BUILD_RETAIL_319 && serverinfo_cheats_319();
+}
+
+/* the client's copy of sv_cheats: 1 on a server with cheats (e.g. after cx_devmap). Features that give an edge in
+ * play (the strafe bar, debug collision) draw only while it is on. */
+int game_cheats_allowed(void)
+{
+    return cheats_allowed();
 }
 
 static void set_bool(unsigned char *d, int v)
@@ -83,7 +115,7 @@ static void save_float(const char *key, float v)
     char ini[MAX_PATH], text[32];
     _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
     _snprintf(text, sizeof text, "%g", (double)v);
-    WritePrivateProfileStringA("r1-mod", key, text, ini);
+    ini_save(key, text);
 }
 
 /* cx_thirdperson [0|1] | range <units> | angle <degrees> */
@@ -104,7 +136,7 @@ static void __cdecl cmd_cx_thirdperson(void)
         save_float("third_person_angle", g_angle);
     } else if (a[0]) {
         InterlockedExchange(&g_want, atoi(a) != 0);
-        WritePrivateProfileStringA("r1-mod", "third_person", g_want ? "1" : "0", ini);
+        ini_save("third_person", g_want ? "1" : "0");
     }
     out("third person: %s%s; range %g, angle %g\n", g_want ? "on" : "off",
         g_want ? (cheats_allowed() ? " (cheats allowed: active in a match)"

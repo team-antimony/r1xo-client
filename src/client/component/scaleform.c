@@ -3,7 +3,7 @@
  * through the game's FileOpener: vtable 0xC7C4C8, slot 1 = 0x6B94A0, thiscall File *(this, path, flags, mode). It
  * takes the file from its rawfile asset (DB_RequestAsset 36), inflates it into a static buffer and wraps that in a
  * Scaleform MemoryFile (28 bytes from the Scaleform global heap, constructor 0x5EB6A0). The slot is replaced so
- * that <dll dir>\ui\<path> (e.g. ui\scaleform\default\codo.gfx) is served the same way when it exists; the client
+ * that <dll dir>\ui_qa\<path> (e.g. ui_qa\scaleform\default\codo.gfx) is served the same way when it exists; the client
  * mod's ui\ folder (fsmod.c) is looked at first. A file is
  * read once and kept for the rest of the session, because the MemoryFile does not own its data. Installed from
  * DllMain: the frontend movie loads before main_thread is ready. */
@@ -34,7 +34,7 @@ static CRITICAL_SECTION g_lock;
 static struct loose_file g_files[MAX_FILES];
 static int g_file_count;
 
-/* -> the cached entry for path, reading <dll dir>\ui\<path> on first use; NULL when the cache is full */
+/* -> the cached entry for path, reading <dll dir>\ui_qa\<path> on first use; NULL when the cache is full */
 static struct loose_file *loose_lookup(const char *path)
 {
     struct loose_file *f;
@@ -59,7 +59,7 @@ static struct loose_file *loose_lookup(const char *path)
         fp = fopen(disk, "rb"); /* the client mod's ui\ first */
     }
     if (!fp) {
-        if (_snprintf(disk, sizeof disk, "%sui\\%s", g_dir, path) < 0)
+        if (_snprintf(disk, sizeof disk, "%sui_qa\\%s", g_dir, path) < 0)
             return f;
         for (p = disk; *p; p++)
             if (*p == '/')
@@ -120,9 +120,9 @@ int scaleform_install(void)
 void scaleform_report(int installed_at_load)
 {
     if (installed_at_load)
-        out("r1-mod: UI files are read from %sui\\ when present\n", g_dir);
+        out("r1-mod: UI files are read from %sui_qa\\ when present\n", g_dir);
     else if (scaleform_install())
-        out("r1-mod: late injection, UI files are read from %sui\\ for files opened from now on\n", g_dir);
+        out("r1-mod: late injection, UI files are read from %sui_qa\\ for files opened from now on\n", g_dir);
     else
         out("r1-mod: FileOpener slot not recognised, loose UI files unavailable\n");
 }

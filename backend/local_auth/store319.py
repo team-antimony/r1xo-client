@@ -5,7 +5,8 @@ platform-core player_store.rs; AGPL-3.0, credit: Ember Forge). Wire layouts were
 own readers; the research is in r1-mod's private notes (ef_spec_store.md).
 
 Tasks (Ember Forge answers 70, 107, 119, 173, 174 and 232 with an empty success, which lobby.py's fallback already
-does; the client's store works with them empty):
+does; the client's store works with them empty. 70 and 107 are served from our own test catalog instead when
+state/store319_catalog.json exists, see catalog319.py):
   130 wallet balances     request: u32 max (10)            reply: one record per currency: u8 id, u32 balance
   203 inventory           request: "", u16 max (20000)     reply: per item: u64 user id, "", ITEM
   230 player summary      request: ""                      reply: one record: u64 user id, "", wallet, items, pairs
@@ -19,7 +20,7 @@ mp/coMarketplaceItems.csv lists, owned and permanent, and SEED_WALLET in COD poi
 Forge does. Purchases price against state/store319_catalog.json (sku -> currency, price, items) when that file
 exists; without it every sku is unknown (8001), which is harmless because everything is already owned.
 """
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import sqlite3
@@ -32,13 +33,28 @@ from .frames import build_task_reply, w_blob, w_str, w_u8, w_u32, w_u64
 
 MARKETPLACE_SERVICE = 80
 WALLET_TASK, PURCHASE_TASK, INVENTORY_TASK, SUMMARY_TASK = 130, 154, 203, 230
+CATALOG_SKU_TASK, CATALOG_PRODUCT_TASK = 70, 107       # served only when state/store319_catalog.json exists
 SEED_WALLET = {1: 500000, 2: 500000}
 MAX_ITEM_ID = 0xFFFE
 MAX_REPLY = 0x7FFE3                # the client reads at most 0x80000 bytes; Ember Forge's limit with padding
 ERR_NOT_FOUND, ERR_INVALID, ERR_FUNDS = 8001, 8003, 8007
 
 ROOT = Path(__file__).resolve().parent.parent
-ITEMS_CSV = ROOT.parent / 'data' / '319' / 'tables' / 'mp_coMarketplaceItems.csv'
+
+
+def default_items_csv():
+    for candidate in (
+        ROOT.parent / 'data' / '319' / 'tables' / 'mp_coMarketplaceItems319.csv',
+        ROOT.parent / 'private' / 'data' / 'mp_coMarketplaceItems319.csv',
+        ROOT.parent / 'server' / 'data' / 'tables' / 'mp_coMarketplaceItems319.csv',
+        ROOT.parent / 'data' / '319' / 'tables' / 'mp_coMarketplaceItems.csv',
+    ):
+        if candidate.is_file():
+            return candidate
+    return ROOT.parent / 'data' / '319' / 'tables' / 'mp_coMarketplaceItems.csv'
+
+
+ITEMS_CSV = default_items_csv()
 
 
 def w_u16(value):
@@ -104,7 +120,7 @@ def catalog_items(path=ITEMS_CSV):
 
 
 class Store319:
-    def __init__(self, path, *, items_csv=ITEMS_CSV, catalog_path=None, seed_wallet=None):
+    def __init__(self, path, *, items_csv=ITEMS_CSV, catalog_path=None, seed_wallet=None, persistent=False):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.items_csv = Path(items_csv)
@@ -112,22 +128,56 @@ class Store319:
         self.seed_wallet = dict(SEED_WALLET if seed_wallet is None else seed_wallet)
         self.lock = threading.Lock()
         self._seed_items = None
-        with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.executescript(
-                'CREATE TABLE IF NOT EXISTS seeded (user_id INTEGER PRIMARY KEY);'
-                'CREATE TABLE IF NOT EXISTS wallet (user_id INTEGER, currency_id INTEGER, balance INTEGER NOT NULL,'
-                ' PRIMARY KEY (user_id, currency_id));'
-                'CREATE TABLE IF NOT EXISTS inventory (user_id INTEGER, item_id INTEGER, quantity INTEGER NOT NULL,'
-                ' xp INTEGER NOT NULL DEFAULT 0, expires_at INTEGER, PRIMARY KEY (user_id, item_id));'
-                'CREATE TABLE IF NOT EXISTS purchases (receipt_id TEXT PRIMARY KEY, user_id INTEGER, sku INTEGER,'
-                ' currency_id INTEGER, price INTEGER, balance_after INTEGER, at INTEGER);'
-                'CREATE TABLE IF NOT EXISTS purchase_items (receipt_id TEXT, item_id INTEGER, granted INTEGER,'
-                ' quantity_after INTEGER, expires_at INTEGER);')
+        self._catalog_key = None
+        self._catalog_cache = {}
+        self._conn = None
+        conn = sqlite3.connect(self.path, check_same_thread=False)
+        try:
+            conn.execute('PRAGMA journal_mode=WAL')
+            conn.execute('PRAGMA synchronous=NORMAL')
+            conn.execute('PRAGMA busy_timeout=5000')
+            with conn:
+                conn.executescript(
+                    'CREATE TABLE IF NOT EXISTS seeded (user_id INTEGER PRIMARY KEY);'
+                    'CREATE TABLE IF NOT EXISTS wallet (user_id INTEGER, currency_id INTEGER, balance INTEGER NOT NULL,'
+                    ' PRIMARY KEY (user_id, currency_id));'
+                    'CREATE TABLE IF NOT EXISTS inventory (user_id INTEGER, item_id INTEGER, quantity INTEGER NOT NULL,'
+                    ' xp INTEGER NOT NULL DEFAULT 0, expires_at INTEGER, PRIMARY KEY (user_id, item_id));'
+                    'CREATE TABLE IF NOT EXISTS purchases (receipt_id TEXT PRIMARY KEY, user_id INTEGER, sku INTEGER,'
+                    ' currency_id INTEGER, price INTEGER, balance_after INTEGER, at INTEGER);'
+                    'CREATE TABLE IF NOT EXISTS purchase_items (receipt_id TEXT, item_id INTEGER, granted INTEGER,'
+                    ' quantity_after INTEGER, expires_at INTEGER);')
+            if persistent:
+                self._conn = conn
+                conn = None
+        finally:
+            if conn is not None:
+                conn.close()
+
+    @contextmanager
+    def _use_conn(self):
+        if self._conn is not None:
+            with self._conn:
+                yield self._conn
+        else:
+            with closing(sqlite3.connect(self.path)) as conn, conn:
+                conn.execute('PRAGMA synchronous=NORMAL')
+                conn.execute('PRAGMA busy_timeout=5000')
+                yield conn
+
+    def close(self):
+        with self.lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     # ---------- state ----------
-    def _connect(self):
-        return closing(sqlite3.connect(self.path))
-
     def _seed(self, conn, user_id):
         if conn.execute('SELECT 1 FROM seeded WHERE user_id = ?', (user_id,)).fetchone():
             return
@@ -140,14 +190,14 @@ class Store319:
         conn.execute('INSERT INTO seeded VALUES (?)', (user_id,))
 
     def wallet(self, user_id):
-        with self.lock, self._connect() as conn, conn:
+        with self.lock, self._use_conn() as conn:
             self._seed(conn, user_id)
             return conn.execute('SELECT currency_id, balance FROM wallet WHERE user_id = ? ORDER BY currency_id',
                                 (user_id,)).fetchall()
 
     def inventory(self, user_id, now=None):
         now = int(time.time() if now is None else now)
-        with self.lock, self._connect() as conn, conn:
+        with self.lock, self._use_conn() as conn:
             self._seed(conn, user_id)
             rows = conn.execute('SELECT item_id, quantity, xp, expires_at FROM inventory WHERE user_id = ? '
                                 'AND quantity > 0 ORDER BY item_id', (user_id,)).fetchall()
@@ -155,10 +205,20 @@ class Store319:
 
     def catalog(self):
         try:
+            st = self.catalog_path.stat()
+        except OSError:
+            return {}
+        key = (st.st_mtime_ns, st.st_size)
+        if key == self._catalog_key:
+            return self._catalog_cache
+        try:
             data = json.loads(self.catalog_path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return {}
-        return {int(k): v for k, v in data.get('skus', {}).items()}
+        parsed = {int(k): v for k, v in data.get('skus', {}).items()}
+        self._catalog_key = key
+        self._catalog_cache = parsed
+        return parsed
 
     def purchase(self, user_id, sku, quantity, now=None):
         """-> (error, note). Debits the wallet and grants the sku's items in one transaction."""
@@ -169,7 +229,7 @@ class Store319:
         if not 1 <= quantity <= 1000:
             return ERR_INVALID, {'reason': 'quantity'}
         currency, price = int(offer.get('currency', 1)), int(offer.get('price', 0)) * quantity
-        with self.lock, self._connect() as conn, conn:
+        with self.lock, self._use_conn() as conn:
             self._seed(conn, user_id)
             row = conn.execute('SELECT balance FROM wallet WHERE user_id = ? AND currency_id = ?',
                                (user_id, currency)).fetchone()
@@ -216,16 +276,20 @@ class Store319:
             return build_task_reply(task, transaction_id, results=tuple(records))[1], {'items': len(records)}
         if task == SUMMARY_TASK:
             wallet = self.wallet(user_id)[:10]
-            items = [item_record(i, q, x, e, now) for i, q, x, e in self.inventory(user_id, now)]
-            while True:
-                record = (w_u64(user_id) + w_str('') + w_u32(len(wallet)) +
-                          b''.join(w_u8(c) + w_u32(b) for c, b in wallet) +
-                          w_u32(len(items)) + b''.join(items) + w_u32(0))
-                if len(record) + 64 < MAX_REPLY or not items:
+            wallet_bytes = b''.join(w_u8(c) + w_u32(b) for c, b in wallet)
+            prefix = w_u64(user_id) + w_str('') + w_u32(len(wallet)) + wallet_bytes
+            budget = MAX_REPLY - 64 - len(prefix) - 8  # 8 bytes = item count u32 + trailing u32(0)
+            kept = []
+            used = 0
+            for i, q, x, e in self.inventory(user_id, now):
+                rec = item_record(i, q, x, e, now)
+                if used + len(rec) >= budget:
                     break
-                items = items[:len(items) * 9 // 10]
+                kept.append(rec)
+                used += len(rec)
+            record = prefix + w_u32(len(kept)) + b''.join(kept) + w_u32(0)
             return (build_task_reply(task, transaction_id, results=(record,))[1],
-                    {'currencies': len(wallet), 'items': len(items)})
+                    {'currencies': len(wallet), 'items': len(kept)})
         if task == PURCHASE_TASK:
             try:
                 values = read_values(args)
@@ -238,7 +302,29 @@ class Store319:
                 return self.error_reply(task, transaction_id, error), dict(note, error=error)
             # success with no records: count 0 and total 0 (Ember Forge sub_140BCA910)
             return w_u64(transaction_id) + w_u32(0) + w_u8(task) + w_u32(0) + w_u32(0), note
+        if task in (CATALOG_SKU_TASK, CATALOG_PRODUCT_TASK):
+            return self._catalog_reply(task, args, transaction_id)
         return None
+
+    def _catalog_reply(self, task, args, transaction_id):
+        """SKU (70) and product (107) lists from state/store319_catalog.json; None (empty fallback) without it.
+
+        The request's page number was not traced, so the whole list goes out in one reply, cut to stay under the
+        page size so the client does not ask for a second page."""
+        from . import catalog319
+        skus = self.catalog()
+        if not skus:
+            return None
+        try:
+            values = read_values(args)
+        except (ValueError, IndexError):
+            values = []
+        limit = max(catalog319.page_size(values) - 1, 0)
+        if task == CATALOG_SKU_TASK:
+            records = catalog319.sku_records(skus)[:limit]
+        else:
+            records = []                      # products stay empty until their meaning is known
+        return catalog319.reply_body(task, transaction_id, records), {'catalog': len(records)}
 
     @staticmethod
     def error_reply(task, transaction_id, error):

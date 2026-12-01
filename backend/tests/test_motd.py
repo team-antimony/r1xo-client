@@ -92,11 +92,24 @@ class WebNoticeTests(unittest.TestCase):
                       '"Source", "main@abc1234"', '"Uptime"'):
             self.assertIn(text_, page)
         self.assertIn('imagePath', web)
-        self.assertIn('"title": "Publisher files for the 3.19 client"', page)
+        # versions on the page come from the data, not from the template
+        # version.h is a release build (no -dev), so the page names R1_VERSION like the DLL's R1_VERSION_LONG
+        self.assertIn('"title": "r1-mod 2026.12.01 — public testing branch"', page)
+        self.assertIn('"Release", "r1-mod 2026.12.01 (public testing branch)"', page)
+        self.assertIn('"channel": "Public Testing Branch"', page)
+        self.assertIn('"game": "3.19.26.22"', page)
+        self.assertNotIn('{release}', page)
         # the console key is a tip, not an info row
         self.assertIn('Press `~` (the key left of 1) to open the r1-mod console', page)
         self.assertNotIn('"Console"', page)
         self.assertNotIn('One player', page)
+
+    def test_release_label_follows_version_h(self):
+        from local_auth.motd import release_label
+        self.assertEqual(release_label('2026.11.11.3-dev', 'next@87988a1+dirty'), ('87988a1-dirty', 'next'))
+        self.assertEqual(release_label('2026.11.11.3-dev', 'main@abc1234'), ('abc1234', 'main'))
+        self.assertEqual(release_label('2026.11.11.3-dev', 'unknown'), ('2026.11.11.3-dev', None))
+        self.assertEqual(release_label('2026.12.01', 'main@abc1234'), ('2026.12.01', None))
 
     def test_release_version_comes_from_version_h(self):
         import re as _re

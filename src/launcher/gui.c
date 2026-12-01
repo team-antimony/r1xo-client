@@ -7,6 +7,7 @@
 #include "launcher.h"
 #include "skin.h"
 #include "version.h"
+#include "cfgpath.h"
 
 #include <commdlg.h>
 #include <shellapi.h>
@@ -47,13 +48,24 @@ static const struct palette PAL_PLAIN = PAL(
     H(0x223340), H(0x1a2731), H(0x08263b), H(0x393939), H(0x2a2c2b), H(0x474849), H(0x343636), H(0x0b0b0b),
     H(0x115584), H(0x262c30), H(0xc6cdd0), H(0x4a4a4a), H(0x585a5c), H(0x6cc4f5), H(0x8ad4fa), H(0x2e4454),
     H(0xffffff), H(0xffffff));
-static const struct palette PAL_PONY = PAL(
-    H(0xeaf8e0), H(0xc9ecb4), H(0x9ccb86), H(0xffffff), H(0x8fc07a), H(0x4fae3a), H(0xffffff), H(0xb4d8a4),
-    H(0x4fae3a), H(0x2f8a1f), H(0xd6f0c8), H(0x4fae3a), H(0x3f9a2c), H(0x252a24), H(0x3f7a30), H(0x56654f),
-    H(0x8a9a84), H(0x2e3a2a), H(0x7fd45e), H(0x4fae3a), H(0x92e272), H(0x5cbc45), H(0x4fae3a), H(0x358a24),
-    H(0xcfe0c6), H(0xbfd2b4), H(0x2a5a1e), H(0xf3faee), H(0xdcecd2), H(0xffffff), H(0xe8f4e0), H(0xa9c89a),
-    H(0xb8d8a8), H(0xe0f2d6), H(0x2e3a2a), H(0xffffff), H(0xffffff), H(0xa8ee8c), H(0xc0f4a8), H(0xdceed2),
+/* the skin's palette: every text / background pair is >= 4.5:1 and every edge / focus ring >= 3:1 against what it sits
+ * on (tools/assets/contrast.py checks the pairs) */
+static const struct palette PAL_ANON = PAL(
+    H(0xe3f6dc), H(0xbee5b4), H(0x2e7d32), H(0xffffff), H(0x2e7d32), H(0x1b7a22), H(0xffffff), H(0x2e7d32),
+    H(0x14501a), H(0x007a1a), H(0xc8f0c4), H(0x14501a), H(0x1b7a22), H(0x0b2410), H(0x1b5e20), H(0x2f4f33),
+    H(0x44624a), H(0x0b2410), H(0x1a7c26), H(0x126a1d), H(0x14661f), H(0x0c4d14), H(0x0c4d14), H(0x083a0f),
+    H(0xdde8db), H(0xcfdecb), H(0x083d0f), H(0xe9f5e5), H(0xd3e8ce), H(0xf4fbf1), H(0xe2f2dd), H(0x2e7d32),
+    H(0xbfe6b8), H(0xd8efd3), H(0x0b2410), H(0xffffff), H(0xffffff), H(0x4fb05c), H(0x6fc87a), H(0xffffff),
     H(0xffffff), H(0xffffff));
+static const struct palette PAL_NIGHT = PAL(
+    H(0x050a08), H(0x0d1612), H(0x2f8f3a), H(0x0b120f), H(0x2f8f3a), H(0x3cdc4c), H(0x070d0a), H(0x3a9a46),
+    H(0x6fe87a), H(0x7cff8a), H(0x14401f), H(0x6fe87a), H(0x1a7c26), H(0xeaf7ec), H(0x6fe87a), H(0xa9c4ae),
+    H(0x86a38c), H(0xcfe8d3), H(0x1a7c26), H(0x126a1d), H(0x1e862b), H(0x167425), H(0x0e5a18), H(0x0a4712),
+    H(0x1c2a21), H(0x16211a), H(0x3cdc4c), H(0x1c2e22), H(0x15241a), H(0x264030), H(0x1e3526), H(0x3a9a46),
+    H(0x1f5a2a), H(0x16301d), H(0xeaf7ec), H(0x2a4a32), H(0x3a6a44), H(0x6fe87a), H(0x9cf4a4), H(0x2a4a32),
+    H(0xffffff), H(0xffffff));
+static const struct palette *const PALS[3] = {&PAL_ANON, &PAL_NIGHT, &PAL_ANON};
+static const char *const SKIN_NAMES[3] = {"anon", "night", "clean"};
 static const struct palette *g_pal = &PAL_PLAIN;
 #define C_BG_TOP (g_pal->bg_top)
 #define C_BG_BOTTOM (g_pal->bg_bottom)
@@ -113,7 +125,7 @@ struct field {
 
 enum {
     FI_NAME, FI_DIR, FI_EXE, FI_ARGS, FI_DIR319, FI_EXE319, FI_ARGS319, FI_SERVER319, FI_BACKEND,
-    FI_SKIP_INTRO, FI_CLOSE, FI_START_BACKEND, FI_NOADMIN, FI_AUTOSTART, FI_PONY, NFIELDS
+    FI_SKIP_INTRO, FI_CLOSE, FI_START_BACKEND, FI_NOADMIN, FI_AUTOSTART, FI_PONY, FI_ENGLISH, FI_LOCFILES, NFIELDS
 };
 
 static struct field g_fields[NFIELDS] = {
@@ -123,20 +135,26 @@ static struct field g_fields[NFIELDS] = {
      VIEW_SETTINGS},
     {SECTION, "extra_args", "", "Arguments", F_TEXT, B_NONE, -1, VIEW_SETTINGS},
     {SECTION, "game_dir_319", "", "Folder", F_TEXT, B_DIR, -1, VIEW_SETTINGS},
-    {SECTION, "game_exe_319", "cod319_1649370_unpacked.exe", "Executable", F_TEXT, B_EXE, FI_DIR319, VIEW_SETTINGS},
+    {SECTION, "game_exe_319", "codoMP_client_shipRetail.exe", "Executable", F_TEXT, B_EXE, FI_DIR319, VIEW_SETTINGS},
     {SECTION, "extra_args_319", "", "Arguments", F_TEXT, B_NONE, -1, VIEW_SETTINGS},
-    {SECTION, "game_server_319", "none", "Match server", F_TEXT, B_NONE, -1, VIEW_SETTINGS},    {SECTION, "backend_dir", "", "Folder", F_TEXT, B_DIR, -1, VIEW_SETTINGS},
-    {SECTION, "skip_intro", "0", "Skip intro videos", F_CHECK, B_NONE, -1, VIEW_MAIN},
+    /* auto = custom games start a server of their own (backend custom_server.py); ip:port = a dedicated server */
+    {SECTION, "game_server_319", "auto", "Match server", F_TEXT, B_NONE, -1, VIEW_SETTINGS},
+    {SECTION, "backend_dir", "", "Folder", F_TEXT, B_DIR, -1, VIEW_SETTINGS},
+    {SECTION, "skip_intro", "1", "Skip intro videos", F_CHECK, B_NONE, -1, VIEW_MAIN},
     {LAUNCHER_SECTION, "close_on_launch", "0", "Close after launch", F_CHECK, B_NONE, -1, VIEW_MAIN},
     {SECTION, "start_backend", "1", "Start the local backend", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
     {SECTION, "iips_noadmin_319", "1", "3.19 without admin", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
     {SECTION, "auto_start", "0", "QA rooms auto-start", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
-    {LAUNCHER_SECTION, "theme_pony", "0", "Pony theme", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
+    {LAUNCHER_SECTION, "theme_pony", "0", "Use skin", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
+    /* r1_english.txt and the localization= files over the game's Chinese text (component\localize.c; cx_loc on|off) */
+    {SECTION, "english", "1", "Custom text", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
+    /* more KEY<TAB>text files or folders, ';' between them, read after r1_english.txt (cx_loc files) */
+    {SECTION, "localization", "custom_localization.txt", "Text files", F_TEXT, B_NONE, -1, VIEW_SETTINGS},
 };
 
 #define SIDE_W 230
 #define N_CHARS 5
-static int g_side;
+static int g_side, g_skin, g_pony; /* column width; 0 anon / 1 night / 2 clean; skin theme on */
 static struct sprite g_char, g_char_fit, g_avatar, g_avatar_fit;
 static int g_fit_w, g_fit_h, g_av_w, g_av_h;
 static const char *const CHAR_FILES[N_CHARS] = {"char_sit", "char_bust", "char_point", "char_shrug", "char_stand"};
@@ -145,11 +163,11 @@ static const struct sprite *fit_sprite(const struct sprite *src, struct sprite *
 /* ---- widgets: everything drawn and clicked on the window itself ---- */
 enum {
     W_TITLE, W_CAPTION, W_SECTION, W_LABEL, W_FIELD, W_DROPDOWN, W_SEG, W_CHECK, W_BUTTON, W_PRIMARY, W_BACK,
-    W_TITLEBTN, W_LINK, W_STATUS, W_DIMTEXT
+    W_TITLEBTN, W_LINK, W_STATUS, W_DIMTEXT, W_SKINLINK
 };
 enum {
     CMD_NONE, CMD_CLOSE, CMD_MIN, CMD_PROFILE, CMD_SEG, CMD_PLAY, CMD_SETTINGS, CMD_BACK, CMD_LOG, CMD_EDIT_INI,
-    CMD_OPEN_DIR, CMD_FOCUS = 100, CMD_CHECK = 200, CMD_BROWSE = 300
+    CMD_OPEN_DIR, CMD_SKIN, CMD_FOCUS = 100, CMD_CHECK = 200, CMD_BROWSE = 300
 };
 enum { MENU_PROFILE = 1000, MENU_NEW = 1900, MENU_RENAME, MENU_DELETE };
 
@@ -158,6 +176,7 @@ struct widget {
     RECT r;
     const char *text;
     int field;
+    int anim; /* hover fade, 0..255 */
 };
 
 static struct widget g_w[64];
@@ -165,7 +184,7 @@ static int g_nw, g_hot = -1, g_down = -1, g_tracking;
 static int g_view = VIEW_MAIN, g_show_log, g_is319, g_running, g_width;
 static int g_inline; /* 0, MENU_NEW or MENU_RENAME: the profile name is being typed */
 static HWND g_wnd, g_log, g_inline_edit;
-static HFONT g_font_mark, g_font, g_font_small, g_font_bold, g_font_title, g_font_log;
+static HFONT g_font_semi, g_font_mono, g_font_mono_logo, g_font_mark, g_font, g_font_small, g_font_bold, g_font_title, g_font_log;
 static HBRUSH g_field_brush, g_bg_brush;
 static int g_font_h;
 static double g_scale = 1.0;
@@ -257,7 +276,7 @@ static void load_fields(void)
         else
             f->on = atoi(v) != 0;
     }
-    cfg("build", "qa", build, sizeof build);
+    cfg("build", "319", build, sizeof build);
     g_is319 = !_stricmp(build, "319") || !_stricmp(build, "3.19");
     g_ini_time = ini_time();
     InvalidateRect(g_wnd, NULL, FALSE);
@@ -278,7 +297,7 @@ static void save_fields(void)
         if (strcmp(want, have) && !(have[0] == 1 && !strcmp(want, f->def)))
             WritePrivateProfileStringA(f->section, f->key, want, g_ini);
     }
-    cfg("build", "qa", have, sizeof have);
+    cfg("build", "319", have, sizeof have);
     if (g_is319 != (!_stricmp(have, "319") || !_stricmp(have, "3.19")))
         WritePrivateProfileStringA(SECTION, "build", g_is319 ? "319" : "qa", g_ini);
     profile_save();
@@ -296,7 +315,21 @@ static void reload(void)
 /* square frame and fill, as every CoD Online panel, slot and button is */
 static void box(HDC dc, const RECT *r, COLORREF fill_c, COLORREF line_c)
 {
-    HBRUSH b = CreateSolidBrush(fill_c);
+    HBRUSH b;
+    { /* soft rounded corners in both themes */
+        HPEN pen = CreatePen(PS_SOLID, 1, line_c);
+        HGDIOBJ op, ob;
+        b = CreateSolidBrush(fill_c);
+        op = SelectObject(dc, pen);
+        ob = SelectObject(dc, b);
+        RoundRect(dc, r->left, r->top, r->right, r->bottom, S(10), S(10));
+        SelectObject(dc, op);
+        SelectObject(dc, ob);
+        DeleteObject(pen);
+        DeleteObject(b);
+        return;
+    }
+    b = CreateSolidBrush(fill_c);
     FillRect(dc, r, b);
     DeleteObject(b);
     b = CreateSolidBrush(line_c);
@@ -393,19 +426,64 @@ static void chevron(HDC dc, COLORREF c, int cx, int cy, int size, int down)
 static void bevel(HDC dc, const RECT *r, COLORREF top, COLORREF bottom, COLORREF frame, COLORREF highlight)
 {
     RECT in = *r;
-    gradient(dc, r, top, bottom);
-    InflateRect(&in, -1, -1);
-    line(dc, highlight, 1, in.left, in.top, in.right, in.top);
-    {
-        HBRUSH b = CreateSolidBrush(frame);
-        FrameRect(dc, r, b);
-        DeleteObject(b);
+    { /* rounded gradient button */
+        HRGN rgn = CreateRoundRectRgn(r->left, r->top, r->right + 1, r->bottom + 1, S(12), S(12));
+        HPEN pen = CreatePen(PS_SOLID, 1, frame);
+        HGDIOBJ op, ob;
+        SaveDC(dc);
+        SelectClipRgn(dc, rgn);
+        gradient(dc, r, top, bottom);
+        RestoreDC(dc, -1);
+        op = SelectObject(dc, pen);
+        ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        RoundRect(dc, r->left, r->top, r->right, r->bottom, S(12), S(12));
+        SelectObject(dc, op);
+        SelectObject(dc, ob);
+        DeleteObject(pen);
+        DeleteObject(rgn);
+        (void)in, (void)highlight;
+        return;
     }
 }
 
 static int field_focused(int fi)
 {
     return fi >= 0 && g_fields[fi].kind == F_TEXT && GetFocus() == g_fields[fi].hwnd;
+}
+
+static COLORREF lerp_c(COLORREF a, COLORREF b, int t)
+{
+    return RGB(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * t / 255, GetGValue(a) + (GetGValue(b) - GetGValue(a)) * t / 255,
+               GetBValue(a) + (GetBValue(b) - GetBValue(a)) * t / 255);
+}
+
+/* a soft focus ring: two faint outlines just outside the box, fading into the panel */
+static void glow_ring(HDC dc, const RECT *r, COLORREF c)
+{
+    int k;
+    for (k = 1; k <= 2; k++) {
+        HPEN pen = CreatePen(PS_SOLID, 1, lerp_c(c, C_PANEL, k == 1 ? 120 : 200));
+        HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        RoundRect(dc, r->left - k, r->top - k, r->right + k, r->bottom + k, S(10) + 2 * k, S(10) + 2 * k);
+        SelectObject(dc, op);
+        SelectObject(dc, ob);
+        DeleteObject(pen);
+    }
+}
+
+/* a faint drop shadow under the panel: stacked translucent black sheets, outside the panel only */
+static void panel_shadow(HDC dc, const RECT *panel)
+{
+    int i, a = GetRValue(C_PANEL) < 128 ? 26 : 9;
+    SaveDC(dc);
+    ExcludeClipRect(dc, panel->left, panel->top, panel->right, panel->bottom);
+    for (i = 7; i >= 1; i--) {
+        RECT q = *panel;
+        OffsetRect(&q, 0, S(3));
+        InflateRect(&q, S(i), S(i));
+        blend_rect(dc, &q, RGB(0, 0, 0), a);
+    }
+    RestoreDC(dc, -1);
 }
 
 static void draw_widget(HDC dc, int i)
@@ -430,12 +508,17 @@ static void draw_widget(HDC dc, int i)
             fill(dc, &mark, C_STRIPE);
         }
         t.left += S(12);
-        text(dc, g_font_title, C_TEXT, t, "R1-MOD", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        text(dc, g_pony ? g_font_mono_logo : g_font_title, C_TEXT, t, "R1-MOD",
+             DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         _snprintf(sub, sizeof sub, "%s%s%s", R1_VERSION_LONG, wine_version(wine, sizeof wine) ? "   |   Wine " : "",
                   wine_version(wine, sizeof wine) ? wine : "");
         sub[sizeof sub - 1] = 0;
-        t.left += S(74);
-        text(dc, g_font_small, C_FAINT, t, sub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        t.left += S(g_pony ? 84 : 74);
+        if (g_pony) {
+            _snprintf(sub, sizeof sub, g_skin == 2 ? "%s" : "anon // %s", R1_VERSION_LONG);
+            sub[sizeof sub - 1] = 0;
+        }
+        text(dc, g_pony ? g_font_mono : g_font_small, C_FAINT, t, sub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         break;
     }
     case W_TITLEBTN: {
@@ -452,7 +535,7 @@ static void draw_widget(HDC dc, int i)
         break;
     }
     case W_CAPTION:
-        text(dc, g_font_small, C_CAPTION, r, w->text, DT_LEFT | DT_BOTTOM | DT_SINGLELINE);
+        text(dc, g_pony ? g_font_mono : g_font_small, C_CAPTION, r, w->text, DT_LEFT | DT_BOTTOM | DT_SINGLELINE);
         break;
     case W_SECTION: {
         SIZE sz;
@@ -469,33 +552,35 @@ static void draw_widget(HDC dc, int i)
         text(dc, g_font_small, C_FAINT, r, w->text, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         break;
     case W_FIELD:
-        box(dc, &r, C_FIELD, field_focused(w->field) ? C_FOCUS : hot ? C_FIELD_HOT : C_FIELD_LINE);
+        box(dc, &r, C_FIELD, field_focused(w->field) ? C_FOCUS : lerp_c(C_FIELD_LINE, C_FIELD_HOT, w->anim));
+        if (field_focused(w->field))
+            glow_ring(dc, &r, C_FOCUS);
         break;
     case W_DROPDOWN: {
         char active[PROFILE_NAME_MAX];
         RECT t = r;
-        box(dc, &r, C_FIELD, g_inline ? C_FOCUS : hot && !disabled ? C_FIELD_HOT : C_FIELD_LINE);
+        box(dc, &r, C_FIELD, g_inline ? C_FOCUS : disabled ? C_FIELD_LINE : lerp_c(C_FIELD_LINE, C_FIELD_HOT, w->anim));
+        if (g_inline)
+            glow_ring(dc, &r, C_FOCUS);
         if (!g_inline) {
             profile_active(active, sizeof active);
             t.left += S(12);
             t.right -= S(32);
             text(dc, g_font, disabled ? C_DIM : C_TEXT, t, active, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            chevron(dc, hot && !disabled ? C_FOCUS : C_CAPTION, r.right - S(18), (r.top + r.bottom) / 2, S(4), 1);
+            chevron(dc, disabled ? C_CAPTION : lerp_c(C_CAPTION, C_FOCUS, w->anim), r.right - S(18), (r.top + r.bottom) / 2, S(4), 1);
         }
         break;
     }
     case W_SEG: {
         RECT a = r, b = r, *sel;
         int mid = (r.left + r.right) / 2, inset = S(3);
-        box(dc, &r, C_FIELD, hot && !disabled ? C_FIELD_HOT : C_FIELD_LINE);
+        box(dc, &r, C_FIELD, disabled ? C_FIELD_LINE : lerp_c(C_FIELD_LINE, C_FIELD_HOT, w->anim));
         a.right = mid;
         b.left = mid;
         InflateRect(&a, -inset, -inset);
         InflateRect(&b, -inset, -inset);
         sel = g_is319 ? &b : &a;
-        box(dc, sel, disabled ? C_PANEL : C_SELECT, disabled ? C_FIELD_LINE : C_SELECT_LINE);
-        if (!disabled)
-            corner_ticks(dc, sel, C_FOCUS);
+        box(dc, sel, disabled ? C_GREY_BOTTOM : C_SELECT, disabled ? C_GREY_BOTTOM : C_SELECT); /* highlight only */
         text(dc, g_font, g_is319 ? C_DIM : C_TEXT, a, "QA 3.3.3.3", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         text(dc, g_font, g_is319 ? C_TEXT : C_DIM, b, "3.19.26.22", DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
@@ -503,7 +588,7 @@ static void draw_widget(HDC dc, int i)
     case W_CHECK: {
         int on = g_fields[w->field].on, size = S(16);
         RECT b = {r.left, (r.top + r.bottom - size) / 2, r.left + size, (r.top + r.bottom + size) / 2}, t = r;
-        box(dc, &b, on ? C_CHECK : C_FIELD, on ? C_FOCUS : hot ? C_FIELD_HOT : C_PANEL_LINE);
+        box(dc, &b, on ? C_CHECK : C_FIELD, on ? C_FOCUS : lerp_c(C_PANEL_LINE, C_FIELD_HOT, w->anim));
         if (on) {
             HPEN p = CreatePen(PS_SOLID, S(2), C_CHECK_MARK);
             HGDIOBJ op = SelectObject(dc, p);
@@ -513,7 +598,7 @@ static void draw_widget(HDC dc, int i)
             DeleteObject(p);
         }
         t.left += size + S(9);
-        text(dc, g_font, hot ? C_TEXT : C_CHECK_TEXT, t, w->text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        text(dc, g_font, lerp_c(C_CHECK_TEXT, C_TEXT, w->anim), t, w->text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         break;
     }
     case W_BUTTON:
@@ -521,10 +606,9 @@ static void draw_widget(HDC dc, int i)
         RECT t = r;
         if (down)
             bevel(dc, &r, C_GREY_BOTTOM, C_GREY_TOP, C_GREY_LINE, C_GREY_BOTTOM);
-        else if (hot)
-            bevel(dc, &r, C_GREY_HOT_TOP, C_GREY_HOT_BOTTOM, C_GREY_LINE, C_GREY_HOT_EDGE);
         else
-            bevel(dc, &r, C_GREY_TOP, C_GREY_BOTTOM, C_GREY_LINE, C_GREY_EDGE);
+            bevel(dc, &r, lerp_c(C_GREY_TOP, C_GREY_HOT_TOP, w->anim), lerp_c(C_GREY_BOTTOM, C_GREY_HOT_BOTTOM, w->anim),
+                  C_GREY_LINE, C_GREY_EDGE);
         if (w->kind == W_BACK) {
             chevron(dc, C_TEXT, r.left + S(16), (r.top + r.bottom) / 2, S(4), 0);
             t.left += S(14);
@@ -537,10 +621,9 @@ static void draw_widget(HDC dc, int i)
             bevel(dc, &r, C_PRIMARY_OFF_TOP, C_PRIMARY_OFF_BOTTOM, C_PRIMARY_FRAME, C_PRIMARY_OFF_EDGE);
         else if (down)
             bevel(dc, &r, C_PRIMARY_DOWN_TOP, C_PRIMARY_DOWN_BOTTOM, C_PRIMARY_FRAME, C_PRIMARY_DOWN_TOP);
-        else if (hot)
-            bevel(dc, &r, C_PRIMARY_HOT_TOP, C_PRIMARY_HOT_BOTTOM, C_PRIMARY_FRAME, C_PRIMARY_HOT_EDGE);
         else
-            bevel(dc, &r, C_PRIMARY_TOP, C_PRIMARY_BOTTOM, C_PRIMARY_FRAME, C_PRIMARY_EDGE);
+            bevel(dc, &r, lerp_c(C_PRIMARY_TOP, C_PRIMARY_HOT_TOP, w->anim),
+                  lerp_c(C_PRIMARY_BOTTOM, C_PRIMARY_HOT_BOTTOM, w->anim), C_PRIMARY_FRAME, C_PRIMARY_EDGE);
         text(dc, g_font_bold, disabled ? C_DIM : C_PRIMARY_TEXT, r,
              g_running ? "RUNNING" : w->text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
@@ -551,8 +634,15 @@ static void draw_widget(HDC dc, int i)
         text(dc, g_font_small, C_DIM, t, g_status, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         break;
     }
+    case W_SKINLINK: {
+        char sk[40];
+        _snprintf(sk, sizeof sk, "skin: %s  >", SKIN_NAMES[g_skin]);
+        sk[sizeof sk - 1] = 0;
+        text(dc, g_font_mono, lerp_c(C_CAPTION, C_FOCUS, w->anim), r, sk, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        break;
+    }
     case W_LINK:
-        text(dc, g_font_small, hot ? C_FOCUS : C_CAPTION, r, g_show_log ? "Hide log" : "Show log",
+        text(dc, g_font_small, lerp_c(C_CAPTION, C_FOCUS, w->anim), r, g_show_log ? "Hide log" : "Show log",
              DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         break;
     }
@@ -586,28 +676,45 @@ static const struct sprite *fit_sprite(const struct sprite *src, struct sprite *
  * left column, then the panel as a translucent white sheet so the colours show through */
 static void draw_backdrop_pony(HDC dc, const RECT *rc)
 {
-    RECT panel = {rc->left + S(g_side), rc->top + S(46), rc->right - S(10), rc->bottom - S(10)};
+    RECT panel = {rc->left + S(g_side - 14), rc->top + S(46), rc->right - S(12), rc->bottom - S(12)};
     const struct sprite *sp;
-    HBRUSH b;
+    HPEN pen;
+    HGDIOBJ op, ob;
+    HRGN rgn;
     gradient(dc, rc, C_BG_TOP, C_BG_BOTTOM);
-    {   /* the faint "?" behind the character: her cutie mark */
-        RECT q = {rc->left, rc->top + S(40), rc->left + S(g_side), rc->top + S(330)};
-        text(dc, g_font_mark, C_BORDER, q, "?", DT_CENTER | DT_TOP | DT_SINGLELINE);
+    if (g_skin == 0) {
+        {   /* her cutie mark, very faint, high in the left column */
+            RECT q = {rc->left, rc->top + S(20), rc->left + S(g_side), rc->top + S(300)};
+            text(dc, g_font_mark, C_BG_BOTTOM, q, "?", DT_CENTER | DT_TOP | DT_SINGLELINE);
+        }
+        /* large, running on under the panel, which is translucent enough to show her through it */
+        sp = fit_sprite(&g_char, &g_char_fit, &g_fit_w, &g_fit_h, S(g_side) + S(110), rc->bottom - S(24));
+        if (sp)
+            sprite_draw(dc, sp, rc->left + S(4), rc->bottom - S(8) - sp->h, 255);
+    } else {
+        /* night: the hooded art across the whole window, darkened under the title so its text stays readable */
+        RECT bar = {rc->left, rc->top, rc->right, rc->top + S(46)};
+        RECT cr = {rc->left + S(12), rc->bottom - S(34), rc->left + S(g_side), rc->bottom - S(12)};
+        sp = fit_sprite(&g_char, &g_char_fit, &g_fit_w, &g_fit_h, rc->right, 1 << 14);
+        if (sp)
+            sprite_draw(dc, sp, rc->left, rc->top, 255);
+        blend_rect(dc, &bar, RGB(0, 0, 0), 150);
+        text(dc, g_font_mono, C_DIM, cr, "art: isaac_pony", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
-    sp = fit_sprite(&g_char, &g_char_fit, &g_fit_w, &g_fit_h, S(g_side) - S(8), rc->bottom - S(120));
-    if (sp)
-        sprite_draw(dc, sp, rc->left + (S(g_side) - sp->w) / 2, rc->bottom - S(10) - sp->h, 255);
-    blend_rect(dc, &panel, C_PANEL, 205);
-    b = CreateSolidBrush(C_BORDER);
-    FrameRect(dc, &panel, b);
-    DeleteObject(b);
-    {
-        RECT stripe = {panel.left, panel.top - S(3), panel.right, panel.top};
-        fill(dc, &stripe, C_STRIPE);
-    }
-    b = CreateSolidBrush(C_BORDER);
-    FrameRect(dc, rc, b);
-    DeleteObject(b);
+    panel_shadow(dc, &panel);
+    rgn = CreateRoundRectRgn(panel.left, panel.top, panel.right + 1, panel.bottom + 1, S(18), S(18));
+    SaveDC(dc);
+    SelectClipRgn(dc, rgn);
+    blend_rect(dc, &panel, C_PANEL, g_skin ? 214 : 232);
+    RestoreDC(dc, -1);
+    DeleteObject(rgn);
+    pen = CreatePen(PS_SOLID, 1, C_BORDER);
+    op = SelectObject(dc, pen);
+    ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    RoundRect(dc, panel.left, panel.top, panel.right, panel.bottom, S(18), S(18));
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(pen);
 }
 
 static void draw_backdrop(HDC dc, const RECT *rc)
@@ -615,11 +722,10 @@ static void draw_backdrop(HDC dc, const RECT *rc)
     RECT panel = {rc->left + S(10), rc->top + S(46), rc->right - S(10), rc->bottom - S(10)};
     int x0 = panel.left + (panel.right - panel.left) * 45 / 100, x1 = panel.right - S(28), t = S(4);
     POINT stripe[4] = {{x0, panel.top}, {x0 + t, panel.top - t}, {x1 - t, panel.top - t}, {x1, panel.top}};
-    POINT tri[3] = {{panel.left, panel.bottom - S(7)}, {panel.left, panel.bottom}, {panel.left + S(7), panel.bottom}};
     gradient(dc, rc, C_BG_TOP, C_BG_BOTTOM);
+    panel_shadow(dc, &panel);
     box(dc, &panel, C_PANEL, C_BORDER);
     polygon(dc, C_STRIPE, stripe, 4);
-    polygon(dc, C_STRIPE, tri, 3);
     {
         HBRUSH b = CreateSolidBrush(C_BORDER);
         FrameRect(dc, rc, b);
@@ -661,7 +767,7 @@ static void paint(HWND hwnd)
 
 /* ---- pony theme ----
  * g_side is the width (logical px) of the character column left of the panel; 0 in the plain theme. The pictures
- * live in skins/pony/ next to the exe; if they are missing the theme is just the pony palette. */
+ * live in skins/anon/ and skins/night/ next to the exe; if they are missing the theme is just the pony palette. */
 
 static void skin_unload(void)
 {
@@ -669,10 +775,26 @@ static void skin_unload(void)
     g_fit_w = g_fit_h = g_av_w = g_av_h = 0;
 }
 
+/* Load loose skins/<skin>/<file>.bmp if present on disk, else fall back to the embedded RCDATA resource in r1-mod.exe. */
+static int skin_sprite_load(struct sprite *s, const char *skin_dir, const char *file)
+{
+    char path[MAX_PATH + 64], res[64], *p;
+    _snprintf(path, sizeof path, "%sskins/%s/%s.bmp", g_dir, skin_dir, file);
+    path[sizeof path - 1] = 0;
+    if (sprite_load(s, path))
+        return 1;
+    _snprintf(res, sizeof res, "SKIN_%s_%s", skin_dir, file);
+    res[sizeof res - 1] = 0;
+    for (p = res; *p; p++)
+        if (*p >= 'a' && *p <= 'z')
+            *p = (char)(*p - 'a' + 'A');
+    return sprite_load_res(s, res);
+}
+
 /* the profile name picks the character, so each profile has its own anon (the first, "default", sits) */
 static void skin_pick(void)
 {
-    char name[PROFILE_NAME_MAX], path[MAX_PATH + 64];
+    char name[PROFILE_NAME_MAX];
     unsigned h = 5381;
     const char *c;
     profile_active(name, sizeof name);
@@ -682,28 +804,118 @@ static void skin_pick(void)
         h = 0;
     sprite_free(&g_char), sprite_free(&g_char_fit);
     g_fit_w = g_fit_h = 0;
-    _snprintf(path, sizeof path, "%sskins/pony/%s.bmp", g_dir, CHAR_FILES[h % N_CHARS]);
-    path[sizeof path - 1] = 0;
-    sprite_load(&g_char, path);
+    skin_sprite_load(&g_char, "anon", CHAR_FILES[h % N_CHARS]);
 }
 
 static void skin_load_all(void)
 {
-    char path[MAX_PATH + 64];
     skin_unload();
-    _snprintf(path, sizeof path, "%sskins/pony/avatar.bmp", g_dir);
-    path[sizeof path - 1] = 0;
-    sprite_load(&g_avatar, path);
-    skin_pick();
+    if (g_skin == 2) {
+        return; /* nothing to load */
+    } else if (g_skin == 0) {
+        skin_sprite_load(&g_avatar, "anon", "avatar");
+        skin_pick();
+    } else {
+        skin_sprite_load(&g_char, "night", "backdrop");
+    }
     if (!g_char.bmp)
-        say("skin: pictures not found in %sskins/pony/ (the palette is used alone)\n", g_dir);
+        say("skin: pictures not found in %sskins/%s/ or embedded resources (the palette is used alone)%c",
+            g_dir, g_skin ? "night" : "anon", 10);
+}
+
+/* ---- window / taskbar icon: the avatar when the anon skin has one, else a small "R1" tile in the palette ---- */
+static HICON g_icon_big, g_icon_small;
+
+static HICON icon_from_sprite(const struct sprite *src, int size)
+{
+    struct sprite sc;
+    ICONINFO ii;
+    unsigned char zero[512];
+    HICON ic = NULL;
+    memset(zero, 0, sizeof zero);
+    if (!src->bmp || size > 64 || !sprite_scaled(&sc, src, size, size))
+        return NULL;
+    ii.fIcon = TRUE, ii.xHotspot = ii.yHotspot = 0;
+    ii.hbmColor = sc.bmp;
+    ii.hbmMask = CreateBitmap(size, size, 1, 1, zero);
+    if (ii.hbmMask) {
+        ic = CreateIconIndirect(&ii);
+        DeleteObject(ii.hbmMask);
+    }
+    sprite_free(&sc);
+    return ic;
+}
+
+static HICON icon_from_text(int size)
+{
+    HDC sdc = GetDC(NULL), mdc = CreateCompatibleDC(sdc);
+    HBITMAP col = CreateCompatibleBitmap(sdc, size, size), mask = CreateBitmap(size, size, 1, 1, NULL);
+    RECT rc = {0, 0, size, size};
+    HICON ic = NULL;
+    HFONT f = CreateFontA(-size * 11 / 20, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                          CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    if (col && mask) {
+        ICONINFO ii;
+        HGDIOBJ old = SelectObject(mdc, col), of;
+        gradient(mdc, &rc, C_PRIMARY_TOP, C_PRIMARY_BOTTOM);
+        SetBkMode(mdc, TRANSPARENT);
+        SetTextColor(mdc, C_PRIMARY_TEXT);
+        of = SelectObject(mdc, f);
+        DrawTextA(mdc, "R1", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(mdc, of);
+        SelectObject(mdc, mask); /* white = see-through, black = the tile */
+        PatBlt(mdc, 0, 0, size, size, WHITENESS);
+        {
+            HGDIOBJ op = SelectObject(mdc, GetStockObject(BLACK_PEN)), ob = SelectObject(mdc, GetStockObject(BLACK_BRUSH));
+            RoundRect(mdc, 0, 0, size + 1, size + 1, size / 3, size / 3);
+            SelectObject(mdc, op);
+            SelectObject(mdc, ob);
+        }
+        SelectObject(mdc, old);
+        ii.fIcon = TRUE, ii.xHotspot = ii.yHotspot = 0, ii.hbmColor = col, ii.hbmMask = mask;
+        ic = CreateIconIndirect(&ii);
+    }
+    if (f)
+        DeleteObject(f);
+    if (col)
+        DeleteObject(col);
+    if (mask)
+        DeleteObject(mask);
+    DeleteDC(mdc);
+    ReleaseDC(NULL, sdc);
+    return ic;
+}
+
+static void apply_icon(void)
+{
+    int big = GetSystemMetrics(SM_CXICON), small_ = GetSystemMetrics(SM_CXSMICON);
+    HICON nb = g_side && g_skin == 0 ? icon_from_sprite(&g_avatar, big) : NULL, ns = NULL;
+    if (g_side && g_skin == 0)
+        ns = icon_from_sprite(&g_avatar, small_);
+    if (!nb)
+        nb = icon_from_text(big);
+    if (!ns)
+        ns = icon_from_text(small_);
+    if (nb)
+        SendMessageA(g_wnd, WM_SETICON, ICON_BIG, (LPARAM)nb);
+    if (ns)
+        SendMessageA(g_wnd, WM_SETICON, ICON_SMALL, (LPARAM)ns);
+    if (g_icon_big)
+        DestroyIcon(g_icon_big);
+    if (g_icon_small)
+        DestroyIcon(g_icon_small);
+    g_icon_big = nb, g_icon_small = ns;
 }
 
 static void apply_theme(void)
 {
     int pony = g_fields[FI_PONY].on;
-    g_pal = pony ? &PAL_PONY : &PAL_PLAIN;
-    g_side = pony ? SIDE_W : 0;
+    char sk[16];
+    GetPrivateProfileStringA(LAUNCHER_SECTION, "skin", "anon", sk, sizeof sk, g_ini);
+    g_skin = !_stricmp(sk, "night") ? 1 : !_stricmp(sk, "clean") ? 2 : 0;
+    g_pony = pony;
+    g_pal = pony ? PALS[g_skin] : &PAL_PLAIN;
+    g_side = pony && g_skin < 2 ? SIDE_W : 0; /* "clean" has no picture and no column */
     if (g_field_brush)
         DeleteObject(g_field_brush);
     g_field_brush = CreateSolidBrush(C_FIELD);
@@ -711,6 +923,7 @@ static void apply_theme(void)
         skin_load_all();
     else
         skin_unload();
+    apply_icon();
 }
 
 /* ---- layout ---- */
@@ -726,6 +939,7 @@ static struct widget *add_w(int kind, int cmd, int x0, int y0, int x1, int y1, c
     SetRect(&w->r, S(x0 + g_side), S(y0), S(x1 + g_side), S(y1));
     w->text = t;
     w->field = field;
+    w->anim = 0;
     return w;
 }
 
@@ -743,11 +957,11 @@ static void place_field(int fi, int x0, int y0, int x1, int y1)
 static int settings_row(int fi, int y)
 {
     int x1 = WIN_W - PAD - (g_fields[fi].browse ? 40 : 0);
-    add_w(W_LABEL, CMD_NONE, PAD, y, PAD + 100, y + 32, g_fields[fi].label, -1);
-    place_field(fi, PAD + 104, y, x1, y + 32);
+    add_w(W_LABEL, CMD_NONE, PAD, y, PAD + 100, y + 34, g_fields[fi].label, -1);
+    place_field(fi, PAD + 104, y, x1, y + 34);
     if (g_fields[fi].browse)
-        add_w(W_BUTTON, CMD_BROWSE + fi, WIN_W - PAD - 34, y, WIN_W - PAD, y + 32, "...", -1);
-    return y + 38;
+        add_w(W_BUTTON, CMD_BROWSE + fi, WIN_W - PAD - 34, y, WIN_W - PAD, y + 34, "...", -1);
+    return y + 40;
 }
 
 static int layout(void)
@@ -788,10 +1002,14 @@ static int layout(void)
         y += 38 + 18;
         add_w(W_CHECK, CMD_CHECK + FI_SKIP_INTRO, PAD, y, WIN_W / 2, y + 24, g_fields[FI_SKIP_INTRO].label, FI_SKIP_INTRO);
         add_w(W_CHECK, CMD_CHECK + FI_CLOSE, WIN_W / 2 + 4, y, WIN_W - PAD, y + 24, g_fields[FI_CLOSE].label, FI_CLOSE);
+        y += 24 + 10;
+        add_w(W_CHECK, CMD_CHECK + FI_PONY, PAD, y, WIN_W / 2, y + 24, g_fields[FI_PONY].label, FI_PONY);
+        if (g_pony)
+            add_w(W_SKINLINK, CMD_SKIN, WIN_W / 2 + 4, y, WIN_W - PAD, y + 24, NULL, -1);
         y += 24 + 22;
-        add_w(W_BUTTON, CMD_SETTINGS, PAD, y, PAD + 108, y + 48, "Settings", -1);
-        add_w(W_PRIMARY, CMD_PLAY, PAD + 118, y, WIN_W - PAD, y + 48, "PLAY", -1);
-        y += 48 + 14;
+        add_w(W_BUTTON, CMD_SETTINGS, PAD, y, PAD + 108, y + 38, "Settings", -1);
+        add_w(W_PRIMARY, CMD_PLAY, PAD + 118, y, WIN_W - PAD, y + 38, "PLAY", -1);
+        y += 38 + 14;
         add_w(W_STATUS, CMD_NONE, PAD, y, WIN_W - PAD - 76, y + 20, NULL, -1);
         add_w(W_LINK, CMD_LOG, WIN_W - PAD - 70, y, WIN_W - PAD, y + 20, NULL, -1);
         y += 20 + 14;
@@ -806,9 +1024,9 @@ static int layout(void)
         profile_active(active, sizeof active);
         _snprintf(who, sizeof who, "profile: %s", active);
         who[sizeof who - 1] = 0;
-        add_w(W_BACK, CMD_BACK, PAD, y, PAD + 86, y + 32, "Back", -1);
-        add_w(W_DIMTEXT, CMD_NONE, PAD + 100, y, WIN_W - PAD, y + 32, who, -1);
-        y += 32 + 18;
+        add_w(W_BACK, CMD_BACK, PAD, y, PAD + 86, y + 34, "Back", -1);
+        add_w(W_DIMTEXT, CMD_NONE, PAD + 100, y, WIN_W - PAD, y + 34, who, -1);
+        y += 34 + 18;
         add_w(W_SECTION, CMD_NONE, PAD, y, WIN_W - PAD, y + 18, "QA 3.3.3.3", -1);
         y += 26;
         y = settings_row(FI_DIR, y);
@@ -831,11 +1049,14 @@ static int layout(void)
               FI_NOADMIN);
         y += 30;
         add_w(W_CHECK, CMD_CHECK + FI_AUTOSTART, PAD, y, WIN_W / 2, y + 26, g_fields[FI_AUTOSTART].label, FI_AUTOSTART);
-        add_w(W_CHECK, CMD_CHECK + FI_PONY, WIN_W / 2 + 4, y, WIN_W - PAD, y + 26, g_fields[FI_PONY].label, FI_PONY);
-        y += 26 + 20;
-        add_w(W_BUTTON, CMD_EDIT_INI, PAD, y, WIN_W / 2 - 5, y + 36, "Edit r1-mod.ini", -1);
-        add_w(W_BUTTON, CMD_OPEN_DIR, WIN_W / 2 + 5, y, WIN_W - PAD, y + 36, "Open folder", -1);
-        y += 36 + PAD;
+        add_w(W_CHECK, CMD_CHECK + FI_ENGLISH, WIN_W / 2 + 4, y, WIN_W - PAD, y + 26, g_fields[FI_ENGLISH].label,
+              FI_ENGLISH);
+        y += 30;
+        y = settings_row(FI_LOCFILES, y);
+        y += 14;
+        add_w(W_BUTTON, CMD_EDIT_INI, PAD, y, WIN_W / 2 - 5, y + 34, "Edit r1-mod.ini", -1);
+        add_w(W_BUTTON, CMD_OPEN_DIR, WIN_W / 2 + 5, y, WIN_W - PAD, y + 34, "Open folder", -1);
+        y += 34 + PAD;
     }
     return y;
 }
@@ -981,6 +1202,7 @@ static void on_browse(int idx)
     struct field *f = &g_fields[idx];
     char cur[MAX_PATH], dir[MAX_PATH] = "", title[64];
     GetWindowTextA(f->hwnd, cur, sizeof cur);
+    cfgpath_resolve(g_dir, cur, sizeof cur);
     _snprintf(title, sizeof title, "%s %s", idx == FI_BACKEND ? "Backend" : idx >= FI_DIR319 ? "3.19" : "QA", f->label);
     if (f->browse == B_DIR) {
         BROWSEINFOA bi;
@@ -993,16 +1215,21 @@ static void on_browse(int idx)
         bi.lParam = (LPARAM)cur;
         pidl = SHBrowseForFolderA(&bi);
         if (pidl) {
-            if (SHGetPathFromIDListA(pidl, dir))
-                SetWindowTextA(f->hwnd, dir);
+            if (SHGetPathFromIDListA(pidl, dir)) {
+                char rel[MAX_PATH];
+                cfgpath_relative(g_dir, dir, rel, sizeof rel);
+                SetWindowTextA(f->hwnd, rel);
+            }
             CoTaskMemFree(pidl);
         }
     } else {
         OPENFILENAMEA ofn;
         char file[MAX_PATH] = "";
         size_t dl;
-        if (f->dir_field >= 0)
+        if (f->dir_field >= 0) {
             GetWindowTextA(g_fields[f->dir_field].hwnd, dir, sizeof dir);
+            cfgpath_resolve(g_dir, dir, sizeof dir);
+        }
         memset(&ofn, 0, sizeof ofn);
         ofn.lStructSize = sizeof ofn;
         ofn.hwndOwner = g_wnd;
@@ -1014,7 +1241,8 @@ static void on_browse(int idx)
         ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
         if (!GetOpenFileNameA(&ofn))
             return;
-        /* a file inside the game folder is stored by its name, as the defaults are; anything else whole */
+        /* a file inside the game folder is stored by its name, as the defaults are; anything else relative to that
+         * folder (the launcher reads a relative executable from there) */
         dl = strlen(dir);
         while (dl && (dir[dl - 1] == '\\' || dir[dl - 1] == '/'))
             dir[--dl] = 0;
@@ -1022,8 +1250,14 @@ static void on_browse(int idx)
             SetWindowTextA(f->hwnd, file + dl + 1);
         else if (idx == FI_EXE) /* the QA exe is always looked up inside game_dir */
             say("the QA client has to be inside the QA folder (%s)\n", dir[0] ? dir : "not set");
-        else
-            SetWindowTextA(f->hwnd, file);
+        else {
+            char rel[MAX_PATH];
+            if (dl)
+                cfgpath_relative(dir, file, rel, sizeof rel);
+            else
+                _snprintf(rel, sizeof rel, "%s", file);
+            SetWindowTextA(f->hwnd, rel);
+        }
     }
 }
 
@@ -1094,6 +1328,12 @@ static void run_cmd(int cmd, int x)
     } else if (cmd == CMD_LOG) {
         g_show_log = !g_show_log;
         relayout();
+    } else if (cmd == CMD_SKIN) {
+        WritePrivateProfileStringA(LAUNCHER_SECTION, "skin", SKIN_NAMES[(g_skin + 1) % 3], g_ini);
+        profile_save();
+        apply_theme();
+        relayout();
+        InvalidateRect(g_wnd, NULL, FALSE);
     } else if (cmd == CMD_EDIT_INI) {
         save_fields();
         open_path(g_ini);
@@ -1112,6 +1352,29 @@ static void run_cmd(int cmd, int x)
     } else if (cmd >= CMD_FOCUS && cmd < CMD_FOCUS + NFIELDS) {
         SetFocus(g_fields[cmd - CMD_FOCUS].hwnd);
     }
+}
+
+#define ANIM_TIMER 77
+/* eases each widget's hover value toward its target; the timer runs only while something is still moving */
+static void anim_step(void)
+{
+    int i, busy = 0;
+    for (i = 0; i < g_nw; i++) {
+        int target = i == g_hot && g_w[i].cmd != CMD_NONE ? 255 : 0, a = g_w[i].anim;
+        if (a == target)
+            continue;
+        a += a < target ? 51 : -34;
+        if (a < 0)
+            a = 0;
+        if (a > 255)
+            a = 255;
+        g_w[i].anim = a;
+        InvalidateRect(g_wnd, &g_w[i].r, FALSE);
+        if (a != target)
+            busy = 1;
+    }
+    if (!busy)
+        KillTimer(g_wnd, ANIM_TIMER);
 }
 
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -1155,6 +1418,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_hot = i;
             if (i >= 0)
                 InvalidateRect(hwnd, &g_w[i].r, FALSE);
+            SetTimer(hwnd, ANIM_TIMER, 16, NULL);
         }
         return 0;
     }
@@ -1163,6 +1427,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_hot >= 0)
             InvalidateRect(hwnd, &g_w[g_hot].r, FALSE);
         g_hot = -1;
+        SetTimer(hwnd, ANIM_TIMER, 16, NULL);
         if (GetCapture() != hwnd) /* a press in progress keeps its button until the release */
             g_down = -1;
         return 0;
@@ -1244,6 +1509,10 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         load_fields(); /* the game may have saved settings (cx_ commands) */
         return 0;
+    case WM_TIMER:
+        if (wp == ANIM_TIMER)
+            anim_step();
+        return 0;
     case WM_CLOSE:
         if (!g_running)
             save_fields();
@@ -1295,6 +1564,9 @@ int gui_run(void)
     g_font_small = make_font(12, FW_SEMIBOLD, "Segoe UI");
     g_font_log = make_font(12, FW_NORMAL, "Segoe UI");
     g_font_mark = make_font(260, FW_BOLD, "Segoe UI");
+    g_font_semi = make_font(14, FW_BOLD, "Segoe UI");
+    g_font_mono = make_font(12, FW_BOLD, "Courier New"); /* the skin's banner and captions: a light keygen nod */
+    g_font_mono_logo = make_font(21, FW_BOLD, "Courier New");
     g_font_bold = make_font(19, FW_BOLD, "Bahnschrift");
     g_font_title = make_font(19, FW_BOLD, "Bahnschrift");
     SelectObject(dc, g_font);
@@ -1374,6 +1646,11 @@ int gui_run(void)
             void *bits = NULL;
             HDC mdc = CreateCompatibleDC(NULL);
             HBITMAP bmp;
+            char view[16];
+            if (GetEnvironmentVariableA("R1_LAUNCHER_VIEW", view, sizeof view) && !_stricmp(view, "settings")) {
+                g_view = VIEW_SETTINGS;
+                relayout();
+            }
             GetClientRect(g_wnd, &cr);
             memset(&bi, 0, sizeof bi);
             bi.bmiHeader.biSize = sizeof bi.bmiHeader;

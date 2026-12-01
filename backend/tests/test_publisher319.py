@@ -3,7 +3,7 @@ import unittest
 import zlib
 
 import make_publisher319 as pub
-from local_auth.motd import build_broadcast
+from local_auth.motd import BROADCAST_TEXT, build_broadcast, debug_broadcast
 
 
 class PlaylistTests(unittest.TestCase):
@@ -53,3 +53,11 @@ class BroadcastTests(unittest.TestCase):
         data = build_broadcast('hello', now=1000, priority=2, seconds=60)
         self.assertEqual(data, b'<MSG P=2,T=1060 />hello\n')
         self.assertLessEqual(len(build_broadcast('x' * 5000, now=0)), 2047)
+
+    def test_public_testing_branch_notice(self):
+        data = debug_broadcast(now=1000)
+        self.assertTrue(data.startswith(b'<MSG P=1,T=4600 />PUBLIC TESTING BRANCH'))
+        self.assertIn(BROADCAST_TEXT.encode('utf-8'), data)
+        self.assertIn('公开测试版'.encode('utf-8'), data)
+        self.assertNotIn(b'CLOSED BETA', data)
+        self.assertNotIn(b'backend online', data)

@@ -22,6 +22,7 @@
 #include "game/game.h"
 #include "component/components.h"
 #include "component/overlay.h"
+#include "utils/imports.h"
 
 struct tc_build {
     const char *label;
@@ -224,29 +225,28 @@ static int WINAPI mbtwc_hook(UINT cp, DWORD flags, LPCCH s, int n, LPWSTR w, int
     return g_mbtwc(cp, flags, buf, k, w, wn);
 }
 
-/* the exe's import slot for kernel32!MultiByteToWideChar */
+/* 3.19's import slot for MultiByteToWideChar and one call through it, for the packed exe (utils/imports.h) */
+#define MBTWC_SLOT_319 0xCA8134u
+#define MBTWC_CALL_319 0x5CCB4Fu
+
+/* points the exe's import slot for kernel32!MultiByteToWideChar at mbtwc_hook */
 static void hook_scaleform_text(void)
 {
-    unsigned char *base = (unsigned char *)GetModuleHandleA(NULL);
-    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
-    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress);
     FARPROC target = GetProcAddress(GetModuleHandleA("kernel32.dll"), "MultiByteToWideChar");
-    if (!dir.VirtualAddress || !target)
+    DWORD *slot;
+    if (!target)
         return;
-    for (; imp->Name; imp++) {
-        IMAGE_THUNK_DATA *t = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
-        for (; t->u1.Function; t++) {
-            DWORD old;
-            if ((FARPROC)t->u1.Function != target)
-                continue;
-            if (VirtualProtect(&t->u1.Function, sizeof t->u1.Function, PAGE_READWRITE, &old)) {
-                g_mbtwc = (mbtwc_fn)target;
-                t->u1.Function = (DWORD)(uintptr_t)mbtwc_hook;
-                VirtualProtect(&t->u1.Function, sizeof t->u1.Function, old, &old);
-            }
+    slot = import_slot(target);
+    if (!slot && g_tc == &g_319) {
+        slot = import_slot_319(MBTWC_SLOT_319, MBTWC_CALL_319);
+        if (slot)
+            out("r1-mod: text colours: import slot taken from the code (it holds %s)\n",
+                *slot == (DWORD)(uintptr_t)target ? "kernel32's function" : "another address");
+    }
+    if (slot) {
+        g_mbtwc = (mbtwc_fn)(uintptr_t)*slot; /* set before the slot points at the hook */
+        if (import_slot_set(slot, (const void *)mbtwc_hook))
             return;
-        }
     }
     out("r1-mod: Scaleform text keeps colour codes (MultiByteToWideChar import not found)\n");
 }

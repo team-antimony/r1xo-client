@@ -36,27 +36,20 @@ static int make_dib(struct sprite *s, int w, int h)
     return 1;
 }
 
-int sprite_load(struct sprite *s, const char *path)
+int sprite_load_mem(struct sprite *s, const unsigned char *buf, size_t n)
 {
-    FILE *f = fopen(path, "rb");
-    unsigned char *buf = NULL, *px;
-    long n;
+    const unsigned char *px;
     unsigned off, hdr, comp;
-    int w, h, bottom_up, x, y, ok = 0;
+    int w, h, bottom_up, x, y;
     memset(s, 0, sizeof *s);
-    if (!f)
+    if (!buf || n < 54 || n > 16 * 1024 * 1024)
         return 0;
-    fseek(f, 0, SEEK_END);
-    n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n < 54 || n > 16 * 1024 * 1024 || !(buf = (unsigned char *)malloc(n)) || fread(buf, 1, n, f) != (size_t)n)
-        goto done;
     if (buf[0] != 'B' || buf[1] != 'M')
-        goto done;
+        return 0;
     off = le32(buf + 10);
     hdr = le32(buf + 14);
-    if (hdr < 40 || 14 + hdr > (unsigned)n)
-        goto done;
+    if (hdr < 40 || 14 + hdr > n)
+        return 0;
     w = (int)le32(buf + 18);
     h = (int)le32(buf + 22);
     comp = le32(buf + 30);
@@ -64,11 +57,11 @@ int sprite_load(struct sprite *s, const char *path)
     if (h < 0)
         h = -h;
     if (w <= 0 || w > 4096 || h <= 0 || h > 4096 || buf[28] != 32 || buf[29] != 0 || (comp != 0 && comp != 3))
-        goto done;
+        return 0;
     if (comp == 3 && hdr >= 52 && (le32(buf + 54) != 0x00ff0000 || le32(buf + 58) != 0x0000ff00 || le32(buf + 62) != 0xff))
-        goto done; /* only the usual BGRA layout */
-    if ((long)off + (long)w * h * 4 > n || !make_dib(s, w, h))
-        goto done;
+        return 0; /* only the usual BGRA layout */
+    if ((size_t)off + (size_t)w * (size_t)h * 4 > n || !make_dib(s, w, h))
+        return 0;
     px = buf + off;
     for (y = 0; y < h; y++) {
         const unsigned char *in = px + (size_t)(bottom_up ? h - 1 - y : y) * w * 4;
@@ -81,10 +74,43 @@ int sprite_load(struct sprite *s, const char *path)
             out[3] = (unsigned char)a;
         }
     }
-    ok = 1;
-done:
-    if (f)
-        fclose(f);
+    return 1;
+}
+
+int sprite_load_res(struct sprite *s, const char *res_name)
+{
+    HRSRC hr;
+    HGLOBAL hg;
+    DWORD sz;
+    const unsigned char *ptr;
+    memset(s, 0, sizeof *s);
+    if (!res_name)
+        return 0;
+    hr = FindResourceA(NULL, res_name, RT_RCDATA);
+    if (!hr)
+        return 0;
+    sz = SizeofResource(NULL, hr);
+    hg = LoadResource(NULL, hr);
+    ptr = hg ? (const unsigned char *)LockResource(hg) : NULL;
+    return ptr && sz ? sprite_load_mem(s, ptr, (size_t)sz) : 0;
+}
+
+int sprite_load(struct sprite *s, const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    unsigned char *buf = NULL;
+    long n;
+    int ok = 0;
+    memset(s, 0, sizeof *s);
+    if (!f)
+        return 0;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n >= 54 && n <= 16 * 1024 * 1024 && (buf = (unsigned char *)malloc((size_t)n)) &&
+        fread(buf, 1, (size_t)n, f) == (size_t)n)
+        ok = sprite_load_mem(s, buf, (size_t)n);
+    fclose(f);
     free(buf);
     return ok;
 }

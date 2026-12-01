@@ -210,6 +210,12 @@ int binds_key(unsigned m, uintptr_t w, intptr_t l)
     if (code != K_WHEELUP && code != K_WHEELDOWN)
         g_down[code] = 1;
     run(command, 0);
+    if (m == WM_KEYDOWN) {
+        /* the key is taken: drop the character TranslateMessage already queued for it, or a binding that opens
+         * an input (T -> chatmodepublic) would find its own letter typed in */
+        MSG msg;
+        PeekMessageA(&msg, NULL, WM_CHAR, WM_CHAR, PM_REMOVE | PM_NOYIELD);
+    }
     return 1;
 }
 
@@ -266,12 +272,403 @@ static void __cdecl cmd_cx_binds(void)
     out("%d r1-mod key binding(s); they fire in a match only, outside menus, chat and the console\n", n);
 }
 
+/* ---- the game's own bind / unbind / unbindall, typed in the console, kept across restarts ----
+ * The game's key table (256 keys x 12 bytes, first dword = action index into the name table, local client 0) is
+ * refilled from the profile when it loads, so a console bind is gone next start. r1-mod records each one in
+ * r1-mod_gamebinds.txt and writes it back into the table whenever it differs (a thread, every 250 ms). A command that
+ * is not one of the game's actions (bind f5 say hi) goes to cx_bind instead. Keys r1-mod keeps also win over a
+ * rebind in the game's controls menu; cx_bindforget <key|all> hands a key back to the game. */
+#define VA319_KEYTABLE   0x7508CC4u
+#define VA_QA_KEYTABLE   0x1A2762Cu
+#define VA319_KEYNAMES   0xE57C58u /* {name, code} pairs, NULL-terminated */
+#define VA_QA_KEYNAMES   0xCE1670u
+#define VA319_ACTIONS    0xE582A8u /* action names by index; 0 = none */
+#define VA_QA_ACTIONS    0xCE1CC0u
+#define ACTIONS319_COUNT 106
+#define ACTIONS_QA_COUNT 99
+
+static short g_game[256]; /* action r1-mod keeps on the key, 0 = unbound, -1 = left to the game */
+
+static int is319(void)
+{
+    return g_engine && g_engine->build == BUILD_RETAIL_319;
+}
+
+static volatile int *key_table(void)
+{
+    return (volatile int *)A(is319() ? VA319_KEYTABLE : VA_QA_KEYTABLE);
+}
+
+static const char *action_name(int index)
+{
+    const char *n = NULL;
+    if (index <= 0 || index >= (is319() ? ACTIONS319_COUNT : ACTIONS_QA_COUNT))
+        return NULL;
+    __try {
+        n = ((const char *const *)A(is319() ? VA319_ACTIONS : VA_QA_ACTIONS))[index];
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        n = NULL;
+    }
+    return n;
+}
+
+static int action_index(const char *name)
+{
+    int i, count = is319() ? ACTIONS319_COUNT : ACTIONS_QA_COUNT;
+    for (i = 1; i < count; i++) {
+        const char *n = action_name(i);
+        if (n && !_stricmp(n, name))
+            return i;
+    }
+    return 0;
+}
+
+/* the game's own key names (its bind parser: one character, 0xNN, or a name from its table) */
+static int game_key(const char *name)
+{
+    if (!name || !name[0])
+        return -1;
+    if (!name[1])
+        return tolower((unsigned char)name[0]);
+    if (name[0] == '0' && name[1] == 'x' && strlen(name) == 4)
+        return (int)strtol(name + 2, NULL, 16) & 0xFF;
+    __try {
+        const uintptr_t *p = (const uintptr_t *)A(is319() ? VA319_KEYNAMES : VA_QA_KEYNAMES);
+        for (; p[0]; p += 2)
+            if (!_stricmp((const char *)p[0], name))
+                return (int)p[1] & 0xFF;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return -1;
+}
+
+static void game_key_name(int key, char *out_name, size_t size)
+{
+    if (key > 32 && key < 127 && key != '"' && key != ';') {
+        _snprintf(out_name, size, "%c", toupper(key));
+        return;
+    }
+    __try {
+        const uintptr_t *p = (const uintptr_t *)A(is319() ? VA319_KEYNAMES : VA_QA_KEYNAMES);
+        for (; p[0]; p += 2)
+            if ((int)p[1] == key) {
+                _snprintf(out_name, size, "%s", (const char *)p[0]);
+                return;
+            }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    _snprintf(out_name, size, "0x%02x", key);
+}
+
+/* 1 while a key bound to +scores is held, with the game window in front (hudinfo.c: the fps / net text follows the
+ * scoreboard). The game's key codes are ASCII for printable keys, 9 tab, 32 space, 200-204 mouse 1-5. A controller
+ * button bound to +scores (gamepad.c) is not seen here. */
+int binds_scores_held(void)
+{
+    static int action;
+    DWORD pid = 0;
+    int key;
+    volatile int *tab;
+    if (!action)
+        action = action_index("+scores");
+    if (!action)
+        return 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (pid != GetCurrentProcessId())
+        return 0;
+    tab = key_table();
+    for (key = 1; key < 256; key++) {
+        int vk;
+        if (tab[3 * key] != action)
+            continue;
+        if (key == 9 || key == 32)
+            vk = key;
+        else if (key >= 'a' && key <= 'z')
+            vk = toupper(key);
+        else if (key >= '0' && key <= '9')
+            vk = key;
+        else if (key >= 200 && key <= 204)
+            vk = key == 200 ? VK_LBUTTON : key == 201 ? VK_RBUTTON : key == 202 ? VK_MBUTTON : key == 203 ? VK_XBUTTON1 : VK_XBUTTON2;
+        else
+            continue;
+        if (GetAsyncKeyState(vk) & 0x8000)
+            return 1;
+    }
+    return 0;
+}
+
+/* the game key's r1-mod (cx_bind) code, or -1 */
+static int r1_code_of(int key, const char *typed)
+{
+    int code = key_code(typed);
+    if (code >= 0)
+        return code;
+    if (key >= 'a' && key <= 'z')
+        return toupper(key);
+    if (key >= '0' && key <= '9')
+        return key;
+    return -1;
+}
+
+static void game_file_path(char *path, size_t size)
+{
+    _snprintf(path, size, "%sr1-mod_gamebinds.txt", g_dir);
+}
+
+static void game_save(void)
+{
+    char path[MAX_PATH], name[32];
+    FILE *f;
+    int k, all = 1;
+    for (k = 1; k < 256; k++)
+        if (g_game[k] < 0)
+            all = 0;
+    game_file_path(path, sizeof path);
+    f = fopen(path, "w");
+    if (!f)
+        return;
+    fprintf(f, "# r1-mod: the game's key bindings set in the console (bind / unbind / unbindall): key action\n");
+    if (all)
+        fprintf(f, "unbindall\n");
+    for (k = 1; k < 256; k++) {
+        const char *a;
+        if (g_game[k] < 0 || (all && g_game[k] == 0))
+            continue;
+        a = action_name(g_game[k]);
+        game_key_name(k, name, sizeof name);
+        fprintf(f, "%s %s\n", name, a ? a : "none");
+    }
+    fclose(f);
+}
+
+static void game_load(void)
+{
+    char path[MAX_PATH], line[256];
+    FILE *f;
+    int n = 0, k;
+    for (k = 0; k < 256; k++)
+        g_game[k] = -1;
+    game_file_path(path, sizeof path);
+    f = fopen(path, "r");
+    if (!f)
+        return;
+    while (fgets(line, sizeof line, f)) {
+        char *rest, *end = line + strlen(line);
+        int key;
+        while (end > line && (end[-1] == '\n' || end[-1] == '\r' || end[-1] == ' '))
+            *--end = 0;
+        if (!line[0] || line[0] == '#')
+            continue;
+        if (!_stricmp(line, "unbindall")) {
+            for (k = 1; k < 256; k++)
+                g_game[k] = 0;
+            n++;
+            continue;
+        }
+        rest = strchr(line, ' ');
+        if (!rest)
+            continue;
+        *rest++ = 0;
+        key = game_key(line);
+        if (key <= 0)
+            continue;
+        g_game[key] = (short)(_stricmp(rest, "none") ? action_index(rest) : 0);
+        n++;
+    }
+    fclose(f);
+    if (n)
+        out("r1-mod: %d console key binding(s) from r1-mod_gamebinds.txt\n", n);
+}
+
+/* puts the kept bindings back after the profile (or anything else) changed them */
+static DWORD WINAPI game_keep_thread(LPVOID unused)
+{
+    (void)unused;
+    for (;;) {
+        __try {
+            volatile int *t = key_table();
+            int k;
+            for (k = 1; k < 256; k++)
+                if (g_game[k] >= 0 && t[3 * k] != g_game[k])
+                    t[3 * k] = g_game[k];
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        Sleep(250);
+    }
+}
+
+static void game_set(int key, int action)
+{
+    g_game[key] = (short)action;
+    __try {
+        key_table()[3 * key] = action;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+/* splits a console line into words, "quoted words" kept whole */
+static int split(const char *line, char words[][256], int max)
+{
+    int n = 0;
+    while (*line && n < max) {
+        size_t len = 0;
+        while (*line == ' ' || *line == '\t')
+            line++;
+        if (!*line)
+            break;
+        if (*line == '"') {
+            line++;
+            while (*line && *line != '"' && len < 255)
+                words[n][len++] = *line++;
+            if (*line == '"')
+                line++;
+        } else {
+            while (*line && *line != ' ' && *line != '\t' && len < 255)
+                words[n][len++] = *line++;
+        }
+        words[n++][len] = 0;
+    }
+    return n;
+}
+
+int binds_console_line(const char *line)
+{
+    char w[16][256], name[32], command[512] = "";
+    int n, key, code, i, action;
+    size_t len = 0;
+    n = split(line, w, 16);
+    if (n < 1 || (_stricmp(w[0], "bind") && _stricmp(w[0], "unbind") && _stricmp(w[0], "unbindall")))
+        return 0;
+    if (!g_cs_ready)
+        return 0;
+    if (!_stricmp(w[0], "unbindall")) {
+        for (key = 1; key < 256; key++)
+            game_set(key, 0);
+        for (code = 0; code < K_COUNT; code++)
+            set_bind(code, NULL);
+        game_save();
+        save();
+        out("all keys unbound (kept across restarts; bind keys again to use them)\n");
+        return 1;
+    }
+    if (n < 2) {
+        out("%s <key>%s\n", w[0], _stricmp(w[0], "bind") ? "" : " <action or command ...>");
+        return 1;
+    }
+    key = game_key(w[1]);
+    if (key <= 0) {
+        out("%s: unknown key '%s'\n", w[0], w[1]);
+        return 1;
+    }
+    game_key_name(key, name, sizeof name);
+    code = r1_code_of(key, w[1]);
+    if (!_stricmp(w[0], "unbind")) {
+        game_set(key, 0);
+        if (code >= 0 && g_bind[code]) {
+            set_bind(code, NULL);
+            save();
+        }
+        game_save();
+        out("%s unbound (kept across restarts)\n", name);
+        return 1;
+    }
+    if (n < 3) {
+        int cur = 0;
+        __try {
+            cur = key_table()[3 * key];
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        out("%s = %s%s\n", name, action_name(cur) ? action_name(cur) : "(unbound)",
+            g_game[key] >= 0 ? " (kept by r1-mod)" : "");
+        if (code >= 0 && g_bind[code])
+            out("%s also runs: %s (r1-mod binding)\n", name, g_bind[code]);
+        return 1;
+    }
+    for (i = 2; i < n && len < sizeof command - 2; i++)
+        len += _snprintf(command + len, sizeof command - 1 - len, "%s%s", i > 2 ? " " : "", w[i]);
+    command[sizeof command - 1] = 0;
+    action = action_index(command);
+    if (action) {
+        game_set(key, action);
+        if (code >= 0 && g_bind[code]) {
+            set_bind(code, NULL); /* an r1-mod binding on the key would take it first */
+            save();
+        }
+        game_save();
+        out("%s -> %s (kept across restarts)\n", name, action_name(action));
+        return 1;
+    }
+    if (code < 0) {
+        out("bind: '%s' is not a game action, and r1-mod cannot put commands on %s\n", command, name);
+        return 1;
+    }
+    set_bind(code, command);
+    save();
+    out("%s -> %s (r1-mod binding: runs in a match, outside menus, chat and the console; kept across restarts)\n", name,
+        command);
+    return 1;
+}
+
+static void __cdecl cmd_cx_bindforget(void)
+{
+    const char *what = Cmd_Argc() >= 2 ? Cmd_Argv(1) : "";
+    int key;
+    if (!_stricmp(what, "all")) {
+        for (key = 0; key < 256; key++)
+            g_game[key] = -1;
+        game_save();
+        out("r1-mod no longer keeps any key; the game's profile decides them from the next load\n");
+        return;
+    }
+    key = game_key(what);
+    if (key <= 0) {
+        out("cx_bindforget <key|all>   stop keeping a console bind; the game's own binding comes back on next load\n");
+        return;
+    }
+    g_game[key] = -1;
+    game_save();
+    out("%s left to the game\n", what);
+}
+
+/* 3.19: T and Y open chat as in MW2 (chatmodepublic / chatmodeteam, which chat.c turns into the IW message line).
+ * The game's own action for chatmodepublic (91) does nothing in its key handler (0x5B3720 default case), so these are
+ * r1-mod bindings. Set once (chat_keys_default=1 in r1-mod.ini afterwards), only on keys with no r1-mod binding, so
+ * cx_unbind t / bind t ... stay the player's choice. */
+static void default_chat_keys_319(void)
+{
+    char ini[MAX_PATH];
+    int changed = 0;
+    if (!is319())
+        return;
+    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    ini[sizeof ini - 1] = 0;
+    if (GetPrivateProfileIntA("r1-mod", "chat_keys_default", 0, ini))
+        return;
+    if (!g_bind['T']) {
+        set_bind('T', "chatmodepublic");
+        changed = 1;
+    }
+    if (!g_bind['Y']) {
+        set_bind('Y', "chatmodeteam");
+        changed = 1;
+    }
+    if (changed) {
+        save();
+        out("r1-mod: T = chatmodepublic, Y = chatmodeteam (cx_unbind t / y to undo)\n");
+    }
+    WritePrivateProfileStringA("r1-mod", "chat_keys_default", "1", ini);
+}
+
 void binds_register(void)
 {
     InitializeCriticalSection(&g_cs);
     g_cs_ready = 1;
     load();
+    default_chat_keys_319();
+    game_load();
+    CreateThread(NULL, 0, game_keep_thread, NULL, 0, NULL);
     command_add("cx_bind", cmd_cx_bind);
     command_add("cx_unbind", cmd_cx_unbind);
     command_add("cx_binds", cmd_cx_binds);
+    command_add("cx_bindforget", cmd_cx_bindforget);
 }

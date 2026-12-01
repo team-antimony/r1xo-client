@@ -11,6 +11,8 @@ struct sprite {
 };
 
 /* 1 on success; *s is zeroed on failure */
+int sprite_load_mem(struct sprite *s, const unsigned char *buf, size_t len);
+int sprite_load_res(struct sprite *s, const char *res_name);
 int sprite_load(struct sprite *s, const char *path);
 /* area-averaged copy at w x h (a drawn bitmap is never stretched: AlphaBlend's scaler differs between systems) */
 int sprite_scaled(struct sprite *dst, const struct sprite *src, int w, int h);

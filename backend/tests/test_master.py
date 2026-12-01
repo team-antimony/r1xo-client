@@ -247,3 +247,67 @@ class MasterServerTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReachabilityProbeTests(unittest.TestCase):
+    """A listed server gets getinfo r1probe-<token> from the master's second socket; getreach reports the result."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.master = MasterServer(port=0, clock=self.clock, servers=ServerList(token=tokens(), clock=self.clock))
+        self.addCleanup(self.master.stop)
+        self.game = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.game.bind(('127.0.0.1', 0))
+        self.game.settimeout(2)
+        self.addCleanup(self.game.close)
+        self.address = self.game.getsockname()
+
+    def list_server(self):
+        challenge = self.master.handle(OOB + b'heartbeat COD-4', self.address)[0].split()[-1].decode()
+        self.assertEqual(self.master.handle(info_response(challenge), self.address), [])
+        # the probe arrived on the game server's socket from another port than the master's
+        data, source = self.game.recvfrom(2048)
+        self.assertTrue(data.startswith(OOB + b'getinfo r1probe-'))
+        self.assertNotEqual(source[1], self.master.bind_address[1])
+        return data.split()[-1].decode(), source
+
+    def getreach(self, port=None):
+        reply = self.master.handle(OOB + b'getreach %d' % (port or self.address[1]), ('127.0.0.1', 50000))
+        return reply[0].decode('latin-1').split()
+
+    def test_answered_probe_is_reachable(self):
+        token, source = self.list_server()
+        self.assertEqual(self.getreach()[-1], 'probing')
+        self.game.sendto(info_response(token), source)
+        for _ in range(50):
+            self.master._poll_probe_socket()
+            if self.master.reach_state(self.address) == 'reachable':
+                break
+            time.sleep(0.02)
+        words = self.getreach()
+        self.assertEqual(words[0], OOB.decode('latin-1') + 'reachResponse')
+        self.assertEqual(words[1:], ['127.0.0.1:%d' % self.address[1], 'reachable'])
+
+    def test_silent_server_is_unreachable_after_the_ttl(self):
+        self.list_server()
+        self.clock.now += 6
+        self.assertEqual(self.getreach()[-1], 'unreachable')
+
+    def test_wrong_token_does_not_count(self):
+        token, source = self.list_server()
+        self.game.sendto(info_response('r1probe-0000'), source)
+        time.sleep(0.05)
+        self.master._poll_probe_socket()
+        self.clock.now += 6
+        self.assertEqual(self.getreach()[-1], 'unreachable')
+
+    def test_unlisted_server_is_unknown_and_bad_requests_drop(self):
+        self.assertEqual(self.getreach(28999)[-1], 'unknown')
+        self.assertEqual(self.master.handle(OOB + b'getreach x', ('127.0.0.1', 1)), [])
+        self.assertEqual(self.master.handle(OOB + b'getreach 70000', ('127.0.0.1', 1)), [])
+
+    def test_removed_server_forgets_its_probe(self):
+        self.list_server()
+        self.clock.now += 1000
+        self.master.housekeeping()
+        self.assertEqual(self.master.reach_state(self.address), 'unknown')

@@ -1,43 +1,140 @@
 /* cx_room                create a room (no start timer runs: see apply_room_settings in onboarding.c), so classes can be
  *                        edited in the room's loadout panel for as long as needed
- * cx_start [ip[:port] [port] [password]]   ask the local lobby backend to push StartGame for this server now
- * cx_match [ip[:port] [port] [password]]   both: create a room, then start 3 s later (joins any r1-server: the
- *                        backend fetches its match key first; password = the server's join password)
- * The backend sends the push once <backend_dir>\startgame.trigger exists ([r1-mod] backend_dir in r1-mod.ini, else
- * R1MOD_BACKEND_DIR, the repository's backend\ folder the launcher found); the client only routes it while in a room. Class edits in the room
- * are written straight to playerdata (everything is owned, so nothing is a preview) and reach the server with the
- * stats the client sends when it connects. Pressing the room's own start button alone in the room also starts at
- * once: the host's all-Ready path, which the backend answers with StartGame. */
+ * cx_start [ip[:port] [port] [password]]   ask the local backend to start this server now (the client is in a room)
+ * cx_match [ip[:port] [port] [password]]   both: create a room, then start once it exists (joins any r1-server:
+ *                        the backend fetches its match key first; password = the server's join password)
+ * cx_join_cancel         stop a join that is still waiting (before the StartGame)
+ *
+ * The joins go through the backend's control channel (backend_ctl.c / backend/local_auth/control.py): the backend
+ * fetches the server's match key FIRST and says so (refused = wrong join password, unreachable, unsupported mode), and
+ * only then does the client leave / create its room and preload; once that is done it tells the backend to start and
+ * the backend pushes the StartGame. Every state is printed to the console. When the control port does not answer (an
+ * older backend) the join falls back to <backend_dir>\startgame.trigger ([r1-mod] backend_dir in r1-mod.ini, else
+ * R1MOD_BACKEND_DIR) and says so. Class edits in the room are written straight to playerdata and reach the server
+ * with the stats the client sends when it connects. Pressing the room's own start button alone in the room also
+ * starts at once: the host's all-Ready path, which the backend answers with StartGame. */
 #include "std_include.h"
 #include <ctype.h>
 #include "game/game.h"
 #include "component/components.h"
+#include "cfgpath.h"
 #include "component/overlay.h"
 
 static char g_match_target[64];
+static CRITICAL_SECTION g_match_cs;
+static volatile LONG g_match_busy;            /* a join thread is running */
+static volatile LONG g_match_cancel;          /* cx_join_cancel */
+static char g_match_password[64];
+static char g_hint_map[64], g_hint_mode[32];  /* the browser's map / mode for this target (no getstatus needed) */
+static char g_job_id[24];                     /* control channel job of the running join */
 
-/* The client keeps its rooms in a fixed pool of two (IDA 0xC8032B0, 9680 bytes each, byte 0 = in use).
- * room.create takes a slot with sub_6C9A90 and dwRoomImp::create (0x6E2650) writes through it without a
- * null check, so a third cx_match in one session (each one created a room and never left it) faulted at
- * 0x6E268D writing 0x25C8. room.leave frees the slot, through the backend when connected (sub_6E4580 ->
- * sub_6E87D0), so wait for a free one before creating. */
-#define VA_ROOM_POOL       0xC8032B0u
+/* The client keeps its rooms in a fixed pool of two slots of 9680 bytes (byte 0 = in use), filled by sub_6C9A90 (QA)
+ * / sub_7E7910 (3.19), and dwRoomImp::create writes through the slot without a null check, so a third room in one
+ * session (each cx_match created one and never left it) faulted (QA 0x6E268D writing 0x25C8). room.leave frees the
+ * slot. 3.19 (build 1649370, sub_7E7910): pool byte_E374650 .. dword_E3791F0 = 2 slots; the room manager
+ * (dwRoomImp, 0x3A128 bytes, made by sub_639D00) is at *0x82E13FC and holds the current room at +28 (set by
+ * dwRoomImp::create sub_62CA80, vtable 0xDC7274 +4; vtable +104 sub_62FDC0 tests it). */
+#define VA_ROOM_POOL_QA    0xC8032B0u
+#define VA_ROOM_POOL_319   0xE374650u
+#define VA_ROOM_MGR_319    0x82E13FCu
+#define ROOM_MGR_ROOM      28
 #define ROOM_POOL_STRIDE   9680u
 #define ROOM_POOL_SLOTS    2
 
-static int room_slot_free(void)
+static int is_319(void)
 {
-    int i;
-    if (g_engine && g_engine->build == BUILD_RETAIL_319)
-        return 1; /* 3.19's room pool is not mapped yet: room_later's leave-then-create order is all it gets */
+    return g_engine && g_engine->build == BUILD_RETAIL_319;
+}
+
+/* slots in use, -1 = unreadable */
+static int room_slots_used(void)
+{
+    int i, used = 0;
     __try {
         for (i = 0; i < ROOM_POOL_SLOTS; i++)
-            if (*(volatile unsigned char *)(A(VA_ROOM_POOL) + ROOM_POOL_STRIDE * i) == 0)
-                return 1;
+            if (*(volatile unsigned char *)(A(is_319() ? VA_ROOM_POOL_319 : VA_ROOM_POOL_QA) + ROOM_POOL_STRIDE * i))
+                used++;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+    return used;
+}
+
+/* 3.19: the room manager's current room; QA: a pool slot is in use */
+static int in_room(void)
+{
+    if (is_319()) {
+        __try {
+            unsigned mgr = *(volatile unsigned *)A(VA_ROOM_MGR_319);
+            return mgr && *(volatile unsigned *)(mgr + ROOM_MGR_ROOM) != 0;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return 0;
+        }
+    }
+    return room_slots_used() > 0;
+}
+
+/* client connection state: 0 lobby, 1..8 connecting / loading, 9 primed, 10 in a match */
+static int connstate(void)
+{
+    return *(volatile int *)A(is_319() ? 0x76446B0u : 0x1A2E7ECu);
+}
+
+/* Polls cond every 50 ms for at most ms; 1 = it held. The join's steps wait on states, not on fixed sleeps. */
+static int wait_for(int (*cond)(void), DWORD ms)
+{
+    ULONGLONG until = GetTickCount64() + ms;
+    for (;;) {
+        if (cond())
+            return 1;
+        if (g_match_cancel || GetTickCount64() >= until)
+            return 0;
+        Sleep(50);
+    }
+}
+
+static int not_in_room(void)
+{
+    return !in_room();
+}
+
+static int slot_free(void)
+{
+    int used = room_slots_used();
+    return used >= 0 && used < ROOM_POOL_SLOTS;
+}
+
+static int in_lobby(void)
+{
+    return connstate() == 0;
+}
+
+/* room.leave and wait until the room is gone and a pool slot is free; 0 = a step timed out (said why) */
+int match_room_leave(const char *who)
+{
+    if (in_room()) {
+        Cbuf_AddText("room.leave\n");
+        if (!wait_for(not_in_room, 5000)) {
+            out("^1%s: step 'room.leave' timed out: still in the old room after 5 s\n", who);
+            return 0;
+        }
+    }
+    if (!wait_for(slot_free, 5000)) {
+        out("^1%s: step 'room slot' timed out: both room slots are still held (restart the client)\n", who);
         return 0;
     }
-    return 0;
+    return 1;
+}
+
+/* room.create and wait until the room exists */
+int match_room_create(const char *who)
+{
+    Cbuf_AddText("room.create\n");
+    if (!wait_for(in_room, 5000)) {
+        out("^1%s: step 'room.create' timed out: no room after 5 s\n", who);
+        return 0;
+    }
+    return 1;
 }
 
 static void trigger_path(char *path, size_t n)
@@ -48,20 +145,55 @@ static void trigger_path(char *path, size_t n)
     GetPrivateProfileStringA("r1-mod", "backend_dir", "", dir, sizeof dir, ini);
     if (!dir[0] && !GetEnvironmentVariableA("R1MOD_BACKEND_DIR", dir, sizeof dir))
         dir[0] = 0;
+    cfgpath_resolve(g_dir, dir, sizeof dir);
     len = strlen(dir);
     _snprintf(path, n, "%s%sstartgame.trigger", dir, len && dir[len - 1] == '\\' ? "" : "\\");
     path[n - 1] = 0;
 }
 
-static char g_match_password[64];
+static int plain_token(const char *s)
+{
+    return s && *s && strlen(s) < 63 &&
+           strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == strlen(s);
+}
 
-/* target from the command's arguments: [ip[:port] [port] [password]], default 127.0.0.1 28960. The password is
- * the server's join password (r1_joinPassword); without one, [r1-mod] join_password in r1-mod.ini. The backend
- * asks that server for its match key with it before it starts the join. */
+/* target from ip, port and password: default 127.0.0.1 and DEFAULT_JOIN_PORT. Without a password, [r1-mod]
+ * join_password in r1-mod.ini. map / mode: what the browser already knows the server runs (NULL = ask the server). */
+static void set_target_values(const char *ip_in, const char *port_in, const char *password, const char *map,
+                              const char *mode)
+{
+    char ip[48], ini[MAX_PATH], defport[8];
+    const char *port = port_in;
+    if (!port || !*port) {
+        _snprintf(defport, sizeof defport - 1, "%d", DEFAULT_JOIN_PORT);
+        defport[sizeof defport - 1] = 0;
+        port = defport;
+    }
+    _snprintf(ip, sizeof ip - 1, "%s", ip_in && *ip_in ? ip_in : "127.0.0.1");
+    ip[sizeof ip - 1] = 0;
+    EnterCriticalSection(&g_match_cs);
+    if (password && *password) {
+        _snprintf(g_match_password, sizeof g_match_password - 1, "%s", password);
+    } else {
+        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        GetPrivateProfileStringA("r1-mod", "join_password", "", g_match_password, sizeof g_match_password, ini);
+    }
+    g_match_password[sizeof g_match_password - 1] = 0;
+    _snprintf(g_match_target, sizeof g_match_target - 1, "%s %s", ip, port);
+    g_hint_map[0] = g_hint_mode[0] = 0;
+    if (plain_token(map) && plain_token(mode)) {
+        _snprintf(g_hint_map, sizeof g_hint_map - 1, "%s", map);
+        _snprintf(g_hint_mode, sizeof g_hint_mode - 1, "%s", mode);
+    }
+    LeaveCriticalSection(&g_match_cs);
+    overlay_motd_query(ip, (unsigned short)atoi(port)); /* server name and message of the day for the loading screen */
+}
+
+/* target from the command's arguments: [ip[:port] [port] [password]] */
 static void set_target(void)
 {
-    char ip[48], ini[MAX_PATH];
-    const char *port = "28960", *colon;
+    char ip[48];
+    const char *port = NULL, *colon;
     int next = 2;
     _snprintf(ip, sizeof ip - 1, "%s", Cmd_Argc() >= 2 ? Cmd_Argv(1) : "127.0.0.1");
     ip[sizeof ip - 1] = 0;
@@ -73,34 +205,56 @@ static void set_target(void)
         port = Cmd_Argv(2);
         next = 3;
     }
-    if (Cmd_Argc() > next) {
-        _snprintf(g_match_password, sizeof g_match_password - 1, "%s", Cmd_Argv(next));
-    } else {
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-        GetPrivateProfileStringA("r1-mod", "join_password", "", g_match_password, sizeof g_match_password, ini);
-    }
-    g_match_password[sizeof g_match_password - 1] = 0;
-    _snprintf(g_match_target, sizeof g_match_target - 1, "%s %s", ip, port);
-    overlay_motd_query(ip, (unsigned short)atoi(port)); /* server name and message of the day for the loading screen */
+    set_target_values(ip, port, Cmd_Argc() > next ? Cmd_Argv(next) : NULL, NULL, NULL);
 }
 
-static void request_start(const char *who)
+/* Diagnostic for the rejoin black screen after an EXE_MATCHENDED leave (2026-11-20): the state the leave path
+ * (sub_5BF940 / sub_5C0FD0) reads or writes. 3.19 only; logged at every Com_Error and every cx_match start. */
+void match_state_dump(const char *why)
 {
-    char path[MAX_PATH];
+    char line[300];
+    int n;
+    if (!is_319())
+        return;
+    __try {
+        unsigned char *d3151 = Dvar_FindVar("3151");
+        unsigned char *d2524 = *(unsigned char **)A(0x849B878u);
+        n = _snprintf(line, sizeof line - 1, "state[%s]: dvar3151=%s(+8=%d,+c=0x%x) dvar2524=%s(+c=0x%x)", why,
+                      d3151 ? "found" : "none", d3151 ? d3151[8] : -1, d3151 ? *(unsigned *)(d3151 + 0x0C) : 0,
+                      d2524 ? "found" : "none", d2524 ? *(unsigned *)(d2524 + 0x0C) : 0);
+        n += _snprintf(line + n, sizeof line - 1 - n, " 84ABA50=%u 76446B0=%u preload=%d 33E7904=%u room=%d",
+                       *(unsigned *)A(0x84ABA50u), *(unsigned *)A(0x76446B0u), *(unsigned char *)A(0x76446A4u),
+                       *(unsigned *)A(0x33E7904u), in_room());
+        line[sizeof line - 1] = 0;
+        out("%s\n", line);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("state[%s]: unreadable\n", why);
+    }
+}
+
+/* fallback for backends without the control channel */
+static void request_start_file(const char *who)
+{
+    char path[MAX_PATH], target[64], password[64];
     FILE *f;
+    EnterCriticalSection(&g_match_cs);
+    memcpy(target, g_match_target, sizeof target);
+    memcpy(password, g_match_password, sizeof password);
+    LeaveCriticalSection(&g_match_cs);
     trigger_path(path, sizeof path);
     f = fopen(path, "wb");
     if (!f) {
-        out("%s: cannot write %s\n", who, path);
+        out("^1%s: cannot write %s\n", who, path);
         return;
     }
-    fputs(g_match_target, f);
-    if (g_match_password[0]) {
+    fputs(target, f);
+    if (password[0]) {
         fputc(' ', f);
-        fputs(g_match_password, f);
+        fputs(password, f);
     }
     fclose(f);
-    out("%s: StartGame requested for %s%s\n", who, g_match_target, g_match_password[0] ? " (with join password)" : "");
+    out("%s: no control channel on 127.0.0.1:%d; fell back to startgame.trigger for %s%s\n", who, backend_ctl_port(),
+        target, password[0] ? " (with join password)" : "");
 }
 
 /* The server's map and gametype from its getstatus reply (value of `key` in the info line), 1 = found. */
@@ -121,99 +275,256 @@ static int status_value(const char *reply, const char *key, char *out, size_t n)
     return 1;
 }
 
-/* 3.19, before a StartGame that does not come from the room's own start: preload the server's map and mode with the
- * client's own `preloadmap <map> <gametype>` (0x470750 -> sub_5C7C70 -> zone list sub_49E600, which adds
- * common_gametype_mp for the multiplayer modes), as the room's start does. Without it the gametype zone loaded only
- * after the gamestate, the client numbered composed guns 88 lower than the server (1136 vs 1224) and every browser
- * join failed with error 181 (2026-11-18). */
-static void preload_server_match(void)
+static void target_split(char *ip, size_t ipn, unsigned short *port)
 {
-    char ip[48], reply[4096], map[64], mode[32], line[160];
-    unsigned short port = 28960;
+    const char *space;
+    EnterCriticalSection(&g_match_cs);
+    space = strchr(g_match_target, ' ');
+    _snprintf(ip, ipn - 1, "%.*s", space ? (int)(space - g_match_target) : (int)strlen(g_match_target),
+              g_match_target);
+    ip[ipn - 1] = 0;
+    *port = (unsigned short)(space ? atoi(space + 1) : DEFAULT_JOIN_PORT);
+    LeaveCriticalSection(&g_match_cs);
+}
+
+/* The server's map and mode: the browser's (it read them a moment ago) -> 2, or the server's getstatus -> 1; 0 none. */
+static int server_map_mode(char *map, size_t mapn, char *mode, size_t moden)
+{
+    char ip[48], reply[4096];
+    unsigned short port;
     struct sockaddr_in to;
     SOCKET s;
-    DWORD timeout = 1500;
-    int n;
-    const char *space;
-    if (!g_engine || g_engine->build != BUILD_RETAIL_319)
-        return;
-    space = strchr(g_match_target, ' ');
-    _snprintf(ip, sizeof ip - 1, "%.*s", space ? (int)(space - g_match_target) : (int)strlen(g_match_target), g_match_target);
-    ip[sizeof ip - 1] = 0;
-    if (space)
-        port = (unsigned short)atoi(space + 1);
+    DWORD timeout = 1200;
+    int n, attempt;
+    EnterCriticalSection(&g_match_cs);
+    if (g_hint_map[0] && g_hint_mode[0]) {
+        _snprintf(map, mapn - 1, "%s", g_hint_map);
+        _snprintf(mode, moden - 1, "%s", g_hint_mode);
+        map[mapn - 1] = mode[moden - 1] = 0;
+        LeaveCriticalSection(&g_match_cs);
+        return 2;
+    }
+    LeaveCriticalSection(&g_match_cs);
+    target_split(ip, sizeof ip, &port);
     memset(&to, 0, sizeof to);
     to.sin_family = AF_INET;
     to.sin_port = htons(port);
     to.sin_addr.s_addr = inet_addr(ip);
-    if (to.sin_addr.s_addr == INADDR_NONE || (s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == INVALID_SOCKET) {
-        out("cx_match: no preload (cannot query %s)\n", g_match_target);
-        return;
+    if (to.sin_addr.s_addr == INADDR_NONE) {
+        struct hostent *he = gethostbyname(ip);
+        if (!he || he->h_addrtype != AF_INET || !he->h_addr_list[0])
+            return 0;
+        memcpy(&to.sin_addr.s_addr, he->h_addr_list[0], 4);
     }
+    if ((s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == INVALID_SOCKET)
+        return 0;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
-    sendto(s, "\xff\xff\xff\xffgetstatus\n", 14, 0, (struct sockaddr *)&to, sizeof to);
-    n = recvfrom(s, reply, sizeof reply - 1, 0, NULL, NULL);
+    /* getstatus twice, then getinfo twice: r1-server rate-limits status queries per address (SVC_RateLimitAddress),
+     * so one dropped answer must not end the join (28962 dropped one on 2026-11-26); getinfo has mapname and
+     * gametype too */
+    for (attempt = 0; attempt < 4; attempt++) {
+        int info = attempt >= 2;
+        if (info)
+            sendto(s, "\xff\xff\xff\xffgetinfo r1map", 16, 0, (struct sockaddr *)&to, sizeof to);
+        else
+            sendto(s, "\xff\xff\xff\xffgetstatus\n", 14, 0, (struct sockaddr *)&to, sizeof to);
+        n = recvfrom(s, reply, sizeof reply - 1, 0, NULL, NULL);
+        if (n <= 0)
+            continue;
+        reply[n] = 0;
+        if (status_value(reply, "mapname", map, mapn) &&
+            status_value(reply, info ? "gametype" : "g_gametype", mode, moden) && plain_token(map) &&
+            plain_token(mode)) {
+            closesocket(s);
+            return 1;
+        }
+    }
     closesocket(s);
-    if (n <= 0) {
-        out("cx_match: no preload (%s did not answer getstatus)\n", g_match_target);
-        return;
-    }
-    reply[n] = 0;
-    if (!status_value(reply, "mapname", map, sizeof map) || !status_value(reply, "g_gametype", mode, sizeof mode) ||
-        strpbrk(map, " ;\"") || strpbrk(mode, " ;\"")) {
-        out("cx_match: no preload (no map / gametype in %s's status)\n", g_match_target);
-        return;
-    }
-    _snprintf(line, sizeof line - 1, "preloadmap %s %s\n", map, mode);
-    line[sizeof line - 1] = 0;
-    Cbuf_AddText(line);
-    out("cx_match: preloading %s %s (the server's map and mode) before the start\n", map, mode);
-}
-
-/* param: 1 = start the match once the room exists (cx_match), 0 = only the room (cx_room) */
-static DWORD WINAPI room_later(LPVOID param)
-{
-    int waited;
-    for (waited = 0; !room_slot_free() && waited < 5000; waited += 100)
-        Sleep(100);
-    if (!room_slot_free()) {
-        out("cx_room: both room slots are still held after room.leave; not creating a room (restart the client)\n");
-        return 0;
-    }
-    Cbuf_AddText("room.create\n");
-    if (!param) {
-        out("cx_room: room created; edit classes in the room, then cx_start (or the room's start button)\n");
-        return 0;
-    }
-    preload_server_match();
-    Sleep(3000);
-    request_start("cx_match");
     return 0;
 }
 
-static void create_room(int start)
+/* 3.19, before a StartGame that does not come from the room's own start: preload the server's map and mode with the
+ * client's own `preloadmap <map> <gametype>` (0x470750 -> sub_5C7C70 -> zone list sub_49E600, which adds
+ * common_gametype_mp for the multiplayer modes), as the room's start does. Without it the gametype zone loaded only
+ * after the gamestate, the client numbered composed guns 88 lower than the server (1136 vs 1224) and every browser
+ * join failed with error 181 (2026-11-18). rcon_preload_keep waits for both zones itself (0x49F180). */
+static int preload_server_match(const char *who)
 {
-    /* leave the room an earlier cx_room / cx_match (or the last match) left behind; room_later creates the new
-     * one once the pool has a free slot */
-    Cbuf_AddText("room.leave\n");
-    CreateThread(NULL, 0, room_later, (LPVOID)(intptr_t)start, 0, NULL);
+    char map[64], mode[32];
+    int from;
+    if (!is_319())
+        return 1;
+    from = server_map_mode(map, sizeof map, mode, sizeof mode);
+    if (!from) {
+        out("^1%s: step 'preload' failed: the server did not tell its map and mode (getstatus, getinfo)\n", who);
+        return 0;
+    }
+    out("%s: preloading %s %s (the server's map and mode, from %s)\n", who, map, mode,
+        from == 2 ? "the browser" : "getstatus");
+    if (!rcon_preload_keep(map, mode)) {
+        out("^1%s: step 'preload' timed out: the %s / %s zones did not load in 30 s\n", who, map, mode);
+        return 0;
+    }
+    return 1;
+}
+
+/* the JSON join request for the current target */
+static void join_json(char *json, size_t n, int hold)
+{
+    char ip[48], pw[160], map[64], mode[32];
+    unsigned short port;
+    int len;
+    target_split(ip, sizeof ip, &port);
+    EnterCriticalSection(&g_match_cs);
+    ctl_json_str(pw, sizeof pw, g_match_password);
+    memcpy(map, g_hint_map, sizeof map);
+    memcpy(mode, g_hint_mode, sizeof mode);
+    LeaveCriticalSection(&g_match_cs);
+    len = _snprintf(json, n - 1, "{\"op\": \"join\", \"host\": \"%s\", \"port\": %u, \"hold\": %s", ip, port,
+                    hold ? "true" : "false");
+    if (pw[0])
+        len += _snprintf(json + len, n - 1 - len, ", \"password\": \"%s\"", pw);
+    if (map[0] && mode[0])
+        len += _snprintf(json + len, n - 1 - len, ", \"map\": \"%s\", \"mode\": \"%s\"", map, mode);
+    _snprintf(json + len, n - 1 - len, "}");
+    json[n - 1] = 0;
+    SecureZeroMemory(pw, sizeof pw);
+}
+
+/* param: 1 = cx_match (room + start), 0 = cx_room (room only), 2 = cx_start (start; the client is in a room) */
+static DWORD WINAPI join_thread(LPVOID param)
+{
+    int mode = (int)(intptr_t)param;
+    const char *who = mode == 1 ? "cx_match" : mode == 2 ? "cx_start" : "cx_room";
+    struct ctl_req *req = NULL;
+    char json[512], state[32];
+    g_job_id[0] = 0;
+    if (mode == 1 && !in_lobby() && !wait_for(in_lobby, 15000)) {
+        out("^1%s: step 'leave match' timed out: still connected after 15 s\n", who);
+        goto done;
+    }
+    if (mode != 0) {
+        match_state_dump(who);
+        join_json(json, sizeof json, mode == 1);
+        req = ctl_open("join", json);
+        SecureZeroMemory(json, sizeof json);
+        if (req) {
+            /* the match key first: a wrong password or a dead server ends the join before the room is touched */
+            int r = ctl_wait(req, mode == 1 ? "matchkey_ok" : "pushed", 8000, state, sizeof state);
+            ctl_id(req, g_job_id, sizeof g_job_id);
+            if (r != 1) {
+                if (r < 0) {
+                    out("^1%s: step 'match key' timed out (no answer from the backend in 8 s, last state '%s')\n",
+                        who, state);
+                    if (g_job_id[0])
+                        ctl_simple("cancel", g_job_id);
+                }
+                goto done;
+            }
+            if (mode == 2)
+                goto done;
+        } else {
+            rcon_forget_private(); /* an older backend: a devmap file left behind would steer this room */
+            if (mode == 2) {
+                request_start_file(who);
+                goto done;
+            }
+        }
+    }
+    /* leave the room an earlier cx_room / cx_match (or the last match) left behind, then make the new one */
+    if (!match_room_leave(who) || !match_room_create(who))
+        goto fail;
+    if (mode == 0) {
+        out("cx_room: room created; edit classes in the room, then cx_start (or the room's start button)\n");
+        goto done;
+    }
+    if (!preload_server_match(who) || g_match_cancel)
+        goto fail;
+    if (req) {
+        if (!ctl_simple("start", g_job_id)) {
+            out("^1%s: step 'start' failed: the backend did not take the start of job %s\n", who, g_job_id);
+            goto fail;
+        }
+        if (ctl_wait(req, "pushed", 10000, state, sizeof state) < 0)
+            out("^1%s: step 'StartGame' timed out (last state '%s')\n", who, state);
+    } else {
+        request_start_file(who);
+    }
+    goto done;
+fail:
+    if (req && g_job_id[0])
+        ctl_simple("cancel", g_job_id);
+done:
+    if (req)
+        ctl_close(req);
+    g_match_cancel = 0;
+    InterlockedExchange(&g_match_busy, 0);
+    return 0;
+}
+
+static void start_join(int mode)
+{
+    HANDLE t;
+    if (InterlockedCompareExchange(&g_match_busy, 1, 0) != 0) {
+        out("^1a join is already running (cx_join_cancel stops it)\n");
+        return;
+    }
+    g_match_cancel = 0;
+    t = CreateThread(NULL, 0, join_thread, (LPVOID)(intptr_t)mode, 0, NULL);
+    if (t)
+        CloseHandle(t);
+    else
+        InterlockedExchange(&g_match_busy, 0);
 }
 
 static void __cdecl cmd_cx_room(void)
 {
-    create_room(0);
+    start_join(0);
 }
 
 static void __cdecl cmd_cx_start(void)
 {
     set_target();
-    request_start("cx_start");
+    start_join(2);
 }
 
 static void __cdecl cmd_cx_match(void)
 {
+    if (!in_lobby())
+        Cbuf_AddText("disconnect\n"); /* in a match: leave it first (no room can be made inside a match) */
     set_target();
-    create_room(1);
+    start_join(1);
+}
+
+static void __cdecl cmd_cx_join_cancel(void)
+{
+    if (!g_match_busy) {
+        out("cx_join_cancel: no join is running\n");
+        return;
+    }
+    g_match_cancel = 1;
+    if (g_job_id[0])
+        ctl_simple("cancel", g_job_id);
+    out("cx_join_cancel: stopping the join\n");
+}
+
+/* the gamename a server for this client build reports in getinfo (codoMP_319 / the QA build of r1-server) */
+const char *match_gamename(void)
+{
+    return is_319() ? "CoDOL319" : "CoDOLQA";
+}
+
+/* The server browser and `connect`: join ip:port with an optional password and the map / mode the caller already knows
+ * (NULL = ask the server). The password goes to the backend only; it is not printed or logged. Any thread. */
+void match_join(const char *ip, unsigned short port, const char *password, const char *map, const char *mode)
+{
+    char p[8];
+    _snprintf(p, sizeof p - 1, "%u", port);
+    p[sizeof p - 1] = 0;
+    if (!in_lobby())
+        Cbuf_AddText("disconnect\n");
+    set_target_values(ip, p, password, map, mode);
+    start_join(1);
 }
 
 /* ---- the server's message of the day on the loading screen ----
@@ -405,11 +716,86 @@ static void install_motd_hint(void)
     VirtualProtect(slot, sizeof *slot, old, &old);
 }
 
+/* cx_ready [0|1]: the custom lobby's Ready button without the menu (3.19). The Scaleform binding AS_SetReadyState
+ * (0x7CF850, build 1649370) calls the room manager's virtual 0x84 (thiscall, one bool); the same call here, so a test
+ * rig can press Ready and drive the real room start (consent -> search -> prepare -> StartGame). */
+typedef void(__fastcall *room_set_ready_fn)(void *self, void *edx, int ready);
+int rcon_preload_keep(const char *map, const char *mode);
+static char g_ready_map[64], g_ready_mode[32];
+static volatile LONG g_ready_pending;
+
+static void ready_press(int ready)
+{
+    void *mgr = *(void *volatile *)A(VA_ROOM_MGR_319);
+    if (!mgr || !*(void **)((char *)mgr + 28)) {
+        out("cx_ready: no room (cx_room first)\n");
+        return;
+    }
+    ((room_set_ready_fn)(*(void ***)mgr)[0x84 / 4])(mgr, 0, ready & 0xFF);
+    out("cx_ready: ready %d\n", ready);
+}
+
+/* A room made without the menu (cx_room) names no mode, so its start preloads nothing and the join numbers composed
+ * guns from 1136 (error 181), as with the devmap room (rcon.c). `cx_ready <map> <mode>` preloads like cx_match first,
+ * then queues `cx_ready 1` for the main thread (the room manager is not thread-safe). */
+static DWORD WINAPI ready_worker(LPVOID unused)
+{
+    char json[256], jmap[96], jmode[64], state[32];
+    struct ctl_req *req;
+    (void)unused;
+    /* the room's map and mode for the backend, as the menu's room settings message names them: a custom game with
+     * game_server_319=auto starts its own server on them (backend custom_server.py) */
+    ctl_json_str(jmap, sizeof jmap, g_ready_map);
+    ctl_json_str(jmode, sizeof jmode, g_ready_mode);
+    _snprintf(json, sizeof json - 1, "{\"op\": \"room_choice\", \"map\": \"%s\", \"mode\": \"%s\"}", jmap, jmode);
+    json[sizeof json - 1] = 0;
+    if ((req = ctl_open("cx_ready", json)) != NULL) {
+        if (ctl_wait(req, "set", 3000, state, sizeof state) != 1)
+            out("cx_ready: the backend did not take the room's map / mode (%s)\n", state[0] ? state : "no answer");
+        ctl_close(req);
+    }
+    if (rcon_preload_keep(g_ready_map, g_ready_mode)) {
+        /* the room's own start preloads again, with the room's default map and no mode unless told (rcon.c) */
+        rcon_expect_room(g_ready_map, g_ready_mode);
+        Cbuf_AddText("cx_ready 1\n");
+    } else
+        out("cx_ready: preload of %s / %s failed; not pressing Ready\n", g_ready_map, g_ready_mode);
+    InterlockedExchange(&g_ready_pending, 0);
+    return 0;
+}
+
+static void __cdecl cmd_cx_ready(void)
+{
+    HANDLE t;
+    if (!is_319()) {
+        out("cx_ready: 3.19 only\n");
+        return;
+    }
+    if (Cmd_Argc() < 3) {
+        ready_press(Cmd_Argc() >= 2 ? atoi(Cmd_Argv(1)) != 0 : 1);
+        return;
+    }
+    if (InterlockedExchange(&g_ready_pending, 1)) {
+        out("cx_ready: a preload is already running\n");
+        return;
+    }
+    _snprintf(g_ready_map, sizeof g_ready_map - 1, "%s", Cmd_Argv(1));
+    _snprintf(g_ready_mode, sizeof g_ready_mode - 1, "%s", Cmd_Argv(2));
+    t = CreateThread(NULL, 0, ready_worker, NULL, 0, NULL);
+    if (t)
+        CloseHandle(t);
+    else
+        InterlockedExchange(&g_ready_pending, 0);
+}
+
 void match_register(void)
 {
+    InitializeCriticalSection(&g_match_cs);
+    command_add("cx_ready", cmd_cx_ready);
     command_add("cx_room", cmd_cx_room);
     command_add("cx_start", cmd_cx_start);
     command_add("cx_match", cmd_cx_match);
+    command_add("cx_join_cancel", cmd_cx_join_cancel);
     if (!g_engine || g_engine->build != BUILD_RETAIL_319)
         install_motd_hint(); /* QA's UI command table; 3.19's loading screen is Scaleform */
 }

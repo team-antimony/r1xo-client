@@ -1,6 +1,7 @@
 param([string]$Map = 'mp_killhouse_sh', [string]$GameType = 'dm', [int]$Bots = 0, [switch]$Build,
       [string]$Native = '', [switch]$Iw4SpawnRaise, [string]$C1Install = '', [string]$QaGame = '', [string]$Backend = '',
-      [int]$SvFps = 60, [int]$Port = 28960, [string]$HomeDir = '', [switch]$KeepOthers, [switch]$NoMaster,
+      [int]$SvFps = 30, [int]$Port = 28960, [string]$Bind = '127.0.0.1', [string]$HomeDir = '', [switch]$KeepOthers, [switch]$NoMaster,
+      [string]$Master = '127.0.0.1:20810', [string]$JoinPassword = '',
       [string]$LogName = 'native', [string]$ServerCfg = '',
       [string]$RconPassword = $(if ($env:R1MOD_RCON_PASSWORD) { $env:R1MOD_RCON_PASSWORD } else { 'r1modlocal' }))
 # Dev loop: start the native QA server (r1-server) on 127.0.0.1:28960 next to a client on this PC, with debug
@@ -9,12 +10,13 @@ param([string]$Map = 'mp_killhouse_sh', [string]$GameType = 'dm', [int]$Bots = 0
 # -Build: relink bin\r1-server.exe (older checkouts: codol_dedrun.exe) after the old server stops (the running exe is locked); the previous exe
 # is kept in bin\rollback and restored if the link fails, so a server always comes back up.
 # Only the native QA build: a 2.6.9.7 server (bin2697) has the same process name.
-# -Native: the server checkout (r1-server, released separately); default server_dir in r1-mod.ini, else the folder
-# r1-server next to this repository
-# -SvFps: server frames per second (default 60; the engine's and IW4's own rate is 20)
+# -Native: the QA server checkout (r1-server-qa, released separately); default server_dir in r1-mod.ini, else the folder
+# r1-server-qa next to this repository
+# -SvFps: server frames per second (default 30: an 18-player lobby fits the frame budget, 60 does not; the engine's and IW4's own rate is 20)
 # -Port / -HomeDir / -LogName: a second server beside a running one (tools\dev\map_check.ps1): another UDP port, its
 # own home folder (qconsole.log, missingasset.csv) and build\<LogName>.log; -KeepOthers leaves running servers alone,
-# -NoMaster keeps it off the server list. The started server's pid is printed as pid=<n>.
+# -NoMaster keeps it off the server list; -Master lists it with another master (r1-mod `host public`). -JoinPassword sets
+# r1_joinPassword (getmatchkey refuses others). The started server's pid is printed as pid=<n>.
 # -Iw4SpawnRaise: codol_iw4SpawnRaise 1, the IW4 first raise on spawn instead of C1's ready gun (players only)
 # -C1Install: your CoD Online 1.1.1.13 install (CODOL_Client, CODOL_Server\dedicated); default c1_install in r1-mod.ini
 # (build\bin\Win32\Release), else $env:R1MOD_C1_INSTALL
@@ -33,7 +35,7 @@ function IniValue([string]$key) {
     if ($m) { $m.Matches[0].Groups[1].Value.Trim() } else { '' }
 }
 if (-not $Native) { $Native = IniValue 'server_dir' }
-if (-not $Native) { $Native = Join-Path (Split-Path $root) 'r1-server' }
+if (-not $Native) { $Native = Join-Path (Split-Path $root) 'r1-server-qa' }
 if (-not (Test-Path "$Native\bin\r1-server.exe") -and -not (Test-Path "$Native\bin\codol_dedrun.exe") -and
     -not ($Build -and (Test-Path "$Native\tools\BUILD-CODOL.ps1"))) {
     "no r1-server at ${Native}: give -Native (or server_dir in r1-mod.ini) an r1-server checkout. r1-server is released separately."
@@ -71,7 +73,7 @@ $state="$Backend\state"; $scripts="$sh1x\home\codol_rawfiles"
 $native = if (Test-Path "$nat\scripts\codol") { "$nat\scripts\codol" } else { $scripts }
 if (-not $HomeDir) { $HomeDir = "$state\sh1x_home" }
 Remove-Item "$HomeDir\codol_sessions.txt" -ErrorAction SilentlyContinue
-$master = if ($NoMaster) { '""' } else { '127.0.0.1:20810' }
+$master = if ($NoMaster) { '""' } else { $Master }
 Set-Location $sh1x
 $a=@('+set','codol_qaGamestateProbe','1','+set','codol_qaSnapshotProbe','1','+set','codol_qaUsermoveProbe','1',
 '+set','codol_qaTypesPath',"$state\qa_cs_types.bin",'+set','codol_qaConstChecksum','3852334052',
@@ -79,7 +81,7 @@ $a=@('+set','codol_qaGamestateProbe','1','+set','codol_qaSnapshotProbe','1','+se
 '+set','codol_dtlsQa','1','+set','rcon_password',$RconPassword,'+set','dedicated','1','+set','fs_basepath',$install,'+set','fs_homepath',$HomeDir,
 '+set','codol_zonePath',"$install\client_shipRetail\chinese",
 '+set','codol_qaZonePath',"$QaGame\client_shipRetail\chinese",
-'+set','net_enabled','1','+set','net_ip','127.0.0.1','+set','net_port',"$Port",'+set','sv_master1',$master,'+set','logfile','2','+set','developer','1','+set','sv_fps',"$SvFps",
+'+set','net_enabled','1','+set','net_ip',$Bind,'+set','net_port',"$Port",'+set','sv_master1',$master,'+set','logfile','2','+set','developer','1','+set','sv_fps',"$SvFps",
 '+set','codol_scriptPath',$scripts,'+set','codol_scriptOverlay',$scripts,'+set','codol_scriptNativeOverlay',$native,'+set','codol_scriptR1Path',"$nat\scripts\r1",
 '+set','codol_securityKeyPath',"$state\securitykey.bin",'+set','codol_admissionPath',"$state\game_admissions.txt",'+set','codol_admissionRequired','0','+set','codol_profilePath',"$state\profiles",
 '+set','codol_zoneType','mp','+set','codol_sessionMap',$Map,'+set','g_gametype',$GameType,'+set','scr_codol_bots',"$Bots",'+set','codol_qaComposeWeapons','all','+set','codol_qaWeaponParts','5:3048','+set','codol_qaDefaultArms','fja_redsnake_ss_f_vmchar','+set','codol_qaAppearance','"1 0 0 1 1 71 54 1 0 0 0 0 0 0"','+set','scr_dm_timelimit','0','+set','scr_dm_scorelimit','0','+set','scr_war_timelimit','0','+set','scr_war_scorelimit','0',
@@ -92,6 +94,7 @@ if ($ServerCfg) {
     (Get-Content $ServerCfg) + "set rcon_password `"$RconPassword`"" | Set-Content "$HomeDir\main\server.cfg" -Encoding ascii
     $a = @('+exec','server.cfg') + $a
 }
+if ($JoinPassword) { $a += @('+set','r1_joinPassword',$JoinPassword) }
 $a += @('+map',$Map)
 $p = Start-Process $exe -ArgumentList $a -WorkingDirectory $sh1x -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput "$root\build\$LogName.log" -RedirectStandardError "$root\build\$LogName.err"
