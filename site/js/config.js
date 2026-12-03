@@ -19,7 +19,7 @@ const DEFAULTS = {
     { id: "qa", label: "3.3.3.3", tag: "QA", gamename: "CoDOLQA" }
   ],
   githubOrg: "team-antimony",
-  clientRepo: "r1xo-client",
+  clientRepo: "r1xo",
   serverRepo: "r1xo-server",
   defaultBranch: "main",
   license: "GPL-3.0",
