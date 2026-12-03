@@ -141,11 +141,11 @@
 /* ---- Centered Full-Bleed Hero (IW4x primary + steamgrid-hero.svg) ---- */
 .hero {
   position: relative;
-  min-height: min(92vh, 840px);
+  min-height: min(80vh, 700px);
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: calc(var(--nav-offset) + 2.5rem) 0 3.25rem;
+  padding: calc(var(--nav-offset) + 1.75rem) 0 2rem;
   overflow: hidden;
   text-align: center;
 }
@@ -173,7 +173,7 @@
 .hero-logo {
   width: clamp(230px, 38vw, 370px);
   height: auto;
-  margin-bottom: 1.15rem;
+  margin-bottom: 0.95rem;
   filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.55));
 }
 
@@ -181,7 +181,7 @@
   font-size: clamp(1.05rem, 1.8vw, 1.28rem);
   font-weight: 400;
   color: var(--text-body);
-  margin: 0 0 2rem;
+  margin: 0 0 1.5rem;
 }
 
 .hero-cta {
@@ -199,14 +199,14 @@
 .hero-note {
   font-size: 0.86rem;
   color: var(--text-dim);
-  margin: 0 0 1.75rem;
+  margin: 0 0 1.25rem;
 }
 
 .hero-divider {
   width: 240px;
   height: 1px;
   background: var(--border-strong);
-  margin-bottom: 1.25rem;
+  margin-bottom: 1rem;
 }
 
 .hero-links {
@@ -319,7 +319,7 @@
 .section-center-head {
   text-align: center;
   max-width: 620px;
-  margin: 0 auto 3rem;
+  margin: 0 auto 2rem;
 }
 
 .section-center-head h2 {
@@ -336,14 +336,14 @@
 .pillars-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2.5rem 2.25rem;
+  gap: 1.75rem 2rem;
 }
 
 /* IW4x 2-column Getting Started split */
 .split-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2rem 3.5rem;
+  gap: 1.5rem 3rem;
   max-width: 880px;
   margin: 0 auto;
 }
@@ -377,7 +377,7 @@
 .site-footer {
   border-top: 1px solid var(--border);
   background: var(--bg-void);
-  padding: 2.75rem 0 0;
+  padding: 2rem 0 0;
   text-align: center;
   color: var(--text-dim);
 }

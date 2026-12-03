@@ -49,7 +49,7 @@
   /* Layout */
   --container-max: 1180px;
   --nav-offset: 88px;
-  --space-section: clamp(4rem, 7vw, 6rem);
+  --space-section: clamp(2.75rem, 5vw, 4rem);
 
   /* Motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
