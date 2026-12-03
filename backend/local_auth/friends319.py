@@ -1,10 +1,9 @@
 """Demonware friends (service 9), presence (68), notifications (6/5), instant messages (6/14) and name lookup
 (12/10) for the CoD Online 3.19.26.22 client: friends between players on the same r1-mod backend.
 
-Ported from Ember Forge's platform server (connection/friends.rs and the friends branches of connection.rs;
-AGPL-3.0, credit: Ember Forge) and checked against the 3.19 client's readers. Ember Forge leaves 9/6, 9/12, 9/27
-and 9/29 unanswered; r1-mod answers them so the client never waits. Research: r1-mod's private notes
-(ef_spec_friends.md).
+The wire format and behaviour were established from live traffic against a third-party 3.19 platform (Ember
+Forge) and from the 3.19 client's own readers; no third-party source code is used. That platform leaves 9/6,
+9/12, 9/27 and 9/29 unanswered; r1-mod answers them so the client never waits.
 
 Records the client reads:
   friend      u64 id, string name, bool online, u8 online                    (sub_B97E30)

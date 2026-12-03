@@ -192,7 +192,7 @@ command with a script error if the model really was not precached). Weapons: `r1
 - QA's menu emotes (`emo_*`, `emote_*` in `common_marketplace_lite`) are item records, not clips the match zones
   hold; the emote clips reachable in a match are the end-of-match ones above.
 - Inspect animations are client-side: use the client's `cx_inspect` (or the inspect key) on a gun the mod gave you.
-- Mods layer on a server with script mods (`cx_mod add hns`); `hns` and r1dbg run together. On an older server binary
+- Mods layer on a server with script mods (`cx_mod add azza`); `azza` and r1dbg run together. On an older server binary
   `cx_mod` has the one native-overlay slot, so only one mod at a time.
 
 ## Files

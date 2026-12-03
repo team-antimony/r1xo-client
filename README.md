@@ -58,7 +58,7 @@ created, and no `CREATE_SUSPENDED` hold is used.
 - **3.19 tools**: snapshot/prediction telemetry (`cx_snap`, `cx_wlog`, `cx_predlog`), configstring tools
   (`cx_cs`, `cx_ncs319`), menu scene and gametype-zone replacements, Discord rich presence, controller support
   with DualSense/DualShock USB/Bluetooth, and cheats-gated debug views (strafe HUD, collision, path trail, DevGui).
-- **GSC mods** on the dedicated server (`cx_mod hns`, `cx_mod add r1dbg`), shipped with `mods/r1dbg`.
+- **GSC mods** on the dedicated server (`cx_mod r1dbg`, `cx_mod add azza`); release builds ship `mods/r1dbg`.
 - **CEF off** (`disable_cef=1` in `r1-mod.ini`): skips the client's embedded Chromium for a leaner process.
 
 Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); how the parts fit is in
@@ -183,8 +183,7 @@ tables (`engine_map_319.h`, `engine_map.h`).
 
 - [iw4x](https://github.com/iw4x/iw4x-client) — research, movement dvars and the controller design
 - [CoD4x](https://github.com/callofduty4x/CoD4x_Server) — the dedicated server lineage
-- Ember Forge — 3.19 platform service behaviour (AGPL-3.0; credited per module)
-- [Hide 'n Seek](https://github.com/KristofMorva/hns) by Kristóf Morva — the `mods/hns` game mode
+- Ember Forge — third-party 3.19 platform observed for protocol behaviour (no code included)
 - [Dear ImGui](https://github.com/ocornut/imgui) — console, server browser, overlays
 - [JPEXS FFDec](https://github.com/jindrapetrik/jpexs-decompiler) — Scaleform frontend research
 

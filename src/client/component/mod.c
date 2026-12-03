@@ -2,7 +2,7 @@
  * GSC runs only on the native server, which compiles every script from the first of its source roots that has the
  * file: codol_scriptMods (the mod folders, below), then codol_scriptNativeOverlay, codol_scriptOverlay and
  * codol_scriptPath (codol_script_source.c). A mod is a folder of GSC under [r1-mod] mods_dir (default <dll dir>\mods),
- * laid out like the script set it replaces (mods\hns\maps\mp\gametypes\war.gsc replaces Team Deathmatch).
+ * laid out like the script set it replaces (a mod holding maps\mp\gametypes\war.gsc replaces Team Deathmatch).
  *
  * A server with script mods (codol_scriptMods, codoMP_319 and r1-server since 2026-11-21) layers them: cx_mod puts the
  * folders of the chosen mods, first one first, into codol_scriptMods and their init scripts into codol_scriptModInit,

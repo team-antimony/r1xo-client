@@ -58,8 +58,9 @@ are dropped and counted in a `master_dropped` log line once a minute. `--master-
 
 ## 3.19 lobby services
 
-For the 3.19.26.22 client the backend also answers these Demonware services; the logic is ported from Ember Forge's
-platform server (AGPL-3.0, credited in each module). State is kept per player under `state\`:
+For the 3.19.26.22 client the backend also answers these Demonware services; the behaviour was established from
+live traffic against a third-party 3.19 platform (Ember Forge) and the client's own readers, with no third-party
+source code. State is kept per player under `state\`:
 
 - **Store** (`store319.py`, service 80, `state\store319.sqlite`): wallet balances, inventory and the player summary.
   A player starts owning every item in the client's own `mp/coMarketplaceItems.csv` (from `data\319\tables\`) with

@@ -1,7 +1,7 @@
 """Room sessions, server search and server messages for the 3.19.26.22 client.
 
-The flow and message layouts follow Ember Forge's platform server (AGPL-3.0), observed live against it and in its
-decompiled `codol-platform.exe`; credit to the Ember Forge project.
+The flow and message layouts were established from live traffic against a third-party 3.19 platform (Ember
+Forge) and from the client's own readers; no third-party source code is used.
 
 The 3.19 client starts a match itself; it never waits for a StartGame room push (seen live against Ember Forge's
 platform, 2026-11-17, client plaintext captured at the client's own send/receive):

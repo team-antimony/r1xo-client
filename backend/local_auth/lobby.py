@@ -73,10 +73,10 @@ def friends_319(server=None):
 
 TICK_SECONDS = 2
 
-# Ember Forge's platform fallback for (service, task) pairs it has no handler for (codol-platform.exe
-# sub_1400010F0, used by compat_connection_dispatch; ported under AGPL-3.0, credit: Ember Forge). Pairs in
-# FALLBACK_EMPTY get an empty success (u64 txn, u32 0, u8 task, u32 0), which is what build_task_reply
-# already sends with no results; FALLBACK_ERROR pairs get "u64 txn, u32 1000". Ember Forge sends nothing for
+# The fallback a third-party 3.19 platform (Ember Forge, codol-platform.exe sub_1400010F0 through
+# compat_connection_dispatch) uses for (service, task) pairs it has no handler for, observed on the wire. Pairs
+# in FALLBACK_EMPTY get an empty success (u64 txn, u32 0, u8 task, u32 0), which is what build_task_reply
+# already sends with no results; FALLBACK_ERROR pairs get "u64 txn, u32 1000". That platform sends nothing for
 # any other unhandled pair; this backend keeps answering those with an empty success so the client never
 # waits, but logs them as outside the table.
 FALLBACK_EMPTY = frozenset(

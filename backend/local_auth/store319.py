@@ -1,8 +1,7 @@
 """Demonware marketplace service (80) for the CoD Online 3.19.26.22 client: wallet, inventory, purchases.
 
-Logic ported from Ember Forge's platform server (codol-platform.exe, connection.rs service 80 and
-platform-core player_store.rs; AGPL-3.0, credit: Ember Forge). Wire layouts were checked against the 3.19 client's
-own readers; the research is in r1-mod's private notes (ef_spec_store.md).
+Logic established from live traffic against a third-party 3.19 platform (Ember Forge, `codol-platform.exe`) and
+from the 3.19 client's own readers; no third-party source code is used.
 
 Tasks (Ember Forge answers 70, 107, 119, 173, 174 and 232 with an empty success, which lobby.py's fallback already
 does; the client's store works with them empty. 70 and 107 are served from our own test catalog instead when

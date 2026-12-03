@@ -49,7 +49,7 @@ static const struct { const char *name, *args, *desc; } g_command_usage[] = {
     {"cx_logtest", "<lines> [error]", "log numbered lines"},
     {"cx_match", "[ip[:port] [port] [password]]", "join a server through the real bdDTLS path without the lobby menu (default 127.0.0.1 28960)"},
     {"cx_menu", "", "skip the first-run operator screen by hand with dvar 3233 (normally not needed"},
-    {"cx_mod", "[<name>| add <name>| remove <name>| off]  |  <name>  |  add <name>  |  remove <name>  |  off", "GSC mods on the server over rcon, layered over its own scripts (cx_mod hns, cx_mod add r1dbg, off)"},
+    {"cx_mod", "[<name>| add <name>| remove <name>| off]  |  <name>  |  add <name>  |  remove <name>  |  off", "GSC mods on the server over rcon, layered over its own scripts (cx_mod r1dbg, cx_mod add r1dbg, off)"},
     {"cx_movement", "", "show the movement dvars the server sent (bg_bounces and the rest"},
     {"cx_name", "[new name]", "show or set the player name (dvar name, userinfo name, 31 bytes max)"},
     {"cx_net", "[direct <ip>[:port] | off]", "packet counters; direct is the old raw UDP transport, unencrypted, for debugging only: it stays on (every l..."},

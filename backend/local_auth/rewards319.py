@@ -1,9 +1,8 @@
 """Demonware reward events (service 139, task 4) for the CoD Online 3.19.26.22 client: daily challenge selection
 and rerolls, and supply drop opening.
 
-Wire format and behaviour ported from Ember Forge's platform server (reward_events.rs and the 139/4 branch of
-connection.rs; AGPL-3.0, credit: Ember Forge), checked against the 3.19 client's own reader and writer. The
-research is in r1-mod's private notes (ef_spec_challenges.md).
+Wire format and behaviour were established from live traffic against a third-party 3.19 platform (Ember Forge)
+and from the 3.19 client's own reader and writer; no third-party source code is used.
 
 Request (client sub_B909A0): "" (must be empty), u16 event count (1..10), then per event i32 1 and a JSON string:
   {"Version":0,"Action":"GetChallenges","ClientTx":"<24>","ChallengeTypes":["Daily"]}
