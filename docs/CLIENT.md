@@ -4,25 +4,30 @@ What the launcher and the DLL do, every console command, and how each part attac
 
 ## Launcher
 
-`r1xo.exe` does everything needed to reach the lobby, configured by `r1-mod.ini` (written with defaults on
-first run: `name`, `game_dir`, `game_exe`, `auto_start`, `skip_intro`, `extra_args`, `backend_dir`, `backend_cmd`,
-`start_backend`):
+`r1xo.exe` prepares and starts the 3.19.26.22 client, configured by `r1-mod.ini` (written with defaults on first
+run; the file documents every key):
 
-1. Points the game folder's `dwauth.ini` / `stun.ini` at 127.0.0.1 if they are not already (original kept as `.orig`).
-2. Starts the local Demonware backend (`backend\`, `local_auth.server --player <name>`, output in
-   `backend.log`) unless 127.0.0.1:443 already answers, and waits for ports 443 and 3074.
-3. Starts the client with `-q 0 -src=tgp -game_id 29 -zone_id 83886082` (without `-q`, WinMain exits with
-   `WIN_NO_TCLS`) and `+set dw_username <name>`. With `skip_intro=1` (default 0) or `r1xo.exe --skip-intro` the
-   game also gets `R1MOD_SKIP_INTRO=1` in its environment; `--intro` plays the videos even with `skip_intro=1`.
-   `--no-wait` returns once the client is started instead of waiting for the game to exit.
-4. Injects `r1xo.dll` before the game's code runs: the entry point is held on `jmp $` while the loader
-   finishes, `LoadLibraryA` runs in a remote thread, then the entry bytes are restored. DllMain installs the
-   loopback redirects that the old frida launcher used to apply with frida (the hard-wired Tencent STUN probe
-   116.130.x.x through the WS2_32 `connect` import, and the STUN host table at the `sub_B166D0` call 0xB16B8B).
-5. **Start-up logo videos:** with `R1MOD_SKIP_INTRO=1`, DllMain turns the `jnz` that picks `autocinematic
+1. Makes sure the game folder's `dwauth.ini` (127.0.0.1, ports 3075 / 8443), `stun.ini` (127.0.0.1) and
+   `iips.ini` (`enable_iips=1`) are set, and that `cacert.pem` trusts the backend's local CA; each stock file is
+   kept once as `<name>.orig`.
+2. Starts the local backend for 3.19 (`backend\`: `local_auth.server --port 8443 --lobby-port 3075
+   --discovery-port 3074 --stun-port 8000`, output in `backend.log`) unless `start_backend=0`, and waits for the
+   auth and lobby ports.
+3. Installs `r1-version.dll` as `<game>\version.dll` (and `<game>\IIPS\version.dll` for `IIPSHostApp.exe`),
+   backing up any pre-existing file to `*.orig` with SHA-256 verification, and starts `game_exe_319` (default
+   `codoMP_client_shipRetail.exe`) with `-q` and `extra_args_319`. The proxy loads `r1-iips.dll` then `r1xo.dll`
+   from `R1MOD_HOME` before the packer's entry point runs; see "Launching 3.19 with r1xo.exe" below. `--no-wait`
+   returns once the client is started instead of waiting for the game to exit.
+
+**Legacy QA client (manual injection).** `r1xo.dll` still detects an unpacked 3.3.3.3 QA build when loaded by hand
+(`tools\dev\inject.py`, `tools\dev\launch.py`). There DllMain applies the loopback redirects the old frida
+launcher used (the hard-wired Tencent STUN probe 116.130.x.x through the WS2_32 `connect` import, and the STUN
+host table at the `sub_B166D0` call 0xB16B8B), patches the start-up logo videos, and hooks onboarding/playerdata:
+
+- **Start-up logo videos:** with `R1MOD_SKIP_INTRO=1`, DllMain turns the `jnz` that picks `autocinematic
    PUB_logo` / `CODO_logo` into a `jmp` to `autocinematic none` (Com_Init 0x59CE3F, renderer start-up 0x4655D2).
    The engine's own switches, dvars 2452 and 2628, read 0 after registration even when set on the command line.
-6. **Onboarding and playerdata, in order.** The onboarding screen's Continue button starts a matchmaking search the
+- **Onboarding and playerdata, in order.** The onboarding screen's Continue button starts a matchmaking search the
    local backend cannot answer, which is the "Server is busy" error, and the screen writes a fresh profile's
    default classes. The engine decides on it in `sub_6B9ED0`, which calls `IsOnboardComplete` (0x5C36F0) once
    Demonware is live and the profile is fetched; that call (0x6BA054) is hooked from DllMain. On the first call
@@ -36,11 +41,10 @@ first run: `name`, `game_dir`, `game_exe`, `auto_start`, `skip_intro`, `extra_ar
 ### Window, command line and profiles
 
 Started with no options from Explorer, a shortcut, Steam or Proton (it has no console to share), `r1xo.exe` opens
-a settings window: profile, client (QA / 3.19), player name, game folders and exes, extra arguments, 3.19 match
-server, backend folder, and the intro / backend / auto-start / 3.19-without-admin / Custom text switches (the last
-is `english`: your own `r1_english.txt` over the game's Chinese text, see `cx_loc`), the "Text files" list
-(`localization`), with a log of the launch and a
-Launch button. Everything else in `r1-mod.ini` (the DLL's settings) is one click away in "Edit r1-mod.ini";
+a settings window: profile, player name, game folder / executable / arguments, match server, backend folder, and
+the skip-intro / close-after-launch / start-backend / Custom text switches (the last is `english`: your own
+`r1_english.txt` over the game's Chinese text, see `cx_loc`), the "Text files" list (`localization`), with a log
+of the launch and a Launch button. Everything else in `r1-mod.ini` (the DLL's settings) is one click away in "Edit r1-mod.ini";
 the window rereads the file when it changes outside it. "Close this window once the game starts"
 (`[launcher] close_on_launch=1`) launches without waiting for the game. The window is plain Win32 (user32,
 comctl32, comdlg32, shell32), so Wine and Proton draw it like Windows does.
@@ -54,7 +58,6 @@ either way:
 | `--list-profiles` | list the profiles, `*` marks the active one |
 | `--set <key>=<value>` | change an `[r1-mod]` setting in the active profile (repeatable, saved) |
 | `--no-launch` | apply `--profile` / `--set` and exit |
-| `--qa` / `--319` | which client, this launch (default `build=`) |
 | `--skip-intro` / `--intro` | skip or play the logo videos, this launch (default `skip_intro=`) |
 | `--no-wait` | return once the client is started |
 | `--help` | the list above |
@@ -69,8 +72,8 @@ input: pick a profile to switch, or type a name and press New (a copy of the act
 Proton, Lutris, or `wine r1xo.exe`). The log names the Wine version. The backend can run inside the prefix
 (Windows `uv` and Python there) or natively on Linux: set `start_backend=0`, start
 `python -m local_auth.server ...` from `backend/` yourself, and the launcher uses whatever answers on the auth and
-lobby ports instead of stopping it (QA's auth port is 443, so a native backend needs the right to bind it, e.g.
-`sudo setcap cap_net_bind_service=+ep` on its python or `net.ipv4.ip_unprivileged_port_start=443`).
+lobby ports instead of stopping it (the 3.19 ports 8443 / 3075 / 3074 / 8000 are unprivileged, so no `setcap` or
+root is needed).
 
 **Player name:** without a Demonware account name, `dw_username` stays `unknown_user` and `sub_6CA5B0` replaces it
 with the first 9 characters of the Windows user name + "Client" (GetUserNameA, `sub_643770`), hence "aClient".

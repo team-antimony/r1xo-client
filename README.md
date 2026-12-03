@@ -1,164 +1,196 @@
-# r1-mod
+# r1xo
 
-<img src="branding/antimony-logo.svg" alt="Antimony" width="110" align="right">
+<img src="branding/r1xo/r1xo-logo.png" alt="r1xo" width="150" align="right">
 
-A client mod and launcher for the Call of Duty Online **3.3.3.3 QA build** (2015-06-15), for playing on private and
-LAN servers without Tencent's services.
+A client mod and launcher for **Call of Duty: Online 3.19.26.22** (retail, build `1649370`). It replaces the
+shut-down Tencent services with a local backend so the game boots, logs in, keeps its menus, unlocks, chat and
+stats, and plays on private or LAN servers.
 
 > [!IMPORTANT]
-> r1-mod works **only** with the Call of Duty Online **3.3.3.3 QA build**. No other build, retail or test, is
-> supported. You need your own copy: the build is not distributed here, and this guide does not cover where to get
-> it.
+> r1xo ships **no game files**. You need your own clean copy of the Call of Duty: Online 3.19.26.22 client; this
+> repository contains no executables, zones, fastfiles or extracted assets, and does not tell you where to get
+> them. r1xo is not affiliated with, authorized, or endorsed by Activision or Tencent.
 >
-> The build's game files must be **unpacked** before r1-mod can use them. The client has to read loose files
-> (models, images and sounds in `main\`, zones in `client_shipRetail\chinese\`) rather than Tencent's packed
-> archives, and it is started as a loose-file client exe (`game_exe` in `r1-mod.ini`, default
-> `codoMP_client_shipRetail_loosefs_v2.exe`). Unpacking is not covered here.
+> The 3.3.3.3 QA client once supported by this project is **legacy**: `r1xo.dll` still detects an unpacked QA
+> install when injected manually, but the launcher, backend flows and supported feature set target 3.19.26.22.
 
-The QA build is the base because, once unpacked, its models and images are loose files. Later retail builds such as
-3.19 pack everything into Tencent IIPS archives, so a mod that adds assets would have to re-pack them.
+**Status: release 2026.12.02, public testing branch.** Versions are release dates; see [CHANGELOG.md](CHANGELOG.md).
+The lobby, rooms and match start, store, daily challenges, friends, chat, unlocks, stats and FastDL work. The
+menu buttons that still have no backend (supply drops, crafting, theater, esports) are hidden by default
+(`ui_hide_unsupported=1`).
 
-**Status: work in progress, release 2026.11.11.3** (versions are release dates, see `CHANGELOG.md`). It reaches the
-lobby, joins a local server through the lobby's own path, keeps loadouts, operators and stats offline, loads GSC
-mods on the local server (`cx_mod`) and has iw4x's movement dvars. Checking finer gameplay and UI details against the
-live game (veteran players, videos, screenshots) is ongoing.
+## How it works
+
+```
+r1xo.exe      launcher      prepares the game folder, starts the backend, launches the client
+r1xo.dll      client mod    runs inside the game: console, UI, room/join flow, FastDL, 3.19 tools
+r1-iips.dll   helper        runs 3.19 without administrator rights (IIPS needs no elevation)
+r1-version.dll  proxy       installed as <game>\version.dll; loads r1-iips.dll + r1xo.dll in-process
+backend/      local services HTTPS auth, lobby, store, rewards, friends, matchmaking, publisher files, master
+```
+
+The packed retail `codoMP_client_shipRetail.exe` statically imports `codoMP_client_shipRetailBase.dll` ->
+`libcef.dll` -> `VERSION.dll`, and `VERSION.dll` is not a KnownDLL. The launcher therefore installs `r1-version.dll`
+as `<game>\version.dll` (and `<game>\IIPS\version.dll`), so Windows loads it **before** the packer's entry point.
+It forwards all 16 `version.dll` exports to the system module and, only for the game and `IIPSHostApp.exe`
+(`R1MOD_HOME` + `R1MOD_TARGET_EXE`), loads `r1-iips.dll` and then `r1xo.dll`. `TerSafe.dll` stays stock on disk;
+`r1xo.dll` arms its runtime bypass in memory. No process is opened, no foreign memory written, no remote thread
+created, and no `CREATE_SUSPENDED` hold is used.
 
 ## Features
 
-- **Launcher** (`r1xo.exe`): points the game at the local Demonware backend, starts the backend and the client,
-  and installs the `version.dll` proxy that loads `r1xo.dll` before the game's own code runs. A settings window with profiles when started from
-  Explorer, Steam or Proton (plain Win32, Wine-friendly); the same launch from the command line (`--help`).
-- **Offline profile**: skips the first-run operator screen, keeps playerdata (classes, operators, tutorial flags)
-  in `r1-mod_playerdata.bin` with automatic backups, every item unlocked, and level, prestige and weapon levels raised.
-- **In-game console** (`` ` ``) with completion and history, and a **server browser** (F6), drawn with Dear ImGui.
-- **Joining servers**: `cx_match <ip> [port] [password]` joins any r1-server, on this PC or another, through the
-  lobby's own StartGame path; the server browser (F6) lists servers from a master. Plus `cx_rcon`.
-- **Server text**: the server's message of the day on the loading screen, and IW4x-style colours (`^:` rainbow,
-  `^;` the server's colour) in names, chat and messages.
-- **Settings the QA build lacks**: frame rate cap up to 1000 (`cx_fps`), turn speed (`cx_yawspeed`,
-  `cx_pitchspeed`), player name (`cx_name`), operator swap (`cx_operator`).
+- **Launcher** (`r1xo.exe`): settings window with profiles when started from Explorer, Steam or Proton (plain
+  Win32, Wine-friendly), command line otherwise (`--help`, `--profile`, `--set`, `--skip-intro`, ...). On launch it
+  prepares `dwauth.ini` / `stun.ini` / `iips.ini` / `cacert.pem` in the game folder (originals kept as `.orig`),
+  starts the local backend, installs the `version.dll` proxy and starts the client.
+- **Console** (`` ` ``) with completion and history, and an ImGui overlay: version banner, stats panel (F7), server
+  browser (F6).
+- **Join and host**: server browser lists servers from a master; `cx_match <ip> [port] [password]` joins any
+  compatible server; `cx_rcon` for admin commands. Custom game rooms start a `codoMP_319` on the room's map and
+  mode (`game_server_319=auto`, stopped when empty) or use a dedicated server you run; Zombies rooms use
+  `zm_game_server_319`.
+- **Offline profile**: first-run onboarding is skipped, items and levels are unlocked, the stats overlay shows
+  level, prestige, unlocks, COD points and coins.
+- **Chat and text**: the in-match message line sends `say` / `say_team` to the server instead of the dead room
+  service; IW4x-style colour codes in names, chat and messages.
+- **FastDL**: servers can advertise `r1_fastdl`, and the client downloads missing maps/mods over HTTP(S) before
+  joining, verifying SHA-256 from `manifest.json`.
+- **3.19 tools**: snapshot/prediction telemetry (`cx_snap`, `cx_wlog`, `cx_predlog`), configstring tools
+  (`cx_cs`, `cx_ncs319`), menu scene and gametype-zone replacements, Discord rich presence, controller support
+  with DualSense/DualShock USB/Bluetooth, and cheats-gated debug views (strafe HUD, collision, path trail, DevGui).
+- **GSC mods** on the dedicated server (`cx_mod hns`, `cx_mod add r1dbg`), shipped with `mods/r1dbg`.
+- **CEF off** (`disable_cef=1` in `r1-mod.ini`): skips the client's embedded Chromium for a leaner process.
 
-All commands, settings and engine hooks are described in [docs/CLIENT.md](docs/CLIENT.md).
+Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); how the parts fit is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Requirements
 
-- Your own copy of the CoD Online 3.3.3.3 QA build, unpacked (see [Prepare the game](#prepare-the-game)).
-- For the server: your own CoD Online 1.1.1.13 install and [r1-server](#related-repository).
-- Visual Studio 2022 or its Build Tools with the C++ x86 tools, to build.
-- Python 3 with [uv](https://github.com/astral-sh/uv), for the backend and the tools.
+- Your own **clean Call of Duty: Online 3.19.26.22** install (the retail `codoMP_client_shipRetail.exe`).
+- Windows for the client (Linux via Steam Proton, Lutris or Wine works for the launcher and game).
+- Python 3 with [uv](https://github.com/astral-sh/uv) for the local backend.
+- Visual Studio 2022 or its Build Tools with the C++ x86 tools, to build from source.
 
-## Prepare the game
+## Quick start
 
-r1-mod runs against an **unpacked** QA 3.3.3.3 build (see the note above), started through a loose-file-capable
-client exe (`game_exe` in `r1-mod.ini`). Unpacking the build and producing that exe are not covered here.
+1. **Build** (or use a release archive):
 
-Then set up the local Demonware backend once (`backend\README.md`): its certificate, which the game must trust,
-and its publisher files.
+   ```
+   build.bat                 Release -> build\bin\Win32\Release\ (r1xo.exe, r1xo.dll, r1-iips.dll, r1-version.dll)
+   build.bat debug           Debug   -> build\bin\Win32\Debug\
+   generate.bat              only write build\r1-mod.sln for Visual Studio
+   ```
 
-## Related repository
+2. **Create the local certificate** the backend's HTTPS auth uses:
 
-**r1-server** is the native dedicated server these clients play on: the sh1x / CoD4x fork that runs CoD
-Online 1.1.1.13 game logic and speaks the QA 3.3.3.3 wire format. It is developed and released separately
-(AGPL-3.0) and is not public yet. What r1-mod expects from a server, and the compatibility number both sides
-declare, is in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+   ```
+   cd backend
+   uv run --with cryptography python make_ca.py
+   mkdir ..\build\pki319\pki
+   copy pki\*.pem ..\build\pki319\pki\
+   ```
 
-### Join a server
+   `build\pki319\pki\server.pem` is what the launcher's default `backend_cmd_319` expects. (Point
+   `backend_cmd_319` at another certificate with `--certificate <path>`; the launcher finds `ca.pem` next to it and
+   appends it to the game's `cacert.pem` on first launch.)
 
-In the r1-mod console: `cx_match <ip> [port] [password]` (port 28960 by default; `ip:port` works too). The password
-is the server's join password, if it has one; `join_password` in `r1-mod.ini` is used when you give none, and for
-servers joined from the browser. Before the join, your backend asks the server for its match key, so nothing else
-has to be set up. To see servers in the browser (F6), set `master=<host>:<port>` in `r1-mod.ini` to a master the
-servers heartbeat to.
+3. **First run**: start `build\bin\Win32\Release\r1xo.exe`. It writes `r1-mod.ini` next to the exe and stops.
+   Set `game_dir_319` to your clean 3.19 install folder and run it again.
 
-### Host a server
+   ```
+   [r1-mod]
+   name=YourName
+   game_dir_319=C:\Games\codol
+   ```
 
-Follow r1-server's README ("Host a server"): it needs your unpacked game files, base GSC scripts, and this
-repository's `data\` folder, which you make from your own client with `tools\data\make_all.ps1`. To run a public
-server list, start the backend with `--master-bind 0.0.0.0` and point the servers' `master` at it.
+The launcher starts the backend itself (`backend\`, ports 8443 / 3075 / 3074 / 8000, profile database
+`build\profiles319.sqlite3`) and waits for it before launching the game. Publisher files for 3.19 are produced on
+demand; `cd backend && python make_publisher319.py` writes them to `backend\publisher\319\` if you prefer them on
+disk.
 
-### Development loop
+## Configuration
 
-`tools\dev\run_native.ps1` builds and starts r1-server on this PC next to the client, with debug probes:
+`r1-mod.ini` lives next to `r1xo.exe` and is always the active profile (also kept as `profiles\<name>.ini`).
+The defaults written on first run document each key; the ones that change behaviour most:
 
-```
-tools\dev\run_native.ps1 -Map mp_seatown -GameType war -Bots 6 [-Build]
-```
+| Key | |
+| --- | --- |
+| `game_dir_319` / `game_exe_319` | the 3.19 install and its executable (default `codoMP_client_shipRetail.exe`) |
+| `backend_dir` / `backend_cmd_319` / `start_backend` | where the backend is and how it is started; `0` = start it yourself |
+| `game_server_319` | `auto` = start a `codoMP_319` per room; `ip:port` = your dedicated server; `none` = no game server |
+| `custom_game_port` / `custom_game_idle` | on-demand server port and idle shutdown (seconds) |
+| `zm_game_server_319` | `ip:port` of a server set up for Zombies rooms |
+| `master` | server-list master (default `master.imaginary.network:20810`) |
+| `skip_intro`, `extra_args_319`, `english`, `ui_theme`, `ui_hide_unsupported` | launch flags and menu/UI options |
 
-The server listens on `127.0.0.1:28960` with rcon password `-RconPassword` (default `$env:R1MOD_RCON_PASSWORD`,
-else `r1modlocal`); `rcon_password` in `r1-mod.ini` must match it for `cx_rcon` and `cx_mod`. `run_native.ps1` takes
-the server checkout from `-Native` (default: `server_dir` in `r1-mod.ini`, else `r1-server` next to this
-repository), your 1.1.1.13 install from
-`-C1Install` (or `c1_install` in `r1-mod.ini`), and the game folder and backend from `game_dir` and `backend_dir` in
-`r1-mod.ini`.
+The same file holds the mod's own settings (`max_fps`, `chat_to_server`, `disable_cef`, `gamepad`, ...), written
+by the `cx_` commands and by the launcher's "Edit r1-mod.ini" button.
 
-## Build
+## Servers
 
-```
-build.bat                 Release -> build\bin\Win32\Release\r1xo.dll + r1xo.exe
-build.bat debug           Debug   -> build\bin\Win32\Debug\
-build.bat dll dev1_       only the DLL, as dev1_r1xo.dll (while r1xo.dll is loaded in the game)
-build.bat deploy [dir]    Release build, then r1xo.dll / .exe / r1-iips.dll / guard DLLs into the game folder
-generate.bat              only write build\r1-mod.sln, to build in Visual Studio
-```
+The dedicated server is **r1xo-server**, a separate repository (AGPL-3.0). Its binary is `codoMP_319.exe`; it is
+not included here and is not public yet. A server needs your own game files plus this repository's `data\` folder
+(generated from your own client, see [data/README.md](data/README.md)).
 
-The solution is generated by premake 5 (`premake5.lua`, `tools\premake5.exe`).
-
-The launcher loads `r1xo.dll` (and `r1-iips.dll`) without process injection: the packed retail exe statically
-imports `codoMP_client_shipRetailBase.dll` -> `libcef.dll` -> `VERSION.dll`, so the launcher installs
-`r1-version.dll` as `<game>\version.dll` (and `<game>\IIPS\version.dll` for `IIPSHostApp.exe`). The proxy loads
-the mod DLLs from the launcher's folder (`R1MOD_HOME`) before the exe's entry point runs while forwarding all 16
-`version.dll` exports to the system module; `TerSafe.dll` stays 100% unmodified retail on disk. Any pre-existing
-file is backed up to `<name>.orig` with its SHA-256 recorded and verified before swapping. `r1xo.exe` can be
-started straight from `build\bin\Win32\Release\` with `game_dir_319` pointing at the install, and a rebuild is not
-blocked by a running game. `r1-mod.ini`, the log and the data files stay beside the launcher. `build.bat deploy`
-also copies the binaries into a game folder (`game_dir_319`, or the folder given) for a launcher that lives there,
-backing up each file it replaces as `<name>.bak-deploy-<time>` (newest 2 kept) and refusing while a game uses that
-copy.
-
-## Run
-
-```
-tools\data\make_all.ps1                   fill data\ from your running client (or setup_data.ps1 to copy one)
-build\bin\Win32\Release\r1xo.exe        start the backend and the game (a settings window when double-clicked)
-  --skip-intro / --intro                 skip or play the logo videos this launch (default: skip_intro in r1-mod.ini)
-  --profile <name> / --set key=value     pick a profile / change a setting first; --help lists the rest
-```
-
-The first run writes `r1-mod.ini` next to the exe and stops: set `game_dir` and run it again.
-The launcher finds `backend\` in this repository by itself (`backend_dir` overrides it). Runtime files (log,
-playerdata, console history, settings) stay next to the exe.
+- **Join**: server browser (F6), `cx_match <ip> [port] [password]`, or `cx_rcon` for admin commands. Servers you
+  host locally are found through the backend's master (`master=` in `r1-mod.ini`).
+- **Host a list**: start the backend with `--master-bind 0.0.0.0` (it is loopback-only by default) and point the
+  servers' `master` at it. The master only lists a server after it answers a challenge from the same address.
+- **Want a room instead**: leave `game_server_319=auto`, create a room in game and press Ready; the backend starts
+  `codoMP_319` on the room's map and mode, and removes it when idle.
 
 ## Layout
 
 ```
 src/client/            r1xo.dll
   main.c               DllMain and start-up order
-  component/           one file per feature (console, direct_connect, playerdata, stats, overlay.cpp, ...)
-  game/                engine addresses and calls shared by the components
+  component/           one file per feature (console, overlay.cpp, match, fastdl, cef, scaleform, ...)
+  game/                engine addresses and calls (QA and 3.19)
   utils/               call-site patching, fault-tolerant memory reads
-src/launcher/          r1xo.exe
-src/common/            version and compatibility number
+src/launcher/          r1xo.exe (window, profiles, INI, game preparation, backend start)
+src/versionproxy/      r1-version.dll (VERSION.dll proxy that loads the mod DLLs)
+src/iips/              r1-iips.dll (runs 3.19 without administrator rights)
+src/common/            branding macros, version, compatibility number
 deps/imgui/            Dear ImGui 1.92.7 (MIT) with the DX9 and Win32 backends
-data/                  QA-derived tables and seeds; not in git (data\README.md)
-backend/               the local Demonware backend (auth, lobby, STUN, rooms, publisher files, server master)
-tools/data/            generators for data\ (most read a running client with frida)
+backend/               local Demonware services (auth, lobby, store, rewards, friends, matchmaking, master)
+backend/deploy/        example systemd unit, Caddyfile and smoke test for a public master
+mods/                  GSC mods served to the dedicated server (r1dbg ships with release builds)
+data/                  game-derived tables and seeds; not in git (data/README.md)
+branding/r1xo/         icons, banners and the asset generator
+assets/launcher/       launcher skins (loose BMPs shipped beside r1xo.exe)
+site/                  static project website (GitHub Pages)
+tools/data/            generators for data\ (most read a running client with Frida)
 tools/net/             packet and snapshot decoders, rcon, UDP listener
-tools/dev/             test loops (run_native, relaunch, restart_all, native_test), injectors
+tools/dev/             test loops, injectors, capture helpers
+tools/scaleform_preview/  GFX/IWI viewer for loose Scaleform files
 docs/                  client reference (CLIENT.md) and architecture (ARCHITECTURE.md)
 ```
 
-Engine addresses are QA 3.3.3.3 IDA addresses (base 0x400000), rebased at runtime.
+Engine addresses are IDA addresses (base `0x400000`) rebased at runtime; 3.19 and QA addresses have separate
+tables (`engine_map_319.h`, `engine_map.h`).
+
+## Development
+
+- **Build**: `build.bat` (Release), `build.bat debug`, `build.bat dll dev1_` (only the DLL, renamed, for testing
+  while another copy is loaded), `build.bat deploy [folder]` (Release + copy into a game folder).
+- **Tests**: `cd backend && uv run --with cryptography python -m unittest discover -s tests -v`.
+- **CI**: `.github/workflows/build.yml` builds Release and Debug, runs the backend tests, checks the compatibility
+  number (`tools/check_compat.py`) and packages the release; a `v*` tag opens a draft release.
+- **Hooks and commands**: [docs/CLIENT.md](docs/CLIENT.md) is the reference; new engine offsets go in the address
+  tables with a comment naming the observation.
 
 ## Credits
 
-- [iw4x](https://github.com/iw4x/iw4x-client) - research, and the movement dvars (a port of its `PlayerMovement`)
-- [CoD4x](https://github.com/callofduty4x/CoD4x_Server) - the server codebase r1-server is built on
-- [Hide 'n Seek](https://github.com/KristofMorva/hns) by Kristóf Morva - the `mods\hns` game mode
-- [Dear ImGui](https://github.com/ocornut/imgui) - the console and server browser
-- [JPEXS FFDec](https://github.com/jindrapetrik/jpexs-decompiler) - Scaleform frontend research
+- [iw4x](https://github.com/iw4x/iw4x-client) — research, movement dvars and the controller design
+- [CoD4x](https://github.com/callofduty4x/CoD4x_Server) — the dedicated server lineage
+- Ember Forge — 3.19 platform service behaviour (AGPL-3.0; credited per module)
+- [Hide 'n Seek](https://github.com/KristofMorva/hns) by Kristóf Morva — the `mods/hns` game mode
+- [Dear ImGui](https://github.com/ocornut/imgui) — console, server browser, overlays
+- [JPEXS FFDec](https://github.com/jindrapetrik/jpexs-decompiler) — Scaleform frontend research
 
 ## License
 
 GPL-3.0, see [LICENSE](LICENSE). Dear ImGui is MIT ([deps/imgui/LICENSE.txt](deps/imgui/LICENSE.txt)); premake is
-BSD-3-Clause ([tools/premake-license.txt](tools/premake-license.txt)). Call of Duty Online belongs to Activision and
-Tencent; this repository contains none of its files.
+BSD-3-Clause ([tools/premake-license.txt](tools/premake-license.txt)). Third-party code and its licensing are listed
+in [NOTICE.md](NOTICE.md). Call of Duty Online and its assets belong to Activision and Tencent; this repository
+contains none of them.

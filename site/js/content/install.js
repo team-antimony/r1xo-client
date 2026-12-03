@@ -125,7 +125,7 @@ generate.bat`
       },
       {
         title: "Run from build output or deploy",
-        body: "Because DLLs stage to <code>%LOCALAPPDATA%\\r1-mod\\run\\</code> on launch, you can run <code>build\\bin\\Win32\\Release\\r1xo.exe</code> directly without locking rebuilds. If you keep a launcher inside your game folder, deploy with:",
+        body: "The launcher installs <code>r1-version.dll</code> as the game's <code>version.dll</code> and loads the mod DLLs in place, so <code>build\\bin\\Win32\\Release\\r1xo.exe</code> runs without locking a rebuild. If you keep a launcher inside your game folder, deploy with:",
         code: {
           label: "cmd",
           content: `build.bat deploy

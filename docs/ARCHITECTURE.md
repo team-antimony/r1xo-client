@@ -7,15 +7,15 @@ How the parts fit, for someone extending the mod. For the command and hook refer
 
 ```
 r1xo.exe  (launcher)   starts the backend, installs the guard DLLs, launches the game
-r1xo.dll  (client mod)  runs inside the QA client: console, UI, gameplay settings, joining
-backend/    (local Demonware)  auth, lobby, STUN, rooms, publisher files, server list master
-r1-server (separate repo)  the native dedicated server a match runs on
+r1xo.dll  (client mod)  runs inside the 3.19 client (and still detects a legacy QA build): console, UI, rooms, joining
+backend/    (local Demonware)  auth, lobby, store, rewards, friends, matchmaking, publisher files, server list master
+r1xo-server (separate repo)  the native dedicated server a match runs on (codoMP_319.exe)
 ```
 
-The QA client normally talks to Tencent's Demonware services. Those are gone, so `backend/` stands in for them
+The 3.19 client normally talks to Tencent's Demonware services. Those are gone, so `backend/` stands in for them
 on loopback: the launcher points the game's Demonware endpoints at `127.0.0.1`, the backend answers auth and the
-lobby, and a match is played on an `r1-server`, on this PC or another one. r1-mod ships none of the game's own
-files — you supply an unpacked QA 3.3.3.3 build (see the README).
+lobby, and a match is played on a `codoMP_319` from r1xo-server, on this PC or another one. r1xo ships none of the
+game's own files — you supply a clean 3.19.26.22 install (see the README).
 
 ## Start-up and join, at a glance
 
@@ -24,10 +24,11 @@ files — you supply an unpacked QA 3.3.3.3 build (see the README).
    and launches the client.
 2. `r1xo.dll` applies the offline profile (playerdata, unlock, stats overlay), skips onboarding, and draws the
    console and server browser.
-3. `cx_match` / `cx_room` / `cx_start` drive the lobby's own StartGame path. The backend first asks the target
-   r1-server for its match key (`getmatchkey`, `backend/local_auth/matchkey.py`) and puts it in the StartGame; the
-   client then opens its bdDTLS association to that server (`127.0.0.1:28960` by default) and the match is
-   ordinary gameplay.
+3. `cx_match` / `cx_room` / `cx_start` drive the lobby's own StartGame path. The backend starts (or reuses) a
+   `codoMP_319` on the room's map and mode, or uses the dedicated server from `game_server_319`; a local server
+   reads the backend's security key from `backend\state\securitykey.bin`, a remote one answers `getmatchkey`
+   (`backend/local_auth/matchkey.py`). The client then opens its bdDTLS association to that server
+   (`127.0.0.1:28960` by default) and the match is ordinary gameplay.
 
 ## Research as code
 
@@ -51,7 +52,7 @@ fault-tolerant memory reads (`memory.c`). `src/launcher/` is the exe; `src/commo
 ## Tools and data
 
 `tools/data` generates the tables in `data/` (most read a running client with Frida), `tools/net` decodes and
-sends packets, `tools/dev` holds the test loops (including `run_native.ps1`, which starts `r1-server`).
+sends packets, `tools/dev` holds the test loops (including `run_native.ps1`, which starts a `codoMP_319`).
 
 ## What is game-derived and stays out
 

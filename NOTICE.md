@@ -28,6 +28,7 @@ Files you may add yourself, and which r1-mod never ships: a translation of the g
 | [premake](https://premake.github.io/) 5, which includes Lua 5.3 | `tools/premake5.exe` | BSD-3-Clause ([tools/premake-license.txt](tools/premake-license.txt)); Lua: MIT |
 | [Hide 'n Seek](https://github.com/KristofMorva/hns) by Kristóf Morva, ported to this game | `mods/hns` | MIT ([mods/hns/LICENSE](mods/hns/LICENSE)) |
 | The movement dvars, a port of [iw4x](https://github.com/iw4x/iw4x-client)'s `PlayerMovement` | `src/client/component/movement.c` | GPL-3.0 |
+| 3.19 platform services (friends, presence, notifications, store/matchmaking behaviour), ported from Ember Forge's platform server | `backend/local_auth/friends319.py`, `lobby.py` | AGPL-3.0 (credited in each module) |
 | The controller support, a C reimplementation of [iw4x](https://github.com/iw4x/iw4x-client)'s `Gamepad` design (deadzones, turn rates, button and menu handling) | `src/client/component/gamepad.c` | GPL-3.0 |
 
 Everything else is r1-mod's own and licensed under GPL-3.0 ([LICENSE](LICENSE)).
