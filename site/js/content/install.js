@@ -61,6 +61,59 @@ devmap mp_seatown war`
     }
   },
   {
+    id: "dedicated-server",
+    label: "Dedicated Server",
+    badge: "r1xo-server",
+    summary:
+      "Standalone codoMP_319 server for 3.19.26.22, distributed as r1xo-server.zip. No Python, no build tools: point it at your own game install and host.",
+    callout: {
+      tone: "blue",
+      title: "Private distribution",
+      body: "The server archive is distributed off-GitHub through Proton Drive and carries game-derived tables and zones for private use: <a href=\"https://drive.proton.me/urls/7EWP7T0VYW#Z5umHh1ibdYC\" target=\"_blank\" rel=\"noopener\">r1xo-server.zip</a> (~296 MB)."
+    },
+    steps: [
+      {
+        title: "Extract the server",
+        body: "Unzip <code>r1xo-server.zip</code> to a short ASCII path outside Program Files (e.g. <code>C:\\Games\\r1xo-server</code>). To let in-game Custom Games start it automatically, extract it into the same folder as the client instead — the archive's <code>server\\</code> then sits beside <code>client\\</code> and <code>backend\\</code>."
+      },
+      {
+        title: "Point it at your 3.19 install (first run)",
+        body: "Run <code>host.cmd</code> with your game folder; the path is saved to <code>server\\data\\local.json</code>, so later launches need no arguments.",
+        code: {
+          label: "cmd",
+          content: `host.cmd -GameDir "C:\\Games\\codol"`
+        }
+      },
+      {
+        title: "Start hosting",
+        body: "Defaults: multiplayer, <code>war</code> on <code>mp_nuked</code>, UDP <code>28962</code>, listed on the default master (<code>master.imaginary.network:20810</code>).",
+        code: {
+          label: "cmd",
+          content: `host.cmd                              :: multiplayer, UDP 28962
+host.cmd -Map mp_raid -Gametype dm    :: pick the map and mode
+host.cmd -Mode zm                     :: zombies, UDP 28966
+host.cmd -Mode private                :: private match with cheats, UDP 28970
+host.cmd -BindIp 0.0.0.0 -NoMaster    :: all interfaces, not listed
+host.cmd -DryRun                      :: print the command line only`
+        }
+      },
+      {
+        title: "Join from a client",
+        body: "The server shows up in the in-game server browser (<kbd>F6</kbd>) through the same master; join directly with <code>cx_match &lt;ip&gt; 28962</code>. A server started with <code>-NoMaster</code> is listed nowhere, so connect by address.",
+      },
+      {
+        title: "Stop it and read logs",
+        body: "<code>stop.cmd</code> ends every client, backend and server started from that folder. Server log: <code>server\\data\\home\\&lt;mode&gt;\\main\\qconsole.log</code>; the client writes <code>client\\r1-mod.log</code> and <code>client\\backend.log</code>.",
+      }
+    ],
+    context: {
+      title: "Under the hood: what the server archive contains",
+      body: `<p><code>r1xo-server.zip</code> expands to <code>host.cmd</code>, <code>stop.cmd</code>, <code>README.md</code>, <code>EXCEPTIONS.md</code> and a <code>server\\</code> tree: <code>bin\\codoMP_319.exe</code>, <code>config\\</code>, <code>scripts\\</code>, and <code>data\\</code> (tables, zones, and the per-mode home the server writes). No Python and no 1.1.1.13 install are needed: the zones it needs are extracted from a stock IIPS install into <code>server\\data\\cache\\zones\\</code> on demand.</p>
+      <p>Ports: <code>28962</code> multiplayer, <code>28966</code> zombies, <code>28970</code> private; master heartbeat UDP <code>20810</code>. The master lists a server only after it answers a <code>getinfo</code> challenge from the same address.</p>
+      <p>The archive is a private archival build and ships game-derived data. It is not part of the GPL-3.0 source release, and redistributing it is not covered by this repository's license. The server itself is built from a separate source tree that is not public yet.</p>`
+    }
+  },
+  {
     id: "linux-proton",
     label: "Linux / Proton",
     badge: "Wine-Friendly",
