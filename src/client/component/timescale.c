@@ -37,7 +37,7 @@ DWORD WINAPI timescale_guard(LPVOID unused)
             float f = *dv;
             if (!(f >= 0.05f && f <= 4.0f)) {
                 *dv = 1.0f;
-                out("r1-mod: timescale dvar 1867 was %g, reset to 1\n", (double)f);
+                out(BRAND_LOG_PREFIX "timescale dvar 1867 was %g, reset to 1\n", (double)f);
             }
         }
         Sleep(50);

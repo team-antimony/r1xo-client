@@ -119,7 +119,8 @@ def playlist_choice(path, playlist_id, *, rng=None):
         with open(path, encoding='latin-1') as handle:
             text = handle.read()
     except OSError:
-        return None
+        from .publisher319 import build_playlists_text
+        text = build_playlists_text()
     for pid, body in re.findall(r'^playlist (\d+)\r?\n(.*?)(?=^playlist \d+\r?$|\Z)', text, re.M | re.S):
         if int(pid) == playlist_id:
             entries = re.findall(r'^([a-z0-9_]+),([a-z0-9_]+),\d+[ \t]*\r?$', body, re.M)
@@ -326,7 +327,10 @@ def names_from_playlists(path):
     try:
         st = os.stat(key_path)
     except OSError:
-        return set(), set()
+        from .publisher319 import build_playlists_text
+        text = build_playlists_text()
+        return (frozenset(re.findall(r'\b(?:mp|zm)_[a-z0-9_]+', text)),
+                frozenset(re.findall(r'^script +([a-z0-9_]+)', text, re.M)))
     sig = (st.st_mtime_ns, st.st_size)
     cached = _PLAYLIST_CACHE.get(key_path)
     if cached and cached[0] == sig:

@@ -50,10 +50,10 @@ static char __cdecl onboard_check_hook(void)
     if (!InterlockedExchange(&g_decided, 1)) {
         pd_profile_ready();
         if (g_orig_check())
-            out("r1-mod: onboarding already complete in the profile\n");
+            out(BRAND_LOG_PREFIX "onboarding already complete in the profile\n");
         else if (skip_enabled()) {
             set_notification_flag("onboard_complete");
-            out("r1-mod: onboarding skipped (onboard_complete set in the profile)\n");
+            out(BRAND_LOG_PREFIX "onboarding skipped (onboard_complete set in the profile)\n");
         }
     }
     return g_orig_check();
@@ -97,10 +97,10 @@ static char __stdcall onboard_step_hook319(int step, unsigned *next_event)
         if (complete() && selected()) {
             InterlockedExchange(&g_done319, 1);
             stats_profile_ready_319();
-            out("r1-mod: onboarding skipped on 3.19 (onboard_complete and onboard_character_selected set, step check %ld)\n",
+            out(BRAND_LOG_PREFIX "onboarding skipped on 3.19 (onboard_complete and onboard_character_selected set, step check %ld)\n",
                 (long)tries);
         } else if (tries == 1 || tries == 50 || tries == 500) {
-            out("r1-mod: 3.19 onboarding flags not accepted yet (step check %ld, profile not in a writable state?)\n",
+            out(BRAND_LOG_PREFIX "3.19 onboarding flags not accepted yet (step check %ld, profile not in a writable state?)\n",
                 (long)tries);
         }
     }
@@ -120,7 +120,7 @@ int onboarding_install_319(void)
 void onboarding_report(int installed_at_load)
 {
     if (!installed_at_load)
-        out("r1-mod: onboarding check call not recognised or late injection, using the dvar 3233 fallback\n");
+        out(BRAND_LOG_PREFIX "onboarding check call not recognised or late injection, using the dvar 3233 fallback\n");
 }
 
 static void skip_onboarding(void)
@@ -177,11 +177,11 @@ static void apply_default_binds(void)
             _snprintf(cmd, sizeof cmd - 1, "bind %s \"%s\"\n", defs[d].key_name, defs[d].cmd);
             cmd[sizeof cmd - 1] = 0;
             Cbuf_AddText(cmd);
-            out("r1-mod: bound %s to %s (was %s)\n", defs[d].key_name, defs[d].cmd,
+            out(BRAND_LOG_PREFIX "bound %s to %s (was %s)\n", defs[d].key_name, defs[d].cmd,
                 held ? defs[d].replaces : "free");
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        out("r1-mod: bind table not readable, default binds skipped\n");
+        out(BRAND_LOG_PREFIX "bind table not readable, default binds skipped\n");
     }
 }
 
@@ -207,7 +207,7 @@ static void apply_room_settings(void)
     Cbuf_AddText(cmd);
     if (!on && (dvar = Dvar_FindVar("dw_enterRoomCountingDown")) != NULL && dvar[8] == 1 && wait > 0)
         *(float *)(dvar + 12) = (float)wait;
-    out("r1-mod: room auto start %s (%s)\n", on ? "on" : "off",
+    out(BRAND_LOG_PREFIX "room auto start %s (%s)\n", on ? "on" : "off",
         on ? "10 s after matchmaking" : "the room waits for Ready");
 }
 
@@ -218,7 +218,7 @@ DWORD WINAPI onboarding_thread(LPVOID unused)
     for (i = 0; i < 480 && dw_live_state() != 2; i++)
         Sleep(250);
     if (dw_live_state() != 2) {
-        out("r1-mod: Demonware live state never reached 2, onboarding skip not run\n");
+        out(BRAND_LOG_PREFIX "Demonware live state never reached 2, onboarding skip not run\n");
         if (!InterlockedExchange(&g_decided, 1))
             pd_release();
         return 0;
@@ -234,14 +234,14 @@ DWORD WINAPI onboarding_thread(LPVOID unused)
     if (InterlockedExchange(&g_decided, 1))
         return 0;
     if (g_orig_check)
-        out("r1-mod: onboarding check not reached, using the dvar 3233 fallback\n");
+        out(BRAND_LOG_PREFIX "onboarding check not reached, using the dvar 3233 fallback\n");
     if (!skip) {
-        out("r1-mod: onboarding skip disabled (r1-mod_noskip.txt)\n");
+        out(BRAND_LOG_PREFIX "onboarding skip disabled (r1-mod_noskip.txt)\n");
         pd_release();
         return 0;
     }
     skip_onboarding();
-    out("r1-mod: onboarding skipped (dvar 3233 = 1, main menu)\n");
+    out(BRAND_LOG_PREFIX "onboarding skipped (dvar 3233 = 1, main menu)\n");
     /* let the operator screen finish whatever it writes, then put the saved classes back */
     Sleep(2000);
     pd_release();

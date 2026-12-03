@@ -16,9 +16,10 @@
  *    both and needs no privilege;
  *  - AdjustTokenPrivileges reports success when the only thing it could not grant is SeCreateGlobalPrivilege;
  *  - ShellExecuteExW of IIPSHostApp.exe becomes CreateProcessW with __COMPAT_LAYER=RunAsInvoker (no UAC
- *    prompt, not elevated), and this DLL is loaded into it at its entry point so the same redirects apply there;
+ *    prompt, not elevated); IIPSHostApp's own VERSION.dll import is a proxy (IIPS\version.dll) that loads this
+ *    DLL, so the same redirects apply there;
  *  - LoadLibrary* / GetProcAddress are watched so IIPS modules loaded later get the same treatment.
- * The launcher (r1-mod.exe, iips_noadmin_319=1) loads it into the client before r1-mod.dll.
+ * The game's version.dll proxy (r1-version.dll) loads it from the launcher's folder before r1xo.dll.
  * Log: r1-iips.log next to this DLL (both processes append, lines carry the pid). */
 #define WIN32_LEAN_AND_MEAN
 #define PSAPI_VERSION 2
@@ -29,8 +30,6 @@
 #include <stdarg.h>
 #include <string.h>
 #include <wchar.h>
-
-#include "inject.h"
 
 static HMODULE g_self;
 static char g_self_path[MAX_PATH];  /* ANSI, for LoadLibraryA in IIPSHostApp */
@@ -236,17 +235,17 @@ static int is_host_app(const WCHAR *file)
     return _wcsicmp(base, L"IIPSHostApp.exe") == 0;
 }
 
-/* CreateProcessW, unelevated (__COMPAT_LAYER=RunAsInvoker overrides its requireAdministrator manifest),
- * suspended; this DLL is loaded at its entry point. Returns 0 if anything failed (nothing left running). */
+/* CreateProcessW, unelevated (__COMPAT_LAYER=RunAsInvoker overrides its requireAdministrator manifest).
+ * IIPSHostApp's statically imported VERSION.dll is the proxy the launcher installed in IIPS\, which loads this
+ * DLL into the new process. Returns 0 if anything failed. */
 static int start_host(SHELLEXECUTEINFOW *info)
 {
     WCHAR exe[MAX_PATH], dir[MAX_PATH], tmp[MAX_PATH], old_layer[256], *cmd, *slash;
-    const char *dlls[1];
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     DWORD had_layer, err;
     size_t cap;
-    int ok[1], made;
+    int made;
 
     if (wcschr(info->lpFile, L':') || info->lpFile[0] == L'\\') {
         wcsncpy(exe, info->lpFile, MAX_PATH);
@@ -283,21 +282,13 @@ static int start_host(SHELLEXECUTEINFOW *info)
     EnterCriticalSection(&g_lock);
     had_layer = GetEnvironmentVariableW(L"__COMPAT_LAYER", old_layer, 256);
     SetEnvironmentVariableW(L"__COMPAT_LAYER", L"RunAsInvoker");
-    made = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, dir, &si, &pi);
+    made = CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi);
     err = GetLastError();
     SetEnvironmentVariableW(L"__COMPAT_LAYER", had_layer && had_layer < 256 ? old_layer : NULL);
     LeaveCriticalSection(&g_lock);
     HeapFree(GetProcessHeap(), 0, cmd);
     if (!made) {
         iips_log("IIPSHostApp: CreateProcessW %ls failed (error %lu)", exe, err);
-        return 0;
-    }
-    dlls[0] = g_self_path;
-    if (!inject_dlls(&pi, dlls, 1, ok)) {
-        iips_log("IIPSHostApp: pid %lu started but r1-iips.dll did not load; stopped it", pi.dwProcessId);
-        TerminateProcess(pi.hProcess, 1);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
         return 0;
     }
     iips_log("IIPSHostApp: pid %lu started without elevation (%ls)", pi.dwProcessId, exe);
@@ -545,7 +536,7 @@ static FARPROC WINAPI h_GetProcAddress(HMODULE m, LPCSTR name)
  * patch_imports(exe, ...) above reads the MAIN EXE's own import table directly: on a statically unpacked
  * exe that watches LoadLibrary*, so the game's LoadLibraryA("IIPS\iips.dll") triggers sweep(). On the
  * packed retail exe the PE import directory is never populated ("main module: 0 loader imports watched"),
- * and inline-hooking kernel32!LoadLibraryA collides with r1-mod.dll's own kernel32 hook (and misses any
+ * and inline-hooking kernel32!LoadLibraryA collides with r1xo.dll's own kernel32 hook (and misses any
  * packer IAT slot that resolves straight to kernelbase/LdrLoadDll).
  *
  * Instead, register a documented ntdll!LdrRegisterDllNotification callback (Vista+): it modifies zero

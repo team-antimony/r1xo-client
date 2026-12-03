@@ -1,9 +1,9 @@
 @echo off
-rem Builds r1-mod.dll and the r1-mod.exe launcher (x86) with the VS 2022 Build Tools.
+rem Builds r1xo.dll and the r1xo.exe launcher (x86) with the VS 2022 Build Tools.
 rem   build.bat                 Release build -> build\bin\Win32\Release\
 rem   build.bat debug           Debug build   -> build\bin\Win32\Debug\
-rem   build.bat dll dev1_       only the DLL, renamed (e.g. dev1_r1-mod.dll while r1-mod.dll is loaded in the game)
-rem   build.bat deploy [folder] Release build, then copy r1-mod.dll / .exe / r1-iips.dll into the game folder
+rem   build.bat dll dev1_       only the DLL, renamed (e.g. dev1_r1xo.dll while r1xo.dll is loaded in the game)
+rem   build.bat deploy [folder] Release build, then copy r1xo.dll / .exe / r1-iips.dll into the game folder
 rem                             (default: game_dir_319 in build\bin\Win32\Release\r1-mod.ini; tools\deploy.ps1)
 setlocal
 set CONFIG=Release

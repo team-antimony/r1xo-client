@@ -102,4 +102,36 @@
 #define EA319_CHAR_SELECTED         0x6BBD50u  /* cdecl char(void): flag onboard_character_selected */
 #define EA319_SET_NOTIFY_FLAG       0x6B01D0u  /* usercall eax = flag name; sets uiNotificationFlags row, only in profile state 0 or 2 */
 
+/* --- client game pointer (predicted playerState is at the start of cg) --- */
+#define EA319_CLIENT_TABLE    0x1C1D188u /* unsigned[8]: encoded cg pointers, indexed by EA319_CLIENT_SLOT */
+#define EA319_CLIENT_SLOT     0x82C3B58u /* unsigned: index into EA319_CLIENT_TABLE; valid 0..7 */
+#define EA319_CLIENT_XOR      0xFBB2C97Au /* cg = EA319_CLIENT_TABLE[slot] ^ EA319_CLIENT_XOR */
+
+/* --- accepted snapshot and playerState (cx_snap reads these; base = client + EA319_SNAP_BASE) --- */
+#define EA319_SNAP_BASE       12    /* the accepted snapshot starts here inside the client object */
+#define EA319_SNAP_PS_SIZE    0x1B8 /* 440 bytes: the accepted playerState */
+#define EA319_SNAP_HEADER_OFF 15228 /* 3807 * 4, counted from the snapshot base */
+#define EA319_SNAP_HEADER_DW  16    /* u32 words in the snapshot header */
+
+/* --- zone and resource loading state (cx_zone status) --- */
+#define EA319_ZONE_PENDING    0x239B11Cu /* u32: pending zone count, cleared before the batch loads */
+#define EA319_ZONE_LOADED     0x1E2ACF4u /* u32: tracked zone slots (includes in-flight) */
+#define EA319_ZONE_LIMIT      214        /* enqueue rejects past this */
+#define EA319_RES_QUEUE_A     0x1CD7F04u /* u32: resource work queue A count */
+#define EA319_RES_QUEUE_B     0x1CD9F0Cu /* u32: resource work queue B count */
+#define EA319_RES_QUEUE_LIMIT 2048       /* enqueue rejects past this, per queue */
+#define EA319_ZONE_EVENT_DONE 0x7886E60u /* u32 handle: resource queue done event */
+#define EA319_ZONE_EVENT_GATE 0x7886FB8u /* u32 handle: resource queue gate event */
+
+/* --- Direct3D 9 device state (cx_dx) --- */
+#define EA319_DX_LOST         0x11C0EE8u /* u8: device-lost flag */
+#define EA319_DX_EXTENDED     0x11C0E84u /* u8: extended-device byte */
+#define EA319_DX_PRESENTCLK   0x10BA280u /* u32: present clock */
+#define EA319_DX_GPUDONE      0x10BA304u /* u32: GPU completed */
+#define EA319_DX_GPUSUBMIT    0x10BA364u /* u32: GPU submitted */
+#define EA319_DX_ALLOCFAIL    0x10BA360u /* u8: allocation-failure byte */
+#define EA319_ARENA_LOW       0x8167ED4u /* u32: Scaleform arena low cursor */
+#define EA319_ARENA_UPPER     0x8168E78u /* u32: Scaleform arena upper frontier */
+#define EA319_SF_SEGMENTS     0xE68F30u  /* u32: Scaleform segment count; capacity 64 */
+
 #endif

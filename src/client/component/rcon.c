@@ -485,15 +485,6 @@ static int start_private_server(int port, const char *map, const char *type)
     return start_private_server_opts(port, map, type, NULL, NULL, NULL, 1);
 }
 
-static int joined_private(int port)
-{
-    char want[48];
-    int state = *(volatile int *)A(g_engine && g_engine->build == BUILD_RETAIL_319 ? 0x76446B0u : 0x1A2E7ECu);
-    _snprintf(want, sizeof want - 1, "127.0.0.1 %d", port);
-    want[sizeof want - 1] = 0;
-    return state == 10 && !strcmp(match_last_target(), want);
-}
-
 /* 3.19 room start: sub_5C7D70 / sub_5C8150 call sub_5C7C70 (fastcall map, gametype), which preloads the map and the
  * mode's common_gametype_* zone and sets byte_76446A4 so the gamestate skips its own zone load. A `devmap` room
  * names no mode (crc 0) and the room's default map, so it preloaded no common_gametype_mp: composed guns numbered
@@ -666,7 +657,7 @@ void rcon_forget_private(void)
     _snprintf(file, sizeof file - 1, "%s%sprivate_server.txt", dir, dir[strlen(dir) - 1] != '\\' ? "\\" : "");
     file[sizeof file - 1] = 0;
     if (DeleteFileA(file))
-        out("r1-mod: removed the stale devmap override (private_server.txt)\n");
+        out(BRAND_LOG_PREFIX "removed the stale devmap override (private_server.txt)\n");
 }
 
 /* An older backend without the control channel reads the devmap server from private_server.txt. */
@@ -693,6 +684,16 @@ static int write_private_file(int port, const char *password, const char *map, c
     return 1;
 }
 
+static int rcon_reply_rejected(const char *reply)
+{
+    if (!reply || !*reply)
+        return 0;
+    return strstr(reply, "Bad rcon") != NULL || strstr(reply, "Invalid password") != NULL ||
+           strstr(reply, "No rconpassword") != NULL;
+}
+
+static volatile LONG g_private_busy;
+
 /* Join this game's private server through the room's own start, not cx_match: the start preloads the map's zones,
  * which cx_match's direct StartGame does not (error 181, 1136 / 1224). The backend sends the room to the private
  * server with its rcon password: told over the control channel (host_private, backend_ctl.c), or, for an older
@@ -703,6 +704,7 @@ static int private_join(const char *who, int port, const char *map, const char *
 {
     char json[600], jpw[160], jjoin[160];
     struct ctl_req *req;
+    match_set_last_target("127.0.0.1", port);
     ctl_json_str(jpw, sizeof jpw, rcon);
     ctl_json_str(jjoin, sizeof jjoin, joinpw ? joinpw : "");
     _snprintf(json, sizeof json - 1, "{\"op\": \"host_private\", \"host\": \"127.0.0.1\", \"port\": %d, "
@@ -727,6 +729,8 @@ static int private_join(const char *who, int port, const char *map, const char *
     if (g_orig_preload)
         devmap_expect_room(map, mode);
     out("%s: %s is up on the private server%s, starting the room\n", who, map, cheats ? " (sv_cheats 1)" : "");
+    if (!match_leave_match(who))
+        return 0;
     if (!match_room_leave(who))
         return 0;
     if (g_orig_preload && !devmap_preload(map, mode)) {
@@ -741,58 +745,58 @@ static int private_join(const char *who, int port, const char *map, const char *
 
 static DWORD WINAPI private_devmap_thread(LPVOID param)
 {
-    char *args = (char *)param, *type = strchr(args, ' '), reply[512], cur_map[64], cur_type[64], cheats[16], line[160];
-    int port = private_port(), alive;
+    char *args = (char *)param, *type = strchr(args, ' '), reply[512], cur_map[64], ini[MAX_PATH], pw[64];
+    const char *mode;
+    int port = private_port(), alive = 0;
     ULONGLONG until;
     if (type)
         *type++ = 0;
+    mode = (type && *type) ? type : "war";
+    /* Always disconnect cleanly before replacing any running server on the private port so the client does not
+     * stall on a dying match or fail room.create / preload. */
+    if (!match_leave_match("devmap"))
+        goto done;
+    g_password_override[0] = 0;
     _snprintf(g_target_override, sizeof g_target_override - 1, "127.0.0.1:%d", port);
-    alive = rcon_send("mapname", reply, sizeof reply, 1500, 1);
-    if (!alive) {
-        out("devmap: starting the private server on port %d (%s)...\n", port, args);
-        if (!start_private_server(port, args, type ? type : "war"))
-            goto done;
-        for (until = GetTickCount64() + 120000; !alive && GetTickCount64() < until;)
-            alive = rcon_send("mapname", reply, sizeof reply, 1500, 1);
-        if (!alive) {
-            out("devmap: the private server did not answer within 2 minutes (see its qconsole.log)\n");
-            goto done;
+    g_target_override[sizeof g_target_override - 1] = 0;
+    /* Override any currently running server on the private port (28970) rather than mutating it over RCON:
+     * a fresh start guarantees clean codol_sessionMap, composed-weapon state, sv_cheats 1, and matching rcon_password. */
+    if (g_job) {
+        TerminateJobObject(g_job, 0);
+        CloseHandle(g_job);
+        g_job = NULL;
+        out("devmap: stopped the previous server on port %d\n", port);
+        Sleep(500);
+    } else if (rcon_send("mapname", reply, sizeof reply, 800, 1)) {
+        if (!rcon_reply_rejected(reply)) {
+            out("devmap: shutting down the running server on port %d...\n", port);
+            rcon_send("quit", NULL, 0, 500, 1);
+            for (until = GetTickCount64() + 3000; GetTickCount64() < until; Sleep(200))
+                if (!rcon_send("mapname", reply, sizeof reply, 300, 1))
+                    break;
+        } else {
+            out("devmap: replacing existing server on port %d (different rcon password)\n", port);
         }
     }
-    /* already on this map, in this mode and with cheats: no reload */
-    cur_map[0] = cur_type[0] = cheats[0] = 0;
-    reply_value(reply, cur_map, sizeof cur_map);
-    if (rcon_send("g_gametype", reply, sizeof reply, 3000, 1))
-        reply_value(reply, cur_type, sizeof cur_type);
-    if (rcon_send("sv_cheats", reply, sizeof reply, 3000, 1))
-        reply_value(reply, cheats, sizeof cheats);
-    if (strcmp(cur_map, args) || (type && strcmp(cur_type, type)) || strcmp(cheats, "1")) {
-        if (type) {
-            _snprintf(line, sizeof line - 1, "set g_gametype %s", type);
-            line[sizeof line - 1] = 0;
-            rcon_send(line, NULL, 0, 3000, 1);
-        }
-        _snprintf(line, sizeof line - 1, "devmap %s", args);
-        line[sizeof line - 1] = 0;
-        rcon_send(line, NULL, 0, 500, 1);
-        /* the map load blocks the server; the answer comes once it is back */
-        if (!rcon_send("mapname", reply, sizeof reply, 40000, 1) || !reply_value(reply, cur_map, sizeof cur_map) ||
-            strcmp(cur_map, args)) {
-            out("devmap: the private server is not on %s (a map that does not exist?)\n", args);
-            goto done;
-        }
+    out("devmap: starting the private server on port %d (%s %s)...\n", port, args, mode);
+    if (!start_private_server(port, args, mode))
+        goto done;
+    for (until = GetTickCount64() + 120000; !alive && GetTickCount64() < until;) {
+        reply[0] = 0;
+        if (rcon_send("mapname", reply, sizeof reply, 1500, 1) && !rcon_reply_rejected(reply))
+            alive = 1;
     }
-    if (!joined_private(port)) {
-        char ini[MAX_PATH], pw[64];
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-        GetPrivateProfileStringA("r1-mod", "rcon_password", "r1modlocal", pw, sizeof pw, ini);
-        private_join("devmap", port, args, type ? type : cur_type[0] ? cur_type : "war",
-                     g_password_override[0] ? g_password_override : pw, NULL, 1);
-    } else {
-        out("devmap: %s loaded on the private server you are in (sv_cheats 1)\n", args);
+    cur_map[0] = 0;
+    if (!alive || !reply_value(reply, cur_map, sizeof cur_map) || strcmp(cur_map, args)) {
+        out("^1devmap: the private server is not on %s within 2 minutes (see its qconsole.log)\n", args);
+        goto done;
     }
+    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    GetPrivateProfileStringA("r1-mod", "rcon_password", "r1modlocal", pw, sizeof pw, ini);
+    private_join("devmap", port, args, mode, g_password_override[0] ? g_password_override : pw, NULL, 1);
 done:
     free(param);
+    InterlockedExchange(&g_private_busy, 0);
     return 0;
 }
 
@@ -811,7 +815,7 @@ static void master_address(char *out, size_t n)
 {
     char ini[MAX_PATH];
     _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "master", "127.0.0.1:20810", out, (DWORD)n, ini);
+    GetPrivateProfileStringA("r1-mod", "master", R1_DEFAULT_MASTER, out, (DWORD)n, ini);
 }
 
 /* the master's verdict on ip:port (its own view of this PC's address): reachable / unreachable / probing / unknown */
@@ -829,7 +833,7 @@ static int master_getreach(int port, char *state, size_t n, char *seen_as, size_
     if (!parse_target(master, &ip, &mport))
         return 0;
     if (!strchr(master, ':'))
-        mport = htons(20810);
+        mport = htons(R1_DEFAULT_MASTER_PORT);
     if ((s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == INVALID_SOCKET)
         return 0;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
@@ -866,6 +870,8 @@ static DWORD WINAPI host_thread(LPVOID param)
         GetPrivateProfileStringA("r1-mod", "private_bind", "127.0.0.1", bind, sizeof bind, ini);
     bind[sizeof bind - 1] = 0;
     master_address(master, sizeof master);
+    if (!match_leave_match("host"))
+        goto done;
     if (g_job) {
         /* one server per game: the earlier devmap / host one goes */
         TerminateJobObject(g_job, 0);
@@ -879,8 +885,11 @@ static DWORD WINAPI host_thread(LPVOID param)
         h->joinpw[0] ? ", join password set" : "");
     if (!start_private_server_opts(port, h->map, h->mode, bind, master, h->joinpw, 0))
         goto done;
-    for (until = GetTickCount64() + 120000; !alive && GetTickCount64() < until;)
-        alive = rcon_send("mapname", reply, sizeof reply, 1500, 1);
+    for (until = GetTickCount64() + 120000; !alive && GetTickCount64() < until;) {
+        reply[0] = 0;
+        if (rcon_send("mapname", reply, sizeof reply, 1500, 1) && !rcon_reply_rejected(reply))
+            alive = 1;
+    }
     cur[0] = 0;
     if (!alive || !reply_value(reply, cur, sizeof cur) || strcmp(cur, h->map)) {
         out("^1host: step 'server start' failed: the server did not answer on %s within 2 minutes (its qconsole.log "
@@ -917,6 +926,7 @@ static DWORD WINAPI host_thread(LPVOID param)
 done:
     SecureZeroMemory(h, sizeof *h);
     free(h);
+    InterlockedExchange(&g_private_busy, 0);
     return 0;
 }
 
@@ -931,9 +941,15 @@ static void __cdecl cmd_host(void)
             "the internet (UDP %d forwarded); password = the join password\n", private_port(), private_port());
         return;
     }
-    h = (struct host_args *)calloc(1, sizeof *h);
-    if (!h)
+    if (InterlockedCompareExchange(&g_private_busy, 1, 0) != 0) {
+        out("^1host: a private server start is already running\n");
         return;
+    }
+    h = (struct host_args *)calloc(1, sizeof *h);
+    if (!h) {
+        InterlockedExchange(&g_private_busy, 0);
+        return;
+    }
     _snprintf(h->map, sizeof h->map - 1, "%s", Cmd_Argv(1));
     _snprintf(h->mode, sizeof h->mode - 1, "war");
     for (i = 2; i < Cmd_Argc(); i++) {
@@ -948,28 +964,44 @@ static void __cdecl cmd_host(void)
     if (h->joinpw[0] && !plain_arg(h->joinpw)) {
         out("^1host: the join password may hold only letters, digits and _-.:\n");
         free(h);
+        InterlockedExchange(&g_private_busy, 0);
         return;
     }
     t = CreateThread(NULL, 0, host_thread, h, 0, NULL);
     if (t)
         CloseHandle(t);
-    else
+    else {
         free(h);
+        InterlockedExchange(&g_private_busy, 0);
+    }
 }
 
 static void __cdecl cmd_devmap(void)
 {
-    char args[112];
+    char args[112], *copy;
     HANDLE t;
     if (Cmd_Argc() < 2 || !plain_name(Cmd_Argv(1)) || (Cmd_Argc() >= 3 && !plain_name(Cmd_Argv(2)))) {
         out("usage: devmap <map> [gametype]   e.g. devmap mp_nuked war (your own private server with sv_cheats 1)\n");
         return;
     }
+    if (InterlockedCompareExchange(&g_private_busy, 1, 0) != 0) {
+        out("^1devmap: a private server start is already running\n");
+        return;
+    }
     _snprintf(args, sizeof args - 1, Cmd_Argc() >= 3 ? "%s %s" : "%s", Cmd_Argv(1), Cmd_Argc() >= 3 ? Cmd_Argv(2) : "");
     args[sizeof args - 1] = 0;
-    t = CreateThread(NULL, 0, private_devmap_thread, _strdup(args), 0, NULL);
+    copy = _strdup(args);
+    if (!copy) {
+        InterlockedExchange(&g_private_busy, 0);
+        return;
+    }
+    t = CreateThread(NULL, 0, private_devmap_thread, copy, 0, NULL);
     if (t)
         CloseHandle(t);
+    else {
+        free(copy);
+        InterlockedExchange(&g_private_busy, 0);
+    }
 }
 
 /* ---- map <map> [mode]: a private match on a server of your own (IW4x's `map`) ----
@@ -1001,6 +1033,8 @@ static DWORD WINAPI map_thread(LPVOID param)
     out("map: a private match on %s %s; the backend starts a server for it\n", a->map, a->mode);
     if (g_orig_preload)
         devmap_expect_room(a->map, a->mode);
+    if (!match_leave_match("map"))
+        goto done;
     if (!match_room_leave("map"))
         goto done;
     if (g_orig_preload && !devmap_preload(a->map, a->mode)) {
@@ -1076,8 +1110,8 @@ void rcon_register(void)
         if (!g_orig_preload)
             g_orig_preload = (preload_fn)orig2; /* site 2 alone patched: it still needs the original */
         if (!patch_call(VA_GS_SITE, VA_GS_LOAD, (void *)gs_load_hook, (void **)&g_orig_gs_load))
-            out("r1-mod: devmap gamestate hook not installed (devmap may end in error 181)\n");
+            out(BRAND_LOG_PREFIX "devmap gamestate hook not installed (devmap may end in error 181)\n");
         if (sites != 2)
-            out("r1-mod: devmap room preload hook: %d of 2 sites (devmap may end in error 181)\n", sites);
+            out(BRAND_LOG_PREFIX "devmap room preload hook: %d of 2 sites (devmap may end in error 181)\n", sites);
     }
 }

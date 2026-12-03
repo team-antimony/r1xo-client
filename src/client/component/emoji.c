@@ -217,5 +217,5 @@ void emoji_register(void)
         g_hooked = 0;
     }
     if (!g_hooked)
-        out("r1-mod: 3.19 chat window call not recognised, chat emojis are off\n");
+        out(BRAND_LOG_PREFIX "3.19 chat window call not recognised, chat emojis are off\n");
 }

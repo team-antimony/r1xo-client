@@ -26,7 +26,7 @@ DWORD *import_slot_319(unsigned slot_va, unsigned call_va)
     DWORD *slot = (DWORD *)A(slot_va);
     /* FF 15 imm32: call dword ptr [slot] */
     if (call[0] != 0xFF || call[1] != 0x15 || *(const DWORD *)(call + 2) != (DWORD)(uintptr_t)slot || !*slot) {
-        out("r1-mod: no call through the import slot 0x%x at 0x%x (bytes %02x %02x %02x %02x %02x %02x)\n", slot_va,
+        out(BRAND_LOG_PREFIX "no call through the import slot 0x%x at 0x%x (bytes %02x %02x %02x %02x %02x %02x)\n", slot_va,
             call_va, call[0], call[1], call[2], call[3], call[4], call[5]);
         return NULL;
     }

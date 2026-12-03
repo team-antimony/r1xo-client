@@ -352,10 +352,13 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                     generate = None
                     if self.client_version == 220:
                         from .motd import BROADCAST_NAME, MOTD_NAME, debug_broadcast, debug_motd
-                        generate = {MOTD_NAME: lambda: debug_motd(player=player, client_version=self.client_version,
-                                                                  game_server=self.server.game_server or (
-                                                                      'on demand' if custom_games(self.server) else None)),
-                                    BROADCAST_NAME: debug_broadcast}
+                        from .publisher319 import PUBLISHER_319_GENERATORS
+                        generate = dict(PUBLISHER_319_GENERATORS)
+                        generate[MOTD_NAME] = lambda: debug_motd(
+                            player=player, client_version=self.client_version,
+                            game_server=self.server.game_server or (
+                                'on demand' if custom_games(self.server) else None))
+                        generate[BROADCAST_NAME] = debug_broadcast
                     results, note = publisher_file_reply(args, root, generate=generate)
                     event('publisher_file_served', player=player.name, **note)
                 elif service == PROFILES_SERVICE and getattr(self, 'client_version', 210) == 220 and                         task in (GET_PUBLIC_INFOS_TASK, SET_PUBLIC_INFO_TASK):
@@ -422,17 +425,12 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                         flat = mm.flatten_room_parts(parts)
                         for type_id, m in flat:
                             if type_id == mm.CONFIG_TYPE_ID:
-                                # the room's own map / mode (the 21/12 session record can lag behind it)
+                                # the room's own map / mode (the 21/12 session record can lag behind it).
+                                # Never spawn the on-demand server here: wait until the player hits Ready (21/5).
                                 choice = mm.room_choice(m)
                                 if choice:
                                     self.room_choice = choice
                                     event('room_choice', player=player.name, map=choice[0], mode=choice[1])
-                                    # Pre-warm the on-demand custom server in the background while the host is still
-                                    # in the lobby, so 21/5 answers well within the client's ~25 s search timeout.
-                                    custom = custom_games(self.server)
-                                    if (custom is not None and not self.server.game_server
-                                            and not self._private_override() and not custom_record(self.server)):
-                                        custom.prewarm(choice[0], choice[1])
                             elif type_id == mm.STARTGAME_TYPE_ID:
                                 # the host's StartGame (after mmstart/mmban): the room service delivers it to the
                                 # members, the host included, and that is what makes the client join
@@ -590,6 +588,14 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 return (), []
             loaded = getattr(self, 'prepared', None) == (start['map'], start['gametype'])
             commands = mm.mmstart_commands(start, load_map=not loaded)
+            room_opts = getattr(self.server, 'custom_room_options', None) or {}
+            if room_opts:
+                if 'bots' in room_opts:
+                    commands.append('set scr_codol_bots %d' % int(room_opts['bots']))
+                if 'botfill' in room_opts:
+                    commands.append('set scr_codol_botfill %d' % int(room_opts['botfill']))
+                if room_opts.get('bot_difficulty') in ('recruit', 'regular', 'hardened', 'veteran'):
+                    commands.append('set sv_botDifficulty %s' % room_opts['bot_difficulty'])
             sent = [mm.send_rcon(match, rcon_password, line) for line in commands] if match else []
             event('match_start_applied', player=player.name, host='%s:%d' % match if match else None,
                   gametype=start['gametype'], map=start['map'], timelimit=start['timelimit'],
@@ -703,8 +709,9 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             if on_demand and map_name and mode:
                 # the room's own server: started (or reused) with the room's map and mode
                 started = time.monotonic()
+                room_opts = getattr(self.server, 'custom_room_options', None) or {}
                 try:
-                    (ip, port), rcon_password, state = custom.ensure(map_name, mode)
+                    (ip, port), rcon_password, state = custom.ensure(map_name, mode, cheats=bool(room_opts.get('cheats')))
                 except RuntimeError as exc:
                     event('server_prepared', player=player.name, host='%s:%d' % custom.addr, map=map_name, mode=mode,
                           state='failed', reason=str(exc), seconds=round(time.monotonic() - started, 1))

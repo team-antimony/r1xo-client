@@ -20,7 +20,7 @@ static int jnz_to_jmp(unsigned va)
     if (p[0] == 0xEB)
         return 1;
     if (p[0] != 0x75) {
-        out("r1-mod: intro: site 0x%06x is %02x, not 0x75/0xEB (code not unpacked there yet?)\n", va, p[0]);
+        out(BRAND_LOG_PREFIX "intro: site 0x%06x is %02x, not 0x75/0xEB (code not unpacked there yet?)\n", va, p[0]);
         return 0;
     }
     if (!VirtualProtect(p, 1, PAGE_EXECUTE_READWRITE, &old))
@@ -53,7 +53,7 @@ int intro_install(int force_319)
 void intro_report(int patched)
 {
     if (patched == 2)
-        out("r1-mod: start-up logo videos skipped\n");
+        out(BRAND_LOG_PREFIX "start-up logo videos skipped\n");
     else if (patched >= 0)
-        out("r1-mod: logo video test not recognised at %d of 2 sites, the videos may still play\n", 2 - patched);
+        out(BRAND_LOG_PREFIX "logo video test not recognised at %d of 2 sites, the videos may still play\n", 2 - patched);
 }

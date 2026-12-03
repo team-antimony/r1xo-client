@@ -210,7 +210,7 @@ static unsigned char *build_clip(const char *name, const unsigned char *d, size_
     h[29] = 0; /* isDefault */
     return h;
 fail:
-    out("r1-mod: quick clip %s does not rebuild (at byte %u of %u)\n", name, (unsigned)pos, (unsigned)n);
+    out(BRAND_LOG_PREFIX "quick clip %s does not rebuild (at byte %u of %u)\n", name, (unsigned)pos, (unsigned)n);
     return NULL; /* allocations made so far are left: this only happens with a damaged bundle */
 }
 
@@ -237,7 +237,7 @@ static int load_bundle(const char *file)
     if (!f)
         return 0;
     if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "R1XA", 4) || fread(hdr, 1, 8, f) != 8 || rd32(hdr) != 1) {
-        out("r1-mod: %s is not an R1XA v1 bundle\n", path);
+        out(BRAND_LOG_PREFIX "%s is not an R1XA v1 bundle\n", path);
         fclose(f);
         return 0;
     }
@@ -282,7 +282,7 @@ static int load_bundle(const char *file)
     }
     free(data);
     fclose(f);
-    out("r1-mod: %d clip(s) built from %s\n", g_bundle_n - before, path);
+    out(BRAND_LOG_PREFIX "%d clip(s) built from %s\n", g_bundle_n - before, path);
     return g_bundle_n - before;
 }
 
@@ -612,7 +612,7 @@ static int repair_set(unsigned char *anims)
                 if (at <= MAX_REPAIRED)
                     g_repaired_clips[at - 1] = parts;
                 if (at <= 32)
-                    out("r1-mod: %s missing, plays %s\n", have, clip_name(fixed));
+                    out(BRAND_LOG_PREFIX "%s missing, plays %s\n", have, clip_name(fixed));
             }
             idle |= slot == 1;
         }
@@ -807,18 +807,18 @@ static void __cdecl cmd_cx_swapstyle(void)
                                                 "Staged reloads keep one clip family: 1 on, 0 stock QA (set by the server)");
         if (!g_style || !install_detour()) {
             g_installed = -1;
-            out("r1-mod: weapon swap style not installed (dvar or clip player not recognised)\n");
+            out(BRAND_LOG_PREFIX "weapon swap style not installed (dvar or clip player not recognised)\n");
             return;
         }
         g_installed = 1;
         load_bundle("iw4_quick_xanims.bin");
         if (load_bundle("r1_xanims_319.bin")) {
             if (!install_dispatch_hook())
-                out("r1-mod: inspect off (view-weapon anim dispatcher not recognised)\n");
+                out(BRAND_LOG_PREFIX "inspect off (view-weapon anim dispatcher not recognised)\n");
             else if (!install_inspect_key())
-                out("r1-mod: inspect key not hooked (bind handler not recognised); use cx_inspect\n");
+                out(BRAND_LOG_PREFIX "inspect key not hooked (bind handler not recognised); use cx_inspect\n");
         }
-        out("r1-mod: weapon swap style ready (bg_weaponSwapStyle)\n");
+        out(BRAND_LOG_PREFIX "weapon swap style ready (bg_weaponSwapStyle)\n");
         return;
     }
     if (g_installed <= 0) {

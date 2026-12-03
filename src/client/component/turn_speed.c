@@ -65,7 +65,7 @@ void turn_speed_load_config(void)
             float value = (float)atof(text);
             if (value >= 0.0f && value <= TURN_SPEED_LIMIT) {
                 g_turn[i].value = value;
-                out("r1-mod: %s %g from r1-mod.ini\n", g_turn[i].what, (double)value);
+                out(BRAND_LOG_PREFIX "%s %g from r1-mod.ini\n", g_turn[i].what, (double)value);
             }
         }
     }
@@ -107,7 +107,7 @@ static void turn_command(int i)
         return;
     }
     out("%s %g degrees per second (dvar %s, default 140)%s\n", g_turn[i].what, (double)value, g_turn[i].dvar,
-        g_turn[i].value >= 0.0f ? ", kept by r1-mod and saved to r1-mod.ini" : ", the game's own setting");
+        g_turn[i].value >= 0.0f ? ", kept by " BRAND_NAME " and saved to r1-mod.ini" : ", the game's own setting");
 }
 
 static void __cdecl cmd_cx_yawspeed(void)

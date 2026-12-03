@@ -3,7 +3,7 @@
 newoption {
 	trigger = "dll-prefix",
 	value = "PREFIX",
-	description = "Prefix for the DLL name (e.g. dev1_ while r1-mod.dll is loaded in the game)"
+	description = "Prefix for the DLL name (e.g. dev1_ while r1xo.dll is loaded in the game)"
 }
 
 workspace "r1-mod"
@@ -64,40 +64,44 @@ project "imgui"
 	files { "deps/imgui/*.cpp", "deps/imgui/*.h" }
 	includedirs { "deps/imgui" }
 
--- r1-mod.dll: injected into codoMP_client_shipRetail_loosefs_v2.exe by the launcher
+-- r1xo.dll: injected into codoMP_client_shipRetail_loosefs_v2.exe by the launcher
 project "client"
 	kind "SharedLib"
 	language "C++"
-	targetname((_OPTIONS["dll-prefix"] or "") .. "r1-mod")
-	files { "src/client/**.c", "src/client/**.cpp", "src/client/**.h", "src/common/**.h" }
+	targetname((_OPTIONS["dll-prefix"] or "") .. "r1xo")
+	files { "src/client/**.c", "src/client/**.cpp", "src/client/**.h", "src/client/**.rc", "src/common/**.h" }
 	includedirs { "src/client", "src/common", "deps/imgui", "build" }
-	links { "imgui", "ws2_32", "user32", "version" }
+	links { "imgui", "ws2_32", "user32", "version", "winhttp", "bcrypt" }
 	-- private\ is a separate repository (git-ignored, never exported); built in when it is there
 	if os.isdir("private/src") then
 		files { "private/src/**.c", "private/src/**.h" }
 		defines { "R1_PRIVATE" }
 	end
-	-- GSC mods for cx_mod (src\client\component\mod.c) go next to the DLL
-	-- azza and codol_prodiigy_v1 build on r1dbg through their mod.ini (requires=r1dbg): cx_mod layers them on the server
-	-- and nothing is copied between folders. mods\codjumper still carries its own copy of r1dbg (below)
-	postbuildcommands {
-		'{COPYDIR} "%{wks.location}/../mods" "%{cfg.targetdir}/mods"',
-		-- mods\codjumper does the same
-		'{COPYDIR} "%{wks.location}/../mods/r1dbg/maps" "%{cfg.targetdir}/mods/codjumper/maps"',
-		'{COPYFILE} "%{wks.location}/../mods/codjumper/maps/mp/gametypes/_r1_main.gsc" "%{cfg.targetdir}/mods/codjumper/maps/mp/gametypes/_r1_main.gsc"',
-	}
+	-- GSC mods for cx_mod (src\client\component\mod.c) go next to the DLL.
+	-- Production (Release) ships only r1dbg; Debug keeps experimental/dev mods alongside it.
+	filter "configurations:Release"
+		postbuildcommands {
+			'{COPYDIR} "%{wks.location}/../mods/r1dbg" "%{cfg.targetdir}/mods/r1dbg"',
+		}
+	filter "configurations:Debug"
+		postbuildcommands {
+			'{COPYDIR} "%{wks.location}/../mods" "%{cfg.targetdir}/mods"',
+			'{COPYDIR} "%{wks.location}/../mods/r1dbg/maps" "%{cfg.targetdir}/mods/codjumper/maps"',
+			'{COPYFILE} "%{wks.location}/../mods/codjumper/maps/mp/gametypes/_r1_main.gsc" "%{cfg.targetdir}/mods/codjumper/maps/mp/gametypes/_r1_main.gsc"',
+		}
+	filter {}
 
--- r1-mod.exe: starts the backend and the game, injects r1-mod.dll at the entry point. A console program on purpose:
+-- r1xo.exe: starts the backend and the game, installs the guard DLLs that load r1xo.dll in-process. A console program on purpose:
 -- from a terminal it launches as before; double-clicked (its own console) it frees the console and opens gui.c
 project "launcher"
 	kind "ConsoleApp"
 	language "C"
-	targetname "r1-mod"
+	targetname "r1xo"
 	files { "src/launcher/**.c", "src/launcher/**.h", "src/launcher/**.rc", "src/common/**.h" }
 	includedirs { "src/common", "build" }
 	links { "ws2_32" }
 	-- the DLL and the exe share a target name and folder; keep their debug databases apart
-	symbolspath "%{cfg.targetdir}/r1-mod-launcher.pdb"
+	symbolspath "%{cfg.targetdir}/r1xo-launcher.pdb"
 	postbuildcommands {
 		'{COPYDIR} "%{wks.location}/../assets/launcher" "%{cfg.targetdir}/skins"',
 	}
@@ -107,6 +111,14 @@ project "iips"
 	kind "SharedLib"
 	language "C"
 	targetname "r1-iips"
-	files { "src/iips/**.c", "src/common/inject.h" }
+	files { "src/iips/**.c" }
 	includedirs { "src/common", "build" }
 	links { "advapi32" }
+
+-- r1-version.dll: installed as <game>\version.dll and <game>\IIPS\version.dll; forwards all VERSION.dll
+-- exports to the system module and loads r1-iips.dll + r1xo.dll into the game / IIPSHostApp before entry
+project "versionproxy"
+	kind "SharedLib"
+	language "C"
+	targetname "r1-version"
+	files { "src/versionproxy/**.c", "src/versionproxy/**.def" }

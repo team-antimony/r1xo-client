@@ -42,7 +42,7 @@ static int set_cschk(int off)
 void checksum_startup(void)
 {
     if (!set_cschk(1))
-        out("r1-mod: configstring checksum compare not recognised, cx_cs unavailable\n");
+        out(BRAND_LOG_PREFIX "configstring checksum compare not recognised, cx_cs unavailable\n");
 }
 
 /* cx_cs [0|1]   configstring checksum check off (1, default) or on (0); prints the client's value */
@@ -164,7 +164,7 @@ static int ncs319_dump(int force)
             g_ncs319_have_last = 1;
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
-        out("r1-mod: 3.19 %s net-const configstrings: %d string(s) to r1-mod_ncs319%s.tsv, types to "
+        out(BRAND_LOG_PREFIX "3.19 %s net-const configstrings: %d string(s) to r1-mod_ncs319%s.tsv, types to "
             "r1-mod_cstypes319%s.bin, checksum %u%s", g_ncs319_lobby ? "lobby" : "gamestate", rows, suffix, suffix,
             checksum, ok ? "" : " (a read faulted; the files are incomplete)");
         if (changed >= 0)
@@ -273,7 +273,7 @@ static int weappredict_from_serverinfo(void)
     s = strstr(info, key);
     if (s) native = s[strlen(key)] == '1';
     if (InterlockedExchange(&g_weappredict, native ? 0 : 1) != (native ? 0 : 1))
-        out("r1-mod: cx_weappredict %d (server %s 3.19's own weapon code)\n", native ? 0 : 1, native ? "runs" : "does not run");
+        out(BRAND_LOG_PREFIX "cx_weappredict %d (server %s 3.19's own weapon code)\n", native ? 0 : 1, native ? "runs" : "does not run");
     return 1;
 }
 
@@ -346,12 +346,12 @@ static int __cdecl cs319_rejected(unsigned index, unsigned category)
 {
     if (g_cs_accept) {
         InterlockedIncrement(&g_cs_accepted);
-        out("r1-mod: 3.19 gamestate: the server sent configstring %u, which this client holds as a net-const "
+        out(BRAND_LOG_PREFIX "3.19 gamestate: the server sent configstring %u, which this client holds as a net-const "
             "(category %u %s); kept the server's string and went on (cx_csaccept)\n", index, category,
             category < NCS319_CATEGORIES ? g_ncs319_names[category] : "?");
         return 1;
     }
-    out("r1-mod: 3.19 gamestate rejected: the server sent configstring %u, which this client holds as a net-const "
+    out(BRAND_LOG_PREFIX "3.19 gamestate rejected: the server sent configstring %u, which this client holds as a net-const "
         "(category %u %s)\n", index, category,
         category < NCS319_CATEGORIES ? g_ncs319_names[category] : "?");
     return 0;
@@ -433,6 +433,74 @@ static volatile LONG g_weappredict = 1;
 static volatile LONG g_wlog;
 static FILE *g_wlog_file;
 
+/* cx_predlog [0|1|status]: opt-in full playerState_t prediction-error telemetry (r1-mod_predlog.tsv).
+ * Logs every movement/weapon/view field where retail 3.19 client prediction disagrees with the
+ * authoritative server snapshot, plus per-field mismatch counters printed on `cx_predlog status` or `0`. */
+static volatile LONG g_predlog;
+static FILE *g_predlog_file;
+static LONG g_predlog_faults;
+static LONG g_predlog_snaps;
+
+struct pred_field_desc {
+    const char *name;
+    unsigned short off;
+    unsigned char is_float;
+    float eps;
+};
+
+static const struct pred_field_desc g_pred_fields[] = {
+    { "pm_type",              4,    0, 0.0f },
+    { "pm_time",              8,    0, 0.0f },
+    { "pm_flags",             12,   0, 0.0f },
+    { "otherFlags",           16,   0, 0.0f },
+    { "bobCycle",             44,   0, 0.0f },
+    { "origin_x",             48,   1, 0.5f },
+    { "origin_y",             52,   1, 0.5f },
+    { "origin_z",             56,   1, 0.5f },
+    { "vel_x",                60,   1, 1.0f },
+    { "vel_y",                64,   1, 1.0f },
+    { "vel_z",                68,   1, 1.0f },
+    { "gravity",              164,  0, 0.0f },
+    { "speed",                168,  0, 0.0f },
+    { "groundEntityNum",      192,  0, 0.0f },
+    { "legsAnim",             220,  0, 0.0f },
+    { "torsoTimer",           224,  0, 0.0f },
+    { "torsoAnim",            228,  0, 0.0f },
+    { "eFlags",               260,  0, 0.0f },
+    { "eventSequence",        264,  0, 0.0f },
+    { "clientNum",            344,  0, 0.0f },
+    { "viewHeightTarget",     364,  0, 0.0f },
+    { "viewHeightCurrent",    368,  1, 0.25f },
+    { "viewHeightLerpTime",   372,  0, 0.0f },
+    { "viewHeightLerpTarget", 376,  0, 0.0f },
+    { "health",               420,  0, 0.0f },
+    { "max_health",           428,  0, 0.0f },
+    { "armor",                436,  0, 0.0f },
+    { "proneDirection",       488,  1, 0.5f },
+    { "mantleTransIndex",     692,  0, 0.0f },
+    { "mantleFlags",          696,  0, 0.0f },
+    { "weapAnim0",            700,  0, 0.0f },
+    { "weaponTime0",          704,  0, 0.0f },
+    { "weaponDelay0",         708,  0, 0.0f },
+    { "restrictKick0",        712,  0, 0.0f },
+    { "weaponState0",         716,  0, 0.0f },
+    { "fireLatch0",           720,  0, 0.0f },
+    { "shotCount0",           724,  0, 0.0f },
+    { "weapAnim1",            728,  0, 0.0f },
+    { "weaponTime1",          732,  0, 0.0f },
+    { "weaponDelay1",         736,  0, 0.0f },
+    { "weaponState1",         744,  0, 0.0f },
+    { "offHandIndex",         996,  0, 0.0f },
+    { "weapon",               1016, 0, 0.0f },
+    { "weapFlags",            1024, 0, 0.0f },
+    { "fWeaponPosFrac",       1028, 1, 0.02f },
+    { "aimSpreadScale",       1032, 1, 0.5f },
+    { "dualWield",            1048, 0, 0.0f },
+    { "meleeChargeTime",      1396, 0, 0.0f },
+};
+#define PRED_FIELD_COUNT (sizeof(g_pred_fields) / sizeof(g_pred_fields[0]))
+static LONG g_pred_mismatch_counts[PRED_FIELD_COUNT];
+
 /* The row is built in a local buffer first and written with one fwrite + fflush: on 2026-11-17 23:36 the file was
  * opened and stayed at 0 bytes for a whole session (a fault part-way through the many fprintf calls, swallowed by
  * the hook's __except, left the header and every row unflushed). The ADS fraction is printed as integer
@@ -511,10 +579,121 @@ static void wlog_snapshot(const unsigned char *snap_ps, const unsigned char *pre
     fflush(g_wlog_file);
 }
 
+static void predlog_snapshot(const unsigned char *snap_ps, const unsigned char *pred)
+{
+    char row[2048];
+    int len = 0, diffs = 0;
+    unsigned i;
+    if (!g_predlog_file) {
+        char path[MAX_PATH];
+        _snprintf(path, sizeof path, "%sr1-mod_predlog.tsv", g_dir);
+        path[sizeof path - 1] = 0;
+        if (!(g_predlog_file = fopen(path, "w")))
+            return;
+        fputs("tick\tsnap_cmdtime\tpred_cmdtime\tdiff_count\tmismatches\n", g_predlog_file);
+        fflush(g_predlog_file);
+    }
+    InterlockedIncrement(&g_predlog_snaps);
+    __try {
+        len = wlog_append(row, len, sizeof row, "%lu\t%d\t%d\t", (unsigned long)GetTickCount(),
+                          *(const int *)snap_ps, *(const int *)pred);
+        {
+            char diff_buf[1600];
+            int dlen = 0;
+            diff_buf[0] = 0;
+            for (i = 0; i < PRED_FIELD_COUNT; i++) {
+                const struct pred_field_desc *d = &g_pred_fields[i];
+                if (d->is_float) {
+                    float a = *(const float *)(snap_ps + d->off);
+                    float b = *(const float *)(pred + d->off);
+                    float delta = a - b;
+                    if (delta < 0.0f) delta = -delta;
+                    if (delta > d->eps) {
+                        int ai = (int)(a * 1000.0f + (a < 0 ? -0.5f : 0.5f));
+                        int bi = (int)(b * 1000.0f + (b < 0 ? -0.5f : 0.5f));
+                        InterlockedIncrement(&g_pred_mismatch_counts[i]);
+                        diffs++;
+                        dlen = wlog_append(diff_buf, dlen, sizeof diff_buf, "%s%s=%s%d.%03d/%s%d.%03d",
+                                           diffs > 1 ? " " : "", d->name,
+                                           ai < 0 ? "-" : "", abs(ai) / 1000, abs(ai) % 1000,
+                                           bi < 0 ? "-" : "", abs(bi) / 1000, abs(bi) % 1000);
+                    }
+                } else {
+                    int a = *(const int *)(snap_ps + d->off);
+                    int b = *(const int *)(pred + d->off);
+                    if (a != b) {
+                        InterlockedIncrement(&g_pred_mismatch_counts[i]);
+                        diffs++;
+                        dlen = wlog_append(diff_buf, dlen, sizeof diff_buf, "%s%s=%d/%d",
+                                           diffs > 1 ? " " : "", d->name, a, b);
+                    }
+                }
+            }
+            if (!diffs)
+                return;
+            len = wlog_append(row, len, sizeof row, "%d\t%s\n", diffs, diff_buf);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (InterlockedIncrement(&g_predlog_faults) == 1)
+            out("cx_predlog: a row faulted (0x%08X); later faults are counted silently\n", GetExceptionCode());
+        return;
+    }
+    if (len > (int)sizeof row) len = sizeof row;
+    fwrite(row, 1, (size_t)len, g_predlog_file);
+    fflush(g_predlog_file);
+}
+
+static void predlog_print_summary(void)
+{
+    unsigned i;
+    int any = 0;
+    out("cx_predlog: %ld snapshots sampled\n", g_predlog_snaps);
+    for (i = 0; i < PRED_FIELD_COUNT; i++) {
+        if (g_pred_mismatch_counts[i] > 0) {
+            out("  %-22s (+0x%03X): %ld mismatches\n",
+                g_pred_fields[i].name, g_pred_fields[i].off, g_pred_mismatch_counts[i]);
+            any = 1;
+        }
+    }
+    if (!any)
+        out("  (0 field mismatches recorded)\n");
+}
+
+static void __cdecl cmd_cx_predlog(void)
+{
+    if (Cmd_Argc() >= 2) {
+        const char *arg = Cmd_Argv(1);
+        if (!_stricmp(arg, "status")) {
+            predlog_print_summary();
+            return;
+        }
+        if (!_stricmp(arg, "clear")) {
+            memset((void *)g_pred_mismatch_counts, 0, sizeof g_pred_mismatch_counts);
+            InterlockedExchange(&g_predlog_snaps, 0);
+            out("cx_predlog: counters cleared\n");
+            return;
+        }
+        if (atoi(arg) != 0) {
+            memset((void *)g_pred_mismatch_counts, 0, sizeof g_pred_mismatch_counts);
+            InterlockedExchange(&g_predlog_snaps, 0);
+            InterlockedExchange(&g_predlog, 1);
+        } else {
+            InterlockedExchange(&g_predlog, 0);
+            if (g_predlog_file) {
+                fclose(g_predlog_file);
+                g_predlog_file = NULL;
+            }
+            predlog_print_summary();
+        }
+    }
+    out("cx_predlog: %s (r1-mod_predlog.tsv: playerState_t prediction diffs vs server snapshots)\n",
+        g_predlog ? "on" : "off");
+}
+
 static void __cdecl ps319_keep_weapon(unsigned char *snap_ps)
 {
     unsigned char *pred;
-    if (!g_wlog && !g_weappredict)
+    if (!g_wlog && !g_predlog && !g_weappredict)
         return;
     __try {
         unsigned key_index = *(const unsigned *)A(0x82C3B58u);
@@ -523,10 +702,12 @@ static void __cdecl ps319_keep_weapon(unsigned char *snap_ps)
         if (!snap_ps || key_index > 7)
             return;
         pred = (unsigned char *)(((const unsigned *)A(0x1C1D188u))[key_index] ^ 0xFBB2C97Au);
-        if (!pred || IsBadReadPtr(pred, 0x500))
+        if (!pred || IsBadReadPtr(pred, 0x580))
             return;
         if (g_wlog)
             wlog_snapshot(snap_ps, pred);
+        if (g_predlog)
+            predlog_snapshot(snap_ps, pred);
         if (!g_weappredict)
             return;
         if (*(const int *)(pred + PS319_WEAPON) != *(const int *)(snap_ps + PS319_WEAPON) ||
@@ -1032,7 +1213,7 @@ static void __cdecl cmd_cx_weaptimes319(void)
         apath[sizeof apath - 1] = 0;
         anims = fopen(apath, "wb");
     }
-    fprintf(f, "# CoD Online 3.19.26.22 weapon timings (ms), r1-mod cx_weaptimes319; QA's columns at 3.19 offsets:");
+    fprintf(f, "# CoD Online 3.19.26.22 weapon timings (ms), " BRAND_NAME " cx_weaptimes319; QA's columns at 3.19 offsets:");
     for (i = 0; i < (int)(sizeof g_wt319 / sizeof g_wt319[0]); i++)
         fprintf(f, " %s=%u", g_wt319[i].name, g_wt319[i].off319);
     fprintf(f, "\nid\tname");
@@ -1558,15 +1739,15 @@ void checksum_install_319(void)
     void *orig = NULL;
     int a, b;
     if (!install_hudname_guard())
-        out("r1-mod: 3.19 HUD weapon-name site not recognised; an unregistered weapon can still crash the HUD\n");
+        out(BRAND_LOG_PREFIX "3.19 HUD weapon-name site not recognised; an unregistered weapon can still crash the HUD\n");
     if (!install_scorebar_guard())
-        out("r1-mod: 3.19 score bar site not recognised; without a score limit the bars run past the HUD\n");
+        out(BRAND_LOG_PREFIX "3.19 score bar site not recognised; without a score limit the bars run past the HUD\n");
     /* both sites call the same function: the original is set before either call can reach the hook */
     g_orig_ncs_build = (void *)A(EA319_NCS_BUILD);
     a = patch_call(EA319_NCS_BUILD_SITE1, EA319_NCS_BUILD, (void *)ncs_build_hook_gamestate, &orig);
     b = patch_call(EA319_NCS_BUILD_SITE2, EA319_NCS_BUILD, (void *)ncs_build_hook_lobby, &orig);
     if (!a || !b)
-        out("r1-mod: 3.19 net-const build calls not recognised (%d/%d); the tables are not dumped\n", a, b);
+        out(BRAND_LOG_PREFIX "3.19 net-const build calls not recognised (%d/%d); the tables are not dumped\n", a, b);
     g_orig_ncs_clear = (void *)A(EA319_NCS_CLEAR);
     g_cs_store_path = A(EA319_CS_STORE_PATH);
     {
@@ -1578,12 +1759,12 @@ void checksum_install_319(void)
         const unsigned char *sp = (const unsigned char *)g_cs_store_path; /* push edi; mov edi, eax */
         if (sp[0] != 0x57 || sp[1] != 0x8B || sp[2] != 0xF8) {
             g_cs_accept = 0;
-            out("r1-mod: 3.19 gamestate store path not recognised; cx_csaccept off\n");
+            out(BRAND_LOG_PREFIX "3.19 gamestate store path not recognised; cx_csaccept off\n");
         }
     }
     cs319_runtime_check(g_cs_accept);
     if (!patch_call(EA319_CS_REJECT_SITE, EA319_NCS_CLEAR, (void *)cs_reject_hook, &orig))
-        out("r1-mod: 3.19 gamestate reject call not recognised; a rejected slot is not named\n");
+        out(BRAND_LOG_PREFIX "3.19 gamestate reject call not recognised; a rejected slot is not named\n");
     command_add("cx_ncs319", cmd_cx_ncs319);
     command_add("cx_csaccept", cmd_cx_csaccept);
     command_add("cx_csget", cmd_cx_csget);
@@ -1595,6 +1776,7 @@ void checksum_install_319(void)
     command_add("cx_weapdefidx319", cmd_cx_weapdefidx319);
     command_add("cx_weappredict", cmd_cx_weappredict);
     command_add("cx_wlog", cmd_cx_wlog);
+    command_add("cx_predlog", cmd_cx_predlog);
     command_add("cx_action319", cmd_cx_action319);
     command_add("cx_attach319", cmd_cx_attach319);
     command_add("cx_market319", cmd_cx_market319);
@@ -1603,5 +1785,5 @@ void checksum_install_319(void)
     command_add("cx_anims319", cmd_cx_anims319);
     g_orig_ps_read = (void *)A(EA319_PS_READ);
     if (!patch_call(EA319_PS_READ_SITE, EA319_PS_READ, (void *)ps_read_hook, &orig))
-        out("r1-mod: 3.19 player-state reader call not recognised; cx_weappredict unavailable\n");
+        out(BRAND_LOG_PREFIX "3.19 player-state reader call not recognised; cx_weappredict unavailable\n");
 }

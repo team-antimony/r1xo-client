@@ -1,11 +1,10 @@
 <#
     Copies a finished build into a folder a launcher runs from (build.bat deploy).
 
-    Not needed for the usual setup: the launcher stages copies of its DLLs in %LOCALAPPDATA%\r1-mod\run\ and injects
-    those, so r1-mod.exe can run from build\bin\Win32\Release\ with game_dir_319 pointing at the install, and no DLL
-    is put in the game folder. Use this only for a launcher that lives in another folder (stage_dll=0 loads the DLLs
-    next to the exe).
-    This copies r1-mod.dll, r1-mod.exe, r1-iips.dll and the launcher skins folder. r1-mod.ini, the log and the data files r1-mod writes
+    Not needed for the usual setup: r1xo.exe runs from build\bin\Win32\Release\ with game_dir_319 pointing at the
+    install, and installs r1-version.dll as <game>\version.dll and <game>\IIPS\version.dll at launch. Use this only
+    for a launcher that lives in another folder.
+    This copies r1xo.dll, r1xo.exe, r1-iips.dll, r1-version.dll and the launcher skins folder. r1-mod.ini, the log and the data files r1-mod writes
     next to the DLL stay as they are.
 
     Target: -Target, else game_dir_319 in build\bin\Win32\Release\r1-mod.ini.
@@ -20,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 function Fail([string] $why) { Write-Host "deploy: $why" -ForegroundColor Red; exit 1 }
 $repo = Split-Path -Parent $PSScriptRoot
 $bin = Join-Path $repo "build\bin\Win32\$Config"
-$files = 'r1-mod.dll', 'r1-mod.exe', 'r1-iips.dll'
+$files = 'r1xo.dll', 'r1xo.exe', 'r1-iips.dll', 'r1-version.dll'
 
 if (-not $Target) {
     $ini = Join-Path $bin 'r1-mod.ini'
@@ -40,11 +39,11 @@ foreach ($f in $files) {
     if (-not (Test-Path (Join-Path $bin $f))) { Fail "not built: $bin\$f" }
 }
 
-# the game holds r1-mod.dll while it runs; check before touching anything
-$dll = Join-Path $Target 'r1-mod.dll'
+# the game holds r1xo.dll while it runs; check before touching anything
+$dll = Join-Path $Target 'r1xo.dll'
 if (Test-Path $dll) {
     try { $s = [IO.File]::Open($dll, 'Open', 'ReadWrite', 'None'); $s.Close() }
-    catch { Fail "the game is running (r1-mod.dll in $Target is in use); close it and run build.bat deploy again" }
+    catch { Fail "the game is running (r1xo.dll in $Target is in use); close it and run build.bat deploy again" }
 }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -65,7 +64,7 @@ foreach ($f in $files) {
     Write-Host ("  {0} -> {1} ({2:N0} bytes)" -f $f, $Target, (Get-Item $dst).Length)
     $copied++
 }
-# the launcher skins (loose BMPs + CREDITS.md beside r1-mod.exe); fall back to assets\launcher if missing in bin
+# the launcher skins (loose BMPs + CREDITS.md beside r1xo.exe); fall back to assets\launcher if missing in bin
 $skinSrc = Join-Path $bin "skins"
 if (-not (Test-Path $skinSrc)) { $skinSrc = Join-Path $repo "assets\launcher" }
 if (Test-Path $skinSrc) {

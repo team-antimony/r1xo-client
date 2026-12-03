@@ -21,7 +21,7 @@ static volatile LONG g_skipped;
 static void __cdecl note_skip(void)
 {
     if (InterlockedIncrement(&g_skipped) <= 3)
-        out("r1-mod: an effect with no definition on this client was skipped (the server's effect index is not "
+        out(BRAND_LOG_PREFIX "an effect with no definition on this client was skipped (the server's effect index is not "
             "registered here; it used to crash at 0x4DAE7D)\n");
 }
 
@@ -56,7 +56,7 @@ static volatile LONG g_trace_skipped;
 static void __cdecl note_trace_skip(unsigned index)
 {
     if (InterlockedIncrement(&g_trace_skipped) <= 3)
-        out("r1-mod: a trace against brush model *%u was skipped; this client's collision map has %u (it used to "
+        out(BRAND_LOG_PREFIX "a trace against brush model *%u was skipped; this client's collision map has %u (it used to "
             "crash at 0x663019)\n", index, *(unsigned *)VA_CM_NUMSUBMODELS);
 }
 
@@ -95,7 +95,7 @@ static char __cdecl mark_add_hook(int mark, int model, int ent, short entnum)
         unsigned base = *(unsigned *)(w + 0xE4), count = *(unsigned *)(w + 0xE0);
         if ((unsigned)model < base || (unsigned)model >= base + 60u * count) {
             if (InterlockedIncrement(&g_mark_skipped) <= 3)
-                out("r1-mod: an impact mark on entity %d skipped its brush model *%d; this client's world has %u "
+                out(BRAND_LOG_PREFIX "an impact mark on entity %d skipped its brush model *%d; this client's world has %u "
                     "(it used to crash at 0xBFC0CF)\n", entnum, (int)((model - (int)base) / 60), count);
             return 0;
         }
@@ -115,7 +115,7 @@ static void *__cdecl mapents_find_hook(int type, const char *name)
     void *a = g_orig_find42(type, name);
     unsigned have = *(unsigned *)VA_CM_NUMSUBMODELS;
     if (a)
-        out("r1-mod: collision load: %s (asset %p) has %u brush model(s) in its table, the clip map %u%s\n",
+        out(BRAND_LOG_PREFIX "collision load: %s (asset %p) has %u brush model(s) in its table, the clip map %u%s\n",
             name ? name : "?", a, *(unsigned *)((char *)a + 0x28), have,
             *(unsigned *)((char *)a + 0x28) && *(unsigned *)((char *)a + 0x28) < have ? " - TABLE TOO SMALL" : "");
     return a;
@@ -136,10 +136,10 @@ int fxguard_install_319(void)
     if (orig)
         g_orig_trace = orig;
     if (t != 5)
-        out("r1-mod: brush model guard: %d of 5 trace calls recognised\n", t);
+        out(BRAND_LOG_PREFIX "brush model guard: %d of 5 trace calls recognised\n", t);
     if (!patch_call(VA_MARK_ADD_SITE, VA_MARK_ADD_MODEL, (void *)mark_add_hook, (void **)&g_orig_mark_add))
-        out("r1-mod: impact mark guard: call not recognised\n");
+        out(BRAND_LOG_PREFIX "impact mark guard: call not recognised\n");
     if (!patch_call(VA_MAPENTS_SITE, VA_FIND_HEADER, (void *)mapents_find_hook, (void **)&g_orig_find42))
-        out("r1-mod: collision load diagnostics: call not recognised\n");
+        out(BRAND_LOG_PREFIX "collision load diagnostics: call not recognised\n");
     return n;
 }

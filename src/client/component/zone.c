@@ -88,6 +88,23 @@ static void __cdecl cmd_cx_zone(void)
         out("cx_zone: %s %d %s %s\n", what, type, name, found > 0 ? "is loaded" : found == 0 ? "is not loaded" : "(lookup faulted)");
         return;
     }
+    if (!strcmp(what, "status")) {
+        unsigned pending, loaded, qa, qb, done, gate;
+        __try {
+            pending = *(const unsigned *)A(EA319_ZONE_PENDING);
+            loaded  = *(const unsigned *)A(EA319_ZONE_LOADED);
+            qa      = *(const unsigned *)A(EA319_RES_QUEUE_A);
+            qb      = *(const unsigned *)A(EA319_RES_QUEUE_B);
+            done    = *(const unsigned *)A(EA319_ZONE_EVENT_DONE);
+            gate    = *(const unsigned *)A(EA319_ZONE_EVENT_GATE);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            out("cx_zone status: read faulted (0x%08X)\n", GetExceptionCode());
+            return;
+        }
+        out("cx_zone status: pending=%u loaded=%u/%d queueA=%u/%d queueB=%u/%d events done=%08X gate=%08X\n",
+            pending, loaded, EA319_ZONE_LIMIT, qa, EA319_RES_QUEUE_LIMIT, qb, EA319_RES_QUEUE_LIMIT, done, gate);
+        return;
+    }
     /* debugging: cx_zone peek <hex address> [dwords]   cx_zone scanf <x> <y> <z>  (addresses of three adjacent floats) */
     if (!strcmp(what, "peek") && Cmd_Argc() >= 3) {
         const unsigned *p = (const unsigned *)(uintptr_t)strtoul(Cmd_Argv(2), NULL, 16);
@@ -124,7 +141,7 @@ static void __cdecl cmd_cx_zone(void)
         out("cx_zone scanf: %d hit(s)\n", found);
         return;
     }
-    out("usage: cx_zone load <name> | loaded <name> | raw <name> | asset <type> <name>\n");
+    out("usage: cx_zone status | load <name> | loaded <name> | raw <name> | asset <type> <name>\n");
 }
 
 void zone_register(void)

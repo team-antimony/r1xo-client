@@ -1,19 +1,18 @@
-/* r1-mod - injected client extension for the CoD Online 3.3.3.3 QA build.
+/* r1-mod - injected client extension for CoD Online 3.19.26.22 (build 1649370).
  *
- * DllMain installs the loopback redirects (they must precede Demonware start-up) and starts main_thread, which
- * waits for the engine's commands, then installs every component in a fixed order. Addresses are in game/game.h
- * and in each component (IDA base 0x400000, rebased from the loaded module).
- *
- * In a 3.19.26.22 client only the console, the in-game overlay console and the version banner start (main_thread,
- * BUILD_RETAIL_319): the other components hold QA addresses. */
+ * DllMain installs early patches (directly on unpacked images, or via LdrRegisterDllNotification as
+ * soon as .text decompresses) and starts main_thread, which waits for the engine's
+ * commands, then installs and registers every 3.19 component in a fixed order. Addresses are in
+ * game/engine_map_319.h and in each component (IDA base 0x400000, rebased from the loaded module). */
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
 #include "component/overlay.h"
+#include "component/branding.h"
 
 HMODULE g_self;
 char g_dir[MAX_PATH];
-static int g_redirects, g_scaleform, g_onboarding, g_intro = -1, g_fsmod, g_menu_scene;
+static int g_redirects, g_scaleform, g_onboarding, g_intro = -1, g_cef = -1, g_fsmod, g_menu_scene;
 static volatile LONG g_early_319_done;
 static PVOID g_unpack_notify_cookie;
 
@@ -85,7 +84,7 @@ static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep)
         in_protection_module((uintptr_t)ep->ExceptionRecord->ExceptionAddress)) {
         static volatile LONG seen;
         if (InterlockedIncrement(&seen) == 1)
-            out("r1-mod: suppressing first-chance access violations inside codoMP_client_shipRetailBase.dll "
+            out(BRAND_LOG_PREFIX "suppressing first-chance access violations inside codoMP_client_shipRetailBase.dll "
                 "(protection VM self-handles them; real crashes still logged via the minidump filter)\n");
         return EXCEPTION_CONTINUE_SEARCH;
     }
@@ -361,7 +360,7 @@ static volatile LONG g_atof_null_logged;
 static void __stdcall atof_null_log(const uintptr_t *ret)
 {
     if (InterlockedExchange(&g_atof_null_logged, 1) == 0)
-        out("r1-mod: atof(NULL) from ida 0x%06x returned 0 (a publisher config key the backend does not serve)\n",
+        out(BRAND_LOG_PREFIX "atof(NULL) from ida 0x%06x returned 0 (a publisher config key the backend does not serve)\n",
             (unsigned)(*ret - g_delta));
 }
 
@@ -410,7 +409,7 @@ static volatile LONG g_atol_null_logged;
 static void __stdcall atol_null_log(const uintptr_t *ret)
 {
     if (InterlockedExchange(&g_atol_null_logged, 1) == 0)
-        out("r1-mod: atoi/atol(NULL) from ida 0x%06x returned 0 (a publisher config key the backend does not serve)\n",
+        out(BRAND_LOG_PREFIX "atoi/atol(NULL) from ida 0x%06x returned 0 (a publisher config key the backend does not serve)\n",
             (unsigned)(*ret - g_delta));
 }
 
@@ -508,23 +507,23 @@ static int com_error_log_install_319(void)
 {
     int ok = detour_prologue6(EA319_COM_ERROR, (void *)com_error_stub, &g_com_error_resume);
     if (!crt_guard_install_319(0xC3C990u, "\x8B\x4C\x24\x08\x57", (void *)strstr_guard_stub, &g_strstr_resume))
-        out("r1-mod: _strstr 0xc3c990 not recognised, a missing config key can end the game\n");
+        out(BRAND_LOG_PREFIX "_strstr 0xc3c990 not recognised, a missing config key can end the game\n");
     if (!crt_guard_install_319(0xC3C740u, "\x8B\x4C\x24\x0C\x57", (void *)strncpy_guard_stub, &g_strncpy_resume))
-        out("r1-mod: _strncpy 0xc3c740 not recognised, a missing config key can end the game\n");
+        out(BRAND_LOG_PREFIX "_strncpy 0xc3c740 not recognised, a missing config key can end the game\n");
     if (!atol_guard_install_319())
-        out("r1-mod: _atol 0x%06x not recognised, a missing integer config key can end the game\n", EA319_ATOL);
+        out(BRAND_LOG_PREFIX "_atol 0x%06x not recognised, a missing integer config key can end the game\n", EA319_ATOL);
     if (!detour_prologue6(EA319_SYS_ERROR, (void *)sys_error_stub, &g_sys_error_resume))
-        out("r1-mod: Sys_Error 0x%06x not recognised, its errors are not logged\n", EA319_SYS_ERROR);
+        out(BRAND_LOG_PREFIX "Sys_Error 0x%06x not recognised, its errors are not logged\n", EA319_SYS_ERROR);
     if (!atof_guard_install_319())
-        out("r1-mod: _atof 0x%06x not recognised, a missing config key can end the game\n", EA319_ATOF);
+        out(BRAND_LOG_PREFIX "_atof 0x%06x not recognised, a missing config key can end the game\n", EA319_ATOF);
     if (!watson_log_install_319())
-        out("r1-mod: __invoke_watson 0x%06x not recognised, CRT parameter errors are not logged\n",
+        out(BRAND_LOG_PREFIX "__invoke_watson 0x%06x not recognised, CRT parameter errors are not logged\n",
             EA319_INVOKE_WATSON);
     return ok;
 }
 
-/* A QA exe is recognised at once. A packed 3.19 exe unpacks its code after its modules load, so a DLL
- * that is in before that has to look again for a while. */
+/* An unpacked 3.19 exe is recognised at once. A packed 3.19 exe unpacks its code after its modules load, so a
+ * DLL injected at the entry point polls until engine_detect() sees the decompressed signatures. */
 static int wait_for_build(void)
 {
     int tries;
@@ -553,8 +552,8 @@ static void wait_for_commands(int *count_out)
     *count_out = last;
 }
 
-/* 3.19.26.22: the console window, r1-mod_in.txt, the commands of console.c and render.c, and the in-game overlay
- * console with the version banner (two call-site hooks, the same as on QA). */
+/* 3.19.26.22: installs the runtime hooks (frame/endframe overlay, direct connect, onboarding, unlocks, stats,
+ * movement, raw input, gamepad, etc.), registers all console commands, and starts the background threads. */
 static DWORD run_retail_319(void)
 {
     int count, frame = 0, endframe = 0, hooks;
@@ -569,22 +568,27 @@ static DWORD run_retail_319(void)
         frame = render_install_frame_hook();
         endframe = render_install_endframe_hook();
     } else {
-        out("r1-mod: overlay319=0, no frame hooks\n");
+        out(BRAND_LOG_PREFIX "overlay319=0, no frame hooks\n");
     }
     if (hooks && !frame)
-        out("r1-mod: 2D frame call not recognised, no version banner and no overlay input\n");
+        out(BRAND_LOG_PREFIX "2D frame call not recognised, no version banner and no overlay input\n");
     if (hooks && !endframe)
-        out("r1-mod: end-of-frame call not recognised, the in-game console cannot draw\n");
+        out(BRAND_LOG_PREFIX "end-of-frame call not recognised, the in-game console cannot draw\n");
+    if (g_menu_scene)
+        ; /* already installed */
+    scaleform_report(g_scaleform);
+    scaleform_register();
     if (!g_menu_scene)
         g_menu_scene = menu_scene_install_319(); /* not recognised at DllMain: later ui_mp loads still get it */
     {
         int fx = fxguard_install_319();
         if (fx != 18)
-            out("r1-mod: effect guard: %d of 18 spawn calls recognised\n", fx);
+            out(BRAND_LOG_PREFIX "effect guard: %d of 18 spawn calls recognised\n", fx);
     }
     menu_scene_report(g_menu_scene);
     menu_scene_register();
     intro_report(g_intro);
+    cef_report(g_cef);
     if (g_fsmod != 4)
         g_fsmod = fsmod_install_319(); /* not recognised at DllMain: cx_clientmod still applies a mod in the lobby */
     fsmod_report(g_fsmod);
@@ -596,11 +600,11 @@ static DWORD run_retail_319(void)
     checksum_register();
     checksum_install_319();
     if (!onboarding_install_319())
-        out("r1-mod: 3.19 onboarding step calls not recognised, the first-run screens are not skipped\n");
+        out(BRAND_LOG_PREFIX "3.19 onboarding step calls not recognised, the first-run screens are not skipped\n");
     if (direct_connect_install())
-        out("r1-mod: direct connect hooks installed (connect <ip>[:port] on this build)\n");
+        out(BRAND_LOG_PREFIX "direct connect hooks installed (connect <ip>[:port] on this build)\n");
     else
-        out("r1-mod: direct connect hooks incomplete, connect unavailable\n");
+        out(BRAND_LOG_PREFIX "direct connect hooks incomplete, connect unavailable\n");
     direct_connect_register();
     name_register();
     stats_startup();
@@ -621,6 +625,8 @@ static DWORD run_retail_319(void)
     path_register();
     devgui_register();
     zone_register(); /* cx_zone: load a fastfile by name (Atlas test zones, map ports) */
+    snapshot319_register(); /* cx_snap: the accepted snapshot and playerState (3.19) */
+    fastdl_register(); /* cx_fastdl: HTTP FastDL downloader (3.19) */
     thirdperson_register();
     animclothing_install_319();
     animclothing_register();
@@ -635,9 +641,11 @@ static DWORD run_retail_319(void)
     entlog_register();      /* cx_entlog: entity position diagnostic */
     match_register(); /* cx_match / cx_room / cx_start: the server browser joins through them */
     rcon_register();  /* cx_rcon, cx_devmap, cx_god / cx_noclip / cx_ufo, cx_endgame */
+    menu_features_register();
     command_register_all();
     movement_start();
     fsmod_start(); /* r1_clientMod: the client mod a server names */
+    fastdl_start(); /* r1_allowDownload: HTTP FastDL toggle (3.19) */
     legacy_anims_start();
     hudinfo_start();
     cgaz_start();
@@ -645,12 +653,13 @@ static DWORD run_retail_319(void)
     path_start();
     turn_speed_load_config();
     fps_load_config();
+    branding_start();
     CreateThread(NULL, 0, keep_thread_319, NULL, 0, NULL);
     discord_start();
     menu_features_start_319();
     CreateThread(NULL, 0, name_thread_319, NULL, 0, NULL);
     CreateThread(NULL, 0, stats_thread, NULL, 0, NULL);
-    out("r1-mod ready on %s: %d engine commands, base 0x%08x (type 'help').\n"
+    out(BRAND_NAME " ready on %s: %d engine commands, base 0x%08x (type 'help').\n"
         "In-game console%s; the other QA components (connect, playerdata, ...) are not ported to this build.\n",
         engine_build_label(), count, (unsigned)A(IDA_BASE), frame && endframe ? " on `" : " unavailable");
     CreateThread(NULL, 0, console_file_thread, NULL, 0, NULL);
@@ -692,23 +701,27 @@ static void register_commands(void)
     thirdperson_register();
     binds_register();
     rawmouse_register();
+    scaleform_register();
     command_register_all();
 }
 
 /* Early 3.19 patches that must land before Com_Init / FS_InitFilesystem / ui_mp load. On a statically
- * unpacked exe these run straight from DllMain; on a packed exe (runtime_unpack_319=1) .text is still
- * compressed in DllMain, so a loader DLL notification triggers this synchronously as soon as .text unpacks
- * (before Com_Init, e.g. when IIPS\iips.dll loads), with a fallback in main_thread right after wait_for_build(). */
+ * unpacked exe these run straight from DllMain; on the packed retail exe the TerSafe shim loads this DLL from
+ * inside the packer's initialisation, and a loader DLL notification triggers them synchronously once the
+ * unpacked signatures are visible (before Com_Init, e.g. when IIPS\iips.dll loads), with a fallback in
+ * main_thread right after wait_for_build(). */
 static void install_early_319(void)
 {
     if (InterlockedCompareExchange(&g_early_319_done, 1, 0) != 0)
         return;
+    g_scaleform = scaleform_install_319();  /* loose codo.gfx / codoingame.gfx / fonts_ingame.gfx */
     g_menu_scene = menu_scene_install_319(); /* the ui_mp zone list is built during start-up */
-    g_fsmod = fsmod_install_319();          /* before FS_InitFilesystem, as on QA */
+    g_fsmod = fsmod_install_319();          /* before FS_InitFilesystem */
     matsort_install_319();                  /* converted maps: material sort / missing texture / missing asset */
     texsearch_install_319();
     default_asset_log_install_319();
     g_intro = intro_install(0);             /* before the start-up autocinematic test */
+    g_cef = cef_install_319();              /* disable_cef=1: before WinMain@0x77F8B8 calls CEF_Init */
     multi_instance_install_319();           /* multi_instance=1: a second client (tests), before the CRT */
 }
 
@@ -746,7 +759,7 @@ static DWORD WINAPI main_thread(LPVOID unused)
     if (!wait_for_build()) {
         AllocConsole();
         freopen("CONOUT$", "w", stdout);
-        out("r1-mod: this exe is neither QA 3.3.3.3 nor 3.19.26.22 (code signatures differ); refusing to hook\n");
+        out(BRAND_LOG_PREFIX "this exe is neither QA 3.3.3.3 nor 3.19.26.22 (code signatures differ); refusing to hook\n");
         return 1;
     }
     if (g_engine->build == BUILD_RETAIL_319)
@@ -758,7 +771,7 @@ static DWORD WINAPI main_thread(LPVOID unused)
     crashdump_install();
     if (g_engine->build == BUILD_RETAIL_319) {
         if (!com_error_log_install_319())
-            out("r1-mod: Com_Error 0x%06x not recognised, errors are not logged\n", EA319_COM_ERROR);
+            out(BRAND_LOG_PREFIX "Com_Error 0x%06x not recognised, errors are not logged\n", EA319_COM_ERROR);
         return run_retail_319();
     }
 
@@ -767,7 +780,7 @@ static DWORD WINAPI main_thread(LPVOID unused)
 
     AddVectoredExceptionHandler(1, crash_logger);
     if (!direct_connect_install())
-        out("r1-mod: net hook install failed, connect unavailable\n");
+        out(BRAND_LOG_PREFIX "net hook install failed, connect unavailable\n");
     redirects_report(g_redirects);
     scaleform_report(g_scaleform);
     fsmod_report(g_fsmod);
@@ -777,21 +790,22 @@ static DWORD WINAPI main_thread(LPVOID unused)
     stats_startup();
     checksum_startup();
     if (!render_install_frame_hook())
-        out("r1-mod: frame hook signature mismatch, version banner unavailable\n");
+        out(BRAND_LOG_PREFIX "frame hook signature mismatch, version banner unavailable\n");
     if (!trace_install())
-        out("r1-mod: Com_sprintf signature mismatch, cx_trace unavailable\n");
+        out(BRAND_LOG_PREFIX "Com_sprintf signature mismatch, cx_trace unavailable\n");
     if (console_install_gamemsg_hooks() != console_gamemsg_site_count())
-        out("r1-mod: some game message call sites not recognised, the overlay console misses their text\n");
+        out(BRAND_LOG_PREFIX "some game message call sites not recognised, the overlay console misses their text\n");
     render_start_overlay();
     if (!render_install_endframe_hook())
-        out("r1-mod: end-of-frame call not recognised, the in-game console and browser cannot draw\n");
+        out(BRAND_LOG_PREFIX "end-of-frame call not recognised, the in-game console and browser cannot draw\n");
     register_commands();
     movement_start();
     hudinfo_start();
     weapon_anims_start();
     fsmod_start();
-    out("r1-mod ready: %d engine commands, base 0x%08x (type 'help')\n", last,
+    out(BRAND_NAME " ready: %d engine commands, base 0x%08x (type 'help')\n", last,
         (unsigned)A(IDA_BASE));
+    branding_start();
     CreateThread(NULL, 0, console_file_thread, NULL, 0, NULL);
     CreateThread(NULL, 0, onboarding_thread, NULL, 0, NULL);
     CreateThread(NULL, 0, name_thread, NULL, 0, NULL);
@@ -812,16 +826,13 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(inst);
         /* only memory patches here (no loader calls beyond GetModuleHandle/GetProcAddress of loaded modules) */
         g_delta = (uintptr_t)GetModuleHandleA(NULL) - IDA_BASE;
-        /* runtime unpack: the real packed 3.19 exe has not decompressed its code yet (engine_detect fails),
-         * so this is gated on the launcher's env var, not the build. Hooks kernel32 before the entry point so
-         * the Tencent protection module is neutered as it unpacks (tersafe_bypass.c). */
+        /* runtime unpack: on the packed retail 3.19 exe, version.dll loads us before the packer's entry
+         * point runs, so .text is still compressed here (engine_detect fails). Gate on the launcher's env
+         * var and arm the in-process kernel32 hooks + DLL-load notification for early 3.19 patches. */
         {
             char ru[8] = {0};
             if (GetEnvironmentVariableA("R1MOD_RUNTIME_UNPACK_319", ru, sizeof ru) && ru[0] == '1') {
                 tersafe_bypass_install_319();
-                /* .text is still compressed here at the packer entry point; watch DLL loads so the early
-                 * 3.19 patches (intro, menu_scene, fsmod, matsort, ...) apply synchronously as soon as
-                 * .text unpacks (before Com_Init, e.g. when IIPS\iips.dll loads). */
                 register_unpack_notify();
             }
         }

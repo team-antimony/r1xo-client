@@ -486,14 +486,14 @@ static void rewrite_viewer_ents(struct map_ents *me, int live)
         g_orig_ents = me->entity_string;
     }
     if (!find_spot(spot, &spot_yaw, what, sizeof what)) {
-        out("r1-mod: menu_scene %s: no spot (zone not loaded, or no '%s' number %d in its entities); "
+        out(BRAND_LOG_PREFIX "menu_scene %s: no spot (zone not loaded, or no '%s' number %d in its entities); "
             "the viewer keeps its own positions\n",
             g_map, g_spot_class, g_spot_index);
         return;
     }
     n = parse_ents(g_orig_ents, g_ents, MAX_ENTS);
     if (!copy_world_light(g_ents, n))
-        out("r1-mod: menu_scene %s: no worldspawn in its entities, the menu keeps the viewer's (sunless) light\n",
+        out(BRAND_LOG_PREFIX "menu_scene %s: no worldspawn in its entities, the menu keeps the viewer's (sunless) light\n",
             g_map);
     stations = place_stations(n, spot, spot_yaw);
     for (i = 0; i < n; i++) {
@@ -522,7 +522,7 @@ static void rewrite_viewer_ents(struct map_ents *me, int live)
     me->entity_string = buf;
     if (live)
         moved = apply_live(n);
-    out("r1-mod: menu_scene %s: %d viewer entities in %d stations moved to %s (%.0f %.0f %.0f, yaw %.0f)%s\n", g_map,
+    out(BRAND_LOG_PREFIX "menu_scene %s: %d viewer entities in %d stations moved to %s (%.0f %.0f %.0f, yaw %.0f)%s\n", g_map,
         n, stations, what, spot[0], spot[1], spot[2], spot_yaw,
         !live ? "" : moved > 0 ? "; switch a lobby tab to see it" : " for the next time the menu scene starts");
 }
@@ -613,11 +613,11 @@ static int __cdecl find_entry_hook(int type, const char *name)
 static void *__cdecl clipmap_lookup_hook(int type, const char *name)
 {
     void *cm = g_orig_find(type, name);
-    out("r1-mod: collision load: clip map %s -> %p\n", name ? name : "?", cm);
+    out(BRAND_LOG_PREFIX "collision load: clip map %s -> %p\n", name ? name : "?", cm);
     if (cm && type == ASSET_CLIPMAP && name && strstr(name, VIEWER_NAME)) {
         struct map_ents *me = *(struct map_ents **)((char *)cm + CLIPMAP_MAPENTS);
         if (!target_ents()) /* also waits until the menu_scene zone is in, before the viewer loads its world */
-            out("r1-mod: menu_scene %s: its zone is not loaded (name right?), the menu may show a broken world\n",
+            out(BRAND_LOG_PREFIX "menu_scene %s: its zone is not loaded (name right?), the menu may show a broken world\n",
                 g_map);
         if (me && (me->entity_string != g_ents_buf || g_dirty)) {
             g_dirty = 0;
@@ -829,23 +829,23 @@ int menu_scene_install_319(void)
 void menu_scene_report(int sites)
 {
     if (!g_gametype_zone)
-        out("r1-mod: lobby_gametype_zone=0: the frontend loads no gametype zone (server-browser joins may fail with "
+        out(BRAND_LOG_PREFIX "lobby_gametype_zone=0: the frontend loads no gametype zone (server-browser joins may fail with "
             "181)\n");
     else if (!g_ui_hooked)
-        out("r1-mod: frontend zone list not recognised; " GAMETYPE_ZONE " is not preloaded (server-browser joins "
+        out(BRAND_LOG_PREFIX "frontend zone list not recognised; " GAMETYPE_ZONE " is not preloaded (server-browser joins "
             "may fail with 181)\n");
     else
-        out("r1-mod: " GAMETYPE_ZONE " loaded with the frontend (%ld load%s so far%s%s), so composed weapons are "
+        out(BRAND_LOG_PREFIX "" GAMETYPE_ZONE " loaded with the frontend (%ld load%s so far%s%s), so composed weapons are "
             "numbered as in a room start\n",
             (long)g_gametype_adds, g_gametype_adds == 1 ? "" : "s", g_gametype_note[0] ? "; " : "", g_gametype_note);
-    out("r1-mod: zone memory reservation %s\n", g_pool_patched ? "enlarged to the menu_scene_pool_mb size"
+    out(BRAND_LOG_PREFIX "zone memory reservation %s\n", g_pool_patched ? "enlarged to the menu_scene_pool_mb size"
                                                                  : "left at the stock 256 MB");
     if (!g_map[0])
         return;
     if (sites != 3)
-        out("r1-mod: menu_scene %s: %d of 3 call sites recognised, the menu keeps its own scene\n", g_map, sites);
+        out(BRAND_LOG_PREFIX "menu_scene %s: %d of 3 call sites recognised, the menu keeps its own scene\n", g_map, sites);
     else
-        out("r1-mod: menu_scene %s: zone appended to the ui_mp load list (%ld load%s so far), spot %s, vision %s\n",
+        out(BRAND_LOG_PREFIX "menu_scene %s: zone appended to the ui_mp load list (%ld load%s so far), spot %s, vision %s\n",
             g_map, (long)g_zone_loads, g_zone_loads == 1 ? "" : "s", g_pos[0] ? g_pos : g_spot_class,
             g_vision_patched ? g_vision : "ui_viewer");
 }
@@ -1321,7 +1321,7 @@ static void load_fx_list(void)
     _snprintf(name, sizeof name, "maps/mp/%s_fx.gsc", g_map);
     script = read_rawfile(name);
     if (!createfx || !script) {
-        out("r1-mod: menu_scene %s: no %s, no ambient effects\n", g_map, !createfx ? "createfx list" : "fx script");
+        out(BRAND_LOG_PREFIX "menu_scene %s: no %s, no ambient effects\n", g_map, !createfx ? "createfx list" : "fx script");
         free(createfx);
         free(script);
         return;
@@ -1358,7 +1358,7 @@ static void load_fx_list(void)
     }
     free(createfx);
     free(script);
-    out("r1-mod: menu_scene %s: %d ambient effects (%d without a loaded effect)\n", g_map, g_fx_count, missing);
+    out(BRAND_LOG_PREFIX "menu_scene %s: %d ambient effects (%d without a loaded effect)\n", g_map, g_fx_count, missing);
 }
 
 static int g_fx_next, g_fx_started;
@@ -1658,7 +1658,7 @@ void menu_scene_frame(void)
             g_fx_started += play_fx(f->def, f->origin, (const float(*)[3])f->axis, start) != NULL;
         }
         if (g_fx_next == g_fx_count)
-            out("r1-mod: menu_scene %s: %d of %d effects started\n", g_map, g_fx_started, g_fx_count);
+            out(BRAND_LOG_PREFIX "menu_scene %s: %d of %d effects started\n", g_map, g_fx_started, g_fx_count);
         return;
     }
     (void)started;

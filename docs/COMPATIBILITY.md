@@ -26,7 +26,7 @@ server's.
 
 | Item | Direction | Details | Since |
 |---|---|---|---|
-| Server list | client → master | `getservers 6 full empty`, answered with `getserversResponse` | 1 |
+| Server list | client → master | `getservers <gamename> 6 full empty` (`CoDOL319` / `CoDOLQA`), answered with `getserversResponse` (`--require-reachable` hides NAT-blocked servers on public masters) | 1 |
 | Server info | client → server | `getinfo` reply keys read by the browser: `hostname`, `mapname`, `gametype`, `clients`, `g_humanplayers`, `sv_maxclients`, `pswrd` | 1 |
 | Message of the day | client → server | `getinfo` keys `hostname` and `sv_motd`, shown on the loading screen | 1 |
 | Server text colour | client → server | `getinfo` key `sv_customTextColor`, `"r g b"` from 0 to 1, for `^;` text | 1 |
@@ -38,7 +38,8 @@ server's.
 | GSC mods (`cx_mod`) | client → server, rcon | server with script mods: reads `codol_scriptMods`, `codol_scriptModInit`, `codol_scriptDialect`; asks `codol_scriptmodcheck <folder>`; sets `codol_scriptMods "<folder>\|<folder>"` and `codol_scriptModInit "<script> ..."`; `map_restart`; reads `codol_scriptModsLoaded`. Older server: reads `codol_scriptNativeOverlay` and `codol_scriptOverlay`, sets `codol_scriptNativeOverlay "<folder>"`, then `map_restart` | 1 |
 | Compatibility number | both | client: userinfo `r1_compat`, `r1_version`; server: `getinfo` `r1_compat` | 1 |
 | Join check | client → server | `getinfo` keys `gamename` (`CoDOL319` for codoMP_319, `CoDOLQA` for the QA build), `r1_wfirst` (codoMP_319: the first composed weapon number) and `r1_ncs` (FNV-1a of the net-const weapon names before it). The browser refuses a server for the other build, or one whose `r1_wfirst` differs from the client's own table for that map. `pswrd` is 1 when `r1_joinPassword` is set too | 1 |
-| Reachability | server ↔ master, client → master | the master sends a listed server `getinfo r1probe-<token>` from a second port; `getreach <port>` answers `reachResponse <ip>:<port> reachable\|unreachable\|probing\|unknown` (r1-mod `host public`) | 1 |
+| Reachability | server ↔ master, client → master | the master sends a listed server `getinfo r1probe-<token>` from a second port; `getreach <port>` answers `reachResponse <ip>:<port> reachable\|unreachable\|probing\|unknown` (r1-mod `host public`). With `--require-reachable`, unreachable servers are excluded from `getservers` and `/api/v1/servers` while `getreach` still reports their state | 1 |
+| Master HTTP API | monitor / web → master | optional read-only HTTP JSON (`--http-port`): `GET /api/v1/servers` (supports `?gamename=`) and `GET /health` | 1 |
 
 Everything else the client does (inspect animations, the stats overlay, `cx_loc`, playerdata) stays on the client and
 does not depend on the server.

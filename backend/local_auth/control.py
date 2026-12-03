@@ -319,6 +319,20 @@ class ControlHandler(socketserver.StreamRequestHandler):
             handler.room_choice = (map_name, mode)
             control.event('room_choice', source='control', map=map_name, mode=mode)
             return self.send({'state': 'set', 'map': map_name, 'mode': mode})
+        if op == 'room_options' and lobby is not None:
+            try:
+                cheats = 1 if int(request.get('cheats', 0)) != 0 else 0
+                bots = max(0, min(18, int(request.get('bots', 0))))
+                botfill = max(0, min(18, int(request.get('botfill', 0))))
+            except (TypeError, ValueError):
+                return self.send({'state': 'failed', 'reason': 'bad numeric room option'})
+            diff = str(request.get('bot_difficulty', 'regular')).lower()
+            if diff not in ('recruit', 'regular', 'hardened', 'veteran'):
+                diff = 'regular'
+            opts = {'cheats': cheats, 'bots': bots, 'botfill': botfill, 'bot_difficulty': diff}
+            lobby.custom_room_options = opts
+            control.event('room_options', source='control', **opts)
+            return self.send(dict(opts, state='set'))
         if op not in ('join', 'host_private', 'custom_game') or lobby is None:
             return self.send({'state': 'failed', 'reason': 'unknown op' if lobby else 'no lobby in this backend'})
         job = control.jobs.new(op)

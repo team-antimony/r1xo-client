@@ -76,6 +76,8 @@ void devgui_frame(int connstate); /* main thread, every frame */
 void devgui_register(void);
 /* zone.c: cx_zone, a fastfile loaded by name and asset-table lookups (3.19) */
 void zone_register(void);
+/* snapshot319.c: cx_snap, the accepted snapshot and playerState (3.19) */
+void snapshot319_register(void);
 /* cgaz.c: r1_drawCgaz strafe HUD and speed meter under the crosshair (cx_cgaz; 3.19 only; saved in r1-mod.ini) */
 void cgaz_draw(uintptr_t draw_text, int font, const float *sc, int connstate); /* main thread, every frame */
 void cgaz_register(void);
@@ -124,9 +126,12 @@ int parse_target(const char *arg, unsigned *ip, unsigned short *port);
 int redirects_install(void);
 void redirects_report(int installed_at_load);
 
-/* scaleform.c: UI files (Scaleform movies) from <dll dir>\ui\ before the zones */
+/* scaleform.c: UI files (Scaleform movies) from <mod>\ui\ or ui_319\ / ui_qa\ before the zones */
 int scaleform_install(void);
+int scaleform_install_319(void);
 void scaleform_report(int installed_at_load);
+void scaleform_register(void);
+void scaleform_frame_319(void);
 
 /* fxguard.c (3.19): a missing effect definition is skipped instead of crashing (0x4DAE7D) */
 int fxguard_install_319(void);              /* call sites hooked (18 when recognised) */
@@ -151,11 +156,18 @@ const char *fsmod_dir(void);               /* the loaded client mod's folder, NU
 void fsmod_register(void);
 void fsmod_start(void);                    /* queues the r1_clientMod dvar registration on the game thread */
 void fsmod_keep(void);                     /* timescale guard: follow the server's r1_clientMod */
+const char *fsmod_mods_dir(void);          /* root mods folder (<mods_dir>) */
+const char *fsmod_usermaps_dir(void);      /* root usermaps folder (<usermaps_dir>) */
+const char *fsmod_active(void);            /* active client mod name or "" */
+void fsmod_rescan_usermaps(void);          /* re-index usermaps_dir after FastDL */
 
 /* intro.c: start-up logo videos (DllMain; -1 = not asked for, else sites patched). force_319: pick the
  * 3.19 site table before g_engine is set (the runtime-unpack path, where Com_Init runs long before
  * engine_detect() can succeed). */
 int intro_install(int force_319);
+/* cef.c (3.19): disable_cef=1 in r1-mod.ini stubs embedded CEF 3.2623 init, popups, and unguarded callers */
+int cef_install_319(void);
+void cef_report(int patched);
 int matsort_install(void);                 /* QA: the material sort comparator survives a null lit technique (2 sites) */
 int texsearch_install(void);                 /* QA: a technique's texture missing from its material uses the default image */
 int matsort_install_319(void);             /* 3.19: the same comparator guard (sub_BEEA70) */
@@ -219,18 +231,26 @@ void entlog_register(void);
 /* multi_instance.c: multi_instance=1 in r1-mod.ini renames 3.19's single-instance mutex (a second test client) */
 int multi_instance_install_319(void);
 
-/* tersafe_bypass.c (3.19): runtime_unpack_319=1 launches the real packed retail exe; the launcher skips
- * patch_mem_319 and sets R1MOD_RUNTIME_UNPACK_319=1, and this installs kernel32 A-hooks that neuter the
- * Tencent protection module after unpack, by signature (DllMain). Returns the number of hooks (0..2). */
+/* tersafe_bypass.c (3.19): runtime unpack bypass on the real packed retail exe; installs in-process kernel32
+ * A-hooks from DllMain so TerSafe.dll on disk stays stock retail and never loads/initialises. */
 int tersafe_bypass_install_319(void);
 
 /* match.c: cx_match */
 #define DEFAULT_JOIN_PORT 28960 /* connect, cx_match and the browser */
 void match_register(void);
+int match_leave_match(const char *who); /* disconnect + wait for lobby (worker thread); 0 = timed out */
 int match_room_leave(const char *who);  /* room.leave + wait (worker thread); 0 = timed out */
 int match_room_create(const char *who); /* room.create + wait until the room exists (worker thread) */
 void match_join(const char *ip, unsigned short port, const char *password, const char *map, const char *mode); /* any thread */
+void match_join_direct(const char *ip, unsigned short port, const char *password, const char *map, const char *mode); /* bypasses FastDL preflight */
+
+/* fastdl.c: HTTP FastDL downloader & join preflight (3.19) */
+void fastdl_register(void);
+void fastdl_start(void);
+void fastdl_cancel(void);
+int  fastdl_is_active(void);
 const char *match_last_target(void);       /* "ip port" of the last join, "" before one */
+void match_set_last_target(const char *ip, int port); /* record private/host target for match_last_target() */
 
 /* fps.c / turn_speed.c: kept dvar values, re-applied by timescale.c */
 void fps_load_config(void);
@@ -238,6 +258,7 @@ void fps_keep(void);
 void fps_register(void);
 void turn_speed_load_config(void);
 void menu_features_start_319(void); /* 3.19: hide menu buttons with no backend, set the menu theme (ui_theme) */
+void menu_features_register(void);  /* 3.19: cx_menu, cx_uitheme */
 void turn_speed_keep(void);
 void turn_speed_register(void);
 

@@ -28,6 +28,7 @@
 #define _WINSOCK_DEPRECATED_NO_WARNINGS
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include "component/fastdl.h"
 #include <windows.h>
 #include <initguid.h>
 #include <d3d9.h>
@@ -38,6 +39,7 @@
 #include <deque>
 #include <algorithm>
 #include <cmath>
+#include "brand.h"
 
 #include "component/overlay.h"
 #include "imgui.h"
@@ -191,7 +193,7 @@ static HWND g_hwnd;
 static WNDPROC g_orig_wndproc;
 static bool g_eat_char, g_catcher_set, g_unicode;
 static UINT g_console_key = VK_OEM_3, g_browser_key = VK_F6, g_stats_key = VK_F7, g_devgui_key = VK_F8;
-static char g_master[128] = "127.0.0.1:20810";
+static char g_master[128] = R1_DEFAULT_MASTER;
 
 /* Panels stay hidden (input goes to the game, no console key catcher) while a match connects and
  * loads: a load with the console open crashed in the class item lookup (0x709603, stale item-table
@@ -417,7 +419,7 @@ static void draw_stats(void)
     int n, i;
     stats_get_view(&v);
     ImGui::SetNextWindowSize(ImVec2(620 * (ImGui::GetFontSize() / 13.0f), 560 * (ImGui::GetFontSize() / 13.0f)), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("r1-mod stats (F7)", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
+    if (!ImGui::Begin(BRAND_STATS_TITLE, &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::End();
         if (!open)
             g_stats_open = 0;
@@ -574,7 +576,7 @@ static void draw_console(void)
         ImVec2 p = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x;
         char tag[80];
-        _snprintf(tag, sizeof tag, "%.0f fps | r1-mod " R1_VERSION_LONG " | %s", ImGui::GetIO().Framerate, r1_build());
+        _snprintf(tag, sizeof tag, "%.0f fps | " BRAND_NAME " " R1_VERSION_LONG " | %s", ImGui::GetIO().Framerate, r1_build());
         tag[sizeof tag - 1] = 0;
         ImVec2 ts = ImGui::CalcTextSize(tag);
         ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -684,6 +686,7 @@ extern "C" void match_join(const char *ip, unsigned short port, const char *pass
 static std::vector<Server> g_servers;      /* under g_browser */
 static std::string g_browser_status = "Not refreshed yet";
 static volatile LONG g_refreshing;
+static volatile LONG g_browser_seq = 1;
 static ULONGLONG g_last_refresh;
 static int g_selected = -1;
 static bool g_hide_empty, g_hide_full, g_compatible_only = true;
@@ -727,7 +730,7 @@ static void save_server_lists(void)
     FILE *f = fopen(servers_file().c_str(), "wb");
     if (!f)
         return;
-    fputs("# r1-mod server browser: favourites and recent joins\n", f);
+    fputs("# " BRAND_NAME " server browser: favourites and recent joins\n", f);
     for (size_t i = 0; i < g_favourites.size(); ++i)
         fprintf(f, "fav %s\n", g_favourites[i].c_str());
     for (size_t i = 0; i < g_recent.size(); ++i)
@@ -838,7 +841,7 @@ static DWORD WINAPI refresh_thread(LPVOID unused)
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
     do {
-        if (!parse_hostport(g_master, &master, 20810)) {
+        if (!parse_hostport(g_master, &master, R1_DEFAULT_MASTER_PORT)) {
             status = std::string("Cannot resolve master ") + g_master;
             break;
         }
@@ -849,7 +852,7 @@ static DWORD WINAPI refresh_thread(LPVOID unused)
         }
         DWORD timeout = 100;
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
-        std::string req = std::string(OOB) + "getservers 6 full empty";
+        std::string req = std::string(OOB) + "getservers " + match_gamename() + " 6 full empty";
         sendto(s, req.data(), (int)req.size(), 0, (sockaddr *)&master, sizeof master);
 
         bool eot = false, any = false;
@@ -984,6 +987,7 @@ static DWORD WINAPI refresh_thread(LPVOID unused)
         status += "; the last list is kept";  /* a failed refresh does not wipe what was there */
     }
     g_browser_status = status;
+    InterlockedIncrement(&g_browser_seq);
     LeaveCriticalSection(&g_browser.cs);
     r1_log("browser: %s\n", status.c_str());
     InterlockedExchange(&g_refreshing, 0);
@@ -997,6 +1001,7 @@ static void start_refresh(void)
     g_last_refresh = GetTickCount64();
     EnterCriticalSection(&g_browser.cs);
     g_browser_status = std::string("Refreshing from ") + g_master + "...";
+    InterlockedIncrement(&g_browser_seq);
     LeaveCriticalSection(&g_browser.cs);
     HANDLE t = CreateThread(NULL, 0, refresh_thread, NULL, 0, NULL);
     if (t)
@@ -1503,7 +1508,7 @@ static bool os_cursor_visible(void)
 /* an ImGui frame is also needed, with no panel open, for the debug collision scene (collision.c) */
 static bool want_frame(void)
 {
-    return any_open() || (!loading() && collision_active());
+    return any_open() || fastdl_is_active() || (!loading() && collision_active());
 }
 
 /* debug collision (collision.c): this frame's polygons in screen pixels, on the background list so every panel is
@@ -2041,7 +2046,7 @@ static void draw_devgui(void)
     bool open = true;
     ImGui::SetNextWindowSize(ImVec2(640 * (ImGui::GetFontSize() / 13.0f), 600 * (ImGui::GetFontSize() / 13.0f)),
                              ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("r1-mod DevGui (F8)", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
+    if (!ImGui::Begin(BRAND_DEVGUI_TITLE, &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::End();
         if (!open)
             g_devgui_open = 0;
@@ -2088,6 +2093,49 @@ static void input_drain(void);
 
 /* Builds this frame's panels and debug collision scene; false when neither is wanted. Takes g_imgui and leaves it
  * held only when it returns true. */
+static void draw_fastdl(void)
+{
+    fastdl_status_t st;
+    fastdl_get_status(&st);
+    if (!st.active)
+        return;
+    ImGuiIO &io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Always);
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
+    if (ImGui::Begin("FastDL Download", NULL, flags)) {
+        if (st.server_name[0])
+            ImGui::TextUnformatted(st.server_name);
+        ImGui::Text("Package: %s", st.pkg_label);
+        if (st.file_count > 0)
+            ImGui::Text("File %d / %d: %s", st.file_index, st.file_count, st.current_file);
+        else
+            ImGui::Text("%s", st.status_text[0] ? st.status_text : "Preparing download...");
+
+        float frac = 0.0f;
+        if (st.file_total > 0)
+            frac = (float)((double)st.file_done / (double)st.file_total);
+        else if (st.total_bytes > 0)
+            frac = (float)((double)st.total_done / (double)st.total_bytes);
+        if (frac < 0.0f) frac = 0.0f;
+        if (frac > 1.0f) frac = 1.0f;
+        ImGui::ProgressBar(frac, ImVec2(-1.0f, 0.0f));
+
+        double done_mb = (double)st.file_done / (1024.0 * 1024.0);
+        double tot_mb = (double)st.file_total / (1024.0 * 1024.0);
+        if (st.file_total > 0)
+            ImGui::Text("%.2f / %.2f MB (%.2f MB/s)", done_mb, tot_mb, st.speed_mbps);
+        else
+            ImGui::Text("%.2f MB (%.2f MB/s)", done_mb, st.speed_mbps);
+
+        if (ImGui::Button("Cancel (Esc)") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            fastdl_cancel();
+    }
+    ImGui::End();
+}
+
 static bool build_frame(IDirect3DDevice9 *dev)
 {
     if (!want_frame())
@@ -2130,6 +2178,8 @@ static bool build_frame(IDirect3DDevice9 *dev)
         if (g_devgui_open)
             draw_devgui();
     }
+    if (fastdl_is_active())
+        draw_fastdl();
     ImGui::Render();
     return true;
 }
@@ -2699,6 +2749,71 @@ extern "C" void overlay_browser_refresh(void)
     start_refresh();
 }
 
+extern "C" void overlay_browser_join_pw(const char *address, const char *password)
+{
+    Server found;
+    bool have = false;
+    if (!address || !*address)
+        return;
+    EnterCriticalSection(&g_browser.cs);
+    for (size_t i = 0; i < g_servers.size() && !have; ++i)
+        if (g_servers[i].address == address) {
+            found = g_servers[i];
+            have = true;
+        }
+    LeaveCriticalSection(&g_browser.cs);
+    if (!have) {
+        r1_log("^1cx_browser_join: %s is not in the list (refresh first)\n", address);
+        return;
+    }
+    if (!found.answered) {
+        r1_log("^1cx_browser_join: %s did not answer\n", address);
+        return;
+    }
+    if (!found.blocked.empty()) {
+        r1_log("^1cx_browser_join: %s (%s)\n", found.address.c_str(), found.blocked.c_str());
+        return;
+    }
+    if (found.password && (!password || !*password)) {
+        overlay_browser_join(address);
+        return;
+    }
+    join_now(found, (password && *password) ? password : NULL);
+}
+
+extern "C" int overlay_browser_snapshot(struct r1_browser_server *out, int max, char *status, int status_size,
+                                        int *refreshing, unsigned *seq)
+{
+    int count = 0;
+    EnterCriticalSection(&g_browser.cs);
+    if (status && status_size > 0) {
+        strncpy(status, g_browser_status.c_str(), (size_t)status_size - 1);
+        status[status_size - 1] = 0;
+    }
+    if (refreshing)
+        *refreshing = (int)g_refreshing;
+    if (seq)
+        *seq = (unsigned)g_browser_seq;
+    for (size_t i = 0; i < g_servers.size() && count < max; ++i) {
+        const Server &sv = g_servers[i];
+        struct r1_browser_server *dst = &out[count++];
+        memset(dst, 0, sizeof *dst);
+        strncpy(dst->address, sv.address.c_str(), sizeof dst->address - 1);
+        strncpy(dst->host, sv.host.c_str(), sizeof dst->host - 1);
+        strncpy(dst->map, sv.map.c_str(), sizeof dst->map - 1);
+        strncpy(dst->gametype, sv.gametype.c_str(), sizeof dst->gametype - 1);
+        dst->ping = sv.ping;
+        dst->clients = sv.clients;
+        dst->humans = sv.humans;
+        dst->maxclients = sv.maxclients;
+        dst->password = sv.password ? 1 : 0;
+        dst->answered = sv.answered ? 1 : 0;
+        strncpy(dst->blocked, sv.blocked.c_str(), sizeof dst->blocked - 1);
+    }
+    LeaveCriticalSection(&g_browser.cs);
+    return count;
+}
+
 extern "C" void overlay_toggle_browser(void)
 {
     if (!g_eng.console_only)
@@ -2743,7 +2858,7 @@ extern "C" void overlay_start(const struct overlay_engine *e)
     g_browser_key = GetPrivateProfileIntA("r1-mod", "browser_key", VK_F6, ini);
     g_stats_key = GetPrivateProfileIntA("r1-mod", "stats_key", VK_F7, ini);
     g_devgui_key = GetPrivateProfileIntA("r1-mod", "devgui_key", VK_F8, ini);
-    GetPrivateProfileStringA("r1-mod", "master", "127.0.0.1:20810", g_master, sizeof g_master, ini);
+    GetPrivateProfileStringA("r1-mod", "master", R1_DEFAULT_MASTER, g_master, sizeof g_master, ini);
     load_history();
     if (g_eng.console_only)
         r1_log("overlay: console key 0x%02X (console only on this build)\n", g_console_key);

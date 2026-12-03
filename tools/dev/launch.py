@@ -1,8 +1,8 @@
-"""Start the QA 3.3.3.3 client with the loopback redirects and inject r1-mod.dll.
+"""Start the QA 3.3.3.3 client with the loopback redirects and inject r1xo.dll.
 
-    uv run --with frida python tools/dev/launch.py [--dll build/bin/Win32/Release/r1-mod.dll] --game <game_dir> [--seconds 3600]
+    uv run --with frida python tools/dev/launch.py [--dll build/bin/Win32/Release/r1xo.dll] --game <game_dir> [--seconds 3600]
 
-The redirects (first STUN probe and the decrypted STUN config -> 127.0.0.1) are needed until r1-mod.dll
+The redirects (first STUN probe and the decrypted STUN config -> 127.0.0.1) are needed until r1xo.dll
 replaces them natively. The local Demonware backend (backend/) must already be running.
 """
 import argparse, json, threading, time
@@ -42,7 +42,7 @@ send({event:'ready',base:main.base.toString()});
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--dll', default=str(HERE / 'build' / 'bin' / 'Win32' / 'Release' / 'r1-mod.dll'))
+    parser.add_argument('--dll', default=str(HERE / 'build' / 'bin' / 'Win32' / 'Release' / 'r1xo.dll'))
     parser.add_argument('--game', type=Path, required=True, help='the unpacked QA 3.3.3.3 game folder')
     parser.add_argument('--exe', default='codoMP_client_shipRetail_loosefs_v2.exe')
     parser.add_argument('--seconds', type=float, default=3600.0)

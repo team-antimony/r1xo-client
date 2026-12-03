@@ -98,7 +98,7 @@ static const struct {
      "Draw camera debug info in a match: 0 off, 1 position/angles/fov, 2 + axis/viewport/fov dvars, 3 + player state"},
     {"r1_hudInfoCorner", "hud_corner", 5,
      "Place of the r1_draw* text: 0 top right, 1 top left, 2 bottom right, 3 bottom left, 4 top centre, 5 bottom centre"},
-    {"r1_drawVersion", "draw_version", 1, "Draw the r1-mod version line at the bottom left: 0 off, 1 on (cx_version toggles)"},
+    {"r1_drawVersion", "draw_version", 1, "Draw the " BRAND_NAME " version line at the bottom left: 0 off, 1 on (cx_version toggles)"},
     {"r1_hudInfoOnScores", "hud_on_scores", 1,
      "In a match, draw the r1_draw* text only while the scoreboard key is held: 0 always, 1 scoreboard only"},
 };
@@ -769,9 +769,9 @@ static void __cdecl cmd_cx_hudinfo(void)
          * register it here: 1 = 1000 energy units per bar block. The minimum keeps it above 0. A server value
          * replaces this one. */
         reg_float("battery_multiplier", 1.0f, 0.01f, 1000.0f, 0,
-                  "Zombie Siege energy bar: 1000 * this energy units per block (r1-mod: the retail server sets it)");
+                  "Zombie Siege energy bar: 1000 * this energy units per block (" BRAND_NAME ": the retail server sets it)");
         if (g_installed < 0)
-            out("r1-mod: the r1_draw* dvars could not be registered; cx_drawfps / cx_drawping still work\n");
+            out(BRAND_LOG_PREFIX "the r1_draw* dvars could not be registered; cx_drawfps / cx_drawping still work\n");
         return;
     }
     out("HUD info (%s):\n", g_installed > 0 ? "dvars" : "r1-mod.ini only, dvars not registered");

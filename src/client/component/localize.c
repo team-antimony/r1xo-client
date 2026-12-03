@@ -1,7 +1,7 @@
 /* ---- an English text file over the game's Chinese strings, both builds ----
  * The client's text is LocalizeEntry assets (type 27: {value, name}) from its Chinese localized_*.ff zones; menus
  * ask for "@KEY", the Scaleform UI for "@SF_UI_...". r1-mod ships no game text. A player can put r1_english.txt in
- * the client mod's folder or next to r1-mod.dll (on 3.19 r1_english_319.txt is read first when it is there): one
+ * the client mod's folder or next to r1xo.dll (on 3.19 r1_english_319.txt is read first when it is there): one
  * string per line,
  *     KEY<TAB>text
  * with \n, \t and \\ as escapes, '#' starting a comment line. Each string found in memory gets the file's text (value
@@ -225,7 +225,7 @@ static void read_custom(const char *name)
     }
     if (attr == INVALID_FILE_ATTRIBUTES) {
         if (_stricmp(name, LOC_CUSTOM_DEFAULT)) /* the default file is optional: no noise when it is not there */
-            out("r1-mod: localization: %s not found\n", name);
+            out(BRAND_LOG_PREFIX "localization: %s not found\n", name);
         return;
     }
     if (attr & FILE_ATTRIBUTE_DIRECTORY) {
@@ -261,7 +261,7 @@ static void read_custom(const char *name)
         if (f)
             read_file(f, path);
         else
-            out("r1-mod: localization: cannot read %s\n", path);
+            out(BRAND_LOG_PREFIX "localization: cannot read %s\n", path);
     }
 }
 
@@ -574,6 +574,6 @@ void localize_register(void)
     GetPrivateProfileStringA("r1-mod", "localization", LOC_CUSTOM_DEFAULT, g_custom, sizeof g_custom, ini);
     command_add("cx_loc", cmd_cx_loc);
     if (loc_load())
-        out("r1-mod: %d custom strings from %s%s\n", g_loc_n, files_summary(),
+        out(BRAND_LOG_PREFIX "%d custom strings from %s%s\n", g_loc_n, files_summary(),
             g_on ? "" : " (english=0: not applied)");
 }

@@ -309,5 +309,5 @@ void pumpstats_register_319(void)
     command_add("cx_pumpstats", cmd_cx_pumpstats);
     command_add("cx_pumpfix", cmd_cx_pumpfix);
     if (n != 7)
-        out("r1-mod: cx_pumpstats / cx_pumpfix: %d of 7 message-pump sites recognised\n", n);
+        out(BRAND_LOG_PREFIX "cx_pumpstats / cx_pumpfix: %d of 7 message-pump sites recognised\n", n);
 }

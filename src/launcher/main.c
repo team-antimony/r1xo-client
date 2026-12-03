@@ -1,19 +1,18 @@
-/* r1-mod launcher - starts the CoD Online 3.3.3.3 QA client with everything it needs to reach the lobby.
+/* r1-mod launcher - starts the CoD Online 3.19.26.22 client with everything it needs to reach the lobby.
  *
  * 1. Reads r1-mod.ini next to the exe (written with defaults on first run).
- * 2. Makes sure the game folder's dwauth.ini / stun.ini point at the local backend (originals kept as .orig).
+ * 2. Makes sure the game folder's dwauth.ini / stun.ini / iips.ini / cacert.pem point at the local backend
+ *    (originals kept as .orig).
  * 3. Starts the local Demonware backend (backend_dir, by default the repository's backend\ folder found above the
- *    exe; local_auth.server) and waits for its auth (443) and lobby (3074) ports. A backend of ours that is already
+ *    exe; local_auth.server) and waits for its auth (8443) and lobby (3075) ports. A backend of ours that is already
  *    running is stopped first, so every launch runs the current backend code; if anything else holds the auth
  *    port the launch stops (check_running_backend).
- * 4. Starts the client with the QA launch arguments (-q 0 -src=tgp -game_id 29 -zone_id 83886082, without
- *    which WinMain exits with WIN_NO_TCLS) plus +set dw_username <name>. With skip_intro=1 in r1-mod.ini or
- *    --skip-intro (--intro overrides the ini) the game gets R1MOD_SKIP_INTRO=1 in its environment, and
- *    r1-mod.dll skips the start-up logo videos.
- * 5. Injects r1-mod.dll before the game's own code runs: the entry point is held on a `jmp $` while the loader
- *    finishes, LoadLibraryA runs in a remote thread (DllMain installs the loopback STUN/connect redirects, which
- *    must precede Demonware start-up), then the entry bytes are restored. r1-mod.dll then skips the onboarding
- *    screen whose matchmaking search otherwise ends in "server busy", applies playerdata, stats and the name.
+ * 4. Starts the 3.19 client with -q plus extra_args_319. With skip_intro=1 in r1-mod.ini or --skip-intro (--intro
+ *    overrides the ini) the game gets R1MOD_SKIP_INTRO=1 in its environment, and r1xo.dll skips the start-up
+ *    logo videos.
+ * 5. Injects r1-iips.dll (adminless IIPS support) and r1xo.dll before the game's own code runs: the entry point
+ *    is held on a `jmp $` while the loader finishes, LoadLibraryA runs in a remote thread, then the entry bytes
+ *    are restored.
  *
  * Started with no arguments from Explorer, Steam or Proton (no console of its own to share) it opens the launcher
  * window (gui.c) for settings and profiles; any launch option, or a start from a terminal, launches straight from
@@ -30,7 +29,6 @@
 #include <string.h>
 
 #include "version.h"
-#include "inject.h"
 #include "cfgpath.h"
 #include "launcher.h"
 #pragma comment(lib, "iphlpapi.lib")
@@ -75,43 +73,18 @@ int wine_version(char *out, size_t n)
 void write_default_ini(void)
 {
     static const char text[] =
-        "; r1-mod launcher settings\r\n"
+        "; " BRAND_NAME " launcher settings (CoD Online 3.19.26.22, build 1649370)\r\n"
         "[r1-mod]\r\n"
         "; paths below may be relative: they are relative to this file's folder\r\n"
         "; player name (dw_username and the name dvar; dw_username keeps 15 characters)\r\n"
         "name=player\r\n"
-        "; your unpacked QA 3.3.3.3 game folder\r\n"
-        "game_dir=\r\n"
-        "game_exe=codoMP_client_shipRetail_loosefs_v2.exe\r\n"
-        "; 1 = the room starts the match by itself 10 s after matchmaking; 0 = it waits for Ready\r\n"
-        "auto_start=0\r\n"
-        "; 1 = skip the publisher and CoD Online logo videos at start-up (--skip-intro / --intro override it)\r\n"
-        "skip_intro=1\r\n"
-        "; extra client arguments, e.g. +set r_fullscreen 0\r\n"
-        "extra_args=\r\n"
-        "; local Demonware backend (empty: the repository's backend\\ folder); {name} is replaced by the player name\r\n"
-        "backend_dir=\r\n"
-        "backend_cmd=uv run --with cryptography python -m local_auth.server --player {name} --lobby-port 3074 "
-        "--stun-port 8000\r\n"
-        "; 0 = never start the backend (start it yourself)\r\n"
-        "start_backend=1\r\n"
-        "; 1 = your own r1_english.txt (next to r1-mod.dll or in the client mod) replaces the game's Chinese text;\r\n"
-        "; 0 = the game's own text. r1-mod ships no game text. In game: cx_loc on / off\r\n"
-        "english=1\r\n"
-        "; 1 = the game loads copies of r1-mod.dll / r1-iips.dll from %LOCALAPPDATA%\\r1-mod\\run\\ (nothing is put in\r\n"
-        "; the game folder, and a rebuild is not blocked by a running game); 0 = load the DLLs next to r1-mod.exe\r\n"
-        "stage_dll=1\r\n"
-        "\r\n"
-        "; --- CoD Online 3.19.26.22 (build 1649370) ---\r\n"
-        "; build=319 launches the 3.19 client; build=qa launches QA 3.3.3.3 (--319 / --qa override this)\r\n"
-        "build=319\r\n"
         "; your clean retail 3.19.26.22 install folder; it becomes the working dir so Base.dll/zones/cacert resolve\r\n"
         "game_dir_319=\r\n"
         "; the retail 3.19 client executable inside game_dir_319 (or an absolute path)\r\n"
-        "game_exe_319=codoMP_client_shipRetail.exe\r\n"
-        "; 1 = boot the stock packed retail exe directly (r1-mod.dll neuters TerSafe/ACE in-process after unpack)\r\n"
-        "runtime_unpack_319=1\r\n"
-        "; extra 3.19 client arguments\r\n"
+        "; game_exe_319=codoMP_client_shipRetail.exe\r\n"
+        "; 1 = skip the publisher and CoD Online logo videos at start-up (--skip-intro / --intro override it)\r\n"
+        "skip_intro=1\r\n"
+        "; extra 3.19 client arguments, e.g. +set r_fullscreen 0\r\n"
         "extra_args_319=\r\n"
         "; where a custom game room's start sends you. auto = a server of your own started for each match (the\r\n"
         "; private_server launcher, port custom_game_port) and stopped when nobody is on it, like an IW4x private\r\n"
@@ -122,11 +95,15 @@ void write_default_ini(void)
         "custom_game_idle=300\r\n"
         "; where a Zombies room (gametype zm) goes instead (ip:port of a codoMP_319 set up for zm); empty = game_server_319\r\n"
         "zm_game_server_319=\r\n"
+        "; local Demonware backend (empty: the repository's backend\\ folder); {name} is replaced by the player name\r\n"
+        "backend_dir=\r\n"
         "; the backend for the 3.19 client (auth 8443, lobby 3075, discovery 3074, STUN 8000); empty = the default\r\n"
         "backend_cmd_319=\r\n"
-        "; 1 = the 3.19 client runs without administrator rights: r1-iips.dll gives Tencent's IIPS file system\r\n"
-        "; session-local names and starts IIPSHostApp.exe unelevated (it does nothing in an elevated run)\r\n"
-        "iips_noadmin_319=1\r\n"
+        "; 0 = never start the backend (start it yourself)\r\n"
+        "start_backend=1\r\n"
+        "; 1 = your own r1_english.txt (next to r1xo.dll or in the client mod) replaces the game's Chinese text;\r\n"
+        "; 0 = the game's own text. " BRAND_NAME " ships no game text. In game: cx_loc on / off\r\n"
+        "english=1\r\n"
         "; 1 = hide the 3.19 menu buttons that have no backend yet (supply drops, crafting, theater, esports)\r\n"
         "ui_hide_unsupported=1\r\n"
         "; 3.19 menu theme: 0 CODO, 1 ESport, 2 SDP, 3 Dystopic, 4 Battle City, 5 Space Station; empty = the game's\r\n"
@@ -280,8 +257,6 @@ static size_t strip_local_ca_tail(const unsigned char *buf, size_t len)
 /* The 3.19 client's endpoints: auth 8443 and lobby 3075 (its dwauth.ini), address discovery on UDP 3074 (a default
  * built into the client), STUN 8000 (stun.ini); its own certificate (build\pki319, trusted through the 3.19
  * folder's cacert.pem) and profile database. The master (UDP 20810) runs too: the server browser reads it. */
-#define BACKEND_CMD_QA "uv run --with cryptography python -m local_auth.server --player {name} --lobby-port 3074 " \
-    "--stun-port 8000"
 #define BACKEND_CMD_319 "uv run --with cryptography python -m local_auth.server --player {name} --port 8443 " \
     "--lobby-port 3075 --discovery-port 3074 --stun-port 8000 --game-server {game_server} " \
     "--certificate ../build/pki319/pki/server.pem --database ../build/profiles319.sqlite3"
@@ -434,6 +409,72 @@ done:
     free(cur_buf);
     free(want);
     return ok;
+}
+
+/* Install our custom splash.bmp / logo.bmp into <game_dir> before game launch, backing up
+ * any original file to <name>.orig on first swap. Prefers a loose file in <g_dir>\branding\<brand>\<name>,
+ * falling back to embedded RCDATA resources. Never reads <g_dir>\<name> directly because g_dir may be game_dir. */
+static void ensure_branding_asset(const char *game_dir, const char *filename, const char *res_name)
+{
+    char loose[MAX_PATH], dst[MAX_PATH], orig[MAX_PATH];
+    unsigned char *want = NULL, *cur = NULL;
+    const unsigned char *data = NULL;
+    size_t want_len = 0, cur_len = 0;
+    FILE *f;
+
+    _snprintf(loose, sizeof loose, "%s" BRAND_ASSET_DIR "%s", g_dir, filename);
+    want = slurp_file(loose, &want_len);
+    if (want && want_len) {
+        data = want;
+    } else {
+        HMODULE mod = GetModuleHandleA(NULL);
+        HRSRC r = FindResourceA(mod, res_name, RT_RCDATA);
+        HGLOBAL h = r ? LoadResource(mod, r) : NULL;
+        DWORD sz = r ? SizeofResource(mod, r) : 0;
+        if (h && sz) {
+            data = (const unsigned char *)LockResource(h);
+            want_len = (size_t)sz;
+        }
+    }
+    if (!data || !want_len) {
+        free(want);
+        return;
+    }
+
+    _snprintf(dst, sizeof dst, "%s\\%s", game_dir, filename);
+    _snprintf(orig, sizeof orig, "%s\\%s.orig", game_dir, filename);
+
+    cur = slurp_file(dst, &cur_len);
+    if (cur && cur_len == want_len && memcmp(cur, data, want_len) == 0) {
+        free(cur);
+        free(want);
+        return;
+    }
+    if (cur && cur_len > 0 && GetFileAttributesA(orig) == INVALID_FILE_ATTRIBUTES) {
+        f = fopen(orig, "wb");
+        if (f) {
+            fwrite(cur, 1, cur_len, f);
+            fclose(f);
+            say(BRAND_LOG_PREFIX "backed up stock %s\n", orig);
+        }
+    }
+    free(cur);
+
+    f = fopen(dst, "wb");
+    if (f) {
+        if (fwrite(data, 1, want_len, f) == want_len)
+            say(BRAND_LOG_PREFIX "installed custom %s\n", dst);
+        fclose(f);
+    }
+    free(want);
+}
+
+static void ensure_branding_assets(const char *game_dir)
+{
+    if (!game_dir || !game_dir[0])
+        return;
+    ensure_branding_asset(game_dir, "splash.bmp", "R1XO_SPLASH_BMP");
+    ensure_branding_asset(game_dir, "logo.bmp", "R1XO_LOGO_BMP");
 }
 
 static int port_open(unsigned short port)
@@ -593,31 +634,15 @@ static int check_running_backend(const char *dir, unsigned short auth_port)
         return port_open(auth_port) ? -1 : 0;
     process_name(owner, exe, sizeof exe);
     if (dir && read_pid_record(dir, auth_port, &rec_pid, &started) && rec_pid == owner) {
-        say("backend: stopping the running r1-mod backend (pid %lu) to start a fresh one\n", owner);
+        say("backend: stopping the running " BRAND_NAME " backend (pid %lu) to start a fresh one\n", owner);
     } else if (!_stricmp(exe, "python.exe")) {
-        say("backend: stopping an r1-mod backend without a pid record (pid %lu, an older version)\n", owner);
+        say("backend: stopping an " BRAND_NAME " backend without a pid record (pid %lu, an older version)\n", owner);
     } else {
-        say("backend: 127.0.0.1:%u is held by %s (pid %lu), not r1-mod's backend; close it and launch again\n",
+        say("backend: 127.0.0.1:%u is held by %s (pid %lu), not " BRAND_NAME "'s backend; close it and launch again\n",
                auth_port, exe, owner);
         return -1;
     }
     return stop_backend(owner, auth_port) ? 0 : -1;
-}
-
-/* The 3.3.3.3 backend (auth 443, lobby 3074) and the 3.19 one (auth 8443, lobby 3075, discovery UDP 3074) both bind
- * STUN on UDP 8000, so only one can run. check_running_backend only looks at the port of the backend about to start,
- * so the other client's backend kept running after a switch and the new one died on bind ("exited early"). This stops
- * the other one, but only when its pid record names the port's owner: a python.exe or anything else on that port is
- * not touched, since the other port is none of this launch's business. */
-static void stop_other_backend(const char *dir, unsigned short other_auth_port)
-{
-    DWORD owner = port_owner(other_auth_port), rec_pid = 0;
-    long long started = 0;
-    if (!owner || !dir || !read_pid_record(dir, other_auth_port, &rec_pid, &started) || rec_pid != owner)
-        return;
-    say("backend: stopping the other client's r1-mod backend (127.0.0.1:%u, pid %lu); both use STUN on UDP 8000\n",
-        other_auth_port, owner);
-    stop_backend(owner, other_auth_port);
 }
 
 /* [launcher] account= in r1-mod.ini: the key the backend keeps this player's user id (the game's xuid) under, so
@@ -714,11 +739,11 @@ static void add_custom_game_args(char *cmd, size_t n)
         add_arg(cmd, n, "--atlas", value);
 }
 
-/* auth_port / lobby_port: what the build's client dials (QA 443 / 3074, 3.19 8443 / 3075); cmd_key names the
- * r1-mod.ini command line, cmd_default is used when it is not set. Returns 1 when r1-mod's backend is up, 0 when it
- * could not be started, -1 when something else holds its port (the launch must stop). */
+/* auth_port / lobby_port: what the 3.19 client dials (8443 / 3075); cmd_key names the r1-mod.ini command line,
+ * cmd_default is used when it is not set. Returns 1 when r1-mod's backend is up, 0 when it could not be started,
+ * -1 when something else holds its port (the launch must stop). */
 static int start_backend(const char *name, unsigned short auth_port, unsigned short lobby_port,
-                         unsigned short other_auth_port, const char *cmd_key, const char *cmd_default)
+                         const char *cmd_key, const char *cmd_default)
 {
     char dir[MAX_PATH], tmpl[512], cmd[1024], line[1200], log[MAX_PATH];
     STARTUPINFOA si;
@@ -742,7 +767,6 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
     state = check_running_backend(have_dir ? dir : NULL, auth_port);
     if (state != 0)
         return state;
-    stop_other_backend(have_dir ? dir : NULL, other_auth_port);
     if (!have_dir) {
         say("backend: no backend\\ folder found above %s; set backend_dir in r1-mod.ini\n", g_dir);
         return 0;
@@ -874,10 +898,6 @@ DWORD any_client_running(void)
 {
     char exe[MAX_PATH], *slash;
     DWORD pid;
-    cfg("game_exe", "codoMP_client_shipRetail_loosefs_v2.exe", exe, sizeof exe);
-    slash = strrchr(exe, '\\');
-    if ((pid = running_client(slash ? slash + 1 : exe)) != 0)
-        return pid;
     cfg("game_exe_319", "codoMP_client_shipRetail.exe", exe, sizeof exe);
     slash = strrchr(exe, '\\');
     if ((pid = running_client(slash ? slash + 1 : exe)) != 0)
@@ -887,351 +907,305 @@ DWORD any_client_running(void)
     return running_client("cod319_1649370_unpacked.exe");
 }
 
-/* Load the DLLs at the entry point (src/common/inject.h), r1-iips.dll first when it is given. */
-static int inject(PROCESS_INFORMATION *pi, const char *const *dlls, int count)
+/* ---- proxy DLL install ----
+ * The packed retail client (codoMP_client_shipRetail.exe) statically imports codoMP_client_shipRetailBase.dll ->
+ * libcef.dll -> VERSION.dll (not a KnownDLL), so <game>\version.dll is loaded by the Windows PE loader before the
+ * packer's entry point runs, and loads r1-iips.dll + r1xo.dll from this folder (R1MOD_HOME). TerSafe.dll stays
+ * 100% stock retail on disk; r1xo.dll neuters it in-process via tersafe_bypass.c.
+ * IIPSHostApp.exe also imports VERSION.dll statically, so <game>\IIPS\version.dll loads r1-iips.dll into it.
+ * No process is opened and no memory outside the launcher is written.
+ *
+ * Nothing is replaced blindly: any pre-existing file is backed up to <name>.orig with its SHA-256 recorded in
+ * <name>.orig.sha256, and verified before swapping. */
+
+/* SHA-256 of a file, lowercase hex. 0 when the file cannot be read (GetLastError is meaningful). */
+static int sha256_file(const char *path, char hex[65])
 {
-    int ok[2] = {0, 0}, i, n = inject_dlls(pi, dlls, count, ok);
-    if (!n && !ok[0])
-        say("inject: entry point never reached or nothing loaded\n");
-    for (i = 0; i < count; i++)
-        say("inject: %s %s\n", dlls[i], ok[i] ? "loaded" : "FAILED");
-    return n == count; /* all requested DLLs (including r1-iips.dll when passed) must load */
+    static const char digits[] = "0123456789abcdef";
+    BCRYPT_ALG_HANDLE alg = NULL;
+    BCRYPT_HASH_HANDLE hash = NULL;
+    PUCHAR obj = NULL, digest = NULL, buf = NULL;
+    DWORD cbObj = 0, cbDigest = 0, got = 0, i;
+    HANDLE f = INVALID_HANDLE_VALUE;
+    int ok = 0;
+
+    hex[0] = 0;
+    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0)))
+        return 0;
+    if (!BCRYPT_SUCCESS(BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&cbObj, sizeof cbObj, &got, 0)) ||
+        !BCRYPT_SUCCESS(BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, (PUCHAR)&cbDigest, sizeof cbDigest, &got, 0)) ||
+        cbDigest != 32)
+        goto done;
+    obj = (PUCHAR)malloc(cbObj);
+    digest = (PUCHAR)malloc(cbDigest);
+    buf = (PUCHAR)malloc(64 * 1024);
+    if (!obj || !digest || !buf)
+        goto done;
+    f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        goto done;
+    if (!BCRYPT_SUCCESS(BCryptCreateHash(alg, &hash, obj, cbObj, NULL, 0, 0)))
+        goto done;
+    for (;;) {
+        if (!ReadFile(f, buf, 64 * 1024, &got, NULL))
+            goto done;
+        if (!got)
+            break;
+        if (!BCRYPT_SUCCESS(BCryptHashData(hash, buf, got, 0)))
+            goto done;
+    }
+    if (!BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, cbDigest, 0)))
+        goto done;
+    for (i = 0; i < cbDigest; i++) {
+        hex[i * 2] = digits[digest[i] >> 4];
+        hex[i * 2 + 1] = digits[digest[i] & 15];
+    }
+    hex[cbDigest * 2] = 0;
+    ok = 1;
+done:
+    if (hash)
+        BCryptDestroyHash(hash);
+    if (f != INVALID_HANDLE_VALUE)
+        CloseHandle(f);
+    free(obj);
+    free(digest);
+    free(buf);
+    if (alg)
+        BCryptCloseAlgorithmProvider(alg, 0);
+    return ok;
 }
 
-/* The unpacked 3.19 image (sha256 55f067ac..., base 0x400000, no relocations, so it loads at
- * 0x400000 and these VAs are absolute). Two patches let it boot without Tencent's protection
- * module, the same two sites the Ember Forge launcher documents, re-derived here from the
- * disassembly of our own unpacked image:
- *   0x642752  push offset "TerSafe.dll"  ->  jmp 0x642785
- *             skips LoadLibrary("TerSafe.dll")/CreateObj; the protection-object pointer at
- *             0x82E1584 is left null (xor eax,eax; mov [0x82E1584],eax at 0x642785/0x642787).
- *   0x64278E  jz 0x64285A                ->  jmp 0x6427D7 (+nop)
- *             with a null object the fall-through derefs it (mov ecx,[0x82E1584]; mov edx,[ecx];
- *             call edx at 0x6427CD..0x6427D5) and the jz target 0x64285A is the "no protection"
- *             error branch; jumping to 0x6427D7 skips both and continues past the virtual call.
- * Preimages are verified before writing: a mismatch means this is not the known unpacked build,
- * so we refuse rather than corrupt it. */
-struct patch319 {
-    DWORD va;
-    int len;
-    unsigned char before[6];
-    unsigned char after[6];
-};
-
-static int patch_mem_319(HANDLE proc)
+/* the recorded SHA-256 of a backup, without the trailing newline */
+static int read_hash_file(const char *path, char hex[65])
 {
-    static const struct patch319 patches[] = {
-        {0x642752, 5, {0x68, 0xF4, 0x6E, 0xDC, 0x00}, {0xE9, 0x2E, 0x00, 0x00, 0x00}},
-        {0x64278E, 6, {0x0F, 0x84, 0xC6, 0x00, 0x00, 0x00}, {0xE9, 0x44, 0x00, 0x00, 0x00, 0x90}},
-    };
-    int i;
-    for (i = 0; i < (int)(sizeof patches / sizeof patches[0]); i++) {
-        const struct patch319 *p = &patches[i];
-        void *addr = (void *)(uintptr_t)p->va;
-        unsigned char have[6];
-        SIZE_T done;
-        DWORD old;
-        if (!ReadProcessMemory(proc, addr, have, p->len, &done) || done != (SIZE_T)p->len) {
-            say("319: cannot read patch site 0x%06lx (error %lu)\n", p->va, GetLastError());
-            return 0;
-        }
-        if (memcmp(have, p->before, p->len) != 0) {
-            say("319: patch site 0x%06lx is not the known unpacked 1649370 image; refusing to patch\n", p->va);
-            return 0;
-        }
-        if (!VirtualProtectEx(proc, addr, p->len, PAGE_EXECUTE_READWRITE, &old) ||
-            !WriteProcessMemory(proc, addr, p->after, p->len, &done) || done != (SIZE_T)p->len) {
-            say("319: cannot write patch at 0x%06lx (error %lu)\n", p->va, GetLastError());
-            return 0;
-        }
-        VirtualProtectEx(proc, addr, p->len, old, &old);
-        FlushInstructionCache(proc, addr, p->len);
-    }
-    say("319: protection-object skip applied (TerSafe/ACE not initialised)\n");
+    FILE *f = fopen(path, "rb");
+    size_t n;
+    if (!f)
+        return 0;
+    n = fread(hex, 1, 64, f);
+    fclose(f);
+    hex[n] = 0;
+    while (n && (hex[n - 1] == '\r' || hex[n - 1] == '\n' || hex[n - 1] == ' '))
+        hex[--n] = 0;
+    return n == 64;
+}
+
+static int write_hash_file(const char *path, const char *hex)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return 0;
+    fputs(hex, f);
+    fputs("\r\n", f);
+    fclose(f);
     return 1;
 }
 
-/* ---- staged DLLs ----
- * The game loads copies of r1-mod.dll / r1-iips.dll from %LOCALAPPDATA%\r1-mod\run\<pid>-<tick>\, so the launcher
- * can run from the build folder and nothing is written into the game folder; a running game holds only its copy,
- * so a rebuild is never blocked. The DLL finds r1-mod.ini and its data files through R1MOD_HOME (the launcher's own
- * folder). Folders of earlier launches are deleted when they are no longer in use (a running game keeps its own). */
-static char g_run[MAX_PATH];
-
-static int make_dirs(const char *path)
+/* Install <launcher folder>\src_name as <dir>\dst_name. The first pre-existing file becomes dst_name.orig with
+ * its hash recorded in dst_name.orig.sha256; later runs verify that backup before trusting it. */
+static int install_guard(const char *dir, const char *dst_name, const char *src_name)
 {
-    char tmp[MAX_PATH], *p;
-    _snprintf(tmp, sizeof tmp, "%s", path);
-    tmp[sizeof tmp - 1] = 0;
-    for (p = tmp + 3; *p; p++)
-        if (*p == '\\') {
-            *p = 0;
-            CreateDirectoryA(tmp, NULL);
-            *p = '\\';
+    char src[MAX_PATH], dst[MAX_PATH], bak[MAX_PATH], meta[MAX_PATH], shim[MAX_PATH];
+    char hsrc[65], hdst[65], hbak[65], saved[65];
+    int have_dst, have_bak, dst_is_shim;
+
+    _snprintf(src, sizeof src, "%s%s", g_dir, src_name);
+    _snprintf(dst, sizeof dst, "%s\\%s", dir, dst_name);
+    _snprintf(bak, sizeof bak, "%s.orig", dst);
+    _snprintf(meta, sizeof meta, "%s.sha256", bak);
+    _snprintf(shim, sizeof shim, "%s.sha256", dst);
+    src[sizeof src - 1] = dst[sizeof dst - 1] = bak[sizeof bak - 1] = meta[sizeof meta - 1] = 0;
+    shim[sizeof shim - 1] = 0;
+
+    if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES) {
+        say("missing %s (build the guard DLLs with build.bat)\n", src);
+        return 0;
+    }
+    if (!sha256_file(src, hsrc)) {
+        say("cannot hash %s (error %lu)\n", src, GetLastError());
+        return 0;
+    }
+
+    have_dst = GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES;
+    if (have_dst && sha256_file(dst, hdst) && strcmp(hdst, hsrc) == 0)
+        return 1; /* already installed and current */
+    have_bak = GetFileAttributesA(bak) != INVALID_FILE_ATTRIBUTES;
+    /* a shim installed by an earlier build is replaceable: its own hash is recorded in <dst>.sha256 */
+    dst_is_shim = have_dst && read_hash_file(shim, saved) && strcmp(saved, hdst) == 0;
+
+    if (!have_bak) {
+        if (have_dst && !dst_is_shim) {
+            if (!sha256_file(dst, hdst)) {
+                say("cannot hash %s (error %lu)\n", dst, GetLastError());
+                return 0;
+            }
+            if (!CopyFileA(dst, bak, TRUE) || !sha256_file(bak, hbak) || strcmp(hbak, hdst) != 0) {
+                say("could not back up %s (error %lu); not touching it\n", dst, GetLastError());
+                return 0;
+            }
+            if (!write_hash_file(meta, hdst))
+                say("note: could not record %s; the backup hash will not be checked next time\n", meta);
+            say("%s: original saved as %s (sha256 %s)\n", dst_name, bak, hdst);
         }
-    CreateDirectoryA(tmp, NULL);
-    return GetFileAttributesA(tmp) != INVALID_FILE_ATTRIBUTES;
-}
-
-static void prune_run(const char *root)
-{
-    char pat[MAX_PATH], dir[MAX_PATH], file[MAX_PATH];
-    WIN32_FIND_DATAA fd, fd2;
-    HANDLE h, h2;
-    _snprintf(pat, sizeof pat, "%s*", root);
-    pat[sizeof pat - 1] = 0;
-    if ((h = FindFirstFileA(pat, &fd)) == INVALID_HANDLE_VALUE)
-        return;
-    do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
-            continue;
-        _snprintf(dir, sizeof dir, "%s%s\\", root, fd.cFileName);
-        dir[sizeof dir - 1] = 0;
-        _snprintf(pat, sizeof pat, "%s*", dir);
-        pat[sizeof pat - 1] = 0;
-        if ((h2 = FindFirstFileA(pat, &fd2)) != INVALID_HANDLE_VALUE) {
-            do {
-                if (!(fd2.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-                    _snprintf(file, sizeof file, "%s%s", dir, fd2.cFileName);
-                    file[sizeof file - 1] = 0;
-                    DeleteFileA(file); /* fails while a game still has it loaded */
-                }
-            } while (FindNextFileA(h2, &fd2));
-            FindClose(h2);
+    } else {
+        if (!sha256_file(bak, hbak)) {
+            say("cannot hash backup %s (error %lu); not touching %s\n", bak, GetLastError(), dst);
+            return 0;
         }
-        _snprintf(file, sizeof file, "%s%s", root, fd.cFileName);
-        file[sizeof file - 1] = 0;
-        RemoveDirectoryA(file);
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
-}
+        if (read_hash_file(meta, saved) && strcmp(saved, hbak) != 0) {
+            say("%s: backup %s does not match its recorded sha256; refusing to swap\n", dst_name, bak);
+            return 0;
+        }
+        if (have_dst) {
+            if (!sha256_file(dst, hdst)) {
+                say("cannot hash %s (error %lu)\n", dst, GetLastError());
+                return 0;
+            }
+            if (strcmp(hdst, hbak) != 0 && !dst_is_shim) {
+                say("%s exists and is neither the shim nor %s; move it away and relaunch\n", dst, bak);
+                return 0;
+            }
+        }
+    }
 
-/* before the game is created: the folder for this launch's copies (empty: staging off or not possible) */
-static void stage_init(void)
-{
-    char base[MAX_PATH];
-    DWORD n;
-    g_run[0] = 0;
-    if (!GetPrivateProfileIntA(SECTION, "stage_dll", 1, g_ini))
-        return;
-    n = GetEnvironmentVariableA("LOCALAPPDATA", base, sizeof base);
-    if (!n || n + 40 >= sizeof base)
-        return;
-    strcat(base, "\\r1-mod\\run\\");
-    if (!make_dirs(base))
-        return;
-    prune_run(base);
-    _snprintf(g_run, sizeof g_run, "%s%lu-%lu\\", base, GetCurrentProcessId(), GetTickCount());
-    g_run[sizeof g_run - 1] = 0;
-    if (!make_dirs(g_run))
-        g_run[0] = 0;
-}
-
-/* dst = the copy of <launcher folder>\name in the run folder, or the original when it cannot be staged */
-static void stage_dll(const char *name, char *dst, size_t size)
-{
-    char src[MAX_PATH], copy[MAX_PATH];
-    _snprintf(src, sizeof src, "%s%s", g_dir, name);
-    src[sizeof src - 1] = 0;
-    _snprintf(dst, size, "%s", src);
-    if (!g_run[0])
-        return;
-    _snprintf(copy, sizeof copy, "%s%s", g_run, name);
-    copy[sizeof copy - 1] = 0;
-    if (CopyFileA(src, copy, FALSE))
-        _snprintf(dst, size, "%s", copy);
-    else
-        say("could not stage %s (error %lu); using it in place\n", name, GetLastError());
+    if (!CopyFileA(src, dst, FALSE)) {
+        say("cannot install %s (error %lu; is the game running?)\n", dst, GetLastError());
+        return 0;
+    }
+    if (!sha256_file(dst, hdst) || strcmp(hdst, hsrc) != 0) {
+        say("installed %s does not verify against the build output\n", dst);
+        return 0;
+    }
+    if (!write_hash_file(shim, hsrc))
+        say("note: could not record %s; a later shim update will refuse to replace this one\n", shim);
+    say("%s: shim installed (sha256 %s)\n", dst_name, hsrc);
+    return 1;
 }
 
 int launch_game(const struct launch_opts *o)
 {
     char name[64], game_dir[MAX_PATH], game_exe[MAX_PATH], extra[512], path[MAX_PATH], dll[MAX_PATH];
-    char cmdline[2048], build[16], iips_dll[MAX_PATH], profile[PROFILE_NAME_MAX];
-    const char *dlls[2];
-    int ndll = 0;
+    char cmdline[2048], profile[PROFILE_NAME_MAX], bdir[MAX_PATH] = "";
+    int have_bdir;
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     WSADATA wsa;
     DWORD pid, code = 0;
-    int wait = o->wait, skip_intro = o->skip_intro, is319 = o->is319;
-    int runtime_unpack_319 = 0;
+    int wait = o->wait, skip_intro = o->skip_intro;
     char *slash, *exe_name;
 
-    _snprintf(dll, sizeof dll, "%sr1-mod.dll", g_dir);
+    _snprintf(dll, sizeof dll, "%sr1xo.dll", g_dir);
     write_default_ini();
     profile_active(profile, sizeof profile);
     say("profile: %s\n", profile);
-    if (is319 < 0) {
-        cfg("build", "319", build, sizeof build);
-        is319 = (_stricmp(build, "319") == 0 || _stricmp(build, "3.19") == 0);
-    }
     if (GetFileAttributesA(dll) == INVALID_FILE_ATTRIBUTES) {
         say("missing %s\n", dll);
         return 1;
     }
 
-    if (is319) {
-        /* 3.19.26.22: launch the retail client (runtime_unpack_319=1 by default), prepare dwauth.ini /
-         * stun.ini / iips.ini / cacert.pem in game_dir_319 (keeping .orig backups), start the local
-         * backend on the 3.19 ports (BACKEND_CMD_319), and inject r1-iips.dll + r1-mod.dll. */
-        cfg("name", "player", name, sizeof name);
-        cfg("game_dir_319", "", game_dir, sizeof game_dir);
-        cfgpath_resolve(g_dir, game_dir, sizeof game_dir);
-        if (!game_dir[0]) {
-            say("set game_dir_319 in %s to your 3.19.26.22 install folder\n", g_ini);
-            return 1;
-        }
-        cfg("game_exe_319", "codoMP_client_shipRetail.exe", game_exe, sizeof game_exe);
-        if (!game_exe[0])
-            _snprintf(game_exe, sizeof game_exe, "codoMP_client_shipRetail.exe");
-        cfg("extra_args_319", "", extra, sizeof extra);
-        /* runtime_unpack_319=1 (default): game_exe_319 may be the real packed retail exe; the launcher
-         * skips patch_mem_319 (fixed VAs do not exist before unpack) and r1-mod.dll neuters the Tencent
-         * protection module from inside the process by signature (tersafe_bypass.c). */
-        runtime_unpack_319 = GetPrivateProfileIntA(SECTION, "runtime_unpack_319", 1, g_ini) != 0;
-        if (strchr(game_exe, ':') || game_exe[0] == '\\') /* absolute path, else a name under game_dir_319 */
-            _snprintf(path, sizeof path, "%s", game_exe);
-        else
-            _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
-        /* An older r1-mod.ini pointing at cod319_1649370_unpacked.exe falls back to the retail exe on a clean install. */
-        if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES &&
-            !_stricmp(game_exe, "cod319_1649370_unpacked.exe")) {
-            char retail[MAX_PATH];
-            _snprintf(retail, sizeof retail, "%s\\codoMP_client_shipRetail.exe", game_dir);
-            if (GetFileAttributesA(retail) != INVALID_FILE_ATTRIBUTES) {
-                _snprintf(game_exe, sizeof game_exe, "codoMP_client_shipRetail.exe");
-                _snprintf(path, sizeof path, "%s", retail);
-                runtime_unpack_319 = 1;
-                say("319: %s has no unpacked exe; using retail codoMP_client_shipRetail.exe (runtime unpack)\n",
-                    game_dir);
-            }
-        }
-        if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
-            say("missing 3.19 client image %s (set game_exe_319 in %s)\n", path, g_ini);
-            return 1;
-        }
-        exe_name = (slash = strrchr(path, '\\')) ? slash + 1 : path;
-        _snprintf(cmdline, sizeof cmdline, "\"%s\" -q %s", path, extra);
-    } else {
-        cfg("name", "player", name, sizeof name);
-        cfg("game_dir", "", game_dir, sizeof game_dir);
-        cfgpath_resolve(g_dir, game_dir, sizeof game_dir);
-        if (!game_dir[0]) {
-            say("set game_dir in %s to your unpacked QA 3.3.3.3 game folder (see README.md)\n", g_ini);
-            return 1;
-        }
-        cfg("game_exe", "codoMP_client_shipRetail_loosefs_v2.exe", game_exe, sizeof game_exe);
-        cfg("extra_args", "", extra, sizeof extra);
-        if (strpbrk(name, "\" \t")) {
-            say("name must not contain spaces or quotes: \"%s\"\n", name);
-            return 1;
-        }
-        exe_name = game_exe;
-        _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
+    /* 3.19.26.22: launch the retail client, prepare dwauth.ini / stun.ini / iips.ini / cacert.pem in
+     * game_dir_319 (keeping .orig backups), start the local backend on the 3.19 ports (BACKEND_CMD_319),
+     * and install the TerSafe shim that loads r1-iips.dll + r1xo.dll in-process. */
+    cfg("name", "player", name, sizeof name);
+    cfg("game_dir_319", "", game_dir, sizeof game_dir);
+    cfgpath_resolve(g_dir, game_dir, sizeof game_dir);
+    if (!game_dir[0]) {
+        say("set game_dir_319 in %s to your 3.19.26.22 install folder\n", g_ini);
+        return 1;
     }
+    cfg("game_exe_319", "codoMP_client_shipRetail.exe", game_exe, sizeof game_exe);
+    if (!game_exe[0])
+        _snprintf(game_exe, sizeof game_exe, "codoMP_client_shipRetail.exe");
+    cfg("extra_args_319", "", extra, sizeof extra);
+    if (strchr(game_exe, ':') || game_exe[0] == '\\') /* absolute path, else a name under game_dir_319 */
+        _snprintf(path, sizeof path, "%s", game_exe);
+    else
+        _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
+    /* An older r1-mod.ini pointing at cod319_1649370_unpacked.exe falls back to the retail exe on a clean install. */
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES &&
+        !_stricmp(game_exe, "cod319_1649370_unpacked.exe")) {
+        char retail[MAX_PATH];
+        _snprintf(retail, sizeof retail, "%s\\codoMP_client_shipRetail.exe", game_dir);
+        if (GetFileAttributesA(retail) != INVALID_FILE_ATTRIBUTES) {
+            _snprintf(game_exe, sizeof game_exe, "codoMP_client_shipRetail.exe");
+            _snprintf(path, sizeof path, "%s", retail);
+            say("319: %s has no unpacked exe; using retail codoMP_client_shipRetail.exe\n", game_dir);
+        }
+    }
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
+        say("missing 3.19 client image %s (set game_exe_319 in %s)\n", path, g_ini);
+        return 1;
+    }
+    exe_name = (slash = strrchr(path, '\\')) ? slash + 1 : path;
+    _snprintf(cmdline, sizeof cmdline, "\"%s\" -q %s", path, extra);
 
     if ((pid = running_client(exe_name)) != 0) {
         say("the client is already running (pid %lu); close it first\n", pid);
         return 1;
     }
 
+    ensure_branding_assets(game_dir);
+
     WSAStartup(MAKEWORD(2, 2), &wsa);
 
-    if (!is319) {
-        /* loopback Demonware endpoints: lobby 3074, auth 443, game port 0x3EA for the STUN NAT check */
-        _snprintf(path, sizeof path, "%s\\dwauth.ini", game_dir);
-        ensure_file(path, "127.0.0.1 3074\n127.0.0.1 443\n0x03EA\n");
-        _snprintf(path, sizeof path, "%s\\stun.ini", game_dir);
-        ensure_file(path, "127.0.0.1\n");
-        /* inherited by the game: r1-mod.dll writes cx_match's startgame.trigger there */
-        if (backend_dir(path, sizeof path))
-            SetEnvironmentVariableA("R1MOD_BACKEND_DIR", path);
-        switch (start_backend(name, 443, 3074, 8443, "backend_cmd", BACKEND_CMD_QA)) {
-        case -1:
-            return 1;
-        case 0:
-            say("continuing without a confirmed backend; the client will stop with error 100\n");
-        }
-        _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
-        _snprintf(cmdline, sizeof cmdline,
-                  "\"%s\" -q 0 -src=tgp -game_id 29 -zone_id 83886082 +set dw_username %s %s", path, name, extra);
-    } else {
-        char bdir[MAX_PATH] = "";
-        int have_bdir = backend_dir(bdir, sizeof bdir);
-        /* Loopback Demonware + IIPS config for 3.19 (stock files backed up as .orig on first launch). */
-        _snprintf(path, sizeof path, "%s\\dwauth.ini", game_dir);
-        ensure_file(path, "127.0.0.1 3075\r\n127.0.0.1 8443\r\n0x03EA\r\n");
-        _snprintf(path, sizeof path, "%s\\stun.ini", game_dir);
-        ensure_file(path, "127.0.0.1\r\n");
-        _snprintf(path, sizeof path, "%s\\iips.ini", game_dir);
-        ensure_file(path, "enable_iips=1\r\niips_url=\"http://127.0.0.1/\"\r\n");
-        if (have_bdir)
-            SetEnvironmentVariableA("R1MOD_BACKEND_DIR", bdir);
-        switch (start_backend(name, 8443, 3075, 443, "backend_cmd_319", BACKEND_CMD_319)) {
-        case -1:
-            return 1;
-        case 0:
-            say("continuing without a confirmed backend; the client will stop with a lobby service error\n");
-        }
-        ensure_cacert_319(game_dir, have_bdir ? bdir : NULL);
-        if (game_exe[0] && (strchr(game_exe, ':') || game_exe[0] == '\\'))
-            _snprintf(path, sizeof path, "%s", game_exe);
-        else
-            _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
+    have_bdir = backend_dir(bdir, sizeof bdir);
+    /* Loopback Demonware + IIPS config for 3.19 (stock files backed up as .orig on first launch). */
+    _snprintf(path, sizeof path, "%s\\dwauth.ini", game_dir);
+    ensure_file(path, "127.0.0.1 3075\r\n127.0.0.1 8443\r\n0x03EA\r\n");
+    _snprintf(path, sizeof path, "%s\\stun.ini", game_dir);
+    ensure_file(path, "127.0.0.1\r\n");
+    _snprintf(path, sizeof path, "%s\\iips.ini", game_dir);
+    ensure_file(path, "enable_iips=1\r\niips_url=\"http://127.0.0.1/\"\r\n");
+    if (have_bdir)
+        SetEnvironmentVariableA("R1MOD_BACKEND_DIR", bdir);
+    switch (start_backend(name, 8443, 3075, "backend_cmd_319", BACKEND_CMD_319)) {
+    case -1:
+        return 1;
+    case 0:
+        say("continuing without a confirmed backend; the client will stop with a lobby service error\n");
     }
+    ensure_cacert_319(game_dir, have_bdir ? bdir : NULL);
+    if (game_exe[0] && (strchr(game_exe, ':') || game_exe[0] == '\\'))
+        _snprintf(path, sizeof path, "%s", game_exe);
+    else
+        _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
 
-    /* inherited by the game (both builds); read by r1-mod.dll in DllMain */
+    /* inherited by the game; read by r1xo.dll in DllMain */
     if (skip_intro < 0)
         skip_intro = GetPrivateProfileIntA(SECTION, "skip_intro", 0, g_ini) != 0;
     SetEnvironmentVariableA("R1MOD_SKIP_INTRO", skip_intro ? "1" : NULL);
 
-    /* inherited by the game: r1-mod.dll installs the kernel32 bypass in DllMain when this is set */
-    SetEnvironmentVariableA("R1MOD_RUNTIME_UNPACK_319", runtime_unpack_319 ? "1" : NULL);
+    /* codoMP_client_shipRetail.exe statically imports codoMP_client_shipRetailBase.dll -> libcef.dll ->
+     * VERSION.dll (not a KnownDLL), so <game>\version.dll loads r1-iips.dll + r1xo.dll before the packer's
+     * entry point runs. TerSafe.dll stays 100% stock retail; r1xo.dll neuters it in-process. IIPSHostApp.exe
+     * also statically imports VERSION.dll, so <game>\IIPS\version.dll loads r1-iips.dll into it. */
+    if (!install_guard(game_dir, "version.dll", "r1-version.dll"))
+        return 1;
+    {
+        char iips_dir[MAX_PATH], iips_dll[MAX_PATH];
+        _snprintf(iips_dir, sizeof iips_dir, "%s\\IIPS", game_dir);
+        iips_dir[sizeof iips_dir - 1] = 0;
+        if (GetFileAttributesA(iips_dir) != INVALID_FILE_ATTRIBUTES &&
+            !install_guard(iips_dir, "version.dll", "r1-version.dll"))
+            return 1;
+        _snprintf(iips_dll, sizeof iips_dll, "%sr1-iips.dll", g_dir);
+        iips_dll[sizeof iips_dll - 1] = 0;
+        if (GetFileAttributesA(iips_dll) == INVALID_FILE_ATTRIBUTES)
+            say("missing %s: the 3.19 client will need administrator rights\n", iips_dll);
+    }
 
-    /* inherited by the game: the folder r1-mod.dll keeps r1-mod.ini, the log and its data in (set before the
-     * process exists, the DLL is injected afterwards) */
+    /* inherited by the game: the proxy loads r1-iips.dll + r1xo.dll from R1MOD_HOME only for this exe */
     SetEnvironmentVariableA("R1MOD_HOME", g_dir);
     SetEnvironmentVariableA("R1MOD_GAME_DIR", game_dir); /* r1-iips.dll: <game>\IIPS\ gets the hooks */
-    stage_init();
-
+    SetEnvironmentVariableA("R1MOD_TARGET_EXE", exe_name);
+    SetEnvironmentVariableA("R1MOD_RUNTIME_UNPACK_319", "1");
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
-    if (!CreateProcessA(path, cmdline, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, game_dir, &si, &pi)) {
+    if (!CreateProcessA(path, cmdline, NULL, NULL, FALSE, 0, NULL, game_dir, &si, &pi)) {
         say("could not start %s (error %lu)\n", path, GetLastError());
         return 1;
     }
-    if (is319)
-        say("client: pid %lu (3.19.26.22, console only)\n", pi.dwProcessId);
-    else
-        say("client: pid %lu, player \"%s\"\n", pi.dwProcessId, name);
-    if (is319 && runtime_unpack_319)
-        say("319: runtime unpack on; r1-mod.dll neuters TerSafe/ACE in-process (no static patch)\n");
-    if (is319 && !runtime_unpack_319 && !patch_mem_319(pi.hProcess)) {
-        say("patching failed; terminating the client\n");
-        TerminateProcess(pi.hProcess, 1);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        return 1;
-    }
-    /* r1-iips.dll (3.19, iips_noadmin_319=1): before r1-mod.dll, so it is in place before IIPS starts */
-    if (is319 && GetPrivateProfileIntA(SECTION, "iips_noadmin_319", 1, g_ini)) {
-        _snprintf(iips_dll, sizeof iips_dll, "%sr1-iips.dll", g_dir);
-        if (GetFileAttributesA(iips_dll) != INVALID_FILE_ATTRIBUTES) {
-            stage_dll("r1-iips.dll", iips_dll, sizeof iips_dll);
-            dlls[ndll++] = iips_dll;
-        } else
-            say("missing %s: the 3.19 client will need administrator rights\n", iips_dll);
-    }
-    stage_dll("r1-mod.dll", dll, sizeof dll);
-    dlls[ndll++] = dll;
-    if (!inject(&pi, dlls, ndll)) {
-        say("injection failed; terminating the client\n");
-        TerminateProcess(pi.hProcess, 1);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        return 1;
-    }
+    say("client: pid %lu, player \"%s\"\n", pi.dwProcessId, name);
     if (wait) {
         say(g_say_sink ? "waiting for the client to exit\n"
                        : "waiting for the client to exit (Ctrl+C leaves it running)\n");
@@ -1246,7 +1220,7 @@ int launch_game(const struct launch_opts *o)
 
 static void usage(void)
 {
-    say("usage: r1-mod.exe [options]\n"
+    say("usage: r1xo.exe [options]\n"
         "  with no options, started from Explorer, Steam or Proton: opens the launcher window;\n"
         "  started from a terminal, or with any launch option: launches from the command line\n"
         "\n"
@@ -1256,9 +1230,8 @@ static void usage(void)
         "  --list-profiles       list the profiles (* = active) and exit\n"
         "  --set <key>=<value>   change an [r1-mod] setting in the active profile (repeatable, saved)\n"
         "  --no-launch           apply --profile / --set and exit without launching\n"
-        "  --qa | --319          which client to start (default: build= in r1-mod.ini)\n"
         "  --skip-intro | --intro  skip or play the start-up videos (default: skip_intro=)\n"
-        "  --no-wait             return once the client is injected instead of waiting for it to exit\n"
+        "  --no-wait             return once the client is started instead of waiting for it to exit\n"
         "  --help                this text\n");
 }
 
@@ -1274,7 +1247,7 @@ static int own_console(void)
 
 int main(int argc, char **argv)
 {
-    struct launch_opts o = {1, -1, -1};
+    struct launch_opts o = {1, -1};
     const char *profile = NULL, *sets[64];
     char wine[64], *slash;
     int i, nsets = 0, gui = -1, list = 0, no_launch = 0;
@@ -1293,10 +1266,6 @@ int main(int argc, char **argv)
             o.skip_intro = 1;
         else if (!strcmp(a, "--intro"))
             o.skip_intro = 0;
-        else if (!strcmp(a, "--319"))
-            o.is319 = 1;
-        else if (!strcmp(a, "--qa"))
-            o.is319 = 0;
         else if (!strcmp(a, "--gui"))
             gui = 1;
         else if (!strcmp(a, "--cli"))
@@ -1326,7 +1295,7 @@ int main(int argc, char **argv)
         gui = argc == 1 && own_console();
 
     if (!gui) {
-        say("r1-mod launcher %s\n", R1_VERSION_LONG);
+        say(BRAND_LAUNCHER_TITLE " %s\n", R1_VERSION_LONG);
         if (wine_version(wine, sizeof wine))
             say("running under Wine %s\n", wine);
     }

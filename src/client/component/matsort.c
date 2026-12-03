@@ -113,7 +113,7 @@ static unsigned char *__cdecl on_missing_texture(unsigned char *table, const uns
         if (logged < 64) {
             const char *name = material ? *(const char *const *)material : NULL;
             logged++;
-            out("r1-mod: material '%s' has no texture with hash 0x%08x for its technique (%u textures); default image used\n",
+            out(BRAND_LOG_PREFIX "material '%s' has no texture with hash 0x%08x for its technique (%u textures); default image used\n",
                 name ? name : "?", hash, count);
         }
         *(unsigned *)g_fake_tex = hash;
@@ -265,9 +265,9 @@ static void __cdecl on_default_asset(int type, const char *name)
     buf[i] = 0;
     first = default_asset_first(type, buf);
     if (first > 0)
-        out("r1-mod: asset not found in any loaded zone: type %d '%s' (default used)\n", type, buf);
+        out(BRAND_LOG_PREFIX "asset not found in any loaded zone: type %d '%s' (default used)\n", type, buf);
     else if (first < 0 && InterlockedIncrement(&g_default_unlogged) == 1)
-        out("r1-mod: %d different missing assets logged; further ones are not logged (repeats so far: %ld)\n",
+        out(BRAND_LOG_PREFIX "%d different missing assets logged; further ones are not logged (repeats so far: %ld)\n",
             DEFAULT_LOG_MAX, (long)g_default_repeats);
 }
 

@@ -230,7 +230,7 @@ static void build_activity(char *out_json, size_t size)
         _snprintf(state, sizeof state, "%s%s %s", conn > 0 && conn < CONNSTATE_ACTIVE ? "Loading - " : "", R1_BRANCH, ver);
         state[sizeof state - 1] = 0;
         _snprintf(out_json, size, "{\"details\":\"%s\",\"state\":\"%s\",\"timestamps\":{\"start\":%lld},"
-                  "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"r1-mod %s | %s\"}}",
+                  "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"" BRAND_NAME " %s | %s\"}}",
                   details, state, (long long)since, image, R1_VERSION_LONG, details);
     }
 }

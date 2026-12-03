@@ -1,4 +1,4 @@
-/* Launcher profiles. r1-mod.ini is the active profile (r1-mod.dll reads it and cx_ commands save into it, so it has
+/* Launcher profiles. r1-mod.ini is the active profile (r1xo.dll reads it and cx_ commands save into it, so it has
  * to stay the live file); every profile is also kept whole as profiles\<name>.ini next to the exe. Switching saves
  * r1-mod.ini over the active profile's copy, then copies the chosen profile over r1-mod.ini. [launcher] profile=
  * in r1-mod.ini names the active profile ("default" when unset, as on an install from before profiles).

@@ -109,6 +109,19 @@ static int in_lobby(void)
     return connstate() == 0;
 }
 
+/* disconnect from an active match and wait until back in the lobby (connstate == 0); 0 = timed out */
+int match_leave_match(const char *who)
+{
+    if (!in_lobby()) {
+        Cbuf_AddText("disconnect\n");
+        if (!wait_for(in_lobby, 10000)) {
+            out("^1%s: step 'disconnect' timed out: still in a match after 10 s\n", who);
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* room.leave and wait until the room is gone and a pool slot is free; 0 = a step timed out (said why) */
 int match_room_leave(const char *who)
 {
@@ -514,9 +527,10 @@ const char *match_gamename(void)
     return is_319() ? "CoDOL319" : "CoDOLQA";
 }
 
-/* The server browser and `connect`: join ip:port with an optional password and the map / mode the caller already knows
- * (NULL = ask the server). The password goes to the backend only; it is not printed or logged. Any thread. */
-void match_join(const char *ip, unsigned short port, const char *password, const char *map, const char *mode)
+#include "component/fastdl.h"
+
+/* Direct join path (bypasses FastDL preflight; called by match_join or by FastDL once downloads finish). */
+void match_join_direct(const char *ip, unsigned short port, const char *password, const char *map, const char *mode)
 {
     char p[8];
     _snprintf(p, sizeof p - 1, "%u", port);
@@ -525,6 +539,15 @@ void match_join(const char *ip, unsigned short port, const char *password, const
         Cbuf_AddText("disconnect\n");
     set_target_values(ip, p, password, map, mode);
     start_join(1);
+}
+
+/* The server browser and `connect`: join ip:port with an optional password and the map / mode the caller already knows
+ * (NULL = ask the server). The password goes to the backend only; it is not printed or logged. Any thread. */
+void match_join(const char *ip, unsigned short port, const char *password, const char *map, const char *mode)
+{
+    if (fastdl_preflight_join(ip, port, password, map, mode))
+        return;
+    match_join_direct(ip, port, password, map, mode);
 }
 
 /* ---- the server's message of the day on the loading screen ----
@@ -708,7 +731,7 @@ static void install_motd_hint(void)
     ui_command_fn *slot = (ui_command_fn *)A(VA_UI_CMD_SET_LOADING_HINT);
     DWORD old;
     if (*slot != (ui_command_fn)A(0x617740u) || !VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) {
-        out("r1-mod: loading tip not hooked (setLoadingHint not where expected)\n");
+        out(BRAND_LOG_PREFIX "loading tip not hooked (setLoadingHint not where expected)\n");
         return;
     }
     g_set_loading_hint = *slot;
@@ -804,4 +827,12 @@ void match_register(void)
 const char *match_last_target(void)
 {
     return g_match_target;
+}
+
+void match_set_last_target(const char *ip, int port)
+{
+    EnterCriticalSection(&g_match_cs);
+    _snprintf(g_match_target, sizeof g_match_target - 1, "%s %d", ip && *ip ? ip : "127.0.0.1", port);
+    g_match_target[sizeof g_match_target - 1] = 0;
+    LeaveCriticalSection(&g_match_cs);
 }

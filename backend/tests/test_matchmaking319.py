@@ -275,7 +275,7 @@ class HandlerTests(unittest.TestCase):
             def owns(self, addr):
                 return tuple(addr) == self.addr
 
-            def ensure(self, map_name, mode):
+            def ensure(self, map_name, mode, cheats=False):
                 calls.append((map_name, mode))
                 return self.addr, self.password, 'started'
 
@@ -283,10 +283,11 @@ class HandlerTests(unittest.TestCase):
         self.handler.server.custom_games = Custom()
         return calls
 
-    def test_custom_game_starts_its_own_server(self):
+    def test_custom_game_starts_only_on_search_not_room_setup(self):
         calls = self.on_demand()
         self.call(21, 1, ADVERTISE)
         self.call(21, 12, UPDATE)
+        self.assertEqual(calls, [])                             # entering/updating a room never spawns the server
         reply = self.search()
         self.assertEqual(calls, [('mp_village', 'dm')])
         self.assertIsNone(self.prepare_call)                    # started on the map: no rcon map change
@@ -302,6 +303,110 @@ class HandlerTests(unittest.TestCase):
         # its mmstart names mp_highrise / cha; the server stays on the map it was started on (no map command)
         self.assertEqual([c.args[2] for c in rcon.call_args_list], ['scr_dm_timelimit 20'])
 
+    def test_room_config_message_does_not_spawn_custom_server_before_ready(self):
+        import hashlib
+        import hmac
+        import socket
+        import tempfile
+        import threading
+        import time
+        from pathlib import Path
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from local_auth.profiles import ProfileStore
+        from local_auth.server import make_server
+        from tests.test_lobby import P, client_body
+
+        spawn_calls = []
+
+        class StubCustom:
+            addr = ('127.0.0.1', 28971)
+            password = 'r1c'
+
+            def owns(self, addr):
+                return tuple(addr) == self.addr
+
+            def ensure(self, map_name, mode, cheats=False):
+                spawn_calls.append((map_name, mode))
+                return self.addr, self.password, 'started'
+
+        def read_exact(conn, length):
+            buf = b''
+            while len(buf) < length:
+                chunk = conn.recv(length - len(buf))
+                self.assertTrue(chunk, 'Premature TCP close')
+                buf += chunk
+            return buf
+
+        with tempfile.TemporaryDirectory() as directory:
+            player = ProfileStore(Path(directory) / 'profiles.db').get_or_create('ReadyOnly')
+            auth = make_server(player, port=0)
+            token = b'R' * 128
+            auth.sessions[token] = {'profile': player, 'expires': time.time() + 300,
+                                    'iv_seed': 7, 'title_id': 1002}
+            events = []
+            server = lobby.make_lobby_server(auth, port=0, game_server=None,
+                                             event=lambda kind, **kw: events.append((kind, kw)))
+            server.custom_games = StubCustom()
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with socket.create_connection(server.server_address, timeout=3) as conn:
+                    # 3.19 client header (last version = 220)
+                    init_319 = P[:12] + struct.pack('<I', 220) + P[16:]
+                    conn.sendall(init_319)
+                    header = read_exact(conn, 26)
+                    prefix = bytes.fromhex('95000000ab82') + client_body(seed=7, ticket=token)
+                    th = hashlib.sha1(init_319[8:] + header + prefix).digest()
+                    prk = hmac.digest(th, player.auth_key, 'sha1')
+                    challenge = hmac.digest(prk, b'CLIENTCHAL\x01', 'sha1')[:16]
+                    conn.sendall(prefix + challenge[:8])
+                    read_exact(conn, 14)
+
+                    previous = b''
+                    material = b''
+                    for counter in range(1, 5):
+                        previous = hmac.digest(prk, previous + b'BDDATA' + bytes([counter]), 'sha1')
+                        material += previous
+                    c2s_mac, c2s_aes = material[:20], material[40:56]
+
+                    def send_rpc(counter, service, task, args):
+                        app = bytes([service, 3, task]) + args
+                        plain = struct.pack('<I', len(app)) + b'\x86' + app
+                        plain += bytes((-len(plain)) % 16)
+                        iv = bytes(16)
+                        enc = Cipher(algorithms.AES(c2s_aes), modes.CBC(iv)).encryptor()
+                        ct = enc.update(plain) + enc.finalize()
+                        hdr = struct.pack('<I', 30 + len(ct)) + b'\xab\x85' + struct.pack('<I', counter) + iv + ct
+                        conn.sendall(hdr + hmac.digest(c2s_mac, hdr, 'sha1')[:8])
+
+                    # 21/1 advertise room, then 11/4 room settings (mp_dome / dm) — still NOT Ready
+                    send_rpc(1, 21, 1, ADVERTISE)
+                    send_rpc(2, 11, 4, RoomMessageTests.SETTINGS[:15 + 0x71 + 4])
+                    deadline = time.monotonic() + 3.0
+                    while time.monotonic() < deadline:
+                        if any(k == 'room_choice' for k, _ in events):
+                            break
+                        time.sleep(0.02)
+                    self.assertIn(('room_choice', {'player': 'ReadyOnly', 'map': 'mp_dome', 'mode': 'dm'}), events)
+                    self.assertEqual(spawn_calls, [])           # server must NOT execute before Ready
+
+                    # Now player hits Ready (11/4 typeId 16 ready=1) -> READY_CONSENT -> 21/5 search spawns server
+                    ready_args = bytes.fromhex('0a71a49b00382a24d01308100000000c000000020200000008000000800800080100000000')
+                    with mock.patch.object(lobby, 'match_session', return_value=(b'I' * 8, b'K' * 16)):
+                        send_rpc(3, 11, 4, ready_args)
+                        send_rpc(4, 21, 5, b'')
+                        deadline = time.monotonic() + 3.0
+                        while time.monotonic() < deadline:
+                            if any(k == 'server_search_answered' for k, _ in events):
+                                break
+                            time.sleep(0.02)
+                    self.assertEqual(spawn_calls, [('mp_dome', 'dm')])
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(3)
+                auth.server_close()
+
     def test_custom_game_without_a_map_gets_no_server(self):
         calls = self.on_demand()
         self.handler.room_session = {'map_crc': 0xFFFFFFFF, 'mode_crc': 1, 'capacity': 12, 'playlist': 0}
@@ -312,7 +417,7 @@ class HandlerTests(unittest.TestCase):
     def test_custom_game_failure_is_no_server(self):
         self.on_demand()
 
-        def fail(map_name, mode):
+        def fail(map_name, mode, cheats=False):
             raise RuntimeError('did not start')
         self.handler.server.custom_games.ensure = fail
         self.call(21, 1, ADVERTISE)
@@ -374,7 +479,15 @@ class HandlerTests(unittest.TestCase):
             self.assertEqual(mm.playlist_choice(path, 31), ('mp_crash_tropical', 'ffa'))
             self.assertIn(mm.playlist_choice(path, 236), [('zm_asylum_sh', 'zm'), ('zm_prototype_sh', 'zm')])
             self.assertIsNone(mm.playlist_choice(path, 999))
-            self.assertIsNone(mm.playlist_choice(os.path.join(d, 'missing.info'), 244))
+            # no publisher file on disk: matchmaking319 falls back to the clean-room playlists
+            from local_auth.publisher319 import build_playlists_text
+            builtin = os.path.join(d, 'builtin.info')
+            with open(builtin, 'w') as f:
+                f.write(build_playlists_text())
+            missing = os.path.join(d, 'missing.info')
+            for playlist in (244, 31, 236, 999):
+                self.assertEqual(mm.playlist_choice(missing, playlist), mm.playlist_choice(builtin, playlist))
+            self.assertIsNone(mm.playlist_choice(missing, 999))
         self.assertIsInstance(mm.parse_session(ADVERTISE, 1)['playlist'], int)
 
     def test_zombie_siege_room_resolved_by_playlist(self):

@@ -1,0 +1,17 @@
+EXPORTS
+    GetFileVersionInfoA=_proxy_GetFileVersionInfoA@16
+    GetFileVersionInfoExA=_proxy_GetFileVersionInfoExA@20
+    GetFileVersionInfoExW=_proxy_GetFileVersionInfoExW@20
+    GetFileVersionInfoSizeA=_proxy_GetFileVersionInfoSizeA@8
+    GetFileVersionInfoSizeExA=_proxy_GetFileVersionInfoSizeExA@12
+    GetFileVersionInfoSizeExW=_proxy_GetFileVersionInfoSizeExW@12
+    GetFileVersionInfoSizeW=_proxy_GetFileVersionInfoSizeW@8
+    GetFileVersionInfoW=_proxy_GetFileVersionInfoW@16
+    VerFindFileA=_proxy_VerFindFileA@32
+    VerFindFileW=_proxy_VerFindFileW@32
+    VerInstallFileA=_proxy_VerInstallFileA@32
+    VerInstallFileW=_proxy_VerInstallFileW@32
+    VerLanguageNameA=_proxy_VerLanguageNameA@12
+    VerLanguageNameW=_proxy_VerLanguageNameW@12
+    VerQueryValueA=_proxy_VerQueryValueA@16
+    VerQueryValueW=_proxy_VerQueryValueW@16

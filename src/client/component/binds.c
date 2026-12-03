@@ -89,7 +89,7 @@ static void save(void)
     f = fopen(path, "w");
     if (!f)
         return;
-    fprintf(f, "# r1-mod key bindings (cx_bind): key command\n");
+    fprintf(f, "# " BRAND_NAME " key bindings (cx_bind): key command\n");
     for (k = 0; k < K_COUNT; k++)
         if (g_bind[k]) {
             key_name(k, name, sizeof name);
@@ -134,7 +134,7 @@ static void load(void)
     }
     fclose(f);
     if (n)
-        out("r1-mod: %d key binding(s) from r1-mod_binds.txt\n", n);
+        out(BRAND_LOG_PREFIX "%d key binding(s) from r1-mod_binds.txt\n", n);
 }
 
 static int game_has_input(void)
@@ -236,7 +236,7 @@ static void __cdecl cmd_cx_bind(void)
     }
     key_name(code, name, sizeof name);
     if (Cmd_Argc() < 3) {
-        out("%s = %s\n", name, g_bind[code] ? g_bind[code] : "(not bound by r1-mod)");
+        out("%s = %s\n", name, g_bind[code] ? g_bind[code] : "(not bound by " BRAND_NAME ")");
         return;
     }
     for (i = 2; i < Cmd_Argc() && len < sizeof command - 2; i++)
@@ -256,7 +256,7 @@ static void __cdecl cmd_cx_unbind(void)
     }
     set_bind(code, NULL);
     save();
-    out("%s unbound (r1-mod's binding; the game's own stays)\n", Cmd_Argv(1));
+    out("%s unbound (" BRAND_NAME "'s binding; the game's own stays)\n", Cmd_Argv(1));
 }
 
 static void __cdecl cmd_cx_binds(void)
@@ -269,7 +269,7 @@ static void __cdecl cmd_cx_binds(void)
             out("  %-10s %s\n", name, g_bind[k]);
             n++;
         }
-    out("%d r1-mod key binding(s); they fire in a match only, outside menus, chat and the console\n", n);
+    out("%d " BRAND_NAME " key binding(s); they fire in a match only, outside menus, chat and the console\n", n);
 }
 
 /* ---- the game's own bind / unbind / unbindall, typed in the console, kept across restarts ----
@@ -427,7 +427,7 @@ static void game_save(void)
     f = fopen(path, "w");
     if (!f)
         return;
-    fprintf(f, "# r1-mod: the game's key bindings set in the console (bind / unbind / unbindall): key action\n");
+    fprintf(f, "# " BRAND_NAME ": the game's key bindings set in the console (bind / unbind / unbindall): key action\n");
     if (all)
         fprintf(f, "unbindall\n");
     for (k = 1; k < 256; k++) {
@@ -477,7 +477,7 @@ static void game_load(void)
     }
     fclose(f);
     if (n)
-        out("r1-mod: %d console key binding(s) from r1-mod_gamebinds.txt\n", n);
+        out(BRAND_LOG_PREFIX "%d console key binding(s) from r1-mod_gamebinds.txt\n", n);
 }
 
 /* puts the kept bindings back after the profile (or anything else) changed them */
@@ -495,6 +495,7 @@ static DWORD WINAPI game_keep_thread(LPVOID unused)
         }
         Sleep(250);
     }
+    return 0;
 }
 
 static void game_set(int key, int action)
@@ -579,9 +580,9 @@ int binds_console_line(const char *line)
         } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
         out("%s = %s%s\n", name, action_name(cur) ? action_name(cur) : "(unbound)",
-            g_game[key] >= 0 ? " (kept by r1-mod)" : "");
+            g_game[key] >= 0 ? " (kept by " BRAND_NAME ")" : "");
         if (code >= 0 && g_bind[code])
-            out("%s also runs: %s (r1-mod binding)\n", name, g_bind[code]);
+            out("%s also runs: %s (" BRAND_NAME " binding)\n", name, g_bind[code]);
         return 1;
     }
     for (i = 2; i < n && len < sizeof command - 2; i++)
@@ -599,12 +600,12 @@ int binds_console_line(const char *line)
         return 1;
     }
     if (code < 0) {
-        out("bind: '%s' is not a game action, and r1-mod cannot put commands on %s\n", command, name);
+        out("bind: '%s' is not a game action, and " BRAND_NAME " cannot put commands on %s\n", command, name);
         return 1;
     }
     set_bind(code, command);
     save();
-    out("%s -> %s (r1-mod binding: runs in a match, outside menus, chat and the console; kept across restarts)\n", name,
+    out("%s -> %s (" BRAND_NAME " binding: runs in a match, outside menus, chat and the console; kept across restarts)\n", name,
         command);
     return 1;
 }
@@ -617,7 +618,7 @@ static void __cdecl cmd_cx_bindforget(void)
         for (key = 0; key < 256; key++)
             g_game[key] = -1;
         game_save();
-        out("r1-mod no longer keeps any key; the game's profile decides them from the next load\n");
+        out(BRAND_NAME " no longer keeps any key; the game's profile decides them from the next load\n");
         return;
     }
     key = game_key(what);
@@ -654,7 +655,7 @@ static void default_chat_keys_319(void)
     }
     if (changed) {
         save();
-        out("r1-mod: T = chatmodepublic, Y = chatmodeteam (cx_unbind t / y to undo)\n");
+        out(BRAND_LOG_PREFIX "T = chatmodepublic, Y = chatmodeteam (cx_unbind t / y to undo)\n");
     }
     WritePrivateProfileStringA("r1-mod", "chat_keys_default", "1", ini);
 }

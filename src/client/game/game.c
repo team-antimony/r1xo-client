@@ -179,7 +179,7 @@ static void cbuf_add_319(const char *text)
     }
     LeaveCriticalSection(lock);
     if (!added)
-        out("r1-mod: the game's command buffer is full or not set up, line dropped\n");
+        out(BRAND_LOG_PREFIX "the game's command buffer is full or not set up, line dropped\n");
 }
 
 void Cbuf_AddText(const char *text)

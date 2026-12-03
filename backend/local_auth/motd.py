@@ -1,4 +1,4 @@
-"""MOTD.info for the 3.19.26.22 client: a notice that shows debug information about this r1-mod build.
+"""MOTD.info for the 3.19.26.22 client: a notice that shows session telemetry and quick help for this r1xo build.
 
 The client (publisher callback sub_50E260 -> sub_7216D0 / sub_7213C0) reads MOTD.info as INI:
 
@@ -82,6 +82,12 @@ def _uptime(seconds):
 # --game-server auto (custom_server.py): no standing server to show
 ON_DEMAND = 'on demand'
 
+# User-facing branding (matches src/common/brand.h BRAND_NAME = "r1xo").
+# Note: internal compatibility paths/keys (r1-mod.ini, r1-mod_binds.txt, r1_english.txt, r1_draw*) stay unchanged.
+PRODUCT = 'r1xo'
+CHANNEL = 'Public Testing Branch'
+DEFAULT_RELEASE = '2026.12.02'
+
 
 def debug_rows(*, player, client_version, game_server, version, server_info, now):
     """-> [(label, value, colour)] describing this build and session."""
@@ -121,7 +127,7 @@ def debug_lines(**kwargs):
     return [color(label + ': ', GREY) + color(value, c) for label, value, c in debug_rows(**kwargs)]
 
 
-def notice(message, *, caption, notice_id, now, fmt=0, sender=MOTD_SENDER, other_sender='r1-mod'):
+def notice(message, *, caption, notice_id, now, fmt=0, sender=MOTD_SENDER, other_sender=PRODUCT):
     message = message.encode('utf-8')[:MAX_MESSAGE].decode('utf-8', 'ignore')
     return {'id': notice_id, 'caption': caption, 'message': message, 'format': fmt, 'timestamp': now,
             'sender': sender, 'othersender': other_sender}
@@ -141,7 +147,7 @@ def build_notices(notices, *, now=None):
     return '\n'.join(out).encode('ascii')
 
 
-def build_motd(lines, *, caption='r1-mod debug', now=None, notice_id=1, fmt=MOTD_FORMAT, joiner='<br>'):
+def build_motd(lines, *, caption=PRODUCT + ' debug', now=None, notice_id=1, fmt=MOTD_FORMAT, joiner='<br>'):
     """-> MOTD.info bytes with one notice whose message is `lines` joined by `joiner`."""
     now = int(time.time() if now is None else now)
     return build_notices([notice(joiner.join(lines), caption=caption, notice_id=notice_id, now=now, fmt=fmt)],
@@ -165,43 +171,110 @@ PAGE_DATA = re.compile(r'/\*R1_DATA\*/.*?/\*R1_END\*/', re.S)
 # The welcome page's text. Every string below may use {release} (R1_VERSION from version.h), {channel}, {game}
 # (the requesting client's game version) and {product}; welcome_page() fills them, so nothing here names a version.
 # `x` in a tip or note is drawn as a key cap. A section with no entries is not shown.
-PRODUCT = 'r1-mod'
-CHANNEL = 'Public Testing Branch'   # release channel shown on the page
-
-# The page's own strings (title, intro, section names), also filled from the fields above.
 PAGE_TEXT = {
     'greeting': 'Welcome, ',
-    'intro': 'You are playing CoD Online {game} on {product} {release}, a {channel_lower} build running on a local '
-             'backend. Expect bugs; please report anything that breaks.',
-    'boot_sub': 'LOCAL BACKEND  ·  {channel_upper}',
-    'info': 'Info',
-    'news': 'Release notes',
-    'tips': 'Tips',
+    'intro': 'You are running Call of Duty Online {game} on {product} {release} ({channel_lower}) over a local '
+             'backend. Expect rough edges and report anything that breaks.',
+    'boot_sub': 'CALL OF DUTY ONLINE  ·  {channel_upper}',
+    'info': 'Session & Build',
+    'news': 'Release Notes',
+    'tips': 'Quick Help',
 }
 
 # Release notes: first public testing branch release, describing what is in it rather than a history.
 NEWS = (
     {'title': '{product} {release} — {channel_lower}', 'when': '', 'new': True,
-     'body': 'The first {channel_lower} release of {product} for CoD Online {game}: a local backend with playlists, '
-             'daily challenges and this welcome page; the in-game console, stats panel and DevGui; custom and '
-             'English text; controller support with rumble; usermaps and client/server mods. Features marked '
-             'untested in the changelog may not work yet.'},
+     'body': 'First {channel_lower} build of {product} for CoD Online {game}: local Demonware backend with playlists, '
+             'on-demand custom game hosting and daily challenges; server browser `F6`, non-destructive stats '
+             'panel `F7`, DevGui `F8` and overlay console `~`; native Xbox & PlayStation controller support '
+             'with synthesized rumble; raw mouse input, 100 Hz packet rate, MW2 legacy weapon switches, custom & '
+             'English localization, usermaps, and layered client/server mods.'},
 )
-TIPS = (
-    'Press `~` (the key left of 1) to open the {product} console',
-    'Press `F7` for the stats panel',
-    'Type `connect <ip>` to join a server directly',
-    'Press `F6` for the server browser',
-    'Press `F8` for the DevGui: lighting, sun and fog, controller setup (servers with cheats on)',
-    'Type `devmap <map>` for a private match with cheats on; `cx_stopserver` ends it',
-    'Type `cx_mod <name>` to load a mod from mods\\; `cx_mod off` turns it off',
-    'Put a map in usermaps\\<name>\\ and type `cx_usermaps` to list what was found',
-    'Type `cx_loc on` / `cx_loc off` to switch to English or custom text',
-    'Type `cx_bind <key> <command>` to put any command on a key; binds are saved between sessions',
-    'Set `r1_drawFps 4` for a detailed FPS readout with frame times',
-    'Controller: `cx_gpadset prompts` picks the button names in hints, `cx_gpadset rumble 0..1` sets rumble strength',
-    'Type `cx_rawinput 0` / `cx_rawinput 1` to switch raw mouse input off or on',
+
+# Categorised collapsible quick-help menus (each renders as an accordion section with its own nested scroll pane).
+HELP_MENUS = (
+    {
+        'id': 'overlays',
+        'title': 'Overlays, Panels & Console',
+        'badge': 'Hotkeys',
+        'open': True,
+        'items': (
+            'Press `~` (the key left of `1`) to open the {product} console; `Shift` + `~` opens the full-height console',
+            'Press `F6` (or type `cx_browser`) to open the in-game server browser',
+            'Press `F7` (or type `cx_statspanel`) to edit rank, prestige, weapon XP and unlock flags non-destructively',
+            'Press `F8` (or type `cx_devgui`) for the DevGui: the `Controller` tab works anywhere; `Lighting`, '
+            '`Sun and time`, `Collision` and `Path` work in the lobby or on servers with `sv_cheats 1`',
+            'Use `dvar <name>` to inspect a dvar\'s range and default, or `cmdlist [filter]` to search commands',
+        ),
+    },
+    {
+        'id': 'servers',
+        'title': 'Joining & Hosting Matches',
+        'badge': 'Multiplayer',
+        'open': False,
+        'items': (
+            'Join directly with `connect <ip[:port]> [password]` (default port `28960`; e.g. `connect 127.0.0.1:28962`)',
+            'Type `devmap <map> [gametype]` to launch a local private match with `sv_cheats 1` (run again to switch map/mode)',
+            'Type `host <map> [gametype] [public] [password]` to host a standard match (cheats off); `public` lists it on the master',
+            'Type `cx_stopserver` to stop the server started by `devmap` or `host` (also stops automatically on exit)',
+            'Host RCON shortcuts: `cx_god`, `cx_noclip`, `cx_ufo`, `cx_devmap <map> [mode]`, `cx_endgame`, and `cx_rcon <cmd>`',
+        ),
+    },
+    {
+        'id': 'input',
+        'title': 'Controller & Mouse Input',
+        'badge': 'Input',
+        'open': False,
+        'items': (
+            'Xbox (XInput) and PlayStation (`DualSense`, `DualShock 4` via USB/Bluetooth) pads work natively (`cx_gpad 0` / `1`)',
+            'Open `F8` -> `Controller` for a live pad viewer, deadzones, response curves, and button binds (`cx_gpadbind`)',
+            'Button hints: `cx_gpadset prompts <0-3>` (`1` auto by last input, `2` Xbox, `3` PlayStation, `0` off)',
+            'Rumble: `cx_gpadset rumble <0..1>` sets strength; `cx_gpad rumble` fires a test pulse in menus or matches',
+            'Raw mouse input is on by default (`cx_rawinput 1` / `0`) to bypass Windows pointer speed and acceleration',
+            'Turn speeds: `cx_yawspeed <deg/s>` and `cx_pitchspeed <deg/s>` set `+left`/`+right` rates (`off` resets)',
+        ),
+    },
+    {
+        'id': 'mods',
+        'title': 'Mods & Custom Maps',
+        'badge': 'Modding',
+        'open': False,
+        'items': (
+            'Server GSC mods: `cx_mod` lists `mods\\`; `cx_mod <name>` loads over RCON, `cx_mod add <name>` layers another, `cx_mod off` clears',
+            'Client mods: `cx_clientmod <name>` loads `mods\\<name>` (`images`, `models`, `sound`, `ui`) in the lobby; `cx_clientmod off` unloads',
+            'Included GSC mod: `cx_mod r1dbg` loads the asset & weapon test tools (`cx_rcon set r1dbg <cmd>` for weapons, models, animations & dummies)',
+            'Usermaps: place fastfiles in `usermaps\\<map_name>\\*.ff`, check with `cx_usermaps` (`cx_usermaps rescan`), then `devmap <map_name>`',
+        ),
+    },
+    {
+        'id': 'loc_binds',
+        'title': 'Language, Chat & Keybinds',
+        'badge': 'Config',
+        'open': False,
+        'items': (
+            'Text overrides: `cx_loc on` / `cx_loc off` switches `r1_english_319.txt` / `r1_english.txt` and `custom_localization.txt`',
+            'Manage text files with `cx_loc files` (list or set `;`-separated files) and `cx_loc reload` after editing',
+            'Command binds: `cx_bind <key> <command>` saves to `r1-mod_binds.txt` (`cx_binds` lists, `cx_unbind <key>` removes; active in matches)',
+            'Console `bind <key> <action>` persists across restarts in `r1-mod_gamebinds.txt` (`cx_bindforget <key|all>` releases)',
+            'Match chat: `T` / `Y` open the classic IW chat line (`cx_chatbox 1` uses Scaleform chat; `cx_emoji` lists `:emoji:` codes)',
+        ),
+    },
+    {
+        'id': 'hud',
+        'title': 'HUD Telemetry & Practice Aids',
+        'badge': 'HUD & Cheats',
+        'open': False,
+        'items': (
+            'FPS & frame times: `r1_drawFps <0-4>` (`4` = verbose min/max, hitches & `ms/frame`); `cx_fps <cap|off>` sets `com_maxfps` (up to `1000`)',
+            'Network & packet rate: `r1_drawNet <0-4>` (`cx_drawping`) shows ping/jitter/loss; `cx_packets <15-100|off>` sets `cl_maxpackets`',
+            'Speed, camera & placement: `r1_drawSpeed <0-2>`, `r1_drawCamera <0-3>` (`cx_camera` copies coords), `r1_hudInfoCorner <0-5>`',
+            'Cheats-only aids (`sv_cheats 1`): `cx_thirdperson 1`, `cx_cgaz <1-2>` (strafe HUD), `r1_drawCollision 1`, and `r1_drawPath 1`',
+        ),
+    },
 )
+
+# Flat tips list derived from HELP_MENUS (kept for callers/tests that inspect R1.tips or pass custom tips=).
+TIPS = tuple(item for menu in HELP_MENUS for item in menu['items'])
 
 # Game build by the client's protocol (lobby client_version); anything else is shown by its protocol number.
 GAME_BUILDS = {220: ('3.19.26.22', '3.19.26.22 (build 1649370)')}
@@ -241,12 +314,12 @@ GAME_BUILD = GAME_BUILDS[220][1]      # kept for callers that predate game_build
 
 
 def release_version(path=VERSION_H):
-    """R1_VERSION from src/common/version.h (the release the DLL and launcher carry), or 'unknown'."""
+    """R1_VERSION from src/common/version.h, or DEFAULT_RELEASE in packaged builds without source headers."""
     try:
         match = re.search(r'#define\s+R1_VERSION\s+"([^"]+)"', Path(path).read_text(encoding='utf-8'))
     except OSError:
-        return 'unknown'
-    return match.group(1) if match else 'unknown'
+        return DEFAULT_RELEASE
+    return match.group(1) if match else DEFAULT_RELEASE
 
 
 def release_label(release, version):
@@ -262,7 +335,7 @@ def release_label(release, version):
 
 
 def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0, news=NEWS, tips=TIPS,
-                 release=None, client_version=220, channel=CHANNEL):
+                 menus=HELP_MENUS, release=None, client_version=220, channel=CHANNEL):
     """The welcome page (motd_page.html, written for the panel's Chromium 49) filled with this session. Every
     version, build and channel string on the page comes from here (none is written in the HTML)."""
     server = server_status(game_server, server_info)
@@ -270,19 +343,33 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
     game_short, game_long = game_build(client_version)
     fields = {'release': release, 'channel': channel, 'channel_lower': channel.lower(),
               'channel_upper': channel.upper(), 'game': game_short, 'product': PRODUCT}
+    source_row = (['Branch', branch] if branch else
+                  ['Source', 'packaged release' if version == 'unknown' else version])
     info = [['Release', '%s %s (%s)' % (PRODUCT, release, channel.lower())],
-            ['Branch', branch] if branch else ['Source', version],
+            source_row,
             ['Game build', game_long],
             ['Uptime', ''],               # filled and kept ticking by the page from data.uptime
             ['Server', server['text'] + (' · ' + server['detail'] if server['detail'] else '')]]
+    filled_menus = [
+        {
+            'id': m.get('id', 'sec'),
+            'title': fill(m['title'], fields),
+            'badge': fill(m.get('badge', ''), fields),
+            'open': bool(m.get('open', False)),
+            'items': [fill(item, fields) for item in m.get('items', ())],
+        }
+        for m in (menus or ()) if m.get('items')
+    ]
+    source_foot = branch or ('packaged' if version == 'unknown' else version)
     data = {'name': name, 'server': server, 'info': info, 'uptime': int(uptime),
             'product': PRODUCT, 'release': release, 'channel': channel, 'game': game_short,
             'text': {k: fill(v, fields) for k, v in PAGE_TEXT.items()},
             'news': [dict(n, title=fill(n['title'], fields), body=fill(n.get('body', ''), fields),
                           when=fill(n.get('when', ''), fields)) for n in news],
+            'menus': filled_menus,
             'tips': [fill(t, fields) for t in tips],
-            'build': '%s %s %s  ·  %s  ·  CoD Online %s' % (PRODUCT, release, channel.lower(), branch or version,
-                                                                   game_long)}
+            'build': '%s %s %s  ·  %s  ·  CoD Online %s' % (PRODUCT, release, channel.lower(), source_foot,
+                                                            game_long)}
     # JSON inside <script>: escape "<" so a value can never close the script element
     blob = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     html = PAGE_TEMPLATE.read_text(encoding='utf-8')
@@ -316,7 +403,7 @@ def debug_broadcast(*, now=None, version=None):
 
 def debug_motd(*, player, client_version, game_server, now=None, query=query_server_info, version=None,
                content_url=None, publish=None):
-    """The r1-mod notice: the welcome page in the panel's web view (format 2) when the content server runs, else the
+    """The r1xo notice: the welcome page in the panel's web view (format 2) when the content server runs, else the
     build information as plain text (format 0)."""
     now = int(time.time() if now is None else now)
     info = query(game_server) if game_server and game_server != ON_DEMAND else None
@@ -328,13 +415,13 @@ def debug_motd(*, player, client_version, game_server, now=None, query=query_ser
     if base:
         if publish is None:
             from .content import publish
-        path = '/r1-mod/welcome/%s' % player.user_id
+        path = '/%s/welcome/%s' % (PRODUCT, player.user_id)
         publish(path, welcome_page(name=player.name, version=version, game_server=game_server, server_info=info,
-                                  uptime=now - STARTED, client_version=client_version))
-        notices.append(notice(base.rstrip('/') + path, caption='Welcome to r1-mod', notice_id=1, now=now,
+                                   uptime=now - STARTED, client_version=client_version))
+        notices.append(notice(base.rstrip('/') + path, caption='Welcome to ' + PRODUCT, notice_id=1, now=now,
                               fmt=FORMAT_WEB))
     else:
         # no page server (--content-port 0 or the port was taken): the same information as plain text
-        notices.append(notice(plain_text(rows), caption='r1-mod build info', notice_id=2, now=now,
+        notices.append(notice(plain_text(rows), caption=PRODUCT + ' build info', notice_id=2, now=now,
                               fmt=FORMAT_TEXT))
     return build_notices(notices, now=now)

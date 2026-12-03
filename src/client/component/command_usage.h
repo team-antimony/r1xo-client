@@ -29,6 +29,7 @@ static const struct { const char *name, *args, *desc; } g_command_usage[] = {
     {"cx_dvar", "<name>", "print a dvar"},
     {"cx_emoji", "0  |  1", "3.19: chat emojis. :heart: in a chat line becomes the game's own inline icon (a material it already loads,..."},
     {"cx_endgame", "", "host: end the match now (r1-server's endgame)"},
+    {"cx_fastdl", "status | cancel | test <url> <mod|usermap> <name>", "3.19: HTTP FastDL downloader status, cancel, or manual test download (dvar r1_allowDownload 0|1)"},
     {"cx_fps", "[n|off]", "show or set the frame rate cap"},
     {"cx_frametime", "[reset|dump <file>]", "drawn-frame times over the last 65536 frames (or since reset)"},
     {"cx_fsfind", "<file>", "the file system's search paths, first wins"},

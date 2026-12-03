@@ -86,9 +86,9 @@ static void raw_sync(void)
         if (RegisterRawInputDevices(&rid, 1, sizeof rid)) {
             InterlockedExchange(&g_registered, 1);
             InterlockedExchange(&g_live, 0);
-            out("r1-mod: raw mouse input on (cx_rawinput)\n");
+            out(BRAND_LOG_PREFIX "raw mouse input on (cx_rawinput)\n");
         } else {
-            out("r1-mod: raw mouse input could not be registered (error %lu); the game's own mouse stays\n",
+            out(BRAND_LOG_PREFIX "raw mouse input could not be registered (error %lu); the game's own mouse stays\n",
                 GetLastError());
             InterlockedExchange(&g_on, 0);
         }
@@ -136,7 +136,7 @@ static DWORD WINAPI raw_thread(LPVOID unused)
     RegisterClassA(&wc);
     g_raw_hwnd = CreateWindowExA(0, wc.lpszClassName, "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, inst, NULL);
     if (!g_raw_hwnd) {
-        out("r1-mod: raw mouse input: the hidden window could not be made (error %lu); the game's own mouse stays\n",
+        out(BRAND_LOG_PREFIX "raw mouse input: the hidden window could not be made (error %lu); the game's own mouse stays\n",
             GetLastError());
         InterlockedExchange(&g_on, 0);
         return 0;
@@ -231,7 +231,7 @@ void rawmouse_register(void)
     g_installed = patch_call(is319 ? R319_MOUSE_SITE : QA_MOUSE_SITE, is319 ? R319_MOUSE_EVENT : QA_MOUSE_EVENT,
                              (void *)mouse_event_hook, &g_orig_mouse_event);
     if (!g_installed)
-        out("r1-mod: mouse call not recognised; raw mouse input unavailable\n");
+        out(BRAND_LOG_PREFIX "mouse call not recognised; raw mouse input unavailable\n");
     if (g_installed)
         CreateThread(NULL, 0, raw_thread, NULL, 0, NULL);
 }

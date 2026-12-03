@@ -38,9 +38,24 @@ SETTLE = float(os.environ.get('R1_CUSTOM_SETTLE', '0'))   # experiment: seconds 
 REPO = Path(__file__).resolve().parent.parent.parent
 
 
-def humans(server, timeout=0.5):
-    """getstatus player lines -> number of players whose ping is not 0 (codoMP_319's bots report 0), or None when the
-    server does not answer."""
+def parse_status_response(data):
+    """Raw UDP statusResponse -> (dvars dict, human player count) or (None, None).
+    Human players are those whose ping is not 0 (codoMP_319's bots report 0)."""
+    lines = data.split(b'\n')
+    if len(lines) < 2 or not lines[0].endswith(b'statusResponse'):
+        return None, None
+    fields = lines[1].decode('utf-8', 'replace').split('\\')[1:]
+    dvars = dict(zip(fields[0::2], fields[1::2]))
+    count = 0
+    for line in lines[2:]:
+        parts = line.split(b' ', 2)
+        if len(parts) == 3 and parts[1].isdigit() and int(parts[1]) != 0:
+            count += 1
+    return dvars, count
+
+
+def query_status_and_humans(server, timeout=0.5):
+    """One getstatus UDP roundtrip -> (dvars dict, human player count), or (None, None) on timeout/error."""
     import socket
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -48,16 +63,14 @@ def humans(server, timeout=0.5):
             sock.sendto(b'\xff\xff\xff\xffgetstatus\n', tuple(server))
             data, _ = sock.recvfrom(65536)
     except OSError:
-        return None
-    lines = data.split(b'\n')
-    if len(lines) < 2 or not lines[0].endswith(b'statusResponse'):
-        return None
-    count = 0
-    for line in lines[2:]:
-        parts = line.split(b' ', 2)
-        if len(parts) == 3 and parts[1].isdigit() and int(parts[1]) != 0:
-            count += 1
-    return count
+        return None, None
+    return parse_status_response(data)
+
+
+def humans(server, timeout=0.5):
+    """getstatus player lines -> number of players whose ping is not 0 (codoMP_319's bots report 0), or None when the
+    server does not answer."""
+    return query_status_and_humans(server, timeout)[1]
 
 
 class _Job:
@@ -96,6 +109,32 @@ class _Job:
     def add(self, process_handle):
         from ctypes import wintypes
         return bool(self.k32.AssignProcessToJobObject(wintypes.HANDLE(self.handle), wintypes.HANDLE(process_handle)))
+
+    def active_processes(self):
+        """Number of living processes inside this job (launcher and any child server), or None if unavailable."""
+        if not self.handle:
+            return 0
+        import ctypes
+        from ctypes import wintypes
+
+        class BASIC_ACCOUNTING(ctypes.Structure):
+            _fields_ = [
+                ('TotalUserTime', ctypes.c_int64),
+                ('TotalKernelTime', ctypes.c_int64),
+                ('ThisPeriodTotalUserTime', ctypes.c_int64),
+                ('ThisPeriodTotalKernelTime', ctypes.c_int64),
+                ('TotalPageFaultCount', wintypes.DWORD),
+                ('TotalProcesses', wintypes.DWORD),
+                ('ActiveProcesses', wintypes.DWORD),
+                ('TotalTerminatedProcesses', wintypes.DWORD),
+            ]
+
+        info = BASIC_ACCOUNTING()
+        # JobObjectBasicAccountingInformation = 1
+        if not self.k32.QueryInformationJobObject(wintypes.HANDLE(self.handle), 1, ctypes.byref(info),
+                                                  ctypes.sizeof(info), None):
+            return None
+        return int(info.ActiveProcesses)
 
     def terminate(self):
         from ctypes import wintypes
@@ -138,18 +177,25 @@ def spawn_in_job(argv):
         raise
 
 
-def launcher_command(launcher, port, map_name, mode, password, bind):
-    """The command line for the private_server launcher contract (no cheats, no master, no join password)."""
+def launcher_command(launcher, port, map_name, mode, password, bind, cheats=False):
+    """The command line for the private_server launcher contract (optional cheats, no master, no join password)."""
     if str(launcher).lower().endswith('.ps1'):
-        return ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(launcher), '-Port',
-                str(port), '-Map', map_name, '-Gametype', mode, '-Rcon', password, '-BindIp', bind, '-Master', '',
-                '-Hidden']
+        cmd = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(launcher), '-Port',
+               str(port), '-Map', map_name, '-Gametype', mode, '-Rcon', password, '-BindIp', bind, '-Master', '',
+               '-Hidden']
+        if cheats:
+            cmd.append('-Cheats')
+        return cmd
     # cmd.exe /c with the whole line quoted once more, as the client's devmap does
-    return 'cmd.exe /c ""%s" %d %s %s %s %s - - map"' % (launcher, port, map_name, mode, password, bind)
+    return 'cmd.exe /c ""%s" %d %s %s %s %s - - %s"' % (
+        launcher, port, map_name, mode, password, bind, 'devmap' if cheats else 'map')
 
 
 class CustomGameServers:
-    """The one on-demand server of this backend's player. Thread safe."""
+    """The one on-demand server of this backend's player. Thread safe.
+
+    Never starts a server while the player is browsing rooms or changing map/mode settings: a server is only
+    executed when ensure() is called by the room's server search (21/5, after Ready) or the console `map` command."""
 
     def __init__(self, launcher, *, port=DEFAULT_PORT, bind='127.0.0.1', idle=DEFAULT_IDLE, orphan=DEFAULT_ORPHAN,
                  game_dir=None, zone_dirs=(), atlas=None, event=None, spawn=None, status=None, players=None,
@@ -164,6 +210,7 @@ class CustomGameServers:
         self.atlas = atlas
         self.event = event or (lambda *a, **k: None)
         self.spawn = spawn or spawn_in_job
+        self._custom_probes = status is not None or players is not None
         self.status = status or mm.query_status
         self.players = players or humans
         self.rcon = rcon or mm.send_rcon
@@ -176,9 +223,7 @@ class CustomGameServers:
         self.proc = self.job = None
         self.password = ''
         self.running = None          # (map, mode) it was started with / last put on
-        self._fresh_for = None       # (map, mode) pre-warmed and not yet handed to a match (skip map_restart)
-        self._starting = None        # (map, mode, threading.Event, dict) while a background pre-warm is booting
-        self._cancel_start = threading.Event()
+        self.cheats = False          # whether the running server was started with -Cheats / devmap
         self._missed_polls = 0
         self.busy_at = 0.0           # last time it had players, or was started / handed to a room
         self.gone_at = None          # when the lobby connection was first seen gone
@@ -194,11 +239,34 @@ class CustomGameServers:
     def owns(self, server_addr):
         return server_addr is not None and tuple(server_addr) == self.addr
 
+    def _job_alive(self):
+        """True if the job object still has live processes, False if all exited, or None if accounting is unavailable."""
+        if self.job is None:
+            return False if self.proc is None else (self.proc.poll() is None)
+        active_fn = getattr(self.job, 'active_processes', None)
+        if not callable(active_fn):
+            return None
+        active = active_fn()
+        return None if active is None else (active > 0)
+
+    def _probe(self, timeout=0.5):
+        """Query server dvars and human player count -> (dvars dict or None, human count or None).
+        Uses a single getstatus UDP packet when default probes are in use."""
+        if not self._custom_probes:
+            return query_status_and_humans(self.addr, timeout)
+        current = self.status(self.addr, timeout)
+        if current is None:
+            return None, None
+        return current, self.players(self.addr)
+
     def alive(self):
         with self.lock:
             return self.proc is not None and self.proc_running()
 
     def proc_running(self):
+        alive = self._job_alive()
+        if alive is not None:
+            return alive
         # the launcher (cmd.exe) returns at once; the server lives on in the job, so ask the server
         return self.status(self.addr, 0.5) is not None or (self.proc is not None and self.proc.poll() is None)
 
@@ -208,97 +276,43 @@ class CustomGameServers:
                 return 'on demand (port %d, not running)' % self.port
             return 'on demand %s:%d (%s %s)' % (self.addr + (self.running or ('?', '?')))
 
-    def prewarm(self, map_name, mode):
-        """Start booting a server for (map_name, mode) in the background when the player enters or updates a custom
-        room, so the server is already up (or nearly up) by the time they click Ready (21/5)."""
-        if not (mm._safe(map_name) and mm._safe(mode)):
-            return False
-        if mode in mm.UNSUPPORTED_MODES or mode == 'zm' or map_name.startswith('zm_'):
-            return False
-        if not self.launcher or not os.path.exists(self.launcher):
-            return False
-        with self.lock:
-            if self.in_search:
-                return False
-            if self._starting is not None:
-                if self._starting[0] == map_name and self._starting[1] == mode:
-                    return True
-                self._cancel_start.set()
-            elif self.proc is not None and self.running == (map_name, mode) and self._fresh_for == (map_name, mode):
-                return True
-            done = threading.Event()
-            box = {}
-            token = (map_name, mode, done, box)
-            self._starting = token
-
-        def run():
-            try:
-                self._ensure_impl(map_name, mode, fresh=True, token=token)
-                box['ok'] = True
-            except Exception as exc:
-                box['error'] = exc
-            finally:
-                done.set()
-                with self.lock:
-                    if self._starting is token:
-                        self._starting = None
-
-        threading.Thread(target=run, name='custom-server-prewarm', daemon=True).start()
-        return True
-
-    def ensure(self, map_name, mode):
+    def ensure(self, map_name, mode, cheats=False):
         """Put a server running map_name / mode on the custom-game port -> ((ip, port), rcon password, state);
-        state 'reused' (it ran them with no players: map_restart, or freshly pre-warmed) or 'started'. Raises
-        RuntimeError when it does not come up."""
+        state 'reused' (it already ran them with no players: map_restart) or 'started'. Raises RuntimeError when it
+        does not come up."""
         if not (mm._safe(map_name) and mm._safe(mode)):
             raise RuntimeError('map / mode not usable on a command line: %r %r' % (map_name, mode))
-        # If a background pre-warm is already booting this exact (map, mode), join it instead of restarting.
-        # If it is booting a different (map, mode), cancel it first so it releases self.lock promptly.
-        wait_for = None
         with self.lock:
-            if self._starting is not None:
-                if self._starting[0] == map_name and self._starting[1] == mode:
-                    wait_for = self._starting
-                else:
-                    self._cancel_start.set()
-        if wait_for is not None:
-            wait_for[2].wait(self.start_timeout + 5.0)
-        return self._ensure_impl(map_name, mode, fresh=False, token=None)
-
-    def _ensure_impl(self, map_name, mode, *, fresh, token):
-        with self.lock:
-            if token is not None and self._starting is not token:
-                return None
-            self._cancel_start.clear()
             self.in_search += 1
             try:
                 if self.proc is not None:
-                    current = self.status(self.addr, 0.5)
-                    on_it = bool(current and current.get('mapname') == map_name and
-                                 current.get('g_gametype') == mode)
-                    if on_it and self.players(self.addr) == 0:
-                        if self._fresh_for == (map_name, mode):
-                            self._fresh_for = (map_name, mode) if fresh else None
-                            self.busy_at = self.clock()
-                            self.event('custom_server_reused', host='%s:%d' % self.addr, map=map_name, mode=mode,
-                                       prewarmed=True)
-                            return self.addr, self.password, 'reused'
-                        if fresh:
-                            return self.addr, self.password, 'reused'
-                        state = mm.prepare_server(self.addr, self.password, map_name, mode, status=self.status,
-                                                  rcon=self.rcon, clock=self.clock, sleep=self.sleep)
-                        if state == 'restarted':
-                            self._fresh_for = None
-                            self.busy_at = self.clock()
-                            self.event('custom_server_reused', host='%s:%d' % self.addr, map=map_name, mode=mode)
-                            return self.addr, self.password, 'reused'
-                    self._stop_locked('next match on %s %s' % (map_name, mode))
-                self._start_locked(map_name, mode, fresh=fresh)
+                    alive = self._job_alive()
+                    if alive is False:
+                        self._clear_dead_locked()
+                    else:
+                        current, count = self._probe(0.75)
+                        if current is None and not self._custom_probes and alive is True:
+                            # Tolerate a brief UDP hitch (e.g. IWD checksums) before killing a live server.
+                            self.sleep(0.25)
+                            current, count = self._probe(0.75)
+                        on_it = bool(current and current.get('mapname') == map_name and
+                                     current.get('g_gametype') == mode and
+                                     bool(getattr(self, 'cheats', False)) == bool(cheats))
+                        if on_it and count == 0:
+                            state = mm.prepare_server(self.addr, self.password, map_name, mode, status=self.status,
+                                                      rcon=self.rcon, clock=self.clock, sleep=self.sleep,
+                                                      map_command='devmap' if cheats else 'map')
+                            if state == 'restarted':
+                                self.busy_at = self.clock()
+                                self.event('custom_server_reused', host='%s:%d' % self.addr, map=map_name, mode=mode)
+                                return self.addr, self.password, 'reused'
+                        self._stop_locked('next match on %s %s' % (map_name, mode))
+                self._start_locked(map_name, mode, cheats=cheats)
                 return self.addr, self.password, 'started'
             finally:
                 self.in_search -= 1
 
-    def _start_locked(self, map_name, mode, *, fresh=False):
+    def _start_locked(self, map_name, mode, cheats=False):
         if not self.launcher or not os.path.exists(self.launcher):
             raise RuntimeError('no server launcher (r1-mod.ini private_server=): %r' % self.launcher)
         if self.status(self.addr, 0.5) is not None:
@@ -307,36 +321,60 @@ class CustomGameServers:
         self.password = 'r1c' + secrets.token_hex(8)
         started = self.clock()
         self.event('custom_server_starting', host='%s:%d' % self.addr, bind=self.bind, map=map_name, mode=mode,
-                   launcher=self.launcher, prewarm=fresh)
+                   cheats=bool(cheats), launcher=self.launcher)
         self.proc, self.job = self.spawn(launcher_command(self.launcher, self.port, map_name, mode, self.password,
-                                                          self.bind))
+                                                          self.bind, cheats=cheats))
         self.running = (map_name, mode)
-        self._fresh_for = (map_name, mode) if fresh else None
+        self.cheats = bool(cheats)
         self._missed_polls = 0
         deadline = started + self.start_timeout
         while self.clock() < deadline:
-            if fresh and self._cancel_start.is_set():
-                self._stop_locked('prewarm superseded')
-                raise RuntimeError('prewarm cancelled')
-            current = self.status(self.addr, 0.5)
+            current = self.status(self.addr, 0.35)
             if current and current.get('mapname') == map_name and current.get('g_gametype') == mode:
                 if SETTLE:
                     self.sleep(SETTLE)
                 self.busy_at = self.clock()
                 self.gone_at = None
                 self.event('custom_server_started', host='%s:%d' % self.addr, map=map_name, mode=mode,
-                           seconds=round(self.clock() - started, 1), prewarm=fresh)
+                           seconds=round(self.clock() - started, 1))
                 self._watch_start()
                 return
-            self.sleep(0.5)
+            if self._job_alive() is False:
+                # Launcher and any child server exited: verify once before failing fast instead of stalling.
+                current = self.status(self.addr, 0.25)
+                if current and current.get('mapname') == map_name and current.get('g_gametype') == mode:
+                    if SETTLE:
+                        self.sleep(SETTLE)
+                    self.busy_at = self.clock()
+                    self.gone_at = None
+                    self.event('custom_server_started', host='%s:%d' % self.addr, map=map_name, mode=mode,
+                               seconds=round(self.clock() - started, 1))
+                    self._watch_start()
+                    return
+                self._stop_locked('exited before coming up on %s' % map_name)
+                raise RuntimeError('the custom game server exited before coming up on %s (see its qconsole.log)' %
+                                   map_name)
+            self.sleep(0.25)
         self._stop_locked('did not come up on %s within %d s' % (map_name, self.start_timeout))
         raise RuntimeError('the custom game server did not start %s within %d s (see its qconsole.log)' % (
             map_name, self.start_timeout))
 
     def stop(self, reason):
-        self._cancel_start.set()
         with self.lock:
             self._stop_locked(reason)
+
+    def _clear_dead_locked(self):
+        self.event('custom_server_exited', host='%s:%d' % self.addr)
+        if self.job is not None:
+            try:
+                self.job.terminate()
+                self.job.close()
+            except OSError:
+                pass
+        self.proc = self.job = None
+        self.running = None
+        self._missed_polls = 0
+        self.password = ''
 
     def _stop_locked(self, reason):
         if self.proc is None and self.job is None:
@@ -344,10 +382,13 @@ class CustomGameServers:
         if self.password:
             self.rcon(self.addr, self.password, 'quit')
             # brief grace period so codoMP_319 flushes qconsole.log and releases its UDP socket cleanly
-            for _ in range(5):
-                if self.status(self.addr, 0.2) is None:
+            for _ in range(10):
+                alive = self._job_alive()
+                if alive is False:
                     break
-                self.sleep(0.2)
+                if alive is None and self.status(self.addr, 0.15) is None:
+                    break
+                self.sleep(0.1)
         if self.job is not None:
             try:
                 self.job.terminate()
@@ -359,14 +400,13 @@ class CustomGameServers:
         self.event('custom_server_stopped', host='%s:%d' % self.addr, reason=reason)
         self.proc = self.job = None
         self.running = None
-        self._fresh_for = None
         self._missed_polls = 0
         self.password = ''
         # the UDP port must be free before the next start binds it
         for _ in range(20):
-            if self.status(self.addr, 0.25) is None:
+            if self.status(self.addr, 0.15) is None:
                 break
-            self.sleep(0.25)
+            self.sleep(0.15)
 
     def check(self):
         """One idle / orphan check (the watcher runs it every few seconds)."""
@@ -374,27 +414,26 @@ class CustomGameServers:
             if self.proc is None or self.in_search:
                 return
             now = self.clock()
+            alive = self._job_alive()
+            if alive is False:
+                self._clear_dead_locked()
+                return
             count = self.players(self.addr)
             if count is None:
                 self._missed_polls += 1
-                if self.proc.poll() is not None and self._missed_polls >= 2:
-                    self.event('custom_server_exited', host='%s:%d' % self.addr)
-                    if self.job is not None:
-                        try:
-                            self.job.terminate()
-                            self.job.close()
-                        except OSError:
-                            pass
-                    self.proc = self.job = None
-                    self.running = None
-                    self._fresh_for = None
-                    self._missed_polls = 0
-                    self.password = ''
+                # The launcher wrapper (cmd.exe / PowerShell) exits immediately while codoMP_319 keeps
+                # running in the job, and cold-start weapon/checksum loading can hitch UDP getstatus.
+                # When OS job accounting is available, alive is False above catches real exits immediately;
+                # only kill a still-living job after a sustained hang (12 polls = ~60 s). Fall back to
+                # 2 missed polls when job accounting is unavailable (e.g. test fakes).
+                exited = ((alive is None and self.proc.poll() is not None and self._missed_polls >= 2) or
+                          self._missed_polls >= 12)
+                if exited:
+                    self._clear_dead_locked()
                     return
             else:
                 self._missed_polls = 0
             if count:
-                self._fresh_for = None
                 self.busy_at = now
             if not self.connected():
                 if self.gone_at is None:

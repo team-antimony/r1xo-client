@@ -187,13 +187,72 @@ class CustomGameServerTests(unittest.TestCase):
             self.assertEqual((addr, state), (('127.0.0.1', 28971), 'started'))
             self.assertEqual(os.listdir(game_dir), [])
 
-    def test_prewarm_reused_without_map_restart(self):
-        self.assertTrue(self.m.prewarm('mp_killhouse_sh', 'dm'))
-        # wait for background prewarm thread to finish
-        self.m._starting[2].wait(2.0) if self.m._starting else None
-        addr, pw, state = self.m.ensure('mp_killhouse_sh', 'dm')
-        self.assertEqual((addr, state, len(self.world.spawned)), (('127.0.0.1', 28971), 'reused', 1))
-        self.assertNotIn((pw, 'map_restart'), self.world.rcon_lines)
+    def test_single_packet_status_and_humans(self):
+        import socket
+        import threading
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(('127.0.0.1', 0))
+        reply = (b'\xff\xff\xff\xffstatusResponse\n\\mapname\\mp_nuked\\g_gametype\\war\n'
+                 b'10 0 "bot"\n5 999 "connecting"\n7 12 "player"\n')
+        received = []
+
+        def serve():
+            data, peer = sock.recvfrom(100)
+            received.append(data)
+            sock.sendto(reply, peer)
+        t = threading.Thread(target=serve)
+        t.start()
+        dvars, count = cs.query_status_and_humans(sock.getsockname(), 2.0)
+        t.join()
+        sock.close()
+        self.assertEqual(len(received), 1)
+        self.assertEqual(dvars, {'mapname': 'mp_nuked', 'g_gametype': 'war'})
+        self.assertEqual(count, 2)
+
+    def test_no_prewarm_before_ensure(self):
+        self.assertFalse(hasattr(self.m, 'prewarm'))
+        self.assertEqual(self.world.spawned, [])
+
+    def test_start_fails_fast_when_job_exits(self):
+        self.world.boot = 10_000
+        orig_spawn = self.world.spawn
+
+        def dying_spawn(command):
+            proc, job = orig_spawn(command)
+            job.active_processes = lambda: 0
+            return proc, job
+
+        self.m.spawn = dying_spawn
+        with self.assertRaisesRegex(RuntimeError, 'exited before coming up'):
+            self.m.ensure('mp_nuked', 'war')
+        self.assertLess(self.world.now, 5.0)     # failed immediately, did not wait start_timeout (75 s)
+        self.assertIsNone(self.m.proc)
+
+    def test_ensure_clears_dead_job_without_rcon_quit(self):
+        self.m.ensure('mp_nuked', 'war')
+        self.world.server = None
+        self.m.job.active_processes = lambda: 0
+        _, _, state = self.m.ensure('mp_raid', 'dm')
+        self.assertEqual((state, len(self.world.spawned)), ('started', 2))
+        self.assertIn('custom_server_exited', self.names())
+        self.assertEqual(self.world.rcon_lines, [])
+
+    def test_real_windows_job_active_processes(self):
+        if os.name != 'nt':
+            self.skipTest('Windows job objects only')
+        import sys
+        import time
+        proc, job = cs.spawn_in_job([sys.executable, '-c', 'import time; time.sleep(0.3)'])
+        try:
+            self.assertGreaterEqual(job.active_processes(), 1)
+            proc.wait(timeout=5)
+            deadline = time.monotonic() + 2.0
+            while job.active_processes() != 0 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(job.active_processes(), 0)
+        finally:
+            job.terminate()
+            job.close()
 
     def test_players_timeout_none_does_not_reuse(self):
         self.m.ensure('mp_nuked', 'war')
@@ -209,6 +268,20 @@ class CustomGameServerTests(unittest.TestCase):
         self.assertIsNotNone(self.m.proc)   # 1 missed poll: tolerates transient hitch
         self.m.check()
         self.assertIsNone(self.m.proc)      # 2 missed polls: cleaned up
+        self.assertIn('custom_server_exited', self.names())
+
+    def test_check_does_not_kill_hitching_server_with_active_job(self):
+        self.m.ensure('mp_nuked', 'war')
+        self.world.server = None
+        self.m.proc.code = 0
+        self.m.job.active_processes = lambda: 1
+        for _ in range(5):
+            self.m.check()
+            self.assertIsNotNone(self.m.proc)
+        self.assertNotIn('custom_server_exited', self.names())
+        self.m.job.active_processes = lambda: 0
+        self.m.check()
+        self.assertIsNone(self.m.proc)
         self.assertIn('custom_server_exited', self.names())
 
     def test_room_choice_matches_unsupported_mode(self):

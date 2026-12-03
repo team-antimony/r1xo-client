@@ -1,63 +1,62 @@
-import re
+import tempfile
 import unittest
 import zlib
+from pathlib import Path
 
-import make_publisher319 as pub
-from local_auth.motd import BROADCAST_TEXT, build_broadcast, debug_broadcast
-
-
-class PlaylistTests(unittest.TestCase):
-    def setUp(self):
-        self.text = pub.build_playlists()
-        self.lines = self.text.splitlines()
-
-    def test_numbers_and_categories_are_valid(self):
-        numbers = [int(l.split()[1]) for l in self.lines if l.startswith('playlist ')]
-        self.assertEqual(numbers, list(range(pub.PLAYLIST_BASE, pub.PLAYLIST_BASE + len(numbers))))
-        self.assertLessEqual(max(numbers), 319)
-        defined = {int(l.split()[1]) for l in self.lines if l.startswith('catinfo ')}
-        used = {int(l.split()[1]) for l in self.lines if l.startswith('category ')}
-        self.assertEqual(used, defined)
-
-    def test_every_playlist_has_a_rotation_of_known_maps_and_modes(self):
-        maps = {m for m, _, _ in pub.MAPS}
-        modes = {g[0] for g in pub.GAMETYPES}
-        blocks = self.text.split('playlist ')[1:]
-        for block in blocks:
-            rotation = re.findall(r'^(mp_\w+),(\w+),1$', block, re.M)
-            self.assertTrue(rotation, block[:40])
-            for map_name, mode in rotation:
-                self.assertIn(map_name, maps)
-                self.assertIn(mode, modes)
-
-    def test_no_build_filter_and_ascii_only(self):
-        self.assertNotIn('buildversion', self.text)
-        self.text.encode('ascii')
+from local_auth.publisher319 import PUBLISHER_319_GENERATORS
+from local_auth.storage import publisher_file_reply
+from local_auth import matchmaking319 as mm
 
 
-class DailyAndMarketTests(unittest.TestCase):
-    def test_daily_challenges_have_ten_slots_per_day(self):
-        text = zlib.decompress(pub.build_daily_challenges()).decode()
-        days = re.findall(r'^\[(\d{8})\]$', text, re.M)
-        self.assertEqual(len(days), pub.DAILY_DAYS)
-        for section in text.split('[')[1:]:
-            self.assertEqual(len(re.findall(r'^challenge_\d+=ch_\w+,\d,\d$', section, re.M)), 10)
-            self.assertEqual(len(re.findall(r'^reward_\d=', section, re.M)), 4)
-
-    def test_market_ui_is_zlib_ini(self):
-        self.assertIn(b'[supply_drop_list]', zlib.decompress(pub.build_market_ui()))
+def _req(name):
+    return bytes.fromhex('100010') + name.encode('ascii') + b'\x00\x00'
 
 
-class BroadcastTests(unittest.TestCase):
-    def test_tag_layout(self):
-        data = build_broadcast('hello', now=1000, priority=2, seconds=60)
-        self.assertEqual(data, b'<MSG P=2,T=1060 />hello\n')
-        self.assertLessEqual(len(build_broadcast('x' * 5000, now=0)), 2047)
+class Publisher319Tests(unittest.TestCase):
+    def test_generated_files_served_when_folder_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ('mp_playlists_shipRetail_release.info', 'daily_challenge_config.info',
+                         'market_ui.info', 'tlogconfig.info', 'market-down.info'):
+                results, note = publisher_file_reply(_req(name), tmp, generate=PUBLISHER_319_GENERATORS)
+                self.assertEqual(note['source'], 'generated', name)
+                self.assertGreater(note['bytes'], 0, name)
+                self.assertEqual(len(results), 1)
 
-    def test_public_testing_branch_notice(self):
-        data = debug_broadcast(now=1000)
-        self.assertTrue(data.startswith(b'<MSG P=1,T=4600 />PUBLIC TESTING BRANCH'))
-        self.assertIn(BROADCAST_TEXT.encode('utf-8'), data)
-        self.assertIn('公开测试版'.encode('utf-8'), data)
-        self.assertNotIn(b'CLOSED BETA', data)
-        self.assertNotIn(b'backend online', data)
+            # configs_s.info has no generator and must return an empty blob cleanly
+            results, note = publisher_file_reply(_req('configs_s.info'), tmp, generate=PUBLISHER_319_GENERATORS)
+            self.assertEqual(note['source'], 'empty')
+            self.assertEqual(note['bytes'], 0)
+
+    def test_zlib_files_decompress_cleanly(self):
+        daily = zlib.decompress(PUBLISHER_319_GENERATORS['daily_challenge_config.info']()).decode('ascii')
+        self.assertIn('challenge_1=', daily)
+        market = zlib.decompress(PUBLISHER_319_GENERATORS['market_ui.info']()).decode('ascii')
+        self.assertIn('[supply_drop_info]', market)
+
+    def test_matchmaking_falls_back_to_generated_playlists(self):
+        missing = Path('nonexistent_dir_12345') / 'mp_playlists_shipRetail_release.info'
+        maps, modes = mm.names_from_playlists(missing)
+        self.assertIn('mp_nuked', maps)
+        self.assertIn('mp_raid', maps)
+        self.assertIn('war', modes)
+        choice = mm.playlist_choice(missing, 1)
+        self.assertIsNotNone(choice)
+        self.assertEqual(choice[1], 'tdm')
+
+    def test_generated_playlists_include_zombie_siege_pve(self):
+        text = PUBLISHER_319_GENERATORS['mp_playlists_shipRetail_release.info']().decode('ascii')
+        self.assertIn('gametype zm\nname MPUI_ZOMBIE\nscript zm', text)
+        self.assertIn('catinfo 107 0 0 "" "Zombie Siege" "Zombie Siege"', text)
+        self.assertIn('playlist 319\n', text)
+        self.assertNotIn('playlist 320\n', text)
+        missing = Path('nonexistent_dir_12345') / 'mp_playlists_shipRetail_release.info'
+        maps, modes = mm.names_from_playlists(missing)
+        self.assertIn('zm', modes)
+        for zm_map in ('zm_asylum_sh', 'zm_prototype_sh', 'zm_sumpf_sh', 'zm_factory_sh'):
+            self.assertIn(zm_map, maps)
+        choice = mm.playlist_choice(missing, 319)
+        self.assertEqual(choice, ('zm_factory_sh', 'zm'))
+
+
+if __name__ == '__main__':
+    unittest.main()

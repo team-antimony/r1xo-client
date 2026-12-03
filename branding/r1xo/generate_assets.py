@@ -25,6 +25,8 @@ BG = "#222226"
 BG_DARK = "#19191d"
 WHITE = "#ffffff"
 BLUE = "#2f80ff"
+AMBER = "#f59e0b"
+RED = "#ef4444"
 FONT = "Arial Black"
 
 
@@ -66,7 +68,7 @@ def horizontal_r1xo_group(cx: float, cy: float, scale: float = 1.0) -> str:
 """
 
 
-def stacked_r1xo_group(cx: float, cy: float, scale: float = 1.0) -> str:
+def stacked_r1xo_group(cx: float, cy: float, scale: float = 1.0, accent: str = BLUE) -> str:
     """
     Stacked 2x2 IW4x-style R1 / XO monogram centered at (cx, cy).
     Top row (R, 1) and bottom row (X, O) share identical size, flush baselines,
@@ -77,7 +79,7 @@ def stacked_r1xo_group(cx: float, cy: float, scale: float = 1.0) -> str:
      font-family="{FONT}" font-weight="900" font-size="186" text-anchor="middle">
     <!-- Top row: R + 1 (flush baseline y=-16) -->
     <text x="-76" y="-16" fill="{WHITE}">R</text>
-    <text x="72" y="-16" fill="{BLUE}">1</text>
+    <text x="72" y="-16" fill="{accent}">1</text>
     <!-- Bottom row: X + O (flush baseline y=148) -->
     <text x="-76" y="148" fill="{WHITE}">X</text>
     <text x="76" y="148" fill="{WHITE}">O</text>
@@ -95,6 +97,18 @@ def svg_icon(rounded: bool = True) -> str:
   <title>R1XO - Icon</title>
   <rect x="0" y="0" width="400" height="400"{rx} fill="{BG}"/>
   {stacked_r1xo_group(200, 198, scale=0.98)}
+</svg>
+"""
+
+
+def svg_server_icon(accent: str = AMBER, title: str = "R1XO - Dedicated Server Icon") -> str:
+    """Dedicated server icon variant: accent-colored '1' + crisp inset frame."""
+    return f"""
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <title>{title}</title>
+  <rect x="0" y="0" width="400" height="400" rx="44" fill="{BG}"/>
+  <rect x="16" y="16" width="368" height="368" rx="32" fill="none" stroke="{accent}" stroke-width="20"/>
+  {stacked_r1xo_group(200, 198, scale=0.84, accent=accent)}
 </svg>
 """
 
@@ -216,6 +230,14 @@ def main() -> int:
 
     icon_svg = write_svg(SVG_DIR / "r1xo-icon.svg", svg_icon(rounded=True))
     icon_sq_svg = write_svg(SVG_DIR / "r1xo-icon-square.svg", svg_icon(rounded=False))
+    server_icon_svg = write_svg(
+        SVG_DIR / "r1xo-server-icon.svg",
+        svg_server_icon(accent=AMBER, title="R1XO - Dedicated Server Icon"),
+    )
+    server_dev_icon_svg = write_svg(
+        SVG_DIR / "r1xo-server-dev-icon.svg",
+        svg_server_icon(accent=RED, title="R1XO - Debug Server Icon"),
+    )
     logo_svg = write_svg(SVG_DIR / "r1xo-logo.svg", svg_logo_transparent())
     banner_svg = write_svg(SVG_DIR / "r1xo-banner.svg", svg_banner())
     splash_svg = write_svg(SVG_DIR / "r1xo-splash.svg", svg_splash())
@@ -227,6 +249,12 @@ def main() -> int:
     print("Rendering IW4x-style R1XO icons & logos...")
     render_svg_png(icon_svg, OUT_DIR / "r1xo-icon.png", 1024, 1024, transparent=True)
     make_ico(OUT_DIR / "r1xo-icon.png", OUT_DIR / "r1xo-icon.ico")
+
+    render_svg_png(server_icon_svg, OUT_DIR / "r1xo-server-icon.png", 1024, 1024, transparent=True)
+    make_ico(OUT_DIR / "r1xo-server-icon.png", OUT_DIR / "r1xo-server-icon.ico")
+
+    render_svg_png(server_dev_icon_svg, OUT_DIR / "r1xo-server-dev-icon.png", 1024, 1024, transparent=True)
+    make_ico(OUT_DIR / "r1xo-server-dev-icon.png", OUT_DIR / "r1xo-server-dev-icon.ico")
 
     render_svg_png(icon_sq_svg, OUT_DIR / "r1xo-icon-square.png", 1024, 1024, transparent=False)
     render_svg_png(logo_svg, OUT_DIR / "r1xo-logo.png", 1400, 420, transparent=True)

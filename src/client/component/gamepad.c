@@ -232,7 +232,7 @@ static void read_pad(void)
     }
     if (g_port < 0 && (found = g_found_port) >= 0) {
         g_port = (int)found;
-        out("r1-mod: controller %d connected (%s)\n", g_port + 1, g_xdll);
+        out(BRAND_LOG_PREFIX "controller %d connected (%s)\n", g_port + 1, g_xdll);
     }
     if (g_port >= 0) {
         if (g_xget((DWORD)g_port, &g_cur) == ERROR_SUCCESS) {
@@ -240,7 +240,7 @@ static void read_pad(void)
             g_source = g_xdll;
             return;
         }
-        out("r1-mod: controller %d disconnected\n", g_port + 1);
+        out(BRAND_LOG_PREFIX "controller %d disconnected\n", g_port + 1);
         g_port = -1;
         InterlockedExchange(&g_found_port, -1);
         if (g_scan_wake)
@@ -323,7 +323,7 @@ static void key_handler(int action, int key)
             add esp, 8
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        out("r1-mod: controller action %d faulted\n", action);
+        out(BRAND_LOG_PREFIX "controller action %d faulted\n", action);
     }
 }
 
@@ -333,7 +333,7 @@ static void key_event(int key, int down)
     __try {
         ((KeyEvent_t)A(GP_KEYEVENT))(0, key, down, (int)GetTickCount());
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        out("r1-mod: controller key %d faulted\n", key);
+        out(BRAND_LOG_PREFIX "controller key %d faulted\n", key);
     }
 }
 
@@ -1083,7 +1083,7 @@ static void load_config(void)
         GetPrivateProfileStringA("gamepad", key, g_btn[i].def, buf, sizeof buf, ini);
         a = action_from(buf);
         if (a == -2) {
-            out("r1-mod: r1-mod.ini [gamepad] %s=%s is not an action; %s used\n", key, buf, g_btn[i].def);
+            out(BRAND_LOG_PREFIX "r1-mod.ini [gamepad] %s=%s is not an action; %s used\n", key, buf, g_btn[i].def);
             a = action_from(g_btn[i].def);
         }
         g_bind[i] = a < -1 ? 0 : a;
@@ -1253,7 +1253,7 @@ void gamepad_register(void)
     command_add("cx_gpadbind", cmd_cx_gpadbind);
     command_add("cx_gpadset", cmd_cx_gpadset);
     if (!g_xget)
-        out("r1-mod: no XInput DLL found; only PlayStation controllers can be used\n");
+        out(BRAND_LOG_PREFIX "no XInput DLL found; only PlayStation controllers can be used\n");
     if (g_on)
         gamepad_hid_start();
     g_installed = patch_call(GP_SITE_ADJUST, GP_ADJUST, (void *)adjust_hook, &g_orig_adjust);
@@ -1264,8 +1264,8 @@ void gamepad_register(void)
         for (i = 0; i < 6; i++)
             g_prompt_sites += patch_call(sites[i], GP_BINDING, (void *)binding_hook, &g_orig_binding);
         if (g_prompt_sites != 6)
-            out("r1-mod: controller: %d of 6 hint key-name calls recognised\n", g_prompt_sites);
+            out(BRAND_LOG_PREFIX "controller: %d of 6 hint key-name calls recognised\n", g_prompt_sites);
     }
     if (g_installed != 2)
-        out("r1-mod: controller: %d of 2 input calls recognised; controllers unavailable\n", g_installed);
+        out(BRAND_LOG_PREFIX "controller: %d of 2 input calls recognised; controllers unavailable\n", g_installed);
 }

@@ -59,6 +59,7 @@ static void __cdecl draw_banner(void)
     console_frame(); /* one queued console line (r1-mod_in.txt, console window, overlay) */
     overlay_game_frame();
     if (g_engine->build == BUILD_RETAIL_319) {
+        scaleform_frame_319();
         menu_scene_frame();
         scorebar_frame_319(connstate); /* menu HUD team bars: ui_scorelimit >= the leading score */
         card319_frame(connstate);      /* r1card: rank and playercard for other players' killcams */
@@ -80,10 +81,10 @@ static void __cdecl draw_banner(void)
     /* one line in the layout of the old console builds' version string:
      * "<game> MP <version> build <n> <label> <time> <platform>", then the engine this runs on */
     if (g_engine->build == BUILD_RETAIL_319) /* its dvars have numbers for names: no player name to show */
-        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod MP %s build %s %s %s win-x86 | %s", R1_VERSION_LONG, R1_BUILD_NUM,
+        _snprintf(g_banner, sizeof g_banner - 1, BRAND_BANNER_PREFIX " %s build %s %s %s win-x86 | %s", R1_VERSION_LONG, R1_BUILD_NUM,
                   R1_BRANCH, R1_STAMP, engine_build_label());
     else
-        _snprintf(g_banner, sizeof g_banner - 1, "r1-mod MP %s build %s %s %s win-x86 | %s | %s", R1_VERSION_LONG,
+        _snprintf(g_banner, sizeof g_banner - 1, BRAND_BANNER_PREFIX " %s build %s %s %s win-x86 | %s | %s", R1_VERSION_LONG,
                   R1_BUILD_NUM, R1_BRANCH, R1_STAMP, engine_build_label(), name_dvar_value());
     g_banner[sizeof g_banner - 1] = 0;
     /* bottom-left, in pixels: sc[8], sc[9] are the screen width/height (1920 x 1080 here), sc[0],
@@ -206,6 +207,36 @@ static void __cdecl cmd_cx_shot(void)
     overlay_shot(Cmd_Argv(1));
 }
 
+/* cx_dx    the Direct3D 9 device and Scaleform arena state (3.19 only, read-only) */
+static void __cdecl cmd_cx_dx(void)
+{
+    unsigned char lost, extended, allocfail;
+    unsigned present, gpudone, gpusubmit, low, upper, segs;
+    uintptr_t dev;
+
+    if (!g_engine || g_engine->build != BUILD_RETAIL_319) {
+        out("cx_dx: 3.19 only\n");
+        return;
+    }
+    __try {
+        dev = *(const uintptr_t *)A(EA319_DX_DEVICE);
+        lost = *(const unsigned char *)A(EA319_DX_LOST);
+        extended = *(const unsigned char *)A(EA319_DX_EXTENDED);
+        allocfail = *(const unsigned char *)A(EA319_DX_ALLOCFAIL);
+        present = *(const unsigned *)A(EA319_DX_PRESENTCLK);
+        gpudone = *(const unsigned *)A(EA319_DX_GPUDONE);
+        gpusubmit = *(const unsigned *)A(EA319_DX_GPUSUBMIT);
+        low = *(const unsigned *)A(EA319_ARENA_LOW);
+        upper = *(const unsigned *)A(EA319_ARENA_UPPER);
+        segs = *(const unsigned *)A(EA319_SF_SEGMENTS);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("cx_dx: read faulted (0x%08X)\n", GetExceptionCode());
+        return;
+    }
+    out("cx_dx: device=%08X lost=%u extended=%u allocfail=%u presentClock=%u gpuDone=%u gpuSubmitted=%u arena=%u/%u sfSegments=%u/64\n",
+        (unsigned)dev, lost, extended, allocfail, present, gpudone, gpusubmit, low, upper, segs);
+}
+
 void render_register(void)
 {
     command_add("cx_shot", cmd_cx_shot);
@@ -216,4 +247,5 @@ void render_register(void)
     command_add("cx_browser", cmd_cx_browser);
     command_add("cx_browser_join", cmd_cx_browser_join);
     command_add("cx_browser_refresh", cmd_cx_browser_refresh);
+    command_add("cx_dx", cmd_cx_dx);
 }

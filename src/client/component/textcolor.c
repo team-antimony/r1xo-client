@@ -240,7 +240,7 @@ static void hook_scaleform_text(void)
     if (!slot && g_tc == &g_319) {
         slot = import_slot_319(MBTWC_SLOT_319, MBTWC_CALL_319);
         if (slot)
-            out("r1-mod: text colours: import slot taken from the code (it holds %s)\n",
+            out(BRAND_LOG_PREFIX "text colours: import slot taken from the code (it holds %s)\n",
                 *slot == (DWORD)(uintptr_t)target ? "kernel32's function" : "another address");
     }
     if (slot) {
@@ -248,7 +248,7 @@ static void hook_scaleform_text(void)
         if (import_slot_set(slot, (const void *)mbtwc_hook))
             return;
     }
-    out("r1-mod: Scaleform text keeps colour codes (MultiByteToWideChar import not found)\n");
+    out(BRAND_LOG_PREFIX "Scaleform text keeps colour codes (MultiByteToWideChar import not found)\n");
 }
 
 /* a jmp to fn over the first 5 of the 8 bytes at at, in one store (at is 16-aligned in both builds) */
@@ -343,22 +343,22 @@ void textcolor_register(void)
     hook_scaleform_text();
     for (i = 0; b->sites[i]; i++)
         if (*(unsigned char *)A(b->sites[i]) != '9') {
-            out("r1-mod: text colours off on %s (byte at 0x%x is not '9')\n", b->label, b->sites[i]);
+            out(BRAND_LOG_PREFIX "text colours off on %s (byte at 0x%x is not '9')\n", b->label, b->sites[i]);
             return;
         }
     if (memcmp(fn, b->color_fn_head, sizeof b->color_fn_head)) {
-        out("r1-mod: text colours off on %s (colour function not recognised)\n", b->label);
+        out(BRAND_LOG_PREFIX "text colours off on %s (colour function not recognised)\n", b->label);
         return;
     }
     if (b == &g_qa) {
         if (*(unsigned char *)A(QA_COLOR_INDEX_RANGE) != 10) {
-            out("r1-mod: text colours off on QA (ColorIndex not recognised)\n");
+            out(BRAND_LOG_PREFIX "text colours off on QA (ColorIndex not recognised)\n");
             return;
         }
     } else {
         static const unsigned char head[8] = {0x55, 0x8B, 0xEC, 0x8A, 0x45, 0x08, 0x8D, 0x48};
         if (memcmp((void *)A(b->color_index), head, sizeof head)) {
-            out("r1-mod: text colours off on 3.19 (ColorIndex not recognised)\n");
+            out(BRAND_LOG_PREFIX "text colours off on 3.19 (ColorIndex not recognised)\n");
             return;
         }
     }
@@ -373,5 +373,5 @@ void textcolor_register(void)
         set_byte(b->sites[i], COLOR_LAST);
     FlushInstructionCache(GetCurrentProcess(), NULL, 0);
     g_installed = 1;
-    out("r1-mod: IW4x text colours ^0..^K on %s (palette %s; cx_textcolors)\n", b->label, g_palette_names[g_palette]);
+    out(BRAND_LOG_PREFIX "IW4x text colours ^0..^K on %s (palette %s; cx_textcolors)\n", b->label, g_palette_names[g_palette]);
 }

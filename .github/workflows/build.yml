@@ -1,4 +1,4 @@
-# Build r1-mod.dll and r1-mod.exe (Release and Debug), run the backend tests, and package the Release build with
+# Build r1xo.dll and r1xo.exe (Release and Debug), run the backend tests, and package the Release build with
 # the backend. A tag v* (e.g. v2026.11.05) also makes a DRAFT release with the zip; a maintainer publishes it.
 name: Build
 
@@ -31,8 +31,8 @@ jobs:
         with:
           name: r1-mod-${{ matrix.configuration }}
           path: |
-            build/bin/Win32/${{ matrix.configuration }}/r1-mod.dll
-            build/bin/Win32/${{ matrix.configuration }}/r1-mod.exe
+            build/bin/Win32/${{ matrix.configuration }}/r1xo.dll
+            build/bin/Win32/${{ matrix.configuration }}/r1xo.exe
 
       - uses: astral-sh/setup-uv@v3
         if: matrix.configuration == 'Release'
@@ -51,9 +51,10 @@ jobs:
         shell: pwsh
         run: |
           $out = 'dist/r1-mod'
-          New-Item -ItemType Directory -Force $out, "$out/tools" | Out-Null
-          Copy-Item build/bin/Win32/Release/r1-mod.dll, build/bin/Win32/Release/r1-mod.exe $out
+          New-Item -ItemType Directory -Force $out, "$out/tools", "$out/mods" | Out-Null
+          Copy-Item build/bin/Win32/Release/r1xo.dll, build/bin/Win32/Release/r1xo.exe $out
           Copy-Item README.md, LICENSE, NOTICE.md, CHANGELOG.md $out
+          Copy-Item -Recurse mods/r1dbg "$out/mods/r1dbg"
           Copy-Item -Recurse backend "$out/backend"
           Copy-Item -Recurse tools/data "$out/tools/data"
           Get-ChildItem $out -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force

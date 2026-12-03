@@ -246,7 +246,7 @@ static void stats_load_tables(void)
     }
     g_flag_count = n;
     g_tables_ready = 1;
-    out("r1-mod: stats tables: max level %d, prestige %d, rank version %d, %d gate flags\n", g_max_level,
+    out(BRAND_LOG_PREFIX "stats tables: max level %d, prestige %d, rank version %d, %d gate flags\n", g_max_level,
         g_max_prestige, g_rank_version, g_flag_count);
 }
 
@@ -261,7 +261,7 @@ static void resolve_overrides(void)
             continue; /* resolved, or reported as unknown (-2) */
         o->index = o->kind == OV_FLAG ? flag_lookup(o->key) : item_lookup(o->key);
         if (o->index < 0) {
-            out("r1-mod: stats: unknown %s '%s', override ignored\n", o->kind == OV_FLAG ? "flag" : "weapon",
+            out(BRAND_LOG_PREFIX "stats: unknown %s '%s', override ignored\n", o->kind == OV_FLAG ? "flag" : "weapon",
                 o->key);
             o->index = -2; /* reported once */
         }
@@ -367,7 +367,7 @@ static void __cdecl cmd_probe_319(void)
         ok &= probe_one_319("unlockFlagsNew", "1", &f1);
         ok &= probe_one_319("unlockFlagsNew", "2", &f2);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        out("r1-mod: stats offset probe faulted\n");
+        out(BRAND_LOG_PREFIX "stats offset probe faulted\n");
         ok = 0;
     }
     if (ok && f2 - f1 == 2)
@@ -376,11 +376,11 @@ static void __cdecl cmd_probe_319(void)
         ok = 0;
     if (ok) {
         InterlockedExchange(&g_offsets_ready_319, 1);
-        out("r1-mod: 3.19 secure fields: rank +%d, experience +%d, prestige +%d, rankVersion +%d, unlockFlagsNew +%d\n",
+        out(BRAND_LOG_PREFIX "3.19 secure fields: rank +%d, experience +%d, prestige +%d, rankVersion +%d, unlockFlagsNew +%d\n",
             o_rank, o_experience, o_prestige, o_rankversion, o_flags_new);
     } else {
         InterlockedExchange(&g_offsets_ready_319, -1);
-        out("r1-mod: 3.19 secure field offsets not found (rank %d, flags %d / %d); the stats overlay stays off\n",
+        out(BRAND_LOG_PREFIX "3.19 secure field offsets not found (rank %d, flags %d / %d); the stats overlay stays off\n",
             o_rank, f1, f2);
     }
 }
@@ -614,7 +614,7 @@ void stats_startup(void)
         g_stats_on = 1;
         stats_read_config();
         if (g_stats_on && !g_is319 && !set_weapon_xp_patch(1))
-            out("r1-mod: item info tail not recognised, weapon levels not raised\n");
+            out(BRAND_LOG_PREFIX "item info tail not recognised, weapon levels not raised\n");
     }
 }
 
@@ -651,7 +651,7 @@ DWORD WINAPI stats_thread(LPVOID unused)
     for (i = 0;; i++) {
         int n = stats_apply();
         if (n > 0 && g_stats_on)
-            out("r1-mod: stats %s (level %d, prestige %d, flags >= %d, %d overrides, %d values)\n",
+            out(BRAND_LOG_PREFIX "stats %s (level %d, prestige %d, flags >= %d, %d overrides, %d values)\n",
                 first ? "applied" : "re-applied", g_level, g_prestige, g_flag_level, g_ov_n, n);
         if (n >= 0)
             first = 0;

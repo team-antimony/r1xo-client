@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>r1-mod Scaleform UI Prototype Renderer (1920x1080)</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong>r1-mod Scaleform UI Renderer</strong>
+      <span id="gfx-meta" class="meta">loading...</span>
+    </div>
+    <div class="actions">
+      <select id="screen-select" title="Preview Screen">
+        <option value="home">Home (MW2019 Blade)</option>
+        <option value="servers">Play — Server Browser</option>
+        <option value="custom">Play — Custom Game</option>
+        <option value="armory">Armory — Create a Class</option>
+        <option value="options">Room — Advanced Options</option>
+        <option value="tooltip">Weapon Tooltip</option>
+        <option value="symbol">Raw .gfx Symbol Inspector</option>
+      </select>
+      <select id="theme-select" title="ui_theme">
+        <option value="6" selected>ui_theme = 6 (Modern)</option>
+        <option value="0">ui_theme = 0 (Stock CODO)</option>
+      </select>
+      <button id="btn-export" class="btn">Export AS3</button>
+      <button id="btn-apply-as3" class="btn">Apply to AS3</button>
+      <button id="btn-reload" class="btn">Reload .gfx</button>
+      <button id="btn-build" class="btn btn-amber">Build &amp; Deploy .gfx</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="stage-wrap">
+      <div class="stage-bar">
+        <span id="cursor-coords">Stage: 0, 0</span>
+        <span id="hover-info">Hover any element to inspect bounds</span>
+        <span id="watch-status" class="pill">Watch: active</span>
+      </div>
+      <div class="canvas-holder">
+        <canvas id="stage" width="1920" height="1080"></canvas>
+      </div>
+      <pre id="build-log" class="build-log hidden"></pre>
+    </section>
+
+    <aside class="sidebar">
+      <div class="panel">
+        <h3>Overlays &amp; Guides</h3>
+        <label class="chk"><input type="checkbox" id="opt-grid" /> 43px Scaleform Grid (F10)</label>
+        <label class="chk"><input type="checkbox" id="opt-bounds" /> Element Bounds &amp; Coords</label>
+        <label class="chk"><input type="checkbox" id="opt-operator" checked /> 3D Operator Silhouette</label>
+        <label class="chk"><input type="checkbox" id="opt-underlay" /> Real .gfx Symbol Underlay</label>
+      </div>
+
+      <div class="panel">
+        <h3>Theme Palette</h3>
+        <div class="row"><span>Accent</span><input type="color" id="col-accent" value="#E8A838" /></div>
+        <div class="row"><span>Panel Fill</span><input type="color" id="col-panel" value="#0E1217" /></div>
+        <div class="row"><span>Header Fill</span><input type="color" id="col-header" value="#0B0E12" /></div>
+        <div class="row"><span>Border</span><input type="color" id="col-border" value="#2A323B" /></div>
+        <div class="row"><span>Text Primary</span><input type="color" id="col-text" value="#F2F4F7" /></div>
+        <div class="row"><span>Text Muted</span><input type="color" id="col-muted" value="#8C95A3" /></div>
+      </div>
+
+      <div class="panel">
+        <h3>Layout Metrics (1920x1080)</h3>
+        <div class="slider-row"><span>Panel Alpha <b id="val-alpha">0.88</b></span><input type="range" id="sl-alpha" min="0.2" max="1" step="0.02" value="0.88" /></div>
+        <div class="slider-row"><span>Header H <b id="val-headerH">68</b></span><input type="range" id="sl-headerH" min="48" max="96" step="2" value="68" /></div>
+        <div class="slider-row"><span>Footer H <b id="val-footerH">50</b></span><input type="range" id="sl-footerH" min="32" max="80" step="2" value="50" /></div>
+        <div class="slider-row"><span>Blade X <b id="val-bladeX">72</b></span><input type="range" id="sl-bladeX" min="24" max="240" step="4" value="72" /></div>
+        <div class="slider-row"><span>Blade Y <b id="val-bladeY">152</b></span><input type="range" id="sl-bladeY" min="96" max="320" step="4" value="152" /></div>
+        <div class="slider-row"><span>Blade W <b id="val-bladeW">416</b></span><input type="range" id="sl-bladeW" min="280" max="560" step="4" value="416" /></div>
+        <div class="slider-row"><span>Row H <b id="val-rowH">64</b></span><input type="range" id="sl-rowH" min="44" max="88" step="2" value="64" /></div>
+        <div class="slider-row"><span>Row Gap <b id="val-rowGap">10</b></span><input type="range" id="sl-rowGap" min="4" max="24" step="1" value="10" /></div>
+      </div>
+
+      <div class="panel">
+        <h3>Typography &amp; Appearance</h3>
+        <div class="row">
+          <span>Font</span>
+          <select id="sel-font">
+            <option value="GlobalGuide.FONT_FACE_MEDIUM">FONT_FACE_MEDIUM (FZLanTingHei)</option>
+            <option value="GlobalGuide.FONT_FACE_BOLD">FONT_FACE_BOLD (FZZongYi)</option>
+            <option value="GlobalGuide.FONT_FACE_NUMBERS">FONT_FACE_NUMBERS (Agency FB)</option>
+            <option value="GlobalGuide.FONT_FACE_NUMBERS_BOLD">FONT_FACE_NUMBERS_BOLD</option>
+            <option value="Segoe UI">Segoe UI</option>
+            <option value="Bahnschrift">Bahnschrift</option>
+          </select>
+        </div>
+        <div class="slider-row"><span>Title Size <b id="val-titleSize">28</b></span><input type="range" id="sl-titleSize" min="18" max="44" step="1" value="28" /></div>
+        <div class="slider-row"><span>Row Label <b id="val-rowLabelSize">18</b></span><input type="range" id="sl-rowLabelSize" min="12" max="28" step="1" value="18" /></div>
+        <div class="slider-row"><span>Subtext <b id="val-rowSubSize">12</b></span><input type="range" id="sl-rowSubSize" min="9" max="18" step="1" value="12" /></div>
+        <div class="slider-row"><span>Footer Size <b id="val-footerSize">13</b></span><input type="range" id="sl-footerSize" min="10" max="20" step="1" value="13" /></div>
+        <div class="slider-row"><span>Border W <b id="val-borderW">1</b></span><input type="range" id="sl-borderW" min="0" max="4" step="0.5" value="1" /></div>
+        <div class="slider-row"><span>Accent Bar W <b id="val-accentBarW">3</b></span><input type="range" id="sl-accentBarW" min="0" max="10" step="1" value="3" /></div>
+      </div>
+
+      <div class="panel">
+        <h3>Real .gfx Symbol Browser</h3>
+        <div class="row">
+          <select id="movie-select">
+            <option value="codo">codo.gfx</option>
+            <option value="codoingame">codoingame.gfx</option>
+          </select>
+          <input type="text" id="symbol-search" placeholder="Filter 1467 symbols..." />
+        </div>
+        <div id="symbol-list" class="symbol-list"></div>
+      </div>
+
+      <div class="panel">
+        <h3>Inspector / AS3 Export</h3>
+        <textarea id="as3-out" rows="8" readonly placeholder="Click 'Export AS3' or select a symbol..."></textarea>
+      </div>
+    </aside>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

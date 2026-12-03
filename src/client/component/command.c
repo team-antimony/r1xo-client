@@ -21,7 +21,7 @@ void command_add(const char *name, command_fn fn)
         g_defs[g_count].fn = fn;
         g_count++;
     } else {
-        out("r1-mod: too many commands, %s not registered\n", name);
+        out(BRAND_LOG_PREFIX "too many commands, %s not registered\n", name);
     }
 }
 

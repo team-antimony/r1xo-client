@@ -1,8 +1,14 @@
+import json
+import os
 import socket
+import tempfile
 import time
 import unittest
-from local_auth.master import (OOB, MasterServer, ServerList, TokenBuckets, build_getservers_responses,
-                               parse_getservers, parse_info, parse_request, SERVERS_PER_PACKET)
+import urllib.error
+import urllib.request
+from local_auth.master import (OOB, DenyList, MasterServer, ServerList, TokenBuckets,
+                               build_getservers_responses, parse_getservers, parse_info,
+                               parse_request, MAX_INFO_VALUE_LEN, SERVERS_PER_PACKET)
 
 SERVER = ('203.0.113.5', 28960)
 INFO = {'protocol': '6', 'hostname': 'test', 'mapname': 'mp_crash', 'clients': '3', 'sv_maxclients': '18'}
@@ -206,7 +212,7 @@ class HandleTests(unittest.TestCase):
 
     def test_getservers_is_rate_limited_per_ip(self):
         replies = [self.master.handle(OOB + b'getservers 6 full empty', ('198.51.100.1', 5000)) for _ in range(10)]
-        self.assertEqual(sum(1 for r in replies if r), 6)
+        self.assertEqual(sum(1 for r in replies if r), 3)
         self.assertTrue(self.master.handle(OOB + b'getservers 6 full empty', ('198.51.100.2', 5000)))
 
     def test_oversize_and_junk_are_dropped(self):
@@ -243,10 +249,6 @@ class MasterServerTests(unittest.TestCase):
             game.close()
             browser.close()
             master.stop()
-
-
-if __name__ == '__main__':
-    unittest.main()
 
 
 class ReachabilityProbeTests(unittest.TestCase):
@@ -311,3 +313,189 @@ class ReachabilityProbeTests(unittest.TestCase):
         self.clock.now += 1000
         self.master.housekeeping()
         self.assertEqual(self.master.reach_state(self.address), 'unknown')
+
+
+class HardeningTests(unittest.TestCase):
+    def test_allow_gamename_and_require_compat(self):
+        clock = Clock()
+        master = MasterServer(
+            port=0, clock=clock,
+            allow_gamenames=['CoDOL319', 'CoDOLQA'],
+            require_compat=True,
+        )
+        self.addCleanup(master.stop)
+
+        # Missing gamename -> rejected
+        ch = master.handle(OOB + b'heartbeat COD-4', ('203.0.113.10', 28962))[0].split()[-1].decode()
+        self.assertEqual(master.handle(info_response(ch, r1_compat='1'), ('203.0.113.10', 28962)), [])
+        self.assertEqual(master.dropped.get('info_disallowed_gamename'), 1)
+
+        # Disallowed gamename -> rejected
+        ch = master.handle(OOB + b'heartbeat COD-4', ('203.0.113.11', 28962))[0].split()[-1].decode()
+        self.assertEqual(master.handle(info_response(ch, gamename='IW4', r1_compat='1'), ('203.0.113.11', 28962)), [])
+        self.assertEqual(master.dropped.get('info_disallowed_gamename'), 2)
+
+        # Allowed gamename, missing r1_compat -> rejected
+        ch = master.handle(OOB + b'heartbeat COD-4', ('203.0.113.12', 28962))[0].split()[-1].decode()
+        self.assertEqual(master.handle(info_response(ch, gamename='CoDOL319'), ('203.0.113.12', 28962)), [])
+        self.assertEqual(master.dropped.get('info_no_compat'), 1)
+
+        # Allowed gamename + numeric r1_compat -> accepted (case-insensitive)
+        ch = master.handle(OOB + b'heartbeat COD-4', ('203.0.113.13', 28962))[0].split()[-1].decode()
+        self.assertEqual(
+            master.handle(info_response(ch, gamename='codol319', r1_compat='1'), ('203.0.113.13', 28962)),
+            [],
+        )
+        self.assertEqual(master.servers.live(), [('203.0.113.13', 28962)])
+
+    def test_require_reachable_filters_getservers_but_getreach_still_reports(self):
+        clock = Clock()
+        master = MasterServer(port=0, clock=clock, require_reachable=True)
+        self.addCleanup(master.stop)
+        game = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        game.bind(('127.0.0.1', 0))
+        game.settimeout(2)
+        self.addCleanup(game.close)
+        addr = game.getsockname()
+
+        ch = master.handle(OOB + b'heartbeat COD-4', addr)[0].split()[-1].decode()
+        master.handle(info_response(ch, gamename='CoDOL319', r1_compat='1'), addr)
+        probe_pkt, probe_src = game.recvfrom(2048)
+        probe_token = probe_pkt.split()[-1].decode()
+
+        # While probing, not yet returned in getservers
+        reply = master.handle(OOB + b'getservers CoDOL319 6 full empty', ('198.51.100.1', 5000))[0]
+        self.assertEqual(reply, OOB + b'getserversResponse\n\\EOT\x00\x00\x00')
+        # Host still sees 'probing' via getreach
+        reach = master.handle(OOB + b'getreach %d' % addr[1], ('127.0.0.1', 50001))[0].decode('latin-1')
+        self.assertTrue(reach.endswith(' probing'))
+
+        # After answering probe, getservers returns it
+        game.sendto(info_response(probe_token), probe_src)
+        for _ in range(50):
+            master._poll_probe_socket()
+            if master.reach_state(addr) == 'reachable':
+                break
+            time.sleep(0.01)
+        reply = master.handle(OOB + b'getservers CoDOL319 6 full empty', ('198.51.100.2', 5000))[0]
+        self.assertIn(b'\\\x7f\x00\x00\x01' + addr[1].to_bytes(2, 'big'), reply)
+
+    def test_denylist_blocks_ips_cidrs_and_reloads(self):
+        clock = Clock()
+        with tempfile.TemporaryDirectory() as tmp:
+            deny_path = os.path.join(tmp, 'deny.txt')
+            with open(deny_path, 'w', encoding='utf-8') as f:
+                f.write('# comment\n203.0.113.5\n198.51.100.0/24\nnot-an-ip\n')
+            master = MasterServer(port=0, clock=clock, deny_file=deny_path)
+            self.addCleanup(master.stop)
+
+            self.assertEqual(master.handle(OOB + b'heartbeat COD-4', ('203.0.113.5', 28962)), [])
+            self.assertEqual(master.handle(OOB + b'getservers 6 full empty', ('198.51.100.42', 5000)), [])
+            self.assertEqual(master.handle(OOB + b'getreach 28962', ('198.51.100.99', 5000)), [])
+            self.assertEqual(master.dropped.get('denied'), 3)
+
+            # Allowed IP works
+            self.assertTrue(master.handle(OOB + b'heartbeat COD-4', ('192.0.2.10', 28962)))
+
+            # Modify file + advance clock past DENY_RELOAD_INTERVAL -> auto reload
+            with open(deny_path, 'w', encoding='utf-8') as f:
+                f.write('192.0.2.0/24\n')
+            # Ensure mtime changes even on coarse filesystems
+            st = os.stat(deny_path)
+            os.utime(deny_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+            clock.now += 10.0
+
+            self.assertEqual(master.handle(OOB + b'heartbeat COD-4', ('192.0.2.10', 28962)), [])
+            self.assertTrue(master.handle(OOB + b'heartbeat COD-4', ('203.0.113.5', 28962)))
+
+    def test_parse_info_sanitizes_control_chars_and_clamps_length(self):
+        long_name = 'A' * (MAX_INFO_VALUE_LEN + 50)
+        info = parse_info('\\hostname\\bad\x00\x07\x1fname\x7f\\long\\' + long_name + '\\protocol\\6')
+        self.assertEqual(info['hostname'], 'badname')
+        self.assertEqual(len(info['long']), MAX_INFO_VALUE_LEN)
+        self.assertEqual(info['protocol'], '6')
+
+    def test_fixed_probe_port(self):
+        # Find a free UDP port first
+        probe_check = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe_check.bind(('127.0.0.1', 0))
+        free_port = probe_check.getsockname()[1]
+        probe_check.close()
+        master = MasterServer(port=0, probe_port=free_port)
+        self.addCleanup(master.stop)
+        self.assertEqual(master.probe_address[1], free_port)
+
+
+class MasterHTTPTests(unittest.TestCase):
+    def test_http_servers_and_health_endpoints(self):
+        master = MasterServer(
+            port=0,
+            allow_gamenames=['CoDOL319'],
+            require_compat=True,
+            require_reachable=True,
+            http_bind='127.0.0.1',
+            http_port=0,
+        )
+        master.start()
+        self.addCleanup(master.stop)
+
+        game = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        game.bind(('127.0.0.1', 0))
+        game.settimeout(2)
+        self.addCleanup(game.close)
+        port = game.getsockname()[1]
+
+        # Complete challenge + reachability probe over real UDP
+        game.sendto(OOB + b'heartbeat COD-4\n', master.bind_address)
+        req, src = game.recvfrom(2048)
+        ch = req.split()[1].decode()
+        game.sendto(
+            info_response(ch, gamename='CoDOL319', r1_compat='1', r1_wfirst='1224', r1_ncs='deadbeef',
+                          g_humanplayers='2', pswrd='1', mod='0'),
+            src,
+        )
+        probe_req, probe_src = game.recvfrom(2048)
+        self.assertTrue(probe_req.startswith(OOB + b'getinfo r1probe-'))
+        game.sendto(info_response(probe_req.split()[1].decode()), probe_src)
+
+        base = f'http://127.0.0.1:{master.http_address[1]}'
+        # Wait briefly for probe_answer to be processed
+        data = None
+        for _ in range(50):
+            with urllib.request.urlopen(base + '/api/v1/servers', timeout=2) as resp:
+                data = json.loads(resp.read().decode('utf-8'))
+            if data['count'] == 1:
+                break
+            time.sleep(0.02)
+        self.assertEqual(data['count'], 1)
+        sv = data['servers'][0]
+        self.assertEqual(sv['port'], port)
+        self.assertEqual(sv['gamename'], 'CoDOL319')
+        self.assertEqual(sv['r1_compat'], 1)
+        self.assertEqual(sv['r1_wfirst'], 1224)
+        self.assertEqual(sv['r1_ncs'], 'deadbeef')
+        self.assertEqual(sv['humans'], 2)
+        self.assertTrue(sv['pswrd'])
+        self.assertEqual(sv['reachable'], 'reachable')
+
+        # ?gamename= filter
+        with urllib.request.urlopen(base + '/api/v1/servers?gamename=CoDOLQA', timeout=2) as resp:
+            filtered = json.loads(resp.read().decode('utf-8'))
+        self.assertEqual(filtered['count'], 0)
+
+        # /health
+        with urllib.request.urlopen(base + '/health', timeout=2) as resp:
+            health = json.loads(resp.read().decode('utf-8'))
+        self.assertEqual(health['status'], 'ok')
+        self.assertEqual(health['servers']['listed'], 1)
+        self.assertEqual(health['servers']['reachable'], 1)
+
+        # 404 on unknown route
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(base + '/nope', timeout=2)
+        self.assertEqual(ctx.exception.code, 404)
+        ctx.exception.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -22,7 +22,7 @@ if ($BuildServer) { $serverArgs.Build = $true }
 
 # 4. launcher: starts the backend (nothing listens on 443 now), then the client
 Remove-Item "$b\r1-mod.log", "$b\r1-mod_in.txt" -ErrorAction SilentlyContinue
-$p = Start-Process "$b\r1-mod.exe" -ArgumentList '--no-wait','--skip-intro' -WorkingDirectory $b -WindowStyle Hidden `
+$p = Start-Process "$b\r1xo.exe" -ArgumentList '--no-wait','--skip-intro' -WorkingDirectory $b -WindowStyle Hidden `
     -RedirectStandardOutput "$b\launch.out" -RedirectStandardError "$b\launch.err" -PassThru
 $p.WaitForExit(120000) | Out-Null
 Get-Content "$b\launch.out"

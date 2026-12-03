@@ -114,7 +114,7 @@ static void __cdecl add_animated_piece(unsigned char *ci)
                 lstrcpynA(tdst, tag ? tag : "", PART_NAME_MAX);
         }
         if (InterlockedIncrement(&g_reported) <= 3)
-            out("r1-mod: animated clothing: %s (%s) adds %s%s%s\n", vest, item, model, tag && *tag ? " at " : "",
+            out(BRAND_LOG_PREFIX "animated clothing: %s (%s) adds %s%s%s\n", vest, item, model, tag && *tag ? " at " : "",
                 tag && *tag ? tag : "");
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
@@ -149,7 +149,7 @@ void animclothing_install_319(void)
     a = patch_call(VA_BUILD_SITE1, VA_BUILD_MODELS, (void *)build_models_hook, &orig);
     b = patch_call(VA_BUILD_SITE2, VA_BUILD_MODELS, (void *)build_models_hook, &orig);
     if (!a || !b)
-        out("r1-mod: animated clothing: model build calls not recognised (%d/%d)\n", a, b);
+        out(BRAND_LOG_PREFIX "animated clothing: model build calls not recognised (%d/%d)\n", a, b);
 }
 
 void animclothing_register(void)

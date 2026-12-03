@@ -89,10 +89,18 @@
 #define SLOT_QUICK_RAISE 24
 #define SLOT_QUICK_DROP  25
 #define MAX_HOLSTER_SWAPS 64
+#define VA_REBOLT_NO    0x4237E2u /* pop esi; xor al, al; pop ebx; pop ebp; ret */
 #define VA_REBOLT_RULE  0x4237E8u /* cmp byte ptr [ebx+0EF0h], 0 (7 bytes); then jnz 0x423800, 0x4237F1 */
 #define VA_REBOLT_YES   0x4237FAu /* pop esi; mov al, 1; ... ret */
 #define VA_REBOLT_STATE 0x423800u /* the weaponstate == 12 answer */
 #define VA_REBOLT_TIME  0x4237F1u /* cmp dword ptr [ebx+83Ch], 0 */
+#define VA_UPDATE_RELOAD_DELAY 0x423820u /* usercall (eax=hand, [esp+4]=ps): sets weaponDelay during reload */
+#define VA_GET_WEAP_REC        0x4219F0u /* usercall (edx=weapon, esi=ps): weapon record ptr */
+#define VA_RELOAD_END_CALL1    0x424E09u /* in sub_424CD0 (FinishReloadStart): call 0x423820 on entering state 12 */
+#define VA_RELOAD_END_CALL2    0x424F90u /* in sub_424E50 (FinishReload): call 0x423820 on entering state 12 */
+#define VA_SPLIT_CLIP_CALL     0x424442u /* in sub_424400 (sync_dual_ammo_on_raise): call 0x42C5D0 (cdecl) */
+#define VA_SPLIT_CLIP_DUAL     0x42C5D0u /* int __cdecl (ps, int *new_w, int *old_w) */
+#define VA_CLIP_SIZE           0x432E90u /* int __usercall (eax=weapon, [esp+4]=ps): effective single-hand clip size */
 #define VA_OFFHAND_RULE 0x429EB3u /* cmp byte ptr [ecx+0F07h], 0; jz 0x429ED7 (9 bytes) */
 #define VA_OFFHAND_OK   0x429ED7u /* the offhand goes ahead */
 #define VA_OFFHAND_MELEE 0x429EBCu /* cmp eax, 0Dh: the melee-state test */
@@ -128,8 +136,12 @@ static int g_holster_hooked, g_holster_clips;
 static struct holster_swap g_holster[MAX_HOLSTER_SWAPS];
 static volatile LONG g_holster_n, g_holster_played;
 static const unsigned char g_rebolt_rule[7] = {0x80, 0xBB, 0xF0, 0x0E, 0x00, 0x00, 0x00};
-static uintptr_t g_rebolt_yes, g_rebolt_state, g_rebolt_time;
+static uintptr_t g_rebolt_no, g_rebolt_yes, g_rebolt_state, g_rebolt_time;
 static int g_rebolt_hooked;
+static void *g_update_reload_delay, *g_get_weap_rec;
+static int g_reload_end_hooked;
+static void *g_split_clip_dual, *g_clip_size;
+static int g_split_clip_hooked;
 static const unsigned char g_offhand_rule[9] = {0x80, 0xB9, 0x07, 0x0F, 0x00, 0x00, 0x00, 0x74, 0x1B};
 static uintptr_t g_offhand_ok, g_offhand_melee;
 static int g_offhand_hooked;
@@ -523,7 +535,9 @@ static void holster_restore(int forget_only)
     g_holster_n = 0;
 }
 
-/* (d) in 0x4237C0 after the pending-bolt byte was found set (ebx = weapon definition): legacy answers true */
+/* (d) in 0x4237C0 after the pending-bolt byte was found set (ebx = weapon definition): legacy answers true
+ * only when iRechamberBoltTime (+0x844) > 0, so the 76 3.19 bolt-action guns with iRechamberBoltTime == 0 do not
+ * get clamped to a 1 ms weaponDelay (frame-1 instant swap on reload). */
 static __declspec(naked) void rebolt_rule_stub(void)
 {
     __asm {
@@ -532,7 +546,11 @@ static __declspec(naked) void rebolt_rule_stub(void)
         cmp dword ptr [eax + DVAR_VALUE], 1
         pop eax
         jne l_stock
+        cmp dword ptr [ebx + 0x844], 0
+        jle l_no
         jmp dword ptr [g_rebolt_yes]
+    l_no:
+        jmp dword ptr [g_rebolt_no]
     l_stock:
         cmp byte ptr [ebx + 0x0EF0], 0
         jne l_state
@@ -548,6 +566,7 @@ static int install_rebolt_hook(void)
     DWORD old;
     if (memcmp(p, g_rebolt_rule, sizeof g_rebolt_rule) || !VirtualProtect(p, 7, PAGE_EXECUTE_READWRITE, &old))
         return 0;
+    g_rebolt_no = A(VA_REBOLT_NO);
     g_rebolt_yes = A(VA_REBOLT_YES);
     g_rebolt_state = A(VA_REBOLT_STATE);
     g_rebolt_time = A(VA_REBOLT_TIME);
@@ -557,6 +576,90 @@ static int install_rebolt_hook(void)
     VirtualProtect(p, 7, old, &old);
     FlushInstructionCache(GetCurrentProcess(), p, 7);
     return 1;
+}
+
+/* (d2) call 0x423820 (update_reload_delay, eax=hand, [esp+4]=ps) on entering state 12 (WEAPON_RELOAD_END) in
+ * 0x424CD0 and 0x424E50. IW4 (0x578460 / 0x578592) clears pending rechamber and never sets weaponDelay in state 12;
+ * 3.19 set a mid-end reload delay that let state 12 trigger a bogus instant swap or cut WEAPON_RELOAD_END short. */
+static __declspec(naked) void reload_end_delay_stub(void)
+{
+    __asm {
+        push ecx
+        mov ecx, g_dvar
+        test ecx, ecx
+        jz l_orig
+        cmp dword ptr [ecx + DVAR_VALUE], 1
+        jne l_orig
+        pop ecx
+        push esi
+        push edi
+        mov edi, eax
+        mov esi, dword ptr [esp + 12]
+        mov edx, dword ptr [esi + 0x3F8]
+        call dword ptr [g_get_weap_rec]
+        test eax, eax
+        jz l_done
+        mov byte ptr [eax + edi + 3], 0
+    l_done:
+        pop edi
+        pop esi
+        ret
+    l_orig:
+        pop ecx
+        jmp dword ptr [g_update_reload_delay]
+    }
+}
+
+/* (d3) call 0x42C5D0 (sub_42C5D0: split_clip_dual) inside 0x424400 (sync_dual_ammo_on_raise).
+ * 3.19 re-splits ammo[0]+ammo[1] in half on every akimbo raise (intended for single<->dual transforming alt-mode
+ * weapons sharing a clipIndex), which redistributed rounds across normal swaps and forced both hands to reload
+ * when only one gun had been fired. Match codoMP_319's sync_dual_ammo_on_raise: only split when switching from
+ * a single-wield mode on the same clipIndex, when ammoPerShot > 1 or a remainder is pending, or when hand 0
+ * exceeds single-hand clip capacity. */
+static int call_clip_size_319(int weapon, const unsigned char *ps)
+{
+    int res;
+    __asm {
+        push ps
+        mov eax, weapon
+        call dword ptr [g_clip_size]
+        add esp, 4
+        mov res, eax
+    }
+    return res;
+}
+
+static int __cdecl split_clip_dual_hook(unsigned char *ps, int *new_weap, int *old_weap)
+{
+    typedef int (__cdecl *split_fn_t)(unsigned char *, int *, int *);
+    int nw = new_weap ? *new_weap : 0;
+    int ow = old_weap ? *old_weap : 0;
+    const unsigned *table = (const unsigned *)A(VA_WEAPON_DEFS);
+    const unsigned char *ndef = (nw > 0 && nw < WEAPON_SLOTS) ? (const unsigned char *)table[nw] : NULL;
+    const unsigned char *odef = (ow > 0 && ow < WEAPON_SLOTS) ? (const unsigned char *)table[ow] : NULL;
+    if (ps && ndef) {
+        int new_clip = *(const int *)(ndef + 2036);
+        int old_clip = odef ? *(const int *)(odef + 2036) : -1;
+        int old_single_shared = (odef != NULL && old_clip == new_clip && *(const unsigned char *)(odef + 3820) == 0);
+        int step = *(const int *)(ndef + 2060);
+        int prev_rem = *(const int *)(ps + 1352);
+        int ammo0 = 0, ammo1 = 0, found = 0, i;
+        for (i = 0; i < 15; ++i) {
+            const int *slot = (const int *)(ps + 1172 + 12 * i);
+            if (slot[0] == new_clip) {
+                ammo0 = slot[1];
+                ammo1 = slot[2];
+                found = 1;
+                break;
+            }
+        }
+        if (!old_single_shared && step <= 1 && prev_rem <= 0) {
+            int max_c = g_clip_size ? call_clip_size_319(nw, ps) : *(const int *)(ndef + 3688);
+            if (!found || max_c <= 0 || ammo0 <= max_c)
+                return ammo1;
+        }
+    }
+    return ((split_fn_t)g_split_clip_dual)(ps, new_weap, old_weap);
 }
 
 /* (e) in 0x429E10 (ecx = the offhand's definition, eax = weaponstate): legacy lets the offhand through */
@@ -719,7 +822,7 @@ void legacy_anims_keep(void)
             holster_restore(1);
             last_fp = 0; /* force a fresh weapon-table walk on map entry */
             if (changed)
-                out("r1-mod: legacy hip clips: %d of %d name id(s) had changed in the map load, claimed again\n",
+                out(BRAND_LOG_PREFIX "legacy hip clips: %d of %d name id(s) had changed in the map load, claimed again\n",
                     changed, checked);
         }
         was_active = state >= CONNSTATE_ACTIVE;
@@ -778,27 +881,36 @@ static void __cdecl cmd_cx_legacyanims(void)
                                                       "when switched back to (set by the server)");
         g_installed = g_dvar && g_timings && g_doubletap ? 1 : -1;
         if (g_installed < 0) {
-            out("r1-mod: bg_legacyAnims / bg_legacyTimings / bg_legacyDoubleTap could not be registered\n");
+            out(BRAND_LOG_PREFIX "bg_legacyAnims / bg_legacyTimings / bg_legacyDoubleTap could not be registered\n");
             return;
         }
         g_hand_count = (void *)A(VA_HAND_COUNT);
+        g_get_weap_rec = (void *)A(VA_GET_WEAP_REC);
+        g_clip_size = (void *)A(VA_CLIP_SIZE);
         g_change_back = patch_call(VA_CHANGE_BACK, VA_RAISE, change_back_stub, &g_raise);
         g_holster_clips = weapon_anims_load_bundle("iw4_quick_xanims.bin");
         g_holster_hooked = install_play_hook();
         g_rebolt_hooked = install_rebolt_hook();
+        g_reload_end_hooked = patch_call(VA_RELOAD_END_CALL1, VA_UPDATE_RELOAD_DELAY, reload_end_delay_stub, &g_update_reload_delay) +
+                              patch_call(VA_RELOAD_END_CALL2, VA_UPDATE_RELOAD_DELAY, reload_end_delay_stub, &g_update_reload_delay);
+        g_split_clip_hooked = patch_call(VA_SPLIT_CLIP_CALL, VA_SPLIT_CLIP_DUAL, split_clip_dual_hook, &g_split_clip_dual);
         g_offhand_hooked = install_offhand_hook();
         g_quick_hooked = install_quick_class_hook();
         if (!install_prev_melee_patch())
-            out("r1-mod: weapprev melee slot NOT patched (0x594ACB not recognised)\n");
+            out(BRAND_LOG_PREFIX "weapprev melee slot NOT patched (0x594ACB not recognised)\n");
         if (!install_cycle_cap_patch())
-            out("r1-mod: weapon cycle cap (third weapon slot) NOT patched (0x594B55 not recognised)\n");
+            out(BRAND_LOG_PREFIX "weapon cycle cap (third weapon slot) NOT patched (0x594B55 not recognised)\n");
         if (!g_quick_hooked)
-            out("r1-mod: legacy quick drop by MW2 class NOT hooked (0x423DDD not recognised)\n");
+            out(BRAND_LOG_PREFIX "legacy quick drop by MW2 class NOT hooked (0x423DDD not recognised)\n");
         if (!g_offhand_hooked)
-            out("r1-mod: bg_legacyAnims: offhand out of a melee NOT hooked (0x429EB3 not recognised)\n");
+            out(BRAND_LOG_PREFIX "bg_legacyAnims: offhand out of a melee NOT hooked (0x429EB3 not recognised)\n");
         if (!g_rebolt_hooked)
-            out("r1-mod: bg_legacyAnims: rebolt-by-reload NOT hooked (0x4237E8 not recognised)\n");
-        out("r1-mod: bg_legacyAnims ready (%d MW2 guns, %d 3.19 names; switch-back cancel %s; %d hip holster clip(s), "
+            out(BRAND_LOG_PREFIX "bg_legacyAnims: rebolt-by-reload NOT hooked (0x4237E8 not recognised)\n");
+        if (g_reload_end_hooked != 2)
+            out(BRAND_LOG_PREFIX "bg_legacyAnims: reload-end delay sites hooked %d/2\n", g_reload_end_hooked);
+        if (!g_split_clip_hooked)
+            out(BRAND_LOG_PREFIX "akimbo clip split NOT hooked (0x424442 not recognised)\n");
+        out(BRAND_LOG_PREFIX "bg_legacyAnims ready (%d MW2 guns, %d 3.19 names; switch-back cancel %s; %d hip holster clip(s), "
             "clip player %s)\n", IW4T_GUNS, IW4T_NAMES, g_change_back ? "hooked" : "NOT hooked: call site not recognised",
             g_holster_clips, g_holster_hooked ? "hooked" : "NOT hooked: prologue not recognised");
         return;

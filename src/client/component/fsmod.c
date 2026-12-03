@@ -362,23 +362,31 @@ static int um_zone_path(const char *name, char *path, size_t n)
     return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-/* the zone file for "<name>.ff": the loaded mod's zone\ folder, then the usermaps; one plain file name */
+/* the zone file for "<name>.ff": the loaded mod's root (<mod>\mod.ff), then <mod>\zone\<file>, then usermaps */
 static int mod_zone_path(const char *file, char *path, size_t n)
 {
     DWORD attr;
     char name[72];
+    char mod_dir[MAX_PATH * 2];
     int ok = 0;
     __try {
         if (!file || !*file || strpbrk(file, "\\/:") || strstr(file, ".."))
             return 0;
         EnterCriticalSection(&g_lock);
         if (g_added[0]) {
-            _snprintf(path, n, "%s\\zone\\%s", g_added, file);
-            path[n - 1] = 0;
+            _snprintf(mod_dir, sizeof mod_dir, "%s", g_added);
+            mod_dir[sizeof mod_dir - 1] = 0;
             ok = 1;
         }
         LeaveCriticalSection(&g_lock);
         if (ok) {
+            _snprintf(path, n, "%s\\%s", mod_dir, file);
+            path[n - 1] = 0;
+            attr = GetFileAttributesA(path);
+            if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY))
+                return 1;
+            _snprintf(path, n, "%s\\zone\\%s", mod_dir, file);
+            path[n - 1] = 0;
             attr = GetFileAttributesA(path);
             if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY))
                 return 1;
@@ -414,12 +422,12 @@ static HANDLE __cdecl mod_zone_open(const char *file)
     h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                     FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, NULL);
     if (h == INVALID_HANDLE_VALUE) {
-        out("r1-mod: zone %s in the mod folder could not be opened (error %lu); using the game's\n", file,
+        out(BRAND_LOG_PREFIX "zone %s in the mod folder could not be opened (error %lu); using the game's\n", file,
             GetLastError());
         return NULL;
     }
     InterlockedIncrement(&g_zones_served);
-    out("r1-mod: zone %s from %s\n", file, path);
+    out(BRAND_LOG_PREFIX "zone %s from %s\n", file, path);
     return h;
 }
 
@@ -639,7 +647,7 @@ int fsmod_install_319(void)
         g_zone_sites = install_zone_hooks_319();
         um_rescan(0);
         if (g_unsigned_ok && !patch_unsigned_zones(VA319_ZONE_UNSIGNED_JZ))
-            out("r1-mod: unsigned zone check not recognised at 0x%X, only signed zones load\n", VA319_ZONE_UNSIGNED_JZ);
+            out(BRAND_LOG_PREFIX "unsigned zone check not recognised at 0x%X, only signed zones load\n", VA319_ZONE_UNSIGNED_JZ);
     }
     return g_sites;
 }
@@ -652,7 +660,7 @@ int fsmod_install(void)
     g_sites += patch_call(VA_FS_RESTART_CALL, VA_FS_PATHS, (void *)paths_hook, NULL);
     /* Atlas zones are unsigned (IWffu100): the same refusal as on 3.19 (see "Zones written by Atlas" above) */
     if (g_unsigned_ok && !patch_unsigned_zones(VA_QA_ZONE_UNSIGNED_JZ))
-        out("r1-mod: unsigned zone check not recognised at 0x%X, only signed zones load\n", VA_QA_ZONE_UNSIGNED_JZ);
+        out(BRAND_LOG_PREFIX "unsigned zone check not recognised at 0x%X, only signed zones load\n", VA_QA_ZONE_UNSIGNED_JZ);
     return g_sites;
 }
 
@@ -669,21 +677,21 @@ const char *fsmod_current(void)
 void fsmod_report(int sites)
 {
     if (sites != g_expect) {
-        out("r1-mod: file system calls not recognised (%d of %d), client mods unavailable\n", sites, g_expect);
+        out(BRAND_LOG_PREFIX "file system calls not recognised (%d of %d), client mods unavailable\n", sites, g_expect);
         return;
     }
     if (g_319 && g_zone_sites != ZONE_SITES)
-        out("r1-mod: zone open calls not recognised (%d of %d), mod folders serve no zones\n", g_zone_sites,
+        out(BRAND_LOG_PREFIX "zone open calls not recognised (%d of %d), mod folders serve no zones\n", g_zone_sites,
             ZONE_SITES);
     if (g_319 && g_um_image_dirs)
-        out("r1-mod: %d usermaps folder(s) with images\\ added as search paths\n", g_um_image_dirs);
+        out(BRAND_LOG_PREFIX "%d usermaps folder(s) with images\\ added as search paths\n", g_um_image_dirs);
     if (g_added[0])
-        out("r1-mod: client mod '%s' loaded from %s\n", g_mod, g_added);
+        out(BRAND_LOG_PREFIX "client mod '%s' loaded from %s\n", g_mod, g_added);
     else if (g_mod[0] && !g_builds)
-        out("r1-mod: client mod '%s': hooked after the file system started; cx_clientmod %s in the lobby loads it\n",
+        out(BRAND_LOG_PREFIX "client mod '%s': hooked after the file system started; cx_clientmod %s in the lobby loads it\n",
             g_mod, g_mod);
     else if (g_mod[0])
-        out("r1-mod: client mod '%s' not found in %s\n", g_mod, g_root);
+        out(BRAND_LOG_PREFIX "client mod '%s' not found in %s\n", g_mod, g_root);
 }
 
 static void list_client_mods(void)
@@ -707,6 +715,9 @@ static void list_client_mods(void)
     if (!n)
         out("  (no mod folders in %s)\n", g_root);
 }
+
+static void mod_zone_sync(void);
+static int g_mod_from_server;
 
 /* Loads (want = a folder name) or unloads (want = "") the client mod. save: keep it in r1-mod.ini (client_mod=). In the
  * lobby the file system restarts and vid_restart is queued; in a match the change waits for the lobby or the next start.
@@ -763,23 +774,155 @@ int fsmod_apply(const char *name, int save)
         out("cx_clientmod: saved; the file system did not restart, so it takes effect at the next start\n");
         return 1;
     }
+    g_mod_from_server = (!save && g_added[0]) ? 1 : 0;
+    mod_zone_sync();
     out("cx_clientmod: %s; file system restarted, reloading the renderer (vid_restart)\n",
         g_added[0] ? g_added : "off");
     Cbuf_AddText("vid_restart\n");
     return 2;
 }
 
+#define VA319_LOAD_XASSETS 0x49E160u /* cdecl (XZoneInfo *list, int count, int sync) */
+#define VA319_ZONE_LOADED  0x49F180u /* cdecl bool (const char *zone) */
+#define MOD_ZONE_FLAGS     0x80      /* DB_ZONE_MOD: persists across map/UI transitions until freed explicitly */
+
+struct mod_zone_info {
+    const char *name;
+    int alloc_flags;
+    int free_flags;
+};
+
+static char g_mod_ff_loaded[sizeof g_mod];
+
+static int mod_has_fastfile(const char *mod_dir, char *out, size_t n)
+{
+    char cand[MAX_PATH * 2];
+    DWORD attr;
+    if (!mod_dir || !mod_dir[0])
+        return 0;
+    _snprintf(cand, sizeof cand, "%s\\mod.ff", mod_dir);
+    cand[sizeof cand - 1] = 0;
+    attr = GetFileAttributesA(cand);
+    if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (out && n) {
+            _snprintf(out, n, "%s", cand);
+            out[n - 1] = 0;
+        }
+        return 1;
+    }
+    _snprintf(cand, sizeof cand, "%s\\zone\\mod.ff", mod_dir);
+    cand[sizeof cand - 1] = 0;
+    attr = GetFileAttributesA(cand);
+    if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (out && n) {
+            _snprintf(out, n, "%s", cand);
+            out[n - 1] = 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static int mod_zone_is_loaded(void)
+{
+    if (!g_319)
+        return 0;
+    __try {
+        return (((int(__cdecl *)(const char *))A(VA319_ZONE_LOADED))("mod") & 0xFF) != 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+static void mod_zone_unload(void)
+{
+    struct mod_zone_info zi;
+    if (!g_319)
+        return;
+    if (!g_mod_ff_loaded[0] && !mod_zone_is_loaded())
+        return;
+    zi.name = NULL;
+    zi.alloc_flags = 0;
+    zi.free_flags = MOD_ZONE_FLAGS;
+    __try {
+        ((int(__cdecl *)(struct mod_zone_info *, int, int))A(VA319_LOAD_XASSETS))(&zi, 1, 0);
+        out(BRAND_LOG_PREFIX "mod.ff unloaded (was '%s')\n", g_mod_ff_loaded[0] ? g_mod_ff_loaded : "mod");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out(BRAND_LOG_PREFIX "mod.ff unload faulted\n");
+    }
+    g_mod_ff_loaded[0] = 0;
+}
+
+static void mod_zone_sync(void)
+{
+    char ff_path[MAX_PATH * 2];
+    struct mod_zone_info zi;
+    if (!g_319)
+        return;
+    if (!g_added[0] || !mod_has_fastfile(g_added, ff_path, sizeof ff_path)) {
+        mod_zone_unload();
+        return;
+    }
+    if (g_mod_ff_loaded[0] && !strcmp(g_mod_ff_loaded, g_mod) && mod_zone_is_loaded())
+        return;
+    if (g_mod_ff_loaded[0] || mod_zone_is_loaded())
+        mod_zone_unload();
+    zi.name = "mod";
+    zi.alloc_flags = MOD_ZONE_FLAGS;
+    zi.free_flags = 0;
+    __try {
+        ((int(__cdecl *)(struct mod_zone_info *, int, int))A(VA319_LOAD_XASSETS))(&zi, 1, 0);
+        strncpy(g_mod_ff_loaded, g_mod, sizeof g_mod_ff_loaded - 1);
+        g_mod_ff_loaded[sizeof g_mod_ff_loaded - 1] = 0;
+        out(BRAND_LOG_PREFIX "mod.ff queued from %s\n", ff_path);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out(BRAND_LOG_PREFIX "mod.ff load faulted for %s\n", ff_path);
+    }
+}
+
+const char *fsmod_mods_dir(void)
+{
+    return g_root;
+}
+
+const char *fsmod_usermaps_dir(void)
+{
+    return g_um_root;
+}
+
+const char *fsmod_active(void)
+{
+    return g_added[0] ? g_mod : "";
+}
+
+void fsmod_rescan_usermaps(void)
+{
+    if (g_319)
+        um_rescan(1);
+}
+
 /* cx_clientmod                list the mods and show the loaded one
  * cx_clientmod <name> | off   load or unload a client mod now (vid_restart) and keep it for the next start */
 static void __cdecl cmd_cx_clientmod(void)
 {
+    char ff_path[MAX_PATH * 2];
     if (g_sites != g_expect) {
         out("cx_clientmod: the file system hook is not installed (see r1-mod.log)\n");
         return;
     }
     if (Cmd_Argc() < 2) {
-        out("client mod: %s%s%s\nmods in %s:\n", g_added[0] ? g_mod : "none", g_added[0] ? " from " : "",
-            g_added[0] ? g_added : "", g_root);
+        int has_ff = g_added[0] ? mod_has_fastfile(g_added, ff_path, sizeof ff_path) : 0;
+        int ff_loaded = mod_zone_is_loaded();
+        out("client mod: %s%s%s\n", g_added[0] ? g_mod : "none", g_added[0] ? " from " : "",
+            g_added[0] ? g_added : "");
+        if (g_319) {
+            out("  mod.ff: %s%s%s\n",
+                ff_loaded ? "loaded" : (has_ff ? "present (not loaded)" : "none"),
+                has_ff ? " (" : "", has_ff ? ff_path : "");
+            if (has_ff)
+                out(")\n");
+        }
+        out("mods in %s:\n", g_root);
         list_client_mods();
         out("cx_clientmod <name> loads one (vid_restart), cx_clientmod off unloads it\n");
         return;
@@ -956,7 +1099,7 @@ static DWORD WINAPI server_mod_thread(LPVOID param)
     int waited;
     strncpy(target, match_last_target(), sizeof target - 1);
     target[sizeof target - 1] = 0;
-    out("r1-mod: this server uses client mod '%s': loading it and rejoining\n", name);
+    out(BRAND_LOG_PREFIX "this server uses client mod '%s': loading it and rejoining\n", name);
     Cbuf_AddText("disconnect\n");
     for (waited = 0; *(volatile int *)va_connstate() != 0 && waited < 15000; waited += 100)
         Sleep(100);
@@ -973,7 +1116,7 @@ static DWORD WINAPI server_mod_thread(LPVOID param)
         line[sizeof line - 1] = 0;
         Cbuf_AddText(line);
     } else {
-        out("r1-mod: client mod '%s' loaded; join the server again\n", name);
+        out(BRAND_LOG_PREFIX "client mod '%s' loaded; join the server again\n", name);
     }
     free(name);
     InterlockedExchange(&g_server_mod_busy, 0);
@@ -1002,6 +1145,10 @@ void fsmod_keep(void)
             g_server_mod_seen[0] = 0;
             if (want[0])
                 Cbuf_AddText("set r1_clientMod \"\"\n");
+            if (g_mod_from_server && !g_server_mod_busy) {
+                g_mod_from_server = 0;
+                Cbuf_AddText("cx_clientmod off server\n");
+            }
         }
         return;
     }
@@ -1014,7 +1161,7 @@ void fsmod_keep(void)
     _snprintf(path, sizeof path, "%s\\%s", g_root, want);
     path[sizeof path - 1] = 0;
     if (!is_dir(path)) {
-        out("r1-mod: this server uses client mod '%s', which is not in %s; playing without it\n", want, g_root);
+        out(BRAND_LOG_PREFIX "this server uses client mod '%s', which is not in %s; playing without it\n", want, g_root);
         return;
     }
     InterlockedExchange(&g_server_mod_busy, 1);
@@ -1031,6 +1178,9 @@ static void __cdecl cmd_cx_fsmodinit(void)
         return;
     g_server_mod_dvar = ((reg_string_t)A(g_319 ? EA319_DVAR_REGISTER_STRING : VA_DVAR_REGISTER_STRING))(
         "r1_clientMod", "", 0, "Client mod the server uses (set by the server)");
+    /* If a user-selected client_mod= was mounted at startup and ships a mod.ff, load it on the game thread. */
+    if (g_added[0])
+        mod_zone_sync();
 }
 
 void fsmod_start(void)

@@ -250,7 +250,7 @@ static DWORD WINAPI hid_thread(LPVOID unused)
                         memset(f, 0, sizeof f);
                         f[0] = 0x05;
                         if (!pGetFeature(h, f, sizeof f))
-                            out("r1-mod: %s over Bluetooth did not switch to full reports (another program may hold "
+                            out(BRAND_LOG_PREFIX "%s over Bluetooth did not switch to full reports (another program may hold "
                                 "it); try USB\n", g_name);
                     }
                 }
@@ -266,14 +266,14 @@ static DWORD WINAPI hid_thread(LPVOID unused)
                 InterlockedExchange(&g_connected, 1);
                 if (g_rumble_wake)
                     SetEvent(g_rumble_wake);
-                out("r1-mod: %s connected (%s)\n", g_name,
+                out(BRAND_LOG_PREFIX "%s connected (%s)\n", g_name,
                     r[0] == 0x31 || r[0] == 0x11 ? "Bluetooth" : "USB");
             }
         }
         CloseHandle(h);
         InterlockedExchange(&g_pad_kind, PAD_NONE);
         if (InterlockedExchange(&g_connected, 0))
-            out("r1-mod: %s disconnected\n", g_name);
+            out(BRAND_LOG_PREFIX "%s disconnected\n", g_name);
         if (g_rumble_wake)
             SetEvent(g_rumble_wake); /* the writer drops its handle */
         Sleep(500);
@@ -384,7 +384,7 @@ static DWORD WINAPI rumble_thread(LPVOID unused)
             w = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
             if (w == INVALID_HANDLE_VALUE) {
                 if (!fails++)
-                    out("r1-mod: %s rumble: the pad cannot be written to (another program holds it?)\n", g_name);
+                    out(BRAND_LOG_PREFIX "%s rumble: the pad cannot be written to (another program holds it?)\n", g_name);
                 continue;
             }
             cap = output_length(w);
@@ -406,7 +406,7 @@ static DWORD WINAPI rumble_thread(LPVOID unused)
                 last = now;
             } else {
                 if (!fails++)
-                    out("r1-mod: %s rumble: write failed (%lu, %lu bytes)\n", g_name, GetLastError(), len);
+                    out(BRAND_LOG_PREFIX "%s rumble: write failed (%lu, %lu bytes)\n", g_name, GetLastError(), len);
                 CloseHandle(w);
                 w = INVALID_HANDLE_VALUE;
                 Sleep(500);
@@ -432,7 +432,7 @@ void gamepad_hid_start(void)
     g_started = 1;
     InitializeCriticalSection(&g_cs);
     if (!load_api()) {
-        out("r1-mod: hid.dll / setupapi.dll not usable; PlayStation controllers need DS4Windows\n");
+        out(BRAND_LOG_PREFIX "hid.dll / setupapi.dll not usable; PlayStation controllers need DS4Windows\n");
         return;
     }
     g_rumble_wake = CreateEventA(NULL, FALSE, FALSE, NULL);

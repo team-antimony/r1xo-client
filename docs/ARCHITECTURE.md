@@ -6,8 +6,8 @@ How the parts fit, for someone extending the mod. For the command and hook refer
 ## The parts
 
 ```
-r1-mod.exe  (launcher)   starts the backend, launches the game, injects r1-mod.dll
-r1-mod.dll  (client mod)  runs inside the QA client: console, UI, gameplay settings, joining
+r1xo.exe  (launcher)   starts the backend, installs the guard DLLs, launches the game
+r1xo.dll  (client mod)  runs inside the QA client: console, UI, gameplay settings, joining
 backend/    (local Demonware)  auth, lobby, STUN, rooms, publisher files, server list master
 r1-server (separate repo)  the native dedicated server a match runs on
 ```
@@ -20,8 +20,9 @@ files — you supply an unpacked QA 3.3.3.3 build (see the README).
 ## Start-up and join, at a glance
 
 1. The launcher writes `r1-mod.ini`, points the game's Demonware config at the local backend, starts the backend,
-   launches the client, and injects `r1-mod.dll` before the game's code runs.
-2. `r1-mod.dll` applies the offline profile (playerdata, unlock, stats overlay), skips onboarding, and draws the
+   installs the `version.dll` proxy (which loads `r1xo.dll` in-process before the packer's entry point runs)
+   and launches the client.
+2. `r1xo.dll` applies the offline profile (playerdata, unlock, stats overlay), skips onboarding, and draws the
    console and server browser.
 3. `cx_match` / `cx_room` / `cx_start` drive the lobby's own StartGame path. The backend first asks the target
    r1-server for its match key (`getmatchkey`, `backend/local_auth/matchkey.py`) and puts it in the StartGame; the

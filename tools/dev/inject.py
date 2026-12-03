@@ -1,4 +1,4 @@
-"""Inject r1-mod.dll into a running client: python inject.py [dll] [process name or pid]
+"""Inject r1xo.dll into a running client: python inject.py [dll] [process name or pid]
 
 Without a process, the running QA client (codoMP_client_shipRetail*.exe). Name matching ignores case and
 accepts a part of the name.
@@ -8,7 +8,7 @@ import fridatmp  # noqa: F401,E402 -- before frida: removes the temp files Frida
 import sys, frida
 from pathlib import Path
 
-dll = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / 'build' / 'bin' / 'Win32' / 'Release' / 'r1-mod.dll')
+dll = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / 'build' / 'bin' / 'Win32' / 'Release' / 'r1xo.dll')
 target = sys.argv[2] if len(sys.argv) > 2 else 'codomp_client_shipretail'
 dev = frida.get_local_device()
 if target.isdigit():

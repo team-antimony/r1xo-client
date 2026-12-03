@@ -87,7 +87,7 @@ static void write_files(EXCEPTION_POINTERS *ep, char *dmp_name, size_t name_size
     GetLocalTime(&t);
     _snprintf(dir, sizeof dir, "%sminidumps", g_dir);
     CreateDirectoryA(dir, NULL);
-    _snprintf(base, sizeof base, "r1-mod-%s-%04u%02u%02u-%02u%02u%02u-%03u", is_319() ? "319" : "qa", t.wYear,
+    _snprintf(base, sizeof base, BRAND_NAME "-%s-%04u%02u%02u-%02u%02u%02u-%03u", is_319() ? "319" : "qa", t.wYear,
               t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
     _snprintf(dmp_name, name_size, "%s.dmp", base);
     if (g_minidump) {
@@ -110,7 +110,7 @@ static void write_files(EXCEPTION_POINTERS *ep, char *dmp_name, size_t name_size
         GetModuleFileNameA(mod, modpath, sizeof modpath);
     modname = strrchr(modpath, '\\') ? strrchr(modpath, '\\') + 1 : modpath;
     n = (DWORD)_snprintf(text, sizeof text - 1,
-                         "r1-mod crash\r\n\r\nr1-mod: %s\r\ngame: %s\r\ntime: %04u-%02u-%02u %02u:%02u:%02u\r\n"
+                         BRAND_NAME " crash\r\n\r\n" BRAND_NAME ": %s\r\ngame: %s\r\ntime: %04u-%02u-%02u %02u:%02u:%02u\r\n"
                          "exception: 0x%08x\r\naddress: 0x%08x (ida 0x%08x), %s +0x%x\r\nfault address: 0x%08x\r\n"
                          "thread: %u (%s)\r\ndump: %s\r\n",
                          R1_VERSION_LONG, engine_build_label(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
@@ -160,12 +160,12 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
     if (g_dumps)
         write_files(ep, dmp, sizeof dmp, &wrote);
     why = why_no_recovery(code);
-    out("r1-mod: crash 0x%08x at ida 0x%08x; %s%s%s\n", (unsigned)code,
+    out(BRAND_LOG_PREFIX "crash 0x%08x at ida 0x%08x; %s%s%s\n", (unsigned)code,
         (unsigned)((uintptr_t)ep->ExceptionRecord->ExceptionAddress - g_delta),
         wrote ? "minidump minidumps\\" : "no minidump", wrote ? dmp : "",
         why ? "" : "; returning to the menu");
     if (why) {
-        out("r1-mod: not recovering (%s); the game's own crash handling follows\n", why);
+        out(BRAND_LOG_PREFIX "not recovering (%s); the game's own crash handling follows\n", why);
         log_flush(); /* the writer thread may never run again */
         InterlockedExchange(&g_in_filter, 0);
         return g_prev_filter ? g_prev_filter(ep) : EXCEPTION_CONTINUE_SEARCH;
@@ -174,7 +174,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
     InterlockedIncrement(&g_recoveries);
     g_last_recovery = GetTickCount();
     _snprintf(g_message, sizeof g_message - 1,
-              "r1-mod caught a crash (0x%08X at 0x%06X) and brought the game back to the menu.%s%s "
+              BRAND_NAME " caught a crash (0x%08X at 0x%06X) and brought the game back to the menu.%s%s "
               "It may not run stable until it is restarted.",
               (unsigned)code, (unsigned)((uintptr_t)ep->ExceptionRecord->ExceptionAddress - g_delta),
               wrote ? " Minidump: minidumps\\" : "", wrote ? dmp : "");
@@ -212,11 +212,11 @@ static void hook_set_filter_import_319(void)
     DWORD *slot = import_slot_319(FILTER_SLOT_319, FILTER_CALL_319);
     int held_system = slot && *slot == (DWORD)(uintptr_t)target;
     if (!slot || !import_slot_set(slot, (const void *)set_filter_stub)) {
-        out("r1-mod: crash handler: the exe's filter import was not found\n");
+        out(BRAND_LOG_PREFIX "crash handler: the exe's filter import was not found\n");
         return;
     }
     g_import_hooked = 1;
-    out("r1-mod: crash handler: filter import slot taken from the code (it held %s)\n",
+    out(BRAND_LOG_PREFIX "crash handler: filter import slot taken from the code (it held %s)\n",
         held_system ? "kernel32's function" : "another address");
 }
 
@@ -228,7 +228,7 @@ static DWORD WINAPI keep_filter(LPVOID unused)
         LPTOP_LEVEL_EXCEPTION_FILTER was = g_real_set_filter(crash_filter);
         if (was && was != crash_filter) {
             g_prev_filter = was;
-            out("r1-mod: another crash filter was set (0x%p); r1-mod's is back in front of it\n", (void *)was);
+            out(BRAND_LOG_PREFIX "another crash filter was set (0x%p); " BRAND_NAME "'s is back in front of it\n", (void *)was);
         }
         Sleep(2000);
     }
@@ -259,7 +259,7 @@ void crashdump_install(void)
     if (g_prev_filter == crash_filter)
         g_prev_filter = NULL;
     CreateThread(NULL, 0, keep_filter, NULL, 0, NULL);
-    out("r1-mod: crash handler on (minidumps %s, recovery %s%s)\n", g_dumps && g_minidump ? "on" : "off",
+    out(BRAND_LOG_PREFIX "crash handler on (minidumps %s, recovery %s%s)\n", g_dumps && g_minidump ? "on" : "off",
         g_recovery ? "on" : "off", g_import_hooked || is_319() ? "" : "; the exe's filter import was not found");
 }
 

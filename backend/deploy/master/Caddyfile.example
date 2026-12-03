@@ -1,0 +1,16 @@
+# Example Caddyfile for exposing the r1xo master server's read-only HTTP JSON API over HTTPS.
+# Replace master.example.com with your master DNS name.
+
+master.example.com {
+    encode zstd gzip
+
+    @api path /api/v1/servers /health
+    handle @api {
+        header Access-Control-Allow-Origin "*"
+        reverse_proxy 127.0.0.1:20811
+    }
+
+    handle {
+        respond "Not Found" 404
+    }
+}

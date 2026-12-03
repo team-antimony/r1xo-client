@@ -19,7 +19,7 @@ uintptr_t r1_addr(unsigned ida_va);                 /* IDA address -> runtime ad
 const char *r1_build(void);                         /* "build N", from the game exe's version resource */
 void r1_log(const char *fmt, ...);                  /* r1-mod.log, the console window and the overlay */
 void r1_exec(const char *line);                     /* the console line runner (dvar, cmdlist, help, Cbuf) */
-const char *r1_dir(void);                           /* folder of r1-mod.dll, ends with a backslash */
+const char *r1_dir(void);                           /* folder of r1xo.dll, ends with a backslash */
 /* Calls back once per engine command (d NULL) and dvar (d described) whose name starts
  * with prefix, case-insensitively, stopping after max matches. Returns the number of matches. */
 /* a dvar as the console shows it (text in the game's code page: GBK on these builds) */
@@ -166,7 +166,20 @@ void overlay_print(const char *text);               /* appends text (may hold se
 void overlay_game_frame(void);                      /* main thread, once per frame: input focus upkeep */
 void overlay_toggle_browser(void);                  /* cx_browser */
 void overlay_browser_join(const char *address);     /* cx_browser_join <ip:port>: the browser's join for a listed server */
+void overlay_browser_join_pw(const char *address, const char *password); /* Scaleform join with optional password */
 void overlay_browser_refresh(void);                 /* cx_browser_refresh */
+struct r1_browser_server {
+    char address[32];
+    char host[128];
+    char map[64];
+    char gametype[32];
+    int ping, clients, humans, maxclients;
+    int password, answered;
+    char blocked[200];
+};
+/* Copies the current server browser list under lock; returns server count, writes status/refreshing/seq. */
+int overlay_browser_snapshot(struct r1_browser_server *out, int max, char *status, int status_size, int *refreshing,
+                             unsigned *seq);
 void overlay_toggle_stats(void);                    /* cx_statspanel */
 void overlay_toggle_devgui(void);                   /* cx_devgui (3.19) */
 void overlay_devgui_tab(int tab);                   /* cx_devgui tab <n>: opens the panel on that tab (0-3) */

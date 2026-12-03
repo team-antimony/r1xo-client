@@ -3,6 +3,74 @@
 Versions are release dates: `YYYY.MM.DD`, tagged `vYYYY.MM.DD` (a second release that day adds `.2`, `.3`, ...).
 Between releases `src/common/version.h` holds the last release's date with `-dev`.
 
+## 2026.12.02
+
+- Binaries renamed to `r1xo.dll` / `r1xo.exe` (and the launcher PDB to `r1xo-launcher.pdb`); the launcher looks
+  for `r1xo.dll` and `version.dll`'s proxy loads it. Configuration and runtime names are unchanged: `r1-mod.ini`,
+  `r1-mod.log`, the `r1-mod_*` data files, `R1MOD_*` environment variables and the `r1_compat` / `r1_version` wire
+  keys. Replace an older `r1-mod.dll` / `r1-mod.exe` install in place; there is no compatibility shim.
+  (`premake5.lua`, `src/launcher/main.c`, `src/versionproxy/main.c`, `README.md`, `docs/`)
+- Launcher load path without process injection: the packed retail 3.19 exe statically imports
+  `codoMP_client_shipRetailBase.dll` -> `libcef.dll` -> `VERSION.dll` (IMPORT RVA `0x0E5DC635`, `Size=0`), and
+  `IIPSHostApp.exe` also statically imports `VERSION.dll`. The launcher now installs `r1-version.dll` as
+  `<game>\version.dll` and `<game>\IIPS\version.dll` (backing up any pre-existing file with SHA-256 verification)
+  and launches the game normally (`CreateProcessA`, flags `0`). `version.dll` forwards all 16 `winver.h` exports
+  to `%SystemRoot%\System32\version.dll` and loads `r1-iips.dll` + `r1-mod.dll` from `R1MOD_HOME` only for the
+  target client / `IIPSHostApp.exe`. `TerSafe.dll` stays 100% stock retail on disk; `r1-mod.dll` arms
+  `tersafe_bypass.c` in-process before the `.tp3` packer's entry point runs. No `OpenProcess`/`WriteProcessMemory`/
+  `CreateRemoteThread`/`VirtualAllocEx`, no `CREATE_SUSPENDED` entry-point hold, no staged copies in
+  `%LOCALAPPDATA%`. (`src/versionproxy/`, `src/launcher/main.c`, `premake5.lua`)
+- Launcher QA removal: `build=` / `--qa` / the QA launch path are gone; the launcher, GUI and backend now target
+  3.19.26.22 only (`game_dir_319`, `game_exe_319`, auth `8443` / lobby `3075` / discovery `3074` / STUN `8000`).
+  (`src/launcher/main.c`, `src/launcher/gui.c`)
+- Launcher window: compact dark UI with theme palettes (`Default` / `Anon` / `Night` / `Clean`), per-setting text
+  fields, and localization mode labels. (`src/launcher/gui.c`)
+- Backend: Control TCP gains `room_options` (cheats, bots, botfill, bot difficulty) applied to the on-demand
+  custom-game server at `Ready` (`set scr_codol_bots/botfill`, `sv_botDifficulty`, `ensure(..., cheats=...)`);
+  the pre-warm path is removed so a server only starts from room search or the console `map` command, with
+  single-packet `getstatus` probing and job-object liveness checks. (`backend/local_auth/control.py`,
+  `backend/local_auth/custom_server.py`, `backend/local_auth/lobby.py`)
+- Master server hardening and ops: gamename-scoped `getservers` (`CoDOL319` / `CoDOLQA`), reachable-only listing
+  (`--require-reachable`), IP/CIDR denylist (`--deny-file`, reload on SIGHUP / file change), tightened
+  `getservers` rate burst, info key/value length caps, and an optional read-only HTTP JSON API
+  (`--http-port`: `GET /api/v1/servers`, `GET /health`); `backend/deploy/master/` documents systemd deployment.
+  (`backend/local_auth/master.py`, `backend/deploy/master/`)
+- Welcome / MOTD page refresh with PTB theming and a `publisher319.py` generator registry.
+  (`backend/local_auth/motd.py`, `backend/local_auth/motd_page.html`, `backend/local_auth/lobby.py`)
+- HTTP FastDL (3.19): servers advertising `sv_wwwDownload 1` + `sv_wwwBaseURL` (or `start-server.ps1 -FastDl`)
+  sync `mods/<name>` or `usermaps/<name>` over HTTP before the join, with manifest SHA-256 checks, per-file
+  (512 MB) and package (2 GB) caps, path-traversal and extension allowlisting, and an ImGui progress overlay.
+  `r1_allowDownload 0|1`, `cx_fastdl [status|cancel|test <url> <mod|usermap> <name>]`. (`src/client/component/fastdl.c`,
+  `src/client/component/match.c`, `src/common/brand.h`)
+- Client mods layer `mods/<name>/mod.ff` automatically via `DB_LoadXAssets` (`0x49E160`, `DB_ZONE_MOD 0x80`) when
+  the client mod activates, and unload it on mod switch / `cx_clientmod off` / disconnect from an
+  `r1_clientMod` server. (`src/client/component/fsmod.c`)
+- Scaleform bridge: loose `<client_mod>\ui\...` files (then `<home>\ui_319\...`) override fastfile `codo.gfx` /
+  `codoingame.gfx` / fonts / IME / XML through the hooked `FileOpener::OpenFile` slot, cached per session.
+  (`src/client/component/scaleform.c`)
+- 3.19: `cx_predlog [0|1|status]` logs every `playerState_t` field where retail prediction disagrees with the
+  server snapshot to `r1-mod_predlog.tsv`, with per-field mismatch counters on `status`. (`src/client/component/checksum.c`)
+- Legacy weapon fixes: bolt-action reloads no longer clamp `weaponDelay` when `iRechamberBoltTime == 0`
+  (`rebolt_rule`); state-12 reload-end delay and akimbo dual-ammo re-split now match IW4 retail behavior.
+  (`src/client/component/legacy_anims.c`)
+- Menu start-up controls: `ui_theme` (0-6, adds `Custom`), hide-unsupported toggles, and CP / complaint / scaleform /
+  hudkit lock dvars applied from `r1-mod.ini` (`cx_menu` reports them). (`src/client/component/menu_features.c`)
+- `cx_dx`: read-only Direct3D 9 device and Scaleform arena inspector (3.19 only).
+  (`src/client/component/render.c`)
+- Diagnostics: `cx_weappredict` server/native note, zone queue counters in `cx_zone status`, reachability text and
+  gamename filtering in `COMPATIBILITY.md`, r1xo branding centralised in `src/common/brand.h` (`BRAND_NAME`,
+  `BRAND_LOG_PREFIX`, `R1_DEFAULT_MASTER`), Release packages `mods/r1dbg` (`build.yml`), branding in-memory icon
+  patcher (`branding.c`), `tools/test_fastdl.c` harness, `deploy.ps1` copies `r1-version.dll`.
+- `cx_snap` (3.19): read-only dump of the accepted snapshot and playerState — header, 440-byte PS, out-of-block
+  words (quick-melee knife row, weapon-view entity/flags, killcam replay offset/entity); faults print
+  "unavailable", never zero-filled. (`src/client/component/snapshot319.c`)
+- `disable_cef=1` in `r1-mod.ini` stubs the 3.19 client's embedded Chromium (CEF init, web-view texture,
+  `cef_process.exe` popups), guarded at six call sites plus one Scaleform NULL deref; off by default.
+  (`src/client/component/cef.c`)
+- Server-browser → frontend bridge: ImGui browser list syncs into `r1_browser_meta` / `r1_browser_p0..p7` dvars
+  for patched `codo.gfx`; `cx_sf_join <ip:port> [password]` joins from the frontend; `ui_debug_tools=1` unlocks
+  the frontend F9 ScaleformDebugger / F10 grid. (`src/client/component/scaleform.c`)
+
 ## 2026.12.01
 
 - Public Testing Branch (`ptb`): version bumped to `2026.12.01` (non-dev release), MOTD channel updated to

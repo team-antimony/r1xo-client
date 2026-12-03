@@ -1,0 +1,43 @@
+[Unit]
+Description=r1xo Call of Duty Online Master Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=r1master
+Group=r1master
+WorkingDirectory=/opt/r1xo-master
+ExecStart=/usr/bin/python3 /opt/r1xo-master/master.py \
+    --bind 0.0.0.0 \
+    --port 20810 \
+    --allow-gamename CoDOL319,CoDOLQA \
+    --require-compat \
+    --require-reachable \
+    --http-bind 127.0.0.1 \
+    --http-port 20811 \
+    --deny-file /etc/r1xo-master/deny.txt
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+# Sandboxing & resource limits
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+MemoryMax=128M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

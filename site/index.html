@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>r1xo — Call of Duty: Online</title>
+  <meta name="description" content="Community multiplayer client for Call of Duty: Online. Dedicated servers, offline progression, custom mods, and modern PC support.">
+  <meta name="theme-color" content="#111115">
+  <meta property="og:title" content="r1xo — Call of Duty: Online">
+  <meta property="og:description" content="Community multiplayer client for Call of Duty: Online.">
+  <meta property="og:image" content="./assets/r1xo-banner.png">
+  <link rel="icon" type="image/svg+xml" href="./assets/r1xo-icon.svg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/base.css">
+  <link rel="stylesheet" href="./css/layout.css">
+  <link rel="stylesheet" href="./css/components.css">
+</head>
+<body data-page="home">
+  <div id="site-header-mount"></div>
+
+  <main id="top">
+    <!-- Centered Hero (IW4x primary composition + canonical R1XO vectors) -->
+    <section class="hero">
+      <div class="hero-backdrop" aria-hidden="true"></div>
+      <div class="container hero-inner">
+        <img class="hero-logo" src="./assets/r1xo-logo.svg" alt="R1XO" width="370" height="111">
+        <p class="hero-subtitle">Multiplayer client for Call of Duty: Online.</p>
+
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="./install.html">Install Guide</a>
+          <a class="btn btn-outline" href="./docs.html">Documentation</a>
+        </div>
+
+        <p class="hero-note">Requires your own copy of Call of Duty: Online.</p>
+
+        <div class="hero-divider" aria-hidden="true"></div>
+
+        <div class="hero-links">
+          <a data-cfg-href="clientRepo" href="#" target="_blank" rel="noopener">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/>
+            </svg>
+            <span>GitHub</span>
+          </a>
+          <a data-cfg-href="releases" href="#" target="_blank" rel="noopener">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 20h16"/>
+            </svg>
+            <span>Releases</span>
+          </a>
+          <span class="hero-platforms" aria-label="Supported platforms">
+            <span>Windows</span>
+            <span>&middot;</span>
+            <span>Linux / Proton</span>
+          </span>
+        </div>
+      </div>
+
+      <a class="hero-scroll" href="#about">
+        <span>About r1xo</span>
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M5 7.5L10 12.5L15 7.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
+        </svg>
+      </a>
+    </section>
+
+    <div class="sweep-rule" aria-hidden="true"></div>
+
+    <!-- What r1xo adds (IW4x borderless 4-column grid, zero technical taxonomy) -->
+    <section class="section" id="about">
+      <div class="container">
+        <div class="section-center-head">
+          <h2>What r1xo adds</h2>
+          <p>Everything needed to keep Call of Duty: Online playable on private and community servers.</p>
+        </div>
+
+        <div class="pillars-grid">
+          <div class="pillar">
+            <svg class="pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="6" rx="1"/>
+              <rect x="3" y="14" width="18" height="6" rx="1"/>
+              <circle cx="7" cy="7" r="1" fill="currentColor"/>
+              <circle cx="7" cy="17" r="1" fill="currentColor"/>
+            </svg>
+            <h3>Dedicated servers</h3>
+            <p>Browse live community servers in-game or on the web, or spin up automatic private and LAN matches directly.</p>
+          </div>
+
+          <div class="pillar">
+            <svg class="pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+              <circle cx="9" cy="7" r="4"/>
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+            </svg>
+            <h3>Play with friends</h3>
+            <p>Full offline progression, saved loadouts, synced killcam cards, and direct match joining without official online services.</p>
+          </div>
+
+          <div class="pillar">
+            <svg class="pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+              <polyline points="2 17 12 22 22 17"/>
+              <polyline points="2 12 12 17 22 12"/>
+            </svg>
+            <h3>Mods and custom maps</h3>
+            <p>Run custom gametypes, trickshot lobbies, and ported maps with automatic server downloads and layered mod support.</p>
+          </div>
+
+          <div class="pillar">
+            <svg class="pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <rect x="2" y="6" width="20" height="12" rx="2"/>
+              <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/>
+            </svg>
+            <h3>Modern PC controls</h3>
+            <p>High frame-rate support, responsive mouse input, native Xbox and PlayStation controllers with rumble, and classic MW2 weapon feel.</p>
+          </div>
+
+          <div class="pillar">
+            <svg class="pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <line x1="4" y1="21" x2="4" y2="14"/>
+              <line x1="4" y1="10" x2="4" y2="3"/>
+              <line x1="12" y1="21" x2="12" y2="12"/>
+              <line x1="12" y1="8" x2="12" y2="3"/>
+              <line x1="20" y1="21" x2="20" y2="16"/>
+              <line x1="20" y1="12" x2="20" y2="3"/>
+              <line x1="1" y1="14" x2="7" y2="14"/>
+              <line x1="9" y1="8" x2="15" y2="8"/>
+              <line x1="17" y1="16" x2="23" y2="16"/>
+            </svg>
+            <h3>In-game DevGui &amp; tools</h3>
+            <p>Built-in visual menu for lighting, fog, sun and day-cycle tweaks, live controller testing, and movement or collision overlays in private matches.</p>
+          </div>
+
+          <div class="pillar">
+            <svg class="pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <polyline points="4 17 10 11 4 5"/>
+              <line x1="12" y1="19" x2="20" y2="19"/>
+            </svg>
+            <h3>Console, themes &amp; text</h3>
+            <p>Drop-down console with autocomplete, switchable menu themes, English and custom text overlays, and clean Windows or Proton support.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Getting started (IW4x 2-column symmetrical split) -->
+    <section class="section section-bordered">
+      <div class="container">
+        <div class="section-center-head">
+          <h2>Getting started</h2>
+          <p>Set up your client or jump straight into the operational reference.</p>
+        </div>
+
+        <div class="split-grid">
+          <div class="split-item">
+            <svg class="pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 20h16"/>
+            </svg>
+            <h3>Install r1xo</h3>
+            <p>Step-by-step setup for Windows, Linux via Proton, and building directly from source.</p>
+            <a class="text-cta" href="./install.html">Open install guide &rarr;</a>
+          </div>
+
+          <div class="split-item">
+            <svg class="pillar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+            </svg>
+            <h3>Read the docs</h3>
+            <p>Searchable reference covering launcher profiles, console commands, hosting, mods, controllers, and compatibility.</p>
+            <a class="text-cta" href="./docs.html">Browse documentation &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- A few things to know (IW4x compact 3-row FAQ preview) -->
+    <section class="section section-bordered">
+      <div class="container-narrow">
+        <div class="section-center-head">
+          <h2>A few things to know</h2>
+        </div>
+
+        <div class="faq-minimal-list">
+          <details class="faq-minimal-item">
+            <summary>
+              <span>Which version of Call of Duty: Online is supported?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </summary>
+            <div class="faq-minimal-body">
+              r1xo targets the 3.19.26.22 retail build out of the box, with legacy DLL detection retained for unpacked 3.3.3.3 QA clients.
+            </div>
+          </details>
+
+          <details class="faq-minimal-item">
+            <summary>
+              <span>Does r1xo include the game files?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </summary>
+            <div class="faq-minimal-body">
+              No. You need your own copy of Call of Duty: Online. Neither the client nor the dedicated server distributes copyrighted game assets.
+            </div>
+          </details>
+
+          <details class="faq-minimal-item">
+            <summary>
+              <span>Can I run it on Linux or Steam Deck?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </summary>
+            <div class="faq-minimal-body">
+              Yes. The launcher uses lightweight standard Windows UI with no administrator elevation required and runs cleanly under Proton, Lutris, or Wine.
+            </div>
+          </details>
+        </div>
+
+        <div style="text-align: center; margin-top: 1.75rem;">
+          <a class="text-cta" href="./faq.html">View full FAQ &rarr;</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Latest Release (IW4x horizontal archive row) -->
+    <section class="section section-bordered">
+      <div class="container-narrow">
+        <div class="section-center-head">
+          <h2>Releases</h2>
+          <p>Date-versioned builds published on GitHub.</p>
+        </div>
+
+        <div class="release-list">
+          <div class="release-row">
+            <div class="release-meta">
+              <span class="release-tag" data-cfg-text="version">2026.12.02</span>
+              <span class="badge badge-blue" data-cfg-text="channel">PTB</span>
+              <span class="release-desc">Public Testing Branch</span>
+            </div>
+            <div class="release-actions">
+              <a class="btn btn-outline btn-sm" data-cfg-href="changelog" href="#" target="_blank" rel="noopener">Changelog</a>
+              <a class="btn btn-primary btn-sm" data-cfg-href="releases" href="#" target="_blank" rel="noopener">Download</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="site-footer-mount"></div>
+  <div class="toast" id="site-toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

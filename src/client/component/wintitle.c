@@ -9,7 +9,7 @@
 #include "component/components.h"
 
 #define WINTITLE_CLASS   "CODO"
-#define WINTITLE_ENGLISH L"Call of Duty Online"
+#define WINTITLE_ENGLISH BRAND_GAME_TITLE_W
 
 /* the title as the GBK bytes the exe holds */
 static const char g_gbk_title[] = "\xCA\xB9\xC3\xFC\xD5\xD9\xBB\xBD" "online";
@@ -66,6 +66,6 @@ void wintitle_keep(void)
         return;
     /* WM_SETTEXT is handled on the game thread; never wait on it for long */
     if (SendMessageTimeoutW(hwnd, WM_SETTEXT, 0, (LPARAM)WINTITLE_ENGLISH, SMTO_ABORTIFHUNG | SMTO_NORMAL, 500, &res))
-        out("r1-mod: game window title set to \"%ls\" (code page %u shows the Chinese title garbled)\n",
+        out(BRAND_LOG_PREFIX "game window title set to \"%ls\" (code page %u shows the Chinese title garbled)\n",
             WINTITLE_ENGLISH, GetACP());
 }

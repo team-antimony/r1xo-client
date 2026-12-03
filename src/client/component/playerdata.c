@@ -206,7 +206,7 @@ static int pd_load(const char *why, int game_thread)
                 *pd_flag_ptr() = 0;
                 keyed = ", plain seed";
             } else {
-                keyed = ", no key in the file (saved by an older r1-mod): encoded classes may not survive";
+                keyed = ", no key in the file (saved by an older " BRAND_NAME "): encoded classes may not survive";
             }
             {
                 int *version = (int *)(pd_buf() + PD_LOADOUT_VERSION_OFFSET), want = pd_current_loadout_version();
@@ -222,7 +222,7 @@ static int pd_load(const char *why, int game_thread)
             cached = pd_reload_class_caches(game_thread);
     }
     free(tmp);
-    out("r1-mod: playerdata %s (%s%s%s%s)\n", n > 0 ? "loaded" : "not loaded", why, n > 0 ? keyed : "",
+    out(BRAND_LOG_PREFIX "playerdata %s (%s%s%s%s)\n", n > 0 ? "loaded" : "not loaded", why, n > 0 ? keyed : "",
         n > 0 ? versioned : "", cached);
     return n > 0;
 }
@@ -280,7 +280,7 @@ static void pd_backup(const char *user)
     _snprintf(path, sizeof path, "%s\\r1-mod_playerdata-%04u%02u%02u-%02u%02u%02u.bin", dir, t.wYear, t.wMonth,
               t.wDay, t.wHour, t.wMinute, t.wSecond);
     if (!CopyFileA(user, path, FALSE)) {
-        out("r1-mod: playerdata backup to %s failed (%lu)\n", path, GetLastError());
+        out(BRAND_LOG_PREFIX "playerdata backup to %s failed (%lu)\n", path, GetLastError());
         return;
     }
     n = pd_list_backups(names, 256);
@@ -288,7 +288,7 @@ static void pd_backup(const char *user)
         _snprintf(path, sizeof path, "%s\\%s", dir, names[i]);
         DeleteFileA(path);
     }
-    out("r1-mod: playerdata backed up (%s)\n", names[0]);
+    out(BRAND_LOG_PREFIX "playerdata backed up (%s)\n", names[0]);
 }
 
 DWORD WINAPI playerdata_thread(LPVOID unused)
@@ -344,7 +344,7 @@ DWORD WINAPI playerdata_thread(LPVOID unused)
                             first = i;
                     if (first >= 0)
                         _snprintf(where, sizeof where - 1, ", first at +%d", first);
-                    out("r1-mod: playerdata saved (%d bytes changed%s%s)\n", changed, where,
+                    out(BRAND_LOG_PREFIX "playerdata saved (%d bytes changed%s%s)\n", changed, where,
                         key != last_key ? ", new key" : "");
                 }
                 memcpy(last, cur, PD_SIZE);
@@ -355,6 +355,7 @@ DWORD WINAPI playerdata_thread(LPVOID unused)
         }
         Sleep(4000);
     }
+    return 0;
 }
 
 /* cx_playerdata [load|reset|list|restore [n]]   load re-applies the saved file; reset drops it and reloads the seed;
@@ -386,7 +387,7 @@ static void __cdecl cmd_cx_playerdata(void)
             out("cx_playerdata restore: copying %s failed (%lu)\n", path, GetLastError());
             return;
         }
-        out("r1-mod: playerdata restored from %s\n", names[i - 1]);
+        out(BRAND_LOG_PREFIX "playerdata restored from %s\n", names[i - 1]);
         pd_load("restore", 0);
         return;
     }

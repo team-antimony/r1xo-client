@@ -52,8 +52,8 @@ int engine_detect(void);
 
 /* module state, set by main.c */
 extern uintptr_t g_delta;      /* runtime base - IDA_BASE */
-extern HMODULE g_self;         /* r1-mod.dll */
-extern char g_dir[MAX_PATH];   /* folder of r1-mod.dll, ends with a backslash */
+extern HMODULE g_self;         /* r1xo.dll */
+extern char g_dir[MAX_PATH];   /* folder of r1xo.dll, ends with a backslash */
 /* the thread id, set around a read that may fault and is caught by its own __except: the crash log skips a fault on
  * that thread while it is set (0 = none) */
 extern volatile DWORD g_fault_expected_tid;

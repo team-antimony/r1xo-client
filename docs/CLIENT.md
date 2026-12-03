@@ -4,7 +4,7 @@ What the launcher and the DLL do, every console command, and how each part attac
 
 ## Launcher
 
-`r1-mod.exe` does everything needed to reach the lobby, configured by `r1-mod.ini` (written with defaults on
+`r1xo.exe` does everything needed to reach the lobby, configured by `r1-mod.ini` (written with defaults on
 first run: `name`, `game_dir`, `game_exe`, `auto_start`, `skip_intro`, `extra_args`, `backend_dir`, `backend_cmd`,
 `start_backend`):
 
@@ -12,10 +12,10 @@ first run: `name`, `game_dir`, `game_exe`, `auto_start`, `skip_intro`, `extra_ar
 2. Starts the local Demonware backend (`backend\`, `local_auth.server --player <name>`, output in
    `backend.log`) unless 127.0.0.1:443 already answers, and waits for ports 443 and 3074.
 3. Starts the client with `-q 0 -src=tgp -game_id 29 -zone_id 83886082` (without `-q`, WinMain exits with
-   `WIN_NO_TCLS`) and `+set dw_username <name>`. With `skip_intro=1` (default 0) or `r1-mod.exe --skip-intro` the
+   `WIN_NO_TCLS`) and `+set dw_username <name>`. With `skip_intro=1` (default 0) or `r1xo.exe --skip-intro` the
    game also gets `R1MOD_SKIP_INTRO=1` in its environment; `--intro` plays the videos even with `skip_intro=1`.
-   `--no-wait` returns once the DLL is injected instead of waiting for the game to exit.
-4. Injects `r1-mod.dll` before the game's code runs: the entry point is held on `jmp $` while the loader
+   `--no-wait` returns once the client is started instead of waiting for the game to exit.
+4. Injects `r1xo.dll` before the game's code runs: the entry point is held on `jmp $` while the loader
    finishes, `LoadLibraryA` runs in a remote thread, then the entry bytes are restored. DllMain installs the
    loopback redirects that the old frida launcher used to apply with frida (the hard-wired Tencent STUN probe
    116.130.x.x through the WS2_32 `connect` import, and the STUN host table at the `sub_B166D0` call 0xB16B8B).
@@ -35,7 +35,7 @@ first run: `name`, `game_dir`, `game_exe`, `auto_start`, `skip_intro`, `extra_ar
 
 ### Window, command line and profiles
 
-Started with no options from Explorer, a shortcut, Steam or Proton (it has no console to share), `r1-mod.exe` opens
+Started with no options from Explorer, a shortcut, Steam or Proton (it has no console to share), `r1xo.exe` opens
 a settings window: profile, client (QA / 3.19), player name, game folders and exes, extra arguments, 3.19 match
 server, backend folder, and the intro / backend / auto-start / 3.19-without-admin / Custom text switches (the last
 is `english`: your own `r1_english.txt` over the game's Chinese text, see `cx_loc`), the "Text files" list
@@ -56,17 +56,17 @@ either way:
 | `--no-launch` | apply `--profile` / `--set` and exit |
 | `--qa` / `--319` | which client, this launch (default `build=`) |
 | `--skip-intro` / `--intro` | skip or play the logo videos, this launch (default `skip_intro=`) |
-| `--no-wait` | return once the DLL is injected |
+| `--no-wait` | return once the client is started |
 | `--help` | the list above |
 
-**Profiles:** `r1-mod.ini` is always the active profile, because r1-mod.dll reads it and `cx_` commands save into it.
+**Profiles:** `r1-mod.ini` is always the active profile, because r1xo.dll reads it and `cx_` commands save into it.
 Each profile is also kept whole in `profiles\<name>.ini`; switching saves `r1-mod.ini` to the active profile's file
 and copies the chosen one over it, and `[launcher] profile=` names the active one (`default` on an install from
 before profiles). Nothing is switched while a client is running. In the window, the profile box is also the name
 input: pick a profile to switch, or type a name and press New (a copy of the active one) or Rename.
 
-**Linux / Proton:** run `r1-mod.exe` as the game's executable in the Wine prefix (a Steam non-Steam game with
-Proton, Lutris, or `wine r1-mod.exe`). The log names the Wine version. The backend can run inside the prefix
+**Linux / Proton:** run `r1xo.exe` as the game's executable in the Wine prefix (a Steam non-Steam game with
+Proton, Lutris, or `wine r1xo.exe`). The log names the Wine version. The backend can run inside the prefix
 (Windows `uv` and Python there) or natively on Linux: set `start_backend=0`, start
 `python -m local_auth.server ...` from `backend/` yourself, and the launcher uses whatever answers on the auth and
 lobby ports instead of stopping it (QA's auth port is 443, so a native backend needs the right to bind it, e.g.
@@ -146,7 +146,7 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_devmap <map> [gametype]` | host: load a map with cheats on through the server's `devmap` (sets the game type first when given). Needs the server's rcon password in `r1-mod.ini`, like `cx_rcon`. `devmap` prints nothing and blocks the server while the map loads (about 6 s for a 3.19 map), so it then asks the server for `mapname` and `sv_cheats` (up to 40 s) and prints the result |
 | `cx_god`, `cx_noclip`, `cx_ufo` `[slot]` | host: toggle god mode, noclip or ufo for a player, yourself by default (r1-server's `god`/`noclip`/`ufo <slot>`, no cheats needed; on 3.19 your slot is found in the server's `status` by your `r1-mod.ini` name). Both builds |
 | `cx_endgame` | host: end the match now (r1-server's `endgame`) |
-| `cx_frametime [reset\|dump <file>]` | drawn-frame times over the last 65536 frames (or since `reset`): average and frame rate, median, 99th and 99.9th percentile, worst, frames over twice the median (hitches), the connection state (10 = in a match), and how long the window procedure held an input message while an overlay panel was open (`input wait`). `dump` writes every sample, oldest first, one per line in ms. Timed once per frame where the overlay draws, so it covers the whole frame. The samples are also exported from `r1-mod.dll` (`r1_ft_ms`, `r1_ft_n`, `r1_ft_ring`) for reading from outside the game |
+| `cx_frametime [reset\|dump <file>]` | drawn-frame times over the last 65536 frames (or since `reset`): average and frame rate, median, 99th and 99.9th percentile, worst, frames over twice the median (hitches), the connection state (10 = in a match), and how long the window procedure held an input message while an overlay panel was open (`input wait`). `dump` writes every sample, oldest first, one per line in ms. Timed once per frame where the overlay draws, so it covers the whole frame. The samples are also exported from `r1xo.dll` (`r1_ft_ms`, `r1_ft_n`, `r1_ft_ring`) for reading from outside the game |
 | `cx_logstats [reset]` | the log: lines given to it, the longest time a caller spent logging, the longest write of the writer thread, lines waiting, lines dropped. Lines are written to `r1-mod.log` and the console window by a thread at most every 100 ms; errors and crashes write what is waiting at once |
 | `cx_logflush` | write every waiting log line now |
 | `cx_pumpstats [reset]` | 3.19: time the game thread spends in its message pump per frame (`pump`), in the blocking UI lock it takes per message (`lock`), handing each key to the Scaleform UI (`ui key`), and in the game's window procedure per message class (`wp key`, `wp mouse`, `wp other`): calls, total, average, longest, and how many took over 4 / 16 ms. A diagnostic for stutter while typing and moving the mouse |
@@ -359,6 +359,23 @@ installed", 0x58F535, 0x59B091, 0x5BFC56) also see the mod's zones. The loader t
 `IWff0100`, version 461, through its signature/encryption check (`sub_483B40`); unsigned `IWffu100` zones are
 refused, so for now a mod zone has to be a retail-format zone. The loading bar's size sum (`sub_484C10`) is
 unchanged. `cx_fspath` counts the zones served from the mod.
+
+**`mod.ff` auto-loading (3.19).** Placing a fastfile at `mods\<name>\mod.ff` (or `mods\<name>\zone\mod.ff`) causes
+`r1-mod` to automatically load it via `DB_LoadXAssets` (`0x49E160`, `alloc_flags = 0x80` / `DB_ZONE_MOD`) when the
+client mod is activated (`client_mod=`, `cx_clientmod <name>`, or server-pushed `r1_clientMod`), and automatically
+unload it (`free_flags = 0x80`) when switching mods, running `cx_clientmod off`, or disconnecting from a server that
+pushed `r1_clientMod`. `cx_clientmod` reports whether `mod.ff` is present and loaded.
+
+**HTTP FastDL (3.19).** Servers (`codoMP_319`) can advertise an HTTP/HTTPS download base URL by setting
+`sv_wwwDownload 1` and `sv_wwwBaseURL "https://dl.example.com/r1xo"` (or passing `-FastDl` / `-Mod` to
+`start-server.ps1`). The server includes `r1_fastdl`, `r1_clientMod`, and `r1_usermap` in its `getinfo` reply. Before
+joining a server, when `r1_allowDownload` is `1` (default), `r1-mod` checks whether the required usermap or client mod
+is missing/outdated, fetches `<base_url>/<mods|usermaps>/<name>/manifest.json` (generated with
+`tools\make-fastdl-manifest.py` in `r1-server-319`, or falls back to `<map>.ff` / `mod.ff` on 404), verifies SHA-256
+and `IWff0100`/`IWffu100` magic headers on a background WinHTTP thread while showing an ImGui progress overlay, rescans
+usermaps / activates the client mod, and resumes the join. Only `http://` / `https://` URLs and allowlisted asset
+extensions (`.ff`, `.iwi`, `.cfg`, `.wav`, `.mp3`, `.txt`, and extensionless `models/<name>`) are accepted. Console:
+`cx_fastdl status | cancel | test <url> <mod|usermap> <name>`.
 
 **Usermaps (3.19).** `<dll dir>\usermaps\<folder>\*.ff` (`usermaps_dir` in `r1-mod.ini` moves the root) are indexed at
 start-up and served by file name through the same two open hooks, after the loaded client mod's own `zone\` folder and
@@ -610,7 +627,7 @@ saved: the next start uses the game's own values.
 
 The frontend is one Scaleform movie, `scaleform/default/codo.gfx`, a rawfile in `ui_mp.ff`. Every file the UI opens
 goes through the game's `FileOpener` (vtable 0xC7C4C8, slot 1 = 0x6B94A0). DllMain replaces that slot: when
-`ui_qa\<path>` exists next to `r1-mod.dll` (for the frontend `ui_qa\scaleform\default\codo.gfx`; QA client only, a 3.19 `ui\` folder is never read), it is served in a
+`ui_qa\<path>` exists next to `r1xo.dll` (for the frontend `ui_qa\scaleform\default\codo.gfx`; QA client only, a 3.19 `ui\` folder is never read), it is served in a
 Scaleform `MemoryFile` the same way the original serves the rawfile; otherwise the original runs. Each file is read
 once per session and logged (`r1-mod: UI file ... loaded from ...`).
 
@@ -637,10 +654,14 @@ starts (sub_444430, from the sound update `sub_70C660`), and it restarts an enti
 frame 0x529114: `if (ent->loopSound /* +0x17C */) sub_5019B0`). The native server sent loop sounds as C1 sound
 slots, which named the announcer line in QA's table; it now translates them (`r1-server\src\sv_snapshot.c`).
 
-The browser asks the master in `[r1-mod] master=` (default `127.0.0.1:20810`, the backend's
-`local_auth.master`) for `getservers`, then each listed server for `getinfo`, and shows host name, map,
-mode, humans/slots (+bots) and ping. The native server heartbeats to that master when started with
-`+set sv_master1 127.0.0.1:20810` (`tools\dev\run_native.ps1` does; r1-server's `server.ini` has `master`). Joining
+The browser asks the master in `[r1-mod] master=` (default `R1_DEFAULT_MASTER` in `src/common/brand.h`,
+currently `127.0.0.1:20810`, the backend's `local_auth.master`) for `getservers <gamename> 6 full empty`
+(`CoDOL319` on 3.19, `CoDOLQA` on QA), then each listed server for `getinfo`, and shows host name, map,
+mode, humans/slots (+bots) and ping. Public deployments of `backend/local_auth/master.py` can enable
+`--allow-gamename`, `--require-compat`, `--require-reachable`, `--deny-file`, and an optional read-only
+HTTP JSON API (`GET /api/v1/servers`, `GET /health`); see `backend/deploy/master/README.md`. The native
+server heartbeats to that master when started with `+set sv_master1 <host:port>` (`start-server.ps1`
+uses `-Master`, `R1_MASTER`, or `r1-mod.ini`'s `master=`, and re-resolves DNS hourly). Joining
 uses the lobby's StartGame path: the backend first asks the server for its match key (`getmatchkey`, with
 `join_password` from `r1-mod.ini`) and puts it in the StartGame, so any reachable r1-server can be joined. A server on
 this PC that does not answer gets the older local key file instead.
@@ -682,7 +703,7 @@ Test loop: `tools\net\udp_listen.py 28969 udp_listen.log [--reply]` answers or l
 
 ## 3.19.26.22
 
-`r1-mod.dll` also recognises the 3.19.26.22 retail client (file version 1649370). There it starts the console,
+`r1xo.dll` also recognises the 3.19.26.22 retail client (file version 1649370). There it starts the console,
 the in-game console, the version banner and the parts of r1-mod listed below; the rest of this file is QA's:
 
 - the console window and `r1-mod_in.txt` take lines; `dvar <name>`, `cmdlist [filter]`, `cx_dvar`, `r1mod`;
@@ -750,9 +771,9 @@ How it attaches (`src\client\game\game.c`, addresses in `engine_map_319.h`):
   r1-mod checks that its nodes stayed in after linking them.
 - Dvars are laid out as in QA where the console reads them: name +0, type +8, value +0xC, hash chain +0x48.
 
-### Launching 3.19 with r1-mod.exe
+### Launching 3.19 with r1xo.exe
 
-`r1-mod.exe` can start the 3.19 client itself (set `build=319` in `r1-mod.ini`, or pass `--319`). The retail
+`r1xo.exe` can start the 3.19 client itself (set `build=319` in `r1-mod.ini`, or pass `--319`). The retail
 `codoMP_client_shipRetail.exe` is LZ4-packed and guarded by Tencent's protection module, so the launcher does
 not run it directly; it runs the **statically unpacked image** (`cod319_1649370_unpacked.exe`, sha256
 `55f067ac...`, base 0x400000, no relocations). r1-mod.ini keys:
@@ -763,35 +784,25 @@ not run it directly; it runs the **statically unpacked image** (`cod319_1649370_
   looked up inside `game_dir_319` (drop the unpacked exe into the install, or point at it wherever it lives).
 - `extra_args_319` - appended after `-q`.
 
-What the launcher does for 3.19 (`main.c`, `patch_mem_319`): spawn the unpacked image `CREATE_SUSPENDED` with
-cwd = `game_dir_319` and args `-q`, apply two in-memory patches that skip the protection module, then inject
-`r1-mod.dll` with the existing entry-point-hold method and resume. The two patches (preimages verified before
-writing; refuses on mismatch) let the unpacked/modified image boot without TerSafe/ACE killing it:
+#### Load path: the `version.dll` proxy
 
-| VA | before | after | effect |
-|---|---|---|---|
-| 0x642752 | `push offset "TerSafe.dll"` | `jmp 0x642785` | skip `LoadLibrary("TerSafe.dll")`/`CreateObj`; the protection object at 0x82E1584 stays null |
-| 0x64278E | `jz 0x64285A` | `jmp 0x6427D7` (+nop) | skip both the null-object error branch and the virtual call on the (null) object |
+The packed retail exe (`codoMP_client_shipRetail.exe`) has a static import directory at RVA `0x0E5DC635` (with
+`Size=0`, which hides it from `objdump` while Windows still loads it): it statically imports
+`codoMP_client_shipRetailBase.dll`, which statically imports `libcef.dll`, which statically imports `VERSION.dll`.
+Because `VERSION.dll` is not a KnownDLL, placing `r1-version.dll` as `<game>\version.dll` causes the Windows PE
+loader to load it **before the `.tp3` packer's entry point runs**.
 
-#### Runtime unpack (`runtime_unpack_319`): booting the real packed retail exe
+The launcher installs `r1-version.dll` as `<game>\version.dll` and `<game>\IIPS\version.dll` (backing up any
+pre-existing file to `*.orig` with SHA-256 verification) and launches the game normally (`CreateProcessA`, flags
+`0`) with `R1MOD_HOME`, `R1MOD_GAME_DIR`, `R1MOD_TARGET_EXE`, and `R1MOD_RUNTIME_UNPACK_319=1` in the environment.
 
-With `runtime_unpack_319=1` the launcher can run the player's own **packed** `codoMP_client_shipRetail.exe`
-directly, so no pre-unpacked image has to be produced or distributed. Point `game_exe_319` at the packed retail
-exe and set the key. The launcher then **skips `patch_mem_319`** (the fixed VAs above do not exist until the packer
-has self-decompressed `.text`) and sets `R1MOD_RUNTIME_UNPACK_319=1` in the client's environment. `r1-mod.dll`
-reads it in `DllMain` and installs `tersafe_bypass.c`:
-
-- Inline-hooks `kernel32!GetModuleHandleA` and `kernel32!LoadLibraryA` in kernel32's own code (not the game's IAT,
-  which the packer rebuilds during unpack), before the entry point runs.
-- `GetModuleHandleA("TerSafe.dll") -> NULL` forces the `LoadLibrary` path (never the "already loaded" branch);
-  `LoadLibraryA("TerSafe.dll") -> NULL` reproduces the first static patch (the protection object stays null).
-- The `LoadLibraryA` hook fires from inside `dwTencentInit` after unpack, so at that instant it **signature-scans**
-  the caller (anchored on the return address) for the second patch site -- `A3 ?? ?? ?? ?? 85 C0 0F 84 ?? ?? ?? ?? B8 01 00 00 00`,
-  jz at match+7 -- and redirects the jz past the null-object virtual call (landing computed from the first `FF D2`
-  after the jz, +2). No file on disk is modified and no absolute address is baked in, so it is build-agnostic.
-
-The static two-patch route (default, `runtime_unpack_319` unset) stays the verified fallback. The runtime route
-builds and is verified against the unpacked image on disk; a live boot of the packed exe is the next step.
+- `TerSafe.dll` stays 100% unmodified retail on disk, so TenProtect's file integrity check passes.
+- In `DllMain`, `version.dll` checks `R1MOD_HOME` and the host executable name: for the game exe it loads
+  `r1-iips.dll` then `r1xo.dll` from `R1MOD_HOME`; for `IIPSHostApp.exe` it loads `r1-iips.dll`; for any other
+  process (e.g. `cef_process.exe`, `bugreport.exe`) it loads nothing and only forwards all 16 documented
+  `version.dll` exports to `%SystemRoot%\System32\version.dll`.
+- `r1xo.dll`'s `DllMain` arms `tersafe_bypass.c` in-process before the packer runs, just as before.
+- No process is opened, no foreign memory is written, and no remote thread or `CREATE_SUSPENDED` hold is used.
 
 The launcher also starts the local backend for 3.19 (`backend_cmd_319`, empty = the default: auth 8443, lobby 3075,
 address discovery 3074, STUN 8000, the 3.19 certificate and profile database under `build\`; point `backend_dir`
@@ -804,15 +815,15 @@ What the 3.19 client needs from the machine and the backend (all live-verified 2
 
 - `iips.ini` in the 3.19 folder must say `enable_iips=1` (with 0 the client looks for loose files 3.19 does not ship
   and stops on a missing images/default.iwi).
-- **Administrator rights are no longer needed** (live-verified 2026-11-17): the launcher loads `r1-iips.dll` before
-  `r1-mod.dll` (`iips_noadmin_319=1`, the default; source `src/iips/main.c`). Only Tencent's IIPS wanted admin, not
+- **Administrator rights are no longer needed** (live-verified 2026-11-17): the `TerSafe.dll` shim loads
+  `r1-iips.dll` before `r1xo.dll` (source `src/iips/main.c`). Only Tencent's IIPS wanted admin, not
   the game: `IIPS\iips.dll` asks for SeCreateGlobalPrivilege (a UAC-filtered token never has it), makes shared
   memory and mutexes named `Global\IIPSShareState_MMF_...`, `Global\ReadBitMapInfos_...` and so on, and starts
   `IIPS\IIPSHostApp.exe`, whose manifest says requireAdministrator. Without help a non-elevated client stops with
   "IIPS init error". In a non-elevated process `r1-iips.dll` patches the imports of every module from `IIPS\` so
   `Global\` names become `Local\` (both processes run in the user's session, so they still meet), reports the
   privilege as granted, and starts IIPSHostApp with CreateProcessW under `__COMPAT_LAYER=RunAsInvoker` (no UAC
-  prompt), loading itself into it at its entry point. An elevated run is left exactly as before. Log:
+  prompt); `IIPS\version.dll` loads it into that process. An elevated run is left exactly as before. Log:
   `r1-iips.log` in the game folder. Do not mix the two: an elevated IIPSHostApp left over from an admin run uses
   the `Global\` names, so close it before starting without admin.
 - Auth is the HTTPS JSON `POST /auth/` on 8443 (TLS 1.0, old OpenSSL ciphers); the 3.19 folder's `cacert.pem` must

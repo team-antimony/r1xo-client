@@ -86,12 +86,12 @@ void redirects_report(int installed_at_load)
 {
     int redirects = installed_at_load;
     if (redirects == 3) {
-        out("r1-mod: loopback redirects installed at load (STUN table %s, %ld connect redirects so far)\n",
+        out(BRAND_LOG_PREFIX "loopback redirects installed at load (STUN table %s, %ld connect redirects so far)\n",
             g_stun_done ? "rewritten" : "not used yet", (long)g_connect_redirects);
     } else {
         /* injected after start-up (launch.py / inject.py): STUN set-up has usually run already */
         redirects |= redirects_install();
-        out("r1-mod: late injection, loopback redirects: connect %s, STUN table %s\n",
+        out(BRAND_LOG_PREFIX "late injection, loopback redirects: connect %s, STUN table %s\n",
             (redirects & 1) ? "on" : "FAILED", (redirects & 2) ? "hooked" : "FAILED");
     }
 }

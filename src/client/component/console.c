@@ -117,7 +117,7 @@ static void drain_locked(int nonblock)
     dropped = g_log_dropped;
     if (dropped != g_log_drop_noted) {
         char note[96];
-        int len = _snprintf(note, sizeof note - 1, "r1-mod: %ld log line(s) dropped (the log queue was full)\n",
+        int len = _snprintf(note, sizeof note - 1, BRAND_LOG_PREFIX "%ld log line(s) dropped (the log queue was full)\n",
                             (long)(dropped - g_log_drop_noted));
         g_log_drop_noted = dropped;
         if (len > 0) {
@@ -307,7 +307,7 @@ void console_open_window(void)
     GetEnvironmentVariableA("R1MOD_BACKGROUND", env, sizeof env);
     if (GetPrivateProfileIntA("r1-mod", "background", 0, ini) || env[0] == '1')
         ShowWindow(GetConsoleWindow(), SW_HIDE);
-    SetConsoleTitleA("r1-mod " R1_VERSION_LONG);
+    SetConsoleTitleA(BRAND_NAME " " R1_VERSION_LONG);
     if (g_io_ready)
         EnterCriticalSection(&g_io);
     freopen("CONOUT$", "w", stdout);
@@ -476,7 +476,7 @@ static void list_commands(const char *filter)
 
 static void __cdecl cmd_r1mod(void)
 {
-    out("r1-mod: %s, module base 0x%08x, delta 0x%x\n", engine_build_label(),(unsigned)(A(IDA_BASE)),
+    out(BRAND_LOG_PREFIX "%s, module base 0x%08x, delta 0x%x\n", engine_build_label(),(unsigned)(A(IDA_BASE)),
         (unsigned)g_delta);
 }
 
@@ -516,7 +516,7 @@ void console_run_line(char *line, int echo)
     } else if (!strncmp(line, "cmdlist", 7)) {
         list_commands(line[7] == ' ' ? line + 8 : NULL);
     } else if (!strcmp(line, "help")) {
-        out("r1-mod console: 'dvar <name>', 'cmdlist [filter]', anything else goes to the game command buffer\n");
+        out(BRAND_NAME " console: 'dvar <name>', 'cmdlist [filter]', anything else goes to the game command buffer\n");
         if (g_engine->build == BUILD_QA_3333)
             out("in game: ` opens the console (Shift+` taller, Tab completes), F6 or cx_browser the server browser\n");
         else
@@ -594,7 +594,7 @@ void console_frame(void)
     }
     dropped = g_lineq_dropped;
     if (dropped && InterlockedCompareExchange(&g_lineq_dropped, 0, dropped) == dropped)
-        out("r1-mod: %ld console line(s) dropped (more than %d waiting)\n", (long)dropped, LINEQ_SLOTS);
+        out(BRAND_LOG_PREFIX "%ld console line(s) dropped (more than %d waiting)\n", (long)dropped, LINEQ_SLOTS);
 }
 
 DWORD WINAPI console_input_thread(LPVOID unused)
@@ -769,7 +769,7 @@ static char __cdecl gamemsg_hook(int local, int window, const char *text, int a4
                 for (i = 0; i < n && strlen(chain) < sizeof chain - 12; i++)
                     _snprintf(chain + strlen(chain), sizeof chain - strlen(chain) - 1, " %x",
                               (unsigned)((uintptr_t)frames[i] - g_delta));
-                out("r1-mod: game message repeated %u times (window %d, called from ida 0x%08x; stack%s): %s",
+                out(BRAND_LOG_PREFIX "game message repeated %u times (window %d, called from ida 0x%08x; stack%s): %s",
                     g_last_repeats, window, (unsigned)((uintptr_t)_ReturnAddress() - 5 - g_delta), chain, buf);
             }
         } else {

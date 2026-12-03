@@ -1,11 +1,12 @@
 /* r1-mod launcher: what main.c (the launch itself), profiles.c and gui.c share.
  *
- * Settings live in r1-mod.ini next to the exe, [r1-mod] section; r1-mod.dll reads and writes the same file, so it
+ * Settings live in r1-mod.ini next to the exe, [r1-mod] section; r1xo.dll reads and writes the same file, so it
  * is always the active profile. Other profiles are kept whole in profiles\<name>.ini and swapped in
  * (profiles.c); [launcher] profile= in r1-mod.ini names the active one. */
 #pragma once
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "brand.h"
 
 #define SECTION "r1-mod"
 #define LAUNCHER_SECTION "launcher"
@@ -27,11 +28,10 @@ int wine_version(char *out, size_t n); /* 1 under Wine / Proton, with its versio
 struct launch_opts {
     int wait;       /* wait for the client to exit */
     int skip_intro; /* -1: r1-mod.ini decides */
-    int is319;      /* -1: r1-mod.ini decides */
 };
 /* the whole launch: backend, client, patches, injection. 0 = the client started (and, with wait, exited) */
 int launch_game(const struct launch_opts *o);
-/* pid of a running QA or 3.19 client named in r1-mod.ini, 0 if none */
+/* pid of a running 3.19 client named in r1-mod.ini, 0 if none */
 DWORD any_client_running(void);
 
 /* profiles.c */

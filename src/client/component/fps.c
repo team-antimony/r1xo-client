@@ -136,7 +136,7 @@ static void __cdecl cmd_cx_packets(void)
     d = packets_dvar();
     if (d)
         out("packet rate cap %d a second (dvar cl_maxpackets, range %d..%d)%s\n", *(int *)(d + 0x0C), PACKETS_MIN,
-            PACKETS_MAX, g_packets ? ", kept by r1-mod" : ", the game's own setting (cx_packets 100 to raise it)");
+            PACKETS_MAX, g_packets ? ", kept by " BRAND_NAME : ", the game's own setting (cx_packets 100 to raise it)");
     else
         out("packet rate dvar cl_maxpackets is not registered yet or not where this build expects it\n");
 }
@@ -159,11 +159,11 @@ void fps_load_config(void)
     if (g_fps > FPS_LIMIT)
         g_fps = FPS_LIMIT;
     if (g_fps >= 0)
-        out("r1-mod: max fps %ld from r1-mod.ini\n", (long)g_fps);
+        out(BRAND_LOG_PREFIX "max fps %ld from r1-mod.ini\n", (long)g_fps);
     packets = GetPrivateProfileIntA("r1-mod", "max_packets", PACKETS_DEFAULT, ini);
     g_packets = packets <= 0 ? 0 : clamp_packets(packets);
     if (g_packets)
-        out("r1-mod: packet rate %ld a second (max_packets in r1-mod.ini, 0 = the game's 30)\n", (long)g_packets);
+        out(BRAND_LOG_PREFIX "packet rate %ld a second (max_packets in r1-mod.ini, 0 = the game's 30)\n", (long)g_packets);
 }
 
 /* cx_fps [n|off]   show or set the frame rate cap (0 = none, up to FPS_LIMIT); off hands it back to the game */
@@ -191,7 +191,7 @@ static void __cdecl cmd_cx_fps(void)
     }
     if (read_fps(&value, &max)) {
         out("max fps %d%s (dvar %s, range 0..%d)%s\n", value, value == 0 ? " (no cap)" : "", maxfps_name(), max,
-            g_fps >= 0 ? ", kept by r1-mod and saved to r1-mod.ini" : ", the game's own setting");
+            g_fps >= 0 ? ", kept by " BRAND_NAME " and saved to r1-mod.ini" : ", the game's own setting");
         if (value > 0 && 1000 / (1000 / value) != value)
             out("the game waits whole milliseconds per frame, so %d runs as %d fps (exact caps: 1000/n, e.g. 250, "
                 "333, 500)\n", value, 1000 / (1000 / value));

@@ -155,7 +155,7 @@ DWORD WINAPI name_thread(LPVOID unused)
         cmd[sizeof cmd - 1] = 0;
         Cbuf_AddText(cmd);
     } else {
-        out("r1-mod: player name \"%s\"\n", name);
+        out(BRAND_LOG_PREFIX "player name \"%s\"\n", name);
     }
     return 0;
 }

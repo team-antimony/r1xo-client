@@ -43,16 +43,16 @@ void compat_server_answer(const char *server_compat)
     const char *v = server_compat ? server_compat : "";
     _snprintf(g_server_compat, sizeof g_server_compat - 1, "%s", v);
     if (!v[0])
-        out("r1-mod: this server does not declare r1_compat (this client: %d)\n", R1_COMPAT);
+        out(BRAND_LOG_PREFIX "this server does not declare r1_compat (this client: %d)\n", R1_COMPAT);
     else if (atoi(v) != R1_COMPAT)
-        out("r1-mod: this server is r1_compat %s, this client %d; features that changed between them may not "
+        out(BRAND_LOG_PREFIX "this server is r1_compat %s, this client %d; features that changed between them may not "
             "match (docs/COMPATIBILITY.md)\n", v, R1_COMPAT);
 }
 
 /* cx_compat: this client's number and the last server's */
 static void __cdecl cmd_cx_compat(void)
 {
-    out("r1_compat %d (r1-mod %s); last server: %s; connects that carried it: %ld\n", R1_COMPAT, R1_VERSION_LONG,
+    out("r1_compat %d (" BRAND_NAME " %s); last server: %s; connects that carried it: %ld\n", R1_COMPAT, R1_VERSION_LONG,
         g_server_compat[0] == '?' ? "no answer yet" : g_server_compat[0] ? g_server_compat : "not declared",
         (long)g_sent);
 }
@@ -62,6 +62,6 @@ void compat_register(void)
     g_server_compat[0] = '?';
     if (!patch_call(VA_CONNECT_SPRINTF_SITE, VA_COM_SPRINTF_CONNECT, (void *)connect_sprintf,
                     (void **)&g_orig_sprintf))
-        out("r1-mod: connect call site differs, r1_compat is not sent\n");
+        out(BRAND_LOG_PREFIX "connect call site differs, r1_compat is not sent\n");
     command_add("cx_compat", cmd_cx_compat);
 }

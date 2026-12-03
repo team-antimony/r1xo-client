@@ -639,7 +639,7 @@ static void __cdecl cmd_cx_movement(void)
         if (!g_bounces || !g_all_angles || !g_no_landing || !g_bhop || !g_collision || !g_climb || !g_ducked ||
             !g_prone || !g_noclip || !g_ufo || !g_elevators || !g_sprint_unlimited) {
             g_installed = -1;
-            out("r1-mod: movement dvars could not be registered; movement patches not installed\n");
+            out(BRAND_LOG_PREFIX "movement dvars could not be registered; movement patches not installed\n");
             return;
         }
         if (g_b == &g_319) {
@@ -651,9 +651,9 @@ static void __cdecl cmd_cx_movement(void)
         }
         g_installed = 1;
         if (n == sites)
-            out("r1-mod: movement dvars registered, %d pmove sites patched\n", n);
+            out(BRAND_LOG_PREFIX "movement dvars registered, %d pmove sites patched\n", n);
         else
-            out("r1-mod: movement dvars registered, but only %d of %d pmove sites matched (wrong build?)\n", n,
+            out(BRAND_LOG_PREFIX "movement dvars registered, but only %d of %d pmove sites matched (wrong build?)\n", n,
                 sites);
         return;
     }

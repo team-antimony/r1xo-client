@@ -370,18 +370,18 @@ static void chat_register_319(const char *ini)
         g_line_size = CHAT_LINE_SIZE_DEFAULT;
     __try {
         if (patch_say_labels_319() != (int)(sizeof g_label_sites / sizeof g_label_sites[0]))
-            out("r1-mod: some 3.19 chat line labels not recognised; they may still read EXE_SAY\n");
+            out(BRAND_LOG_PREFIX "some 3.19 chat line labels not recognised; they may still read EXE_SAY\n");
         if (!hook_chatmode_319())
-            out("r1-mod: 3.19 chatmode commands not recognised; chat keys open the Scaleform chat box\n");
+            out(BRAND_LOG_PREFIX "3.19 chatmode commands not recognised; chat keys open the Scaleform chat box\n");
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        out("r1-mod: 3.19 chatmode hook failed\n");
+        out(BRAND_LOG_PREFIX "3.19 chatmode hook failed\n");
     }
     if (!GetPrivateProfileIntA("r1-mod", "chat_to_server", 1, ini))
         return;
     if (set_branch_319(1))
-        out("r1-mod: chat in a match goes to the game server (cx_chat)\n");
+        out(BRAND_LOG_PREFIX "chat in a match goes to the game server (cx_chat)\n");
     else
-        out("r1-mod: 3.19 chat branch not recognised; chat goes through the lobby room\n");
+        out(BRAND_LOG_PREFIX "3.19 chat branch not recognised; chat goes through the lobby room\n");
 }
 
 void chat_register(void)
@@ -406,7 +406,7 @@ void chat_register(void)
         g_installed = -1;
     }
     if (g_installed > 0)
-        out("r1-mod: chat box sends to the game server in a match (cx_chat)\n");
+        out(BRAND_LOG_PREFIX "chat box sends to the game server in a match (cx_chat)\n");
     else
-        out("r1-mod: chat box not rerouted (room chat functions not recognised)\n");
+        out(BRAND_LOG_PREFIX "chat box not rerouted (room chat functions not recognised)\n");
 }

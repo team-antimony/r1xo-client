@@ -12,6 +12,7 @@
 #include <stdlib.h>
 
 #include "version.h"
+#include "brand.h"
 #include "compat.h"
 
 #endif

@@ -31,7 +31,7 @@ class MotdTests(unittest.TestCase):
         notice = ini['notice0']
         self.assertEqual((notice['type'], notice['format'], notice['timestamp']), ('message', '1', '1800000000'))
         self.assertEqual(base64.b64decode(notice['message']).decode(), '<font color="#FF0000">red</font><br>second')
-        self.assertEqual(base64.b64decode(notice['othersender']).decode(), 'r1-mod')
+        self.assertEqual(base64.b64decode(notice['othersender']).decode(), 'r1xo')
         # the client reads each of these with strlen() and no NULL check (missing imagePath crashed it)
         for key in ('id', 'category', 'timestamp', 'format', 'sender', 'othersender', 'caption', 'message',
                     'imagePath'):
@@ -47,7 +47,7 @@ class MotdTests(unittest.TestCase):
                           query=lambda address: info, version='main@abc1234')
         ini = parse_ini(data)
         message = base64.b64decode(ini['notice0']['message']).decode()
-        self.assertEqual(base64.b64decode(ini['notice0']['caption']).decode(), 'r1-mod build info')
+        self.assertEqual(base64.b64decode(ini['notice0']['caption']).decode(), 'r1xo build info')
         for text in ('build: main@abc1234', '3.19.26.22', 'tester (id 1234)', '127.0.0.1:28960', 'mp_crash',
                      '3 / 18', 'hostname: r1 & <test>'):
             self.assertIn(text, message)
@@ -80,36 +80,43 @@ class WebNoticeTests(unittest.TestCase):
                           version='main@abc1234', content_url='http://127.0.0.1:8000',
                           publish=lambda path, body: published.update({path: body}))
         ini = parse_ini(data)
-        # the welcome notice is the only r1-mod notice
+        # the welcome notice is the only r1xo notice
         self.assertEqual([s for s in ini if s.startswith('notice')], ['notice0'])
         web = ini['notice0']
         self.assertEqual(web['format'], '2')
-        self.assertEqual(base64.b64decode(web['caption']).decode(), 'Welcome to r1-mod')
-        self.assertEqual(base64.b64decode(web['message']).decode(), 'http://127.0.0.1:8000/r1-mod/welcome/1234')
-        page = published['/r1-mod/welcome/1234']
+        self.assertEqual(base64.b64decode(web['othersender']).decode(), 'r1xo')
+        self.assertEqual(base64.b64decode(web['caption']).decode(), 'Welcome to r1xo')
+        self.assertEqual(base64.b64decode(web['message']).decode(), 'http://127.0.0.1:8000/r1xo/welcome/1234')
+        page = published['/r1xo/welcome/1234']
         self.assertNotIn('/*R1_DATA*/', page)
         for text_ in ('"name": "tester"', '"Release"', '"Game build", "3.19.26.22 (build 1649370)"',
-                      '"Source", "main@abc1234"', '"Uptime"'):
+                      '"Source", "main@abc1234"', '"Uptime"', '"menus": ['):
             self.assertIn(text_, page)
         self.assertIn('imagePath', web)
         # versions on the page come from the data, not from the template
-        # version.h is a release build (no -dev), so the page names R1_VERSION like the DLL's R1_VERSION_LONG
-        self.assertIn('"title": "r1-mod 2026.12.01 — public testing branch"', page)
-        self.assertIn('"Release", "r1-mod 2026.12.01 (public testing branch)"', page)
+        self.assertIn('"title": "r1xo 2026.12.02 — public testing branch"', page)
+        self.assertIn('"Release", "r1xo 2026.12.02 (public testing branch)"', page)
         self.assertIn('"channel": "Public Testing Branch"', page)
         self.assertIn('"game": "3.19.26.22"', page)
         self.assertNotIn('{release}', page)
-        # the console key is a tip, not an info row
-        self.assertIn('Press `~` (the key left of 1) to open the r1-mod console', page)
-        self.assertNotIn('"Console"', page)
-        self.assertNotIn('One player', page)
+        self.assertNotIn('Welcome to r1-mod', page)
+        # console key and accurate DevGui controller note are present in quick-help menus
+        self.assertIn('Press `~` (the key left of `1`) to open the r1xo console', page)
+        self.assertIn('the `Controller` tab works anywhere', page)
+
+    def test_packaged_build_without_git_or_version_header_stays_clean(self):
+        from local_auth.motd import DEFAULT_RELEASE, release_version, welcome_page
+        self.assertEqual(release_version(Path('/nonexistent/version.h')), DEFAULT_RELEASE)
+        page = welcome_page(name='tester', version='unknown')
+        self.assertIn('"Source", "packaged release"', page)
+        self.assertNotIn('"Source", "unknown"', page)
 
     def test_release_label_follows_version_h(self):
         from local_auth.motd import release_label
         self.assertEqual(release_label('2026.11.11.3-dev', 'next@87988a1+dirty'), ('87988a1-dirty', 'next'))
         self.assertEqual(release_label('2026.11.11.3-dev', 'main@abc1234'), ('abc1234', 'main'))
         self.assertEqual(release_label('2026.11.11.3-dev', 'unknown'), ('2026.11.11.3-dev', None))
-        self.assertEqual(release_label('2026.12.01', 'main@abc1234'), ('2026.12.01', None))
+        self.assertEqual(release_label('2026.12.02', 'main@abc1234'), ('2026.12.02', None))
 
     def test_release_version_comes_from_version_h(self):
         import re as _re
@@ -127,8 +134,8 @@ class WebNoticeTests(unittest.TestCase):
         server = make_content_server(0)
         try:
             port = server.server_address[1]
-            publish('/r1-mod/test', '<p>hi</p>')
-            with urllib.request.urlopen('http://127.0.0.1:%d/r1-mod/test?x=1' % port, timeout=3) as reply:
+            publish('/r1xo/test', '<p>hi</p>')
+            with urllib.request.urlopen('http://127.0.0.1:%d/r1xo/test?x=1' % port, timeout=3) as reply:
                 self.assertEqual(reply.read(), b'<p>hi</p>')
                 self.assertIn('text/html', reply.headers['Content-Type'])
             with self.assertRaises(urllib.error.HTTPError):
@@ -136,7 +143,6 @@ class WebNoticeTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
-
 
 
 class ProbeTests(unittest.TestCase):

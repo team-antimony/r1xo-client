@@ -41,7 +41,7 @@ void unlock_startup(void)
     char noun[MAX_PATH];
     _snprintf(noun, sizeof noun, "%sr1-mod_nounlock.txt", g_dir);
     if (GetFileAttributesA(noun) == INVALID_FILE_ATTRIBUTES && !set_unlock(1))
-        out("r1-mod: ownership check not recognised, unlock-all not applied\n");
+        out(BRAND_LOG_PREFIX "ownership check not recognised, unlock-all not applied\n");
 }
 
 /* cx_unlock [0|1]   all items owned (default on) */
