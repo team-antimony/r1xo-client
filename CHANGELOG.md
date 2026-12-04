@@ -7,6 +7,13 @@ base version. The dated `YYYY.MM.DD` sections below are history from the previou
 
 ## Unreleased
 
+- Inventory: the `SCALEFORM_MEMORY_EXCEEDED` crash ("Scaleform memory segments exceeded") that could end
+  the session while browsing gear such as gloves. The enlarged zone reservation (default 512 MB) moved the
+  frontend arena, but Scaleform's custom SysAlloc still bounded every allocation to the stock 256 MB pool
+  when mapping it back to its 4 MB segment, so every free was rejected and segments accumulated until the
+  64-segment cap. Its Free, GetFootprint and Clear paths now use the enlarged pool size.
+  (`src/client/component/menu_scene.c`)
+
 - Backend: the default marketplace seed no longer owns catalogue rows the game has no WeaponDef
   for — `spbcgunship_mp`, `l86gunship_mp`, `minigungunship_mp`, `mortar_pro_mp`, `dogs_pro_mp` and
   `emo_UNUSED1/2` (3,982 granted, was 3,989). Seed policy version 2 prunes those ids from an

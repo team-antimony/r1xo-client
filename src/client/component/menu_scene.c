@@ -724,6 +724,18 @@ static int patch_viewer_vision(void)
 #define VA_PMEM_RESERVE_SIZE 0x773309u /* push 10000000h (VirtualAlloc dwSize) */
 #define VA_PMEM_LIMIT_IMM    0x77335Bu /* mov dword_8168E78, 10000000h */
 #define PMEM_STOCK           0x10000000u
+/* Scaleform's SysAlloc (CustomSysAlloc, 0xE68F10) accepts an allocation only below `base + 0x10000000` when it
+ * maps it back to its 4 MB segment (Free 0x5EAA4B/0x5EAAAB, GetFootprint 0x5EAB50, Clear 0x5EAB00). Enlarging the
+ * pool left that bound at 256 MB, so every segment lay above it, Free was rejected and 4 MB segments piled up to the
+ * 64-segment cap ("Scaleform memory segments exceeded", live 2026-12-04 while viewing gloves). */
+#define VA_SF_POOL_FREE      0x5EAA4Du
+#define VA_SF_POOL_FREE2     0x5EAAADu
+#define VA_SF_POOL_USED      0x5EAB51u
+#define VA_SF_CLEAR_CMP      0x5EAB06u
+#define VA_SF_CLEAR_SIZE     0x5EAB18u
+#define VA_SF_CLEAR_END      0x5EAB2Eu
+static const unsigned g_sf_pool_sites[] = {VA_SF_POOL_FREE, VA_SF_POOL_FREE2, VA_SF_POOL_USED,
+                                           VA_SF_CLEAR_CMP, VA_SF_CLEAR_SIZE, VA_SF_CLEAR_END};
 static unsigned g_pool_patched;
 
 static int patch_imm32(uintptr_t at, unsigned expect, unsigned value)
@@ -740,14 +752,21 @@ static int patch_imm32(uintptr_t at, unsigned expect, unsigned value)
 
 static void enlarge_zone_pool(void)
 {
-    unsigned bytes;
+    unsigned bytes, i, n = (unsigned)(sizeof g_sf_pool_sites / sizeof g_sf_pool_sites[0]);
     if (g_pool_mb <= 256 || g_pool_mb > 1536)
         return;
     bytes = g_pool_mb << 20;
     if (*(unsigned *)A(VA_PMEM_RESERVE_SIZE) != PMEM_STOCK || *(unsigned *)A(VA_PMEM_LIMIT_IMM) != PMEM_STOCK)
         return;
+    for (i = 0; i < n; i++)
+        if (*(unsigned *)A(g_sf_pool_sites[i]) != PMEM_STOCK)
+            return; /* a bound is not where this build has it: keep the stock size rather than half-patch it */
     g_pool_patched = patch_imm32(A(VA_PMEM_RESERVE_SIZE), PMEM_STOCK, bytes) &&
                      patch_imm32(A(VA_PMEM_LIMIT_IMM), PMEM_STOCK, bytes);
+    if (!g_pool_patched)
+        return;
+    for (i = 0; i < n; i++)
+        patch_imm32(A(g_sf_pool_sites[i]), PMEM_STOCK, bytes);
 }
 
 /* menu_scene_trace=1: log every entity the menu looks up by targetname (sub_4ECF90, 7 callers: sub_4ED010 for
