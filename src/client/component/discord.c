@@ -8,7 +8,8 @@
  *
  * What it shows: in the menus "In the menus"; loading or in a match "<mode> on <map>" (g_gametype and mapname
  * dvars, both registered by name on 3.19), with the time since the match (or the menus) started. The line under
- * the details names the build: "dev <git commit>" (R1_BRANCH, R1_VERSION_LONG; only a dev build exists so far).
+ * the details names the build: the SemVer version (R1_VERSION_LONG; a release is
+ * "1.0.0", a pre-release "1.0.0-dev.39+f1fd4ea").
  * It checks every
  * 5 s and sends only on a change (Discord allows 5 updates per 20 s), and reconnects when Discord restarts.
  *
@@ -220,14 +221,14 @@ static void build_activity(char *out_json, size_t size)
         since = conn == CONNSTATE_ACTIVE ? g_match_since : g_menu_since;
     }
     {
-        /* the build, on the line friends see under the details: "<R1_BRANCH> <version>" (without -dirty),
+        /* the build, on the line friends see under the details: the version (without -dirty),
          * with "Loading - " in front until the match runs. The image hover keeps the full R1_VERSION_LONG. */
         char ver[48], state[96], *dirty;
         _snprintf(ver, sizeof ver, "%s", R1_VERSION_LONG);
         ver[sizeof ver - 1] = 0;
         if ((dirty = strstr(ver, "-dirty")) != NULL)
             *dirty = 0;
-        _snprintf(state, sizeof state, "%s%s %s", conn > 0 && conn < CONNSTATE_ACTIVE ? "Loading - " : "", R1_BRANCH, ver);
+        _snprintf(state, sizeof state, "%s%s", conn > 0 && conn < CONNSTATE_ACTIVE ? "Loading - " : "", ver);
         state[sizeof state - 1] = 0;
         _snprintf(out_json, size, "{\"details\":\"%s\",\"state\":\"%s\",\"timestamps\":{\"start\":%lld},"
                   "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"" BRAND_NAME " %s | %s\"}}",

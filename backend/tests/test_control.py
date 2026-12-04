@@ -120,6 +120,51 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.states(self.ask({'op': 'room_choice', 'map': 'mp_x;quit', 'mode': 'dm'})), ['failed'])
         self.assertEqual(handler.room_choice, ('mp_overgrown', 'dm'))
 
+    def test_room_options_legacy_weapon_switch(self):
+        lobby_ns = fake_lobby(FakeHandler())
+        self.start(lobby_ns)
+        replies = self.ask({'op': 'room_options', 'cheats': 0, 'bots': 2, 'botfill': 0,
+                            'bot_difficulty': 'regular', 'legacy': 1})
+        self.assertEqual(replies[-1]['state'], 'set')
+        self.assertEqual(replies[-1]['legacy'], 1)
+        self.assertEqual(lobby_ns.custom_room_options['legacy'], 1)
+        self.assertEqual(lobby_ns.custom_room_options['bots'], 2)
+        # missing (older client) leaves the server's own legacy setting alone; invalid fails cleanly
+        reply = self.ask({'op': 'room_options'})[-1]
+        self.assertNotIn('legacy', reply)
+        self.assertNotIn('legacy', lobby_ns.custom_room_options)
+        self.assertEqual(self.states(self.ask({'op': 'room_options', 'legacy': 'on'})), ['failed'])
+
+    def test_room_options_reach_a_running_private_server(self):
+        lobby_ns = fake_lobby(FakeHandler())
+        lobby_ns.private_lock = threading.Lock()
+        lobby_ns.private_record = {'server': ('127.0.0.1', 28970), 'password': 'secret', 'active': True}
+        self.start(lobby_ns)
+        with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            reply = self.ask({'op': 'room_options', 'cheats': 1, 'bots': 4, 'botfill': 6,
+                              'bot_difficulty': 'hardened', 'legacy': 1})[-1]
+        self.assertEqual(reply['state'], 'set')
+        self.assertEqual(reply['target'], '127.0.0.1:28970')
+        self.assertEqual(reply['applied'], len(rcon.call_args_list))
+        commands = [c.args[2] for c in rcon.call_args_list]
+        self.assertEqual(commands, [
+            'set sv_cheats 1', 'set scr_codol_bots 4', 'set scr_codol_botfill 6',
+            'set sv_botDifficulty hardened', 'set bg_legacyTimings 1', 'set bg_legacyAnims 1',
+            'set bg_legacyDoubleTap 1'])
+        self.assertEqual({c.args[0] for c in rcon.call_args_list}, {('127.0.0.1', 28970)})
+        self.assertEqual({c.args[1] for c in rcon.call_args_list}, {'secret'})
+
+    def test_room_options_survive_a_backend_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'profiles319.room_options.json'
+            lobby.save_room_options(path, {'cheats': 1, 'bots': 4, 'botfill': 6,
+                                           'bot_difficulty': 'hardened', 'legacy': 1, 'junk': 9})
+            self.assertEqual(lobby.load_room_options(path),
+                             {'cheats': 1, 'bots': 4, 'botfill': 6,
+                              'bot_difficulty': 'hardened', 'legacy': 1})
+            path.write_text('not json', encoding='utf-8')
+            self.assertEqual(lobby.load_room_options(path), {})
+
     def test_room_choice_without_a_lobby_connection(self):
         self.start(fake_lobby(None))
         self.assertEqual(self.states(self.ask({'op': 'room_choice', 'map': 'mp_nuked', 'mode': 'war'})), ['failed'])

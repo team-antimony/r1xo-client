@@ -1,5 +1,5 @@
 # Build r1xo.dll and r1xo.exe (Release and Debug), run the backend tests, and package the Release build with
-# the backend. A tag v* (e.g. v2026.11.05) also makes a DRAFT release with the zip; a maintainer publishes it.
+# the backend. A tag v* (e.g. v1.0.0) also makes a DRAFT release with the zip; a maintainer publishes it.
 name: Build
 
 on:
@@ -11,8 +11,26 @@ permissions:
   contents: read
 
 jobs:
+  guidelines:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Commit and changelog guidelines
+        shell: bash
+        run: |
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          case "$BASE" in ''|0000000000000000000000000000000000000000) BASE="HEAD~1" ;; esac
+          if ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then BASE="HEAD~1"; fi
+          python3 tools/check_commit_style.py --range "$BASE..HEAD"
+
   build:
     runs-on: windows-2022
+    env:
+      # a vX.Y.Z tag is a release build (src/common/version.h drops the -dev/-ptb suffix)
+      R1_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
     strategy:
       matrix:
         configuration: [Release, Debug]

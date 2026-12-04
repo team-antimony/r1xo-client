@@ -3,7 +3,7 @@
 
 The launcher has no SVG or PNG decoder on purpose (nothing for Wine/Proton to get wrong): it reads plain 32-bit
 BMPs with alpha. Everything is rendered/scaled here, once, with ImageMagick.
-usage: python tools/assets/build_skin.py   -> assets/launcher/anon/ and night/*.bmp + CREDITS.md
+usage: python tools/assets/build_skin.py   -> assets/launcher/anon/*.bmp + CREDITS.md
 user images live in build/launcher_assets/user/ (not tracked)."""
 import json, os, subprocess
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -36,17 +36,3 @@ for name, iid, user, size in PICK:
                    check=True)
     print(name, os.path.getsize(out))
 open(os.path.join(dst, "CREDITS.md"), "w").write("\n".join(credits) + "\n")
-
-# the "night" skin: one backdrop picture, the hooded anon art by isaac_pony cropped so the figure sits in the left
-# column (scale 0.75), shown with a dark palette. Credited in the launcher window and here at the artist's request.
-night = os.path.join(root, "assets", "launcher", "night")
-os.makedirs(night, exist_ok=True)
-out = os.path.join(night, "backdrop.bmp")
-subprocess.run(["magick", os.path.join(src, "user", "hood.webp"), "-crop", "1230x1287+770+0", "+repage",
-                "-resize", "75%", "-alpha", "set", "-define", "bmp:format=bmp4", "BMP:" + out], check=True)
-print("night/backdrop", os.path.getsize(out))
-open(os.path.join(night, "CREDITS.md"), "w").write("""# Skin art
-
-- backdrop.bmp: hooded anon pony art by isaac_pony, used with credit as the artist asks
-  (https://x.com/isaac_pony/status/1271992321484210184). Contact the project to have it removed.
-""")

@@ -295,7 +295,7 @@ class CustomGameServers:
                             # Tolerate a brief UDP hitch (e.g. IWD checksums) before killing a live server.
                             self.sleep(0.25)
                             current, count = self._probe(0.75)
-                        on_it = bool(current and current.get('mapname') == map_name and
+                        on_it = bool(current and current.get('mapname') == mm.level_map(map_name) and
                                      current.get('g_gametype') == mode and
                                      bool(getattr(self, 'cheats', False)) == bool(cheats))
                         if on_it and count == 0:
@@ -330,7 +330,7 @@ class CustomGameServers:
         deadline = started + self.start_timeout
         while self.clock() < deadline:
             current = self.status(self.addr, 0.35)
-            if current and current.get('mapname') == map_name and current.get('g_gametype') == mode:
+            if current and current.get('mapname') == mm.level_map(map_name) and current.get('g_gametype') == mode:
                 if SETTLE:
                     self.sleep(SETTLE)
                 self.busy_at = self.clock()
@@ -342,7 +342,7 @@ class CustomGameServers:
             if self._job_alive() is False:
                 # Launcher and any child server exited: verify once before failing fast instead of stalling.
                 current = self.status(self.addr, 0.25)
-                if current and current.get('mapname') == map_name and current.get('g_gametype') == mode:
+                if current and current.get('mapname') == mm.level_map(map_name) and current.get('g_gametype') == mode:
                     if SETTLE:
                         self.sleep(SETTLE)
                     self.busy_at = self.clock()

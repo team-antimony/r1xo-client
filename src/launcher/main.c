@@ -84,8 +84,16 @@ void write_default_ini(void)
         "; game_exe_319=codoMP_client_shipRetail.exe\r\n"
         "; 1 = skip the publisher and CoD Online logo videos at start-up (--skip-intro / --intro override it)\r\n"
         "skip_intro=1\r\n"
-        "; extra 3.19 client arguments, e.g. +set r_fullscreen 0\r\n"
+        "; extra 3.19 client arguments, e.g. +set r_displayMode windowed\r\n"
         "extra_args_319=\r\n"
+        "; video settings applied at launch (the launcher adds +set r_mode / r_displayMode / r_displayRefresh after\r\n"
+        "; extra_args_319, so they win); empty keeps the value the game's own settings have\r\n"
+        "; WxH, e.g. 1920x1080 (+set r_mode)\r\n"
+        "video_resolution=\r\n"
+        "; fullscreen | borderless | windowed (+set r_displayMode; borderless is the engine's windowed fullscreen (no border))\r\n"
+        "video_window_mode=\r\n"
+        "; monitor refresh in Hz, e.g. 144 (+set r_displayRefresh)\r\n"
+        "video_refresh=\r\n"
         "; where a custom game room's start sends you. auto = a server of your own started for each match (the\r\n"
         "; private_server launcher, port custom_game_port) and stopped when nobody is on it, like an IW4x private\r\n"
         "; match; ip:port = a dedicated server you run yourself (e.g. 127.0.0.1:28962); none = only startgame.trigger\r\n"
@@ -711,6 +719,36 @@ static void add_arg(char *cmd, size_t n, const char *opt, const char *value)
         strcat(cmd, arg);
 }
 
+/* video_resolution / video_window_mode / video_refresh: the 3.19 client's launch-time video dvars. r_mode is a
+ * WxH string (its enum strings are built with "%ix%i" at 0xBE4370); r_displayMode's three values are the strings at 0xE3CD18
+ * (fullscreen / windowed fullscreen (no border) / windowed); r_displayRefresh's enum strings are "%i Hz" (both
+ * generated at renderer start, 0xBE4370). Values not understood are left to the game instead of being passed on. */
+static void add_video_args(char *cmd, size_t n)
+{
+    char v[64], mode[32];
+    int w, h, hz;
+    char tail;
+    cfg("video_resolution", "", v, sizeof v);
+    if (v[0] && sscanf(v, "%dx%d%c", &w, &h, &tail) == 2 && w >= 1024 && h >= 720 && w <= 16384 && h <= 16384) {
+        _snprintf(mode, sizeof mode, "%dx%d", w, h);
+        add_arg(cmd, n, "+set r_mode", mode);
+    }
+    cfg("video_window_mode", "", v, sizeof v);
+    if (!_stricmp(v, "fullscreen"))
+        add_arg(cmd, n, "+set r_displayMode", "fullscreen");
+    else if (!_stricmp(v, "borderless"))
+        add_arg(cmd, n, "+set r_displayMode", "windowed fullscreen (no border)");
+    else if (!_stricmp(v, "windowed"))
+        add_arg(cmd, n, "+set r_displayMode", "windowed");
+    cfg("video_refresh", "", v, sizeof v);
+    hz = atoi(v);
+    if (v[0] && strspn(v, "0123456789") == strlen(v) && hz >= 24 && hz <= 500) {
+        /* the engine registers r_displayRefresh's values as the enum strings "60 Hz", "144 Hz", ... (0xBE4370) */
+        _snprintf(mode, sizeof mode, "%d Hz", hz);
+        add_arg(cmd, n, "+set r_displayRefresh", mode);
+    }
+}
+
 /* game_server_319=auto: custom game rooms get a server of their own, started by the backend for each match and
  * stopped when nobody is on it (backend custom_server.py). It uses the same launcher as the client's devmap / host
  * (private_server=, else the backend's own fallbacks), listens on private_bind, on custom_game_port. */
@@ -1103,7 +1141,7 @@ int launch_game(const struct launch_opts *o)
         return 1;
     }
 
-    /* 3.19.26.22: launch the retail client, prepare dwauth.ini / stun.ini / iips.ini / cacert.pem in
+    /* 3.19.26.22: launch the retail client, prepare dwauth.ini / stun.ini / iips.ini / buildconfig.ini / cacert.pem in
      * game_dir_319 (keeping .orig backups), start the local backend on the 3.19 ports (BACKEND_CMD_319),
      * and install the TerSafe shim that loads r1-iips.dll + r1xo.dll in-process. */
     cfg("name", "player", name, sizeof name);
@@ -1138,6 +1176,7 @@ int launch_game(const struct launch_opts *o)
     }
     exe_name = (slash = strrchr(path, '\\')) ? slash + 1 : path;
     _snprintf(cmdline, sizeof cmdline, "\"%s\" -q %s", path, extra);
+    add_video_args(cmdline, sizeof cmdline);
 
     if ((pid = running_client(exe_name)) != 0) {
         say("the client is already running (pid %lu); close it first\n", pid);
@@ -1156,6 +1195,12 @@ int launch_game(const struct launch_opts *o)
     ensure_file(path, "127.0.0.1\r\n");
     _snprintf(path, sizeof path, "%s\\iips.ini", game_dir);
     ensure_file(path, "enable_iips=1\r\niips_url=\"http://127.0.0.1/\"\r\n");
+    /* The version line the game shows is composed by its own Com_Init from buildconfig.ini (main_version, stream,
+     * build_version, build_version_column) plus the compiled build stamp, and drawn by the lobby UI from dvar
+     * "version". These are the retail defaults with our name; r1xo.dll hooks that composition before Com_Init
+     * (and replaces the dvar after start-up only if the site is not recognised). */
+    _snprintf(path, sizeof path, "%s\\buildconfig.ini", game_dir);
+    ensure_file(path, "build_version=release\r\nbuild_version_column=2\r\nstream=release\r\nmain_version=" BRAND_NAME "\r\n");
     if (have_bdir)
         SetEnvironmentVariableA("R1MOD_BACKEND_DIR", bdir);
     switch (start_backend(name, 8443, 3075, "backend_cmd_319", BACKEND_CMD_319)) {
@@ -1201,6 +1246,7 @@ int launch_game(const struct launch_opts *o)
     SetEnvironmentVariableA("R1MOD_RUNTIME_UNPACK_319", "1");
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
+    say("---- client command: %s\n", cmdline);
     if (!CreateProcessA(path, cmdline, NULL, NULL, FALSE, 0, NULL, game_dir, &si, &pi)) {
         say("could not start %s (error %lu)\n", path, GetLastError());
         return 1;

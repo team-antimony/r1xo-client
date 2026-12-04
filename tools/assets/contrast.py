@@ -2,8 +2,7 @@
 """WCAG contrast check of the launcher palettes, read straight from src/launcher/gui.c.
 
 Text pairs must reach 4.5:1, edges / focus rings / switch tracks 3:1. Run: python tools/assets/contrast.py
-(exit status = number of failing pairs). The plain theme is listed for reference only (its blue-grey colours come
-from the game's own menus), the two skins are enforced."""
+(exit status = number of failing pairs). Both palettes are enforced: the default r1xo theme and the anon skin."""
 import os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,13 +48,13 @@ PAIRS = [
 ]
 
 bad = 0
-for name, enforced in (("PAL_ANON", True), ("PAL_NIGHT", True), ("PAL_PLAIN", False)):
+for name in ("PAL_PLAIN", "PAL_ANON"):
     p = palette(name)
-    print(name + ("" if enforced else " (reference only)"))
+    print(name)
     for a, b, need in PAIRS:
         r = cr(p[a], p[b])
         ok = r >= need
-        if enforced and not ok:
+        if not ok:
             bad += 1
         if not ok or "-v" in sys.argv:
             print(f"  {'ok ' if ok else 'LOW'} {a}/{b} {r:.2f} (need {need})")

@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from local_auth.store319 import (ERR_FUNDS, ERR_NOT_FOUND, MAX_REPLY, Store319, item_record, read_values)
+from local_auth.store319 import (ERR_FUNDS, ERR_NOT_FOUND, MAX_REPLY, Store319, grant_items, item_record,
+                                 read_values)
 
 TXN = 7
 USER = 0x1122334455667788
@@ -86,16 +87,27 @@ class Store319Tests(unittest.TestCase):
             body, note = store(tmp, items=range(1, 20000)).handle(203, b'\x10\x00\x06\x20\x4e\x00',
                                                                   user_id=USER, transaction_id=TXN)
             self.assertLess(len(body) + 20, MAX_REPLY)
+            self.assertGreater(note['dropped'], 0)      # 20k rows exceed the one-reply limit
 
     def test_real_client_table_seeds_under_the_limit(self):
-        from local_auth.store319 import ITEMS_CSV, catalog_items
-        ids = catalog_items(ITEMS_CSV)
+        from local_auth.store319 import ITEMS_CSV, grant_items
+        ids = grant_items(ITEMS_CSV)
         if not ids:
             self.skipTest('client table not present')
         with tempfile.TemporaryDirectory() as tmp:
             s = Store319(Path(tmp) / 's.sqlite')
-            body, note = s.handle(230, b'\x10\x00\x00', user_id=USER, transaction_id=TXN)
+            body, note = s.handle(203, b'\x10\x00\x06\x20\x4e\x00', user_id=USER, transaction_id=TXN)
             self.assertEqual(len(s.inventory(USER)), len(ids))
-            self.assertGreater(note['items'], 0)
-            self.assertLessEqual(note['items'], len(ids))
+            self.assertEqual(note['items'], len(ids))
+            self.assertNotIn('dropped', note)
             self.assertLess(len(body) + 20, MAX_REPLY)
+
+    def test_seed_policy_change_reseeds_existing_users(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = Store319(Path(tmp) / 's.sqlite', items_csv=Path(tmp) / 'items.csv')
+            (Path(tmp) / 'items.csv').write_text('100,a,wea,,,1,0\n200,b,wat,,,1,0\n')
+            s.seed_policy_version = 1
+            self.assertEqual([i for i, *_ in s.inventory(USER)], [100])
+            (Path(tmp) / 'items.csv').write_text('100,a,wea,,,1,0\n200,b,wea,,,1,0\n')
+            s.seed_policy_version = 2
+            self.assertEqual([i for i, *_ in s.inventory(USER)], [100, 200])

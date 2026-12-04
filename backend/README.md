@@ -60,13 +60,31 @@ are dropped and counted in a `master_dropped` log line once a minute. `--master-
 
 For the 3.19.26.22 client the backend also answers these Demonware services; the behaviour was established from
 live traffic against a third-party 3.19 platform (Ember Forge) and the client's own readers, with no third-party
-source code. State is kept per player under `state\`:
+source code. State is kept per player under `state\`.
+
+The 3.19 data files are local and untracked:
+
+- `data\319\tables\mp_coMarketplaceItems319.csv` — the 3.19 table (20,208 rows, ids 100..60,901).
+  Copy it to both `src\r1xo-client\data\319\tables\` and `r1xo-client\data\319\tables\`.
+- `data\319\playerdata_seed.bin` — an optional stored `8/3` public-profile record used for a
+  first login. `python -m local_auth.classseed319 --from-record <record> --set 0.primary=<id>
+  --out data\319\playerdata_seed.bin` patches class fields while preserving the record's
+  counter and trailing definition fields. `R1_PROFILE_SEED` overrides the path.
+- `state\store319_catalog.json` — `python -m local_auth.catalog319 --build` writes the 3,884-SKU
+  storefront catalog from the staged table; the client pages it through task 70. It is runtime state, not committed.
+
+Restart a running backend after changing Python or the staged data. The targeted `wat` policy is
+`Store319(..., wat_weapons=[...])`: only attachment/camo rows whose name ends in that weapon's
+base are added; the default remains every non-`wat` row.
 
 - **Store** (`store319.py`, service 80, `state\store319.sqlite`): wallet balances, inventory and the player summary.
-  A player starts owning every item in the client's own `mp/coMarketplaceItems.csv` (from `data\319\tables\`) with
-  500,000 COD points and coins. Purchases debit the wallet and grant items when `state\store319_catalog.json`
-  (`{"skus": {"<sku>": {"currency": 1, "price": 190, "items": [{"item_id": 60002, "qty": 1,
-  "duration_s": 604800}]}}}`) lists the sku; without it every sku answers "not found".
+  A player starts owning the client's 3.19 `mp/coMarketplaceItems319.csv` non-`wat` rows (3,989 items; from
+  `data\319\tables\`) with 500,000 COD points and coins. The 20,208-row table does not fit one client reply, and
+  `wat` attachments are not inventory-managed by default. The seed policy is versioned, so a policy change re-seeds
+  existing users without deleting the database. `python -m local_auth.catalog319 --build` writes the storefront
+  catalog: non-`wat` offered rows, small categories first, paged by the client's page fields; prices are nominal because the
+  economy is not service-driven. Purchases still debit the wallet and grant the sku's items when the catalog lists
+  the sku.
 - **Daily challenges and supply drops** (`rewards319.py`, service 139 task 4, `state\rewards319.sqlite`): the daily
   challenge selection (stable per player per day) and up to three rerolls. Opening a supply drop answers "not found"
   until r1-mod has reward pools. The ten daily challenges in the menu come from the publisher file; their progress
@@ -74,6 +92,17 @@ source code. State is kept per player under `state\`:
 - **Friends and presence** (`friends319.py`, services 9, 68, 6/5, 6/14, 12/10, `state\friends319.sqlite`): add by
   name, proposals, accept, reject, remove, friend chat, party invites and online / in-match status between players
   on the same backend. Changes reach the other player at once through Demonware pushes.
+- **Secure playerdata** (`secure319.py`, service 8 task 2): the client's rank, prestige and unlock flags
+  (`mp/playersecuredata.def`). The backend answers with the player's stored profile (`state\profiles\mpdata_s.<uid>`
+  from the game server, else `mpdata_s`, else zeros) with the typical-PvP map gate slots raised to 100, so every map
+  selection of `war dm dom sd conf cha` unlocks; rows of the PvE modes keep their gates. It also raises the
+  `uf_<item>_rank` / `uf_<item>` gates of the granted inventory items. Rank/prestige are not rewritten:
+  static 1649370 analysis shows `equipLevel` is a ProductObj/SKU display property, while `unlockFlagsNew`
+  is the native gate. It reads the client's own `mp\coMapList.csv` and `mp\unlockFlags.csv` from
+  `data\319\tables\` and serves the profile unstamped when they are missing.
+- **Class profiles** (`dwprofiles.py`, service 8 tasks 1/3): the 32,764-byte `mp/playerdata.def` public profile.
+  Stored per user; a missing user can fall back to the local, untracked `data\319\playerdata_seed.bin`. Create or
+  patch one with `python -m local_auth.classseed319` (class offsets checked against a live 3.19 profile).
 - **Match start** (`matchmaking319.py`, services 21 and 6/14 to the match server): the 3.19 client starts a room's
   match itself. On Ready the backend answers with the room message the client waits for; the client then searches
   for a server (21/5), and the backend puts `--game-server` on the room's map and mode (`map`, or `map_restart` for

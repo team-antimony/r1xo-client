@@ -1,46 +1,161 @@
 # CoDOL Scaleform UI Preview Workbench
 
-Standalone, zero-dependency Python + HTML5 Canvas workbench for prototyping Call of Duty: Online (`3.19.26.22`) Scaleform UI screens, MW2019 (`ui_theme=6`) layout/palette tweaks, and inspecting real `.gfx` symbols without restarting the game client.
+Standalone, zero-dependency Python + HTML5 Canvas workbench for prototyping Call of Duty: Online (`3.19.26.22`) Scaleform UI screens, MW2019 (`ui_theme=6`) layout/palette tweaks, and rendering the real `.gfx` symbol tree without restarting the game client.
 
 ## Features
 
-- **Real Scaleform GFx 4 Binary Parser (`gfx_parser.py`)**: Reads `codo.gfx` and `codoingame.gfx` directly (CFX/GFX headers, `DefineExternalImage2`, `DefineSubImage`, `DefineShape`, `DefineEditText`, `DefineSprite` transform hierarchies, and all `SymbolClass` exports).
-- **Optional CoD `.iwi` Texture Decoder (`iwi_decoder.py`)**: Decodes loose `.iwi` (v6/v8/v9/v13/v27 ARGB8888, RGB888, DXT1, DXT3, DXT5) or `.png` UI atlases on demand when `--images-dir` is supplied. Falls back cleanly to labeled vector quads when atlases are not unpacked.
-- **Interactive 1920x1080 Canvas Workbench (`static/`)**:
-  - Screen presets: **Home (MW2019 Blade)**, **Play — Server Browser**, **Play — Custom Game**, **Armory — Create a Class**, **Room — Advanced Options**, **Weapon Tooltip**, and **Raw `.gfx` Symbol Inspector**.
-  - Live theme palette color pickers, layout metric sliders (`alpha`, `headerH`, `footerH`, `bladeX/Y/W`, `rowH`, `rowGap`), `ui_theme=0` vs `6` toggle, 43px Scaleform Design Grid (`F10`), 3D operator silhouette toggle, and hover bounding-box / coordinate inspector.
-  - **Export AS3** snippet generator for copying tuned palette and layout constants directly into `ModernTheme.as` / view patches.
-- **Live Watch & Build/Deploy**: Polls patched AS3 sources and `.gfx` timestamps automatically (`/api/watch`), and provides a one-click **Build & Deploy `.gfx`** button (`POST /api/build`) that runs `python D:\r1-mod\private\ui319\build_ui.py --deploy`.
+- **Real Scaleform GFx 4 Binary Parser (`gfx_parser.py`)**: Reads `codo.gfx` and `codoingame.gfx` directly (CFX/GFX headers, compressed/uncompressed bodies) and extracts:
+  - `DefineShape` 1–4 vector geometry: solid/linear/radial/focal/bitmap fills, line styles, straight/curve records, fill winding rules.
+  - `DefineSprite` timelines: every frame, frame labels, display-list placement/removal, masks (`clipDepth`).
+  - `PlaceObject2/3` transforms, color transforms, names and visibility.
+  - `DefineEditText` bounds, font size, color/alpha, alignment, `varName` bindings and layout flags.
+  - `DefineFont2/3` embedded glyph outlines, code tables, advances, ascent/descent/leading.
+  - HTML text markup (`<p align>`, `<font size color face letterSpacing>`, `<b>`) into per-paragraph runs.
+  - `DefineSubImage` / `DefineExternalImage2` atlas references (GFx sub-images store the low 16 bits of the 32-bit image id).
+  - `SymbolClass` exports, `DefineScalingGrid`, `DefineMorphShape`, root timeline/background color.
+- **Retail + modified A/B variants**: every movie lists all candidates found in `$R1_GAME_DIR`, `$R1_PRIVATE_UI319/out`, and `build/atlas319_data`; the scene toolbar switches between them.
+- **Optional CoD texture decoding (`iwi_decoder.py`, `tga_decoder.py`)**: loose `.iwi` (v6/v8/v9/v13/v27 ARGB8888, RGB888, DXT1/3/5), `.png`, or `.tga` atlases. Missing atlases render as labelled amber quads and are reported by `/api/atlases`.
+- **Real `.gfx` Scene mode**: draws the actual menu/HUD symbol tree with shape paths, bitmap fills, text, color transforms, animated sprite timelines (frame scrubber + play/pause), `clipDepth` masks evaluated in parent space, and `DefineScalingGrid` 9-slice stretching for scaled instances. Supports both 1920×1080 `codo.gfx` and 1280×960 `codoingame.gfx` stages, auto-fitting to content bounds.
+- **Menu/HUD editor shell**:
+  - Symbol browser plus a real timeline **outliner** with per-node depth paths, filtering and canvas selection sync.
+  - **Session presets** jump across both movies: Home, Lobby, Match select, Room options, Create a class, Shell, Store, Career, Options, Chat, and HUD Spy/DMZ/ZA, Pause, Scoreboard, HUD message.
+  - Click any drawn node to inspect id/type/depth path/transform/`varName`/text/atlas; drag nodes in **Edit** mode, drag a corner handle to scale, wheel-zoom around the cursor, middle/Alt/Space pan, `F` fit.
+  - Non-destructive per-node X/Y/scale/alpha/text overrides, hide, duplicate copies and atlas file/rect overrides, with undo/redo (`Ctrl+Z`/`Ctrl+Y`), keyboard nudge, persisted in `localStorage`.
+  - Optional **Snap 1 px** / **Snap 43 grid** movement, arrow-key nudge (`Shift` = 10 px).
+  - **Save/Load layout** projects under `work/hud_layouts/` (or `PRIVATE_UI319/hud_layouts/` when that folder exists), and **Bake modified .gfx** with a confirm summary before writing.
+  - Runtime **Textures…** scan: point the server at loose `.iwi`/`.png`/`.tga` folders without restarting.
+  - `varName` binding inventory (`/api/bindings`) to audit dvar/AS3-bound text fields before rebuilding menus.
+- **Mock menu session + theme editor** (original feature set): screen presets (Home, Server Browser, Custom Game, Armory, Advanced Options, Weapon Tooltip), live palette/layout sliders, `ui_theme=0` vs `6`, 43px grid, bounds overlay, Export AS3, and Build & Deploy via the private toolchain.
 
 ## Quick Start
 
 Double-click [START-PREVIEW.cmd](START-PREVIEW.cmd) or run:
 
 ```powershell
-python D:\r1-mod\tools\scaleform_preview\preview_server.py
+python tools/scaleform_preview/preview_server.py
 ```
 
-Then open `http://127.0.0.1:8765` in any browser.
+Then open `http://127.0.0.1:8765` in any browser. Select **Real .gfx Scene (selected symbol)** in the screen dropdown, then pick a view/HUD symbol in the sidebar.
+
+### Editor workflow and shortcuts
+
+1. Pick a movie/variant and a view/HUD symbol in the left **Symbols** list (or a session preset).
+2. Find the element in **Outliner**, or click it on the canvas.
+3. Switch to **Edit** and drag to move, or drag a corner handle to scale. Numeric fields stay in sync.
+4. Use the inspector actions for duplicate/hide/reset/text/atlas, then undo/redo as needed.
+5. **Save** stores the current overrides, atlas map and camera; **Bake** shows the patch plan and writes only after confirmation.
+
+| Key | Action |
+|---|---|
+| `V` | Inspect mode |
+| `E` | Toggle Inspect/Edit |
+| `D` | Duplicate selected node |
+| `H` | Hide/unhide selected node |
+| `Delete` | Remove selected placement |
+| `Arrow` / `Shift+Arrow` | Nudge 1 px / 10 px |
+| `F` | Fit content |
+| `Space` + drag | Pan |
+| `Wheel` | Zoom at cursor |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Esc` | Close atlas drawer, then clear selection |
 
 ### CLI Options
 
 ```powershell
-python D:\r1-mod\tools\scaleform_preview\preview_server.py `
+python tools/scaleform_preview/preview_server.py `
   --host 127.0.0.1 `
   --port 8765 `
-  --gfx D:\CODOL_v3.19.26.22\ui_319\scaleform\default\codo.gfx `
+  --gfx "$env:R1_GAME_DIR\ui_319\scaleform\default\codo.gfx" `
   --images-dir D:\path\to\unpacked\ui\images
 ```
 
 - `--host`: Bind address (default: `127.0.0.1`).
 - `--port`: HTTP port (default: `8765`).
-- `--gfx`: Explicit path to `codo.gfx`. When omitted, auto-discovers `codo.gfx` and `codoingame.gfx` in `D:\CODOL_v3.19.26.22\ui_319\scaleform\default\`.
-- `--images-dir`: Optional directory (repeatable) containing loose `.iwi` or `.png` files matching `DefineExternalImage2` filenames (e.g. `codo_I1.iwi` / `codo_I1.png`).
+- `--gfx`: Explicit path to `codo.gfx`; it becomes the first (default) `codo` variant.
+- `--images-dir`: Optional directory (repeatable) containing loose `.iwi`, `.png`, or `.tga` files matching `DefineExternalImage2` filenames (e.g. `codo_I66.iwi` / `codo_I66.png`). `$R1_UI_IMAGES` is also read (`;`-separated on Windows).
+
+`R1_GAME_DIR` sets the game installation used for auto-discovery (default `D:\CODOL_v3.19.26.22`). `R1_PRIVATE_UI319` points at the private patched-AS3/build folder; its `out/scaleform/default/*.gfx` builds appear as **modified** variants next to the **retail** ones.
+
+## HUD ports and modifications
+
+The HUD is `codoingame.gfx` (the frontend is `codo.gfx`). The client reads loose Scaleform files before the zones:
+
+1. `<mods_dir>\<client_mod>\ui\scaleform\default\codoingame.gfx`
+2. `<dll dir>\ui_319\scaleform\default\codoingame.gfx`
+3. the cooked `ui_mp.ff` rawfile
+
+So a patched `codoingame.gfx` is deployed by dropping it in a client mod's `ui\` (with `client_mod=<name>` in `r1-mod.ini` or `cx_clientmod <name>`) or next to `r1xo.dll` in `ui_319\`. The same applies to `codo.gfx`.
+
+Workflow:
+
+1. Run the previewer with `--images-dir` pointing at extracted HUD atlases.
+2. Pick `codoingame.gfx` and a HUD symbol (`hudSpy`, `hudDMZ`, `hudZombieArena`, `GamblerHUD`, pause menus, …).
+3. Select a node and set ΔX/ΔY/Scale/Alpha; text nodes accept a text override; **Hide node** removes the placement; **Duplicate node** inserts a copy (Dup ΔX/ΔY/scale/alpha). Overrides are non-destructive and saved in `localStorage`.
+4. **Copy patch JSON** exports the layout; **Bake modified .gfx** writes a patched movie to `<repo>\work\gfx_out\<movie>.gfx` and prints the deploy paths.
+5. Copy the baked file into the client mod or `ui_319` path above and restart the UI (`cx_clientmod`, or restart for `ui_319`).
+
+The baker handles `PlaceObject2` and `PlaceObject3`: translation/scale matrices, alpha (CXFORMWITHALPHA), `DefineEditText` initial text, placement removal, placement insertion/duplication, external image file-name remaps, and `DefineSubImage` atlas-rect remaps. Inserted copies get a fresh top depth in the owning sprite and are emitted before frame 0's first `ShowFrame`. Atlas remaps are exposed in the inspector (file + `x1/y1/x2/y2` rect) and are also accepted by the API/CLI:
+
+```json
+{
+  "symbol": "hudSpy",
+  "overrides": { "0.12": { "dx": 8, "dy": -4, "alpha": 0.8 } },
+  "atlas": {
+    "external": { "589826": "codoingame_swap.tga" },
+    "subImages": { "44": [822, 866, 950, 994] }
+  }
+}
+```
+
+CLI equivalent:
+
+```powershell
+python tools/scaleform_preview/gfx_patch.py `
+  --gfx "$env:R1_GAME_DIR\ui_319\scaleform\default\codoingame.gfx" `
+  --layout hud_layout.json `
+  --out build\codoingame.gfx
+```
+
+Limits of the baker: inserted duplicates reuse an existing character and are placed in frame 0 (they persist into later frames unless the source timeline removes them). It does not author brand-new symbols or edit `DefineShape`/atlas pixels. Text overrides bake the `DefineEditText` initial string, so AS3/dvar-driven values will overwrite them at runtime. Alpha is baked as a `CXFORMWITHALPHA` multiplier. `ui_enable_hudkit` / `ui_hudkitreplacemenu` are game-side HUD-kit switches; the previewer only renders what the selected movie contains.
+
+
+
+- `GET /api/info` – loaded movies, stage, counts, variant paths/labels, atlas index size.
+- `GET /api/symbols?movie=&variant=&q=` – exported symbols with type/child/frame counts.
+- `GET /api/scene?movie=&variant=&symbol=&depth=&budget=` – renderable scene graph (`root`, `nodes`, `images`, `subImages`, `contentBounds`, timeline frames).
+- `GET /api/sprite?...` – legacy single-symbol inspector tree.
+- `GET /api/atlases?movie=&variant=` – every referenced external image and whether a loose texture was found.
+- `GET /api/bindings?movie=&variant=&q=` – `DefineEditText` `varName` binding inventory.
+- `GET /api/image?name=` – decoded PNG for a loose atlas (`.iwi`/`.png`/`.tga`).
+- `GET /api/assets`, `POST /api/assets/scan` – list/index loose textures, or add/remove texture folders at runtime (`{"dirs":["D:\ui_images"]}`).
+- `GET/POST/DELETE /api/layouts[/<name>]` – saved editor projects.
+- `POST /api/bake` – dry-run (`dryRun:true`) or write a patched `.gfx` from the current overrides/atlas.
+- `GET /api/theme-state`, `POST /api/apply-theme`, `POST /api/reload`, `POST /api/build` – existing AS3 live-sync/build flow.
+
+## Known limits (best effort)
+
+- Scaleform executes the embedded AVM2 bytecode (`DoABC`). This workbench does **not** run AS3; AS3-built document classes (`MenuMain`, `MenuInGame`) have an empty root timeline, and interactions are approximated by rendering the exported library views and compositing them manually. The scene view shows an explicit notice for document classes.
+- **Text**: embedded `DefineFont2/3` outlines are rendered as vector paths using Flash advance/ascent metrics and the field's HTML runs (per-run size, color, face, letter spacing, alignment, wrapping). Fields without embedded glyphs fall back to system fonts (`Arial`, `Agency FB`, `FZLanTingHei`, `Microsoft YaHei`).
+- Nine-slice regions use the placement's own scale; ancestor-scaled 9-slice sprites are stretched uniformly. Morph shapes render as bounds; filters/blend modes are recorded but not composited.
+- Atlases must be extracted from fastfiles by the user (pass `--images-dir` or `R1_UI_IMAGES`). Without them the layout, vector shapes, text and masks still render, with amber placeholders for bitmaps.
 
 ## Verification
 
 Run the automated unit and HTTP endpoint tests:
 
 ```powershell
-python -m unittest D:\r1-mod\tools\scaleform_preview\test_preview.py -v
+python -m unittest tools.scaleform_preview.test_preview -v
 ```
+
+## Private toolchain
+
+The AS3 sources and `.gfx` patcher are game-derived and are not part of this
+repository. Read-only inspection works with the retail `.gfx`; the live watch,
+**Export AS3** and **Build & Deploy** features need that private folder:
+
+```powershell
+$env:R1_PRIVATE_UI319 = 'D:\path\to\private\ui319'
+python tools/scaleform_preview/preview_server.py
+```
+
+`R1_PRIVATE_UI319` defaults to `<repo>\private\ui319`.

@@ -14,7 +14,8 @@ stats, and plays on private or LAN servers.
 > The 3.3.3.3 QA client once supported by this project is **legacy**: `r1xo.dll` still detects an unpacked QA
 > install when injected manually, but the launcher, backend flows and supported feature set target 3.19.26.22.
 
-**Status: release 2026.12.02, public testing branch.** Versions are release dates; see [CHANGELOG.md](CHANGELOG.md).
+**Status: 1.0.0, public testing branch.** Versions are SemVer 2.0.0 (`1.0.0`, pre-releases `1.0.0-dev.<build>`);
+see [CHANGELOG.md](CHANGELOG.md).
 The lobby, rooms and match start, store, daily challenges, friends, chat, unlocks, stats and FastDL work. The
 menu buttons that still have no backend (supply drops, crafting, theater, esports) are hidden by default
 (`ui_hide_unsupported=1`).
@@ -40,10 +41,13 @@ created, and no `CREATE_SUSPENDED` hold is used.
 ## Features
 
 - **Launcher** (`r1xo.exe`): settings window with profiles when started from Explorer, Steam or Proton (plain
-  Win32, Wine-friendly), command line otherwise (`--help`, `--profile`, `--set`, `--skip-intro`, ...). On launch it
-  prepares `dwauth.ini` / `stun.ini` / `iips.ini` / `cacert.pem` in the game folder (originals kept as `.orig`),
+  Win32, Wine-friendly), command line otherwise (`--help`, `--profile`, `--set`, `--skip-intro`, ...). The default
+  theme follows the r1xo site (matte charcoal, electric blue, the wordmark); the optional anon skin puts the
+  profile's character beside the controls. The main view sets the launch resolution, window mode and refresh rate.
+  On launch it
+  prepares `dwauth.ini` / `stun.ini` / `iips.ini` / `buildconfig.ini` / `cacert.pem` in the game folder (originals kept as `.orig`),
   starts the local backend, installs the `version.dll` proxy and starts the client.
-- **Console** (`` ` ``) with completion and history, and an ImGui overlay: version banner, stats panel (F7), server
+- **Console** (`` ` ``) with completion and history, and an ImGui overlay: version line, stats panel (F7), server
   browser (F6).
 - **Join and host**: server browser lists servers from a master; `cx_match <ip> [port] [password]` joins any
   compatible server; `cx_rcon` for admin commands. Custom game rooms start a `codoMP_319` on the room's map and
@@ -122,6 +126,7 @@ The defaults written on first run document each key; the ones that change behavi
 | `zm_game_server_319` | `ip:port` of a server set up for Zombies rooms |
 | `master` | server-list master (default `master.imaginary.network:20810`) |
 | `skip_intro`, `extra_args_319`, `english`, `ui_theme`, `ui_hide_unsupported` | launch flags and menu/UI options |
+| `video_resolution` / `video_window_mode` / `video_refresh` | launch-time video: `WxH`, `fullscreen`/`borderless`/`windowed`, and Hz (empty = the game's own settings) |
 
 The same file holds the mod's own settings (`max_fps`, `chat_to_server`, `disable_cef`, `gamepad`, ...), written
 by the `cx_` commands and by the launcher's "Edit r1-mod.ini" button.

@@ -94,8 +94,8 @@ class WebNoticeTests(unittest.TestCase):
             self.assertIn(text_, page)
         self.assertIn('imagePath', web)
         # versions on the page come from the data, not from the template
-        self.assertIn('"title": "r1xo 2026.12.02 — public testing branch"', page)
-        self.assertIn('"Release", "r1xo 2026.12.02 (public testing branch)"', page)
+        self.assertIn('"title": "r1xo 1.0.0 — public testing branch"', page)
+        self.assertIn('"Release", "r1xo 1.0.0 (public testing branch)"', page)
         self.assertIn('"channel": "Public Testing Branch"', page)
         self.assertIn('"game": "3.19.26.22"', page)
         self.assertNotIn('{release}', page)
@@ -111,17 +111,10 @@ class WebNoticeTests(unittest.TestCase):
         self.assertIn('"Source", "packaged release"', page)
         self.assertNotIn('"Source", "unknown"', page)
 
-    def test_release_label_follows_version_h(self):
-        from local_auth.motd import release_label
-        self.assertEqual(release_label('2026.11.11.3-dev', 'next@87988a1+dirty'), ('87988a1-dirty', 'next'))
-        self.assertEqual(release_label('2026.11.11.3-dev', 'main@abc1234'), ('abc1234', 'main'))
-        self.assertEqual(release_label('2026.11.11.3-dev', 'unknown'), ('2026.11.11.3-dev', None))
-        self.assertEqual(release_label('2026.12.02', 'main@abc1234'), ('2026.12.02', None))
-
     def test_release_version_comes_from_version_h(self):
         import re as _re
         from local_auth.motd import release_version
-        self.assertTrue(_re.match(r'^\d{4}\.\d{2}\.\d{2}', release_version()), release_version())
+        self.assertTrue(_re.match(r'^\d+\.\d+\.\d+$', release_version()), release_version())
 
     def test_page_data_cannot_close_the_script(self):
         from local_auth.motd import welcome_page

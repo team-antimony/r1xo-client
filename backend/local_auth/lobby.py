@@ -2,6 +2,8 @@
 from dataclasses import dataclass, field
 import hashlib
 import hmac
+import json
+import os
 from pathlib import Path
 import struct
 import time
@@ -10,6 +12,7 @@ from .rooms import (CHANNEL_SERVICE, CREATE_CHANNEL_TASK, SEND_MESSAGE_TASK, bui
                     start_countdown)
 from .storage import PUBLISHER_FILE_TASK, STORAGE_SERVICE, publisher_file_reply
 from .dwprofiles import GET_PUBLIC_INFOS_TASK, PROFILES_SERVICE, SET_PUBLIC_INFO_TASK, DwProfileStore
+from . import secure319
 
 ROOM_CHANNEL_BASE = 69420
 
@@ -27,8 +30,20 @@ ROOM_TEXT_TYPE_IDS = (2, 44)
 # Same session id as the 1.1.13 lobby, so the sh1x server's default codol_securityId matches.
 STARTGAME_SESSION_ID = bytes([70, 0, 0, 0, 0, 0, 0, 0])
 SECURITY_KEY_FILE = Path(__file__).resolve().parent.parent / 'state' / 'securitykey.bin'
-# 3.19 public profiles (classes, loadouts) kept per user, see dwprofiles.py.
-DW_PROFILES = DwProfileStore(Path(__file__).resolve().parent.parent / 'state' / 'dwprofiles')
+# 3.19 public profiles (classes, loadouts) kept per user, see dwprofiles.py. A fresh login can use a
+# local, untracked 3.19 profile record as its class seed; R1_PROFILE_SEED overrides the path.
+PUBLIC_PROFILE_SEED = Path(os.environ.get('R1_PROFILE_SEED')
+                           or Path(__file__).resolve().parent.parent.parent / 'data' / '319'
+                           / 'playerdata_seed.bin')
+DW_PROFILES = DwProfileStore(Path(__file__).resolve().parent.parent / 'state' / 'dwprofiles',
+                             seed_path=PUBLIC_PROFILE_SEED)
+# 3.19 secure playerdata (rank, unlock gates) served with 8/2, see secure319.py. The files are the game
+# server's own mpdata_s.<uid>, from the directory it gets as codol_profilePath; R1_SECURE_PROFILES points
+# this at a server home elsewhere.
+SECURE_PROFILES_DIR = Path(os.environ.get('R1_SECURE_PROFILES')
+                           or Path(__file__).resolve().parent.parent / 'state' / 'profiles')
+# The client's own mp/coMapList.csv and mp/unlockFlags.csv (data/319/tables, as catalog319.py reads them).
+TABLES_DIR = Path(__file__).resolve().parent.parent.parent / 'data' / '319' / 'tables'
 # 3.19 wallet, inventory and purchases (service 80), see store319.py; opened on first use
 STORE_319_PATH = Path(__file__).resolve().parent.parent / 'state' / 'store319.sqlite'
 _store_319 = None
@@ -361,10 +376,17 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                         generate[BROADCAST_NAME] = debug_broadcast
                     results, note = publisher_file_reply(args, root, generate=generate)
                     event('publisher_file_served', player=player.name, **note)
-                elif service == PROFILES_SERVICE and getattr(self, 'client_version', 210) == 220 and                         task in (GET_PUBLIC_INFOS_TASK, SET_PUBLIC_INFO_TASK):
+                elif service == PROFILES_SERVICE and getattr(self, 'client_version', 210) == 220 and \
+                        task in (GET_PUBLIC_INFOS_TASK, SET_PUBLIC_INFO_TASK, secure319.GET_SECURE_TASK):
                     if task == SET_PUBLIC_INFO_TASK:
                         note = DW_PROFILES.save(player.user_id, args)
                         event('profile_saved', player=player.name, **note)
+                    elif task == secure319.GET_SECURE_TASK:
+                        results, note = secure319.handle(args, player.user_id,
+                                                         profiles_dir=SECURE_PROFILES_DIR,
+                                                         tables_dir=TABLES_DIR,
+                                                         item_names=store_319().grant_item_names())
+                        event('secure_profile_served', player=player.name, **note)
                     else:
                         results, note = DW_PROFILES.results(args)
                         event('profile_served', player=player.name, **note)
@@ -588,14 +610,7 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 return (), []
             loaded = getattr(self, 'prepared', None) == (start['map'], start['gametype'])
             commands = mm.mmstart_commands(start, load_map=not loaded)
-            room_opts = getattr(self.server, 'custom_room_options', None) or {}
-            if room_opts:
-                if 'bots' in room_opts:
-                    commands.append('set scr_codol_bots %d' % int(room_opts['bots']))
-                if 'botfill' in room_opts:
-                    commands.append('set scr_codol_botfill %d' % int(room_opts['botfill']))
-                if room_opts.get('bot_difficulty') in ('recruit', 'regular', 'hardened', 'veteran'):
-                    commands.append('set sv_botDifficulty %s' % room_opts['bot_difficulty'])
+            commands.extend(room_option_commands(getattr(self.server, 'custom_room_options', None)))
             sent = [mm.send_rcon(match, rcon_password, line) for line in commands] if match else []
             event('match_start_applied', player=player.name, host='%s:%d' % match if match else None,
                   gametype=start['gametype'], map=start['map'], timelimit=start['timelimit'],
@@ -668,10 +683,12 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 # A PvE room (Zombie Siege) advertises map "any" and a mode crc no name matches, but names its
                 # playlist: Factory - Normal is 244, which plays zm_factory_sh / zm. Taken before the "whatever
                 # the server runs" fallback below, which sent a Zombie Siege room to the multiplayer server
-                # (live 2026-11-18). Only Zombies: the playlist's other modes are PvP ids, not script names.
+                # (live 2026-11-18). The same holds for a PvP room on a local-AI playlist (map "any", unknown
+                # mode crc): the playlist names its own script gametype, so resolve it for every mode a server
+                # can run; unsupported modes are refused further down as before.
                 picked = mm.playlist_choice(PUBLISHER_ROOT_319 / 'mp_playlists_shipRetail_release.info',
                                             room['playlist'])
-                if picked and picked[1] == 'zm':
+                if picked and picked[1] in mm.KNOWN_MODES:
                     map_name, mode = picked
                     event('room_playlist_resolved', player=player.name, playlist=room['playlist'],
                           map=map_name, mode=mode)
@@ -701,6 +718,23 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 # multiplayer server keeps its map and match
                 ip, port = zm_server
                 on_demand = False
+                # That server runs the map it was started with: an rcon `map` to another zm map wedges
+                # codoMP_319 (measured 2026-12-03), so never send one for a mismatch. A "Random Map" Zombie
+                # Siege room (map_crc 0xFFFFFFFF) plays what the server already runs; a room that named a
+                # different map gets no server instead of a map change that would hang it.
+                current = mm.query_status((ip, port)) or {}
+                server_map = current.get('mapname')
+                if not server_map:
+                    event('zm_server_unreachable', player=player.name, host='%s:%d' % (ip, port))
+                    raise RuntimeError('the ZM server %s:%d is not answering' % (ip, port))
+                if room.get('map_crc') == 0xFFFFFFFF:
+                    if server_map != map_name:
+                        event('zm_server_map_used', player=player.name, room_map=map_name, map=server_map)
+                    map_name, mode = server_map, current.get('g_gametype') or mode
+                elif server_map != map_name:
+                    event('zm_server_map_mismatch', player=player.name, host='%s:%d' % (ip, port),
+                          room_map=map_name, map=server_map)
+                    raise RuntimeError('the ZM server runs %s, the room picked %s' % (server_map, map_name))
             elif on_demand and zombies:
                 # the private-match launcher starts multiplayer servers only (mp zones and tables)
                 event('room_zombies_no_server', player=player.name, map=map_name, mode=mode)
@@ -936,6 +970,31 @@ def custom_games(server):
     return getattr(server, 'custom_games', None)
 
 
+def room_option_commands(opts):
+    """Server commands for the custom room menu's Advanced Options.
+
+    Shared by the StartGame path (mmstart) and by live updates to an already
+    running owned private / custom server, so both see the same settings.
+    """
+    commands = []
+    if not opts:
+        return commands
+    if 'cheats' in opts:
+        commands.append('set sv_cheats %d' % (1 if opts['cheats'] else 0))
+    if 'bots' in opts:
+        commands.append('set scr_codol_bots %d' % int(opts['bots']))
+    if 'botfill' in opts:
+        commands.append('set scr_codol_botfill %d' % int(opts['botfill']))
+    if opts.get('bot_difficulty') in ('recruit', 'regular', 'hardened', 'veteran'):
+        commands.append('set sv_botDifficulty %s' % opts['bot_difficulty'])
+    if 'legacy' in opts:
+        # one room switch, three server dvars (the admin-facing switch names)
+        legacy = 1 if opts['legacy'] else 0
+        for dvar in ('bg_legacyTimings', 'bg_legacyAnims', 'bg_legacyDoubleTap'):
+            commands.append('set %s %d' % (dvar, legacy))
+    return commands
+
+
 def rcon_password_for(server, server_addr, private=None):
     """The rcon password of server_addr: the custom game server's own, the devmap / host server's, or --game-server's."""
     custom = custom_games(server)
@@ -984,8 +1043,47 @@ def forward_chat(server, password, name, text, team):
         return False
 
 
+def load_room_options(path):
+    """The Advanced Options saved beside the profile database, or {} (unknown keys dropped)."""
+    if not path:
+        return {}
+    try:
+        raw = json.loads(Path(path).read_text('utf-8'))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    try:
+        opts = {}
+        for key in ('cheats', 'legacy'):
+            if key in raw:
+                opts[key] = 1 if int(raw[key]) else 0
+        for key in ('bots', 'botfill'):
+            if key in raw:
+                opts[key] = max(0, min(18, int(raw[key])))
+        if raw.get('bot_difficulty') in ('recruit', 'regular', 'hardened', 'veteran'):
+            opts['bot_difficulty'] = raw['bot_difficulty']
+        return opts
+    except (TypeError, ValueError):
+        return {}
+
+
+def save_room_options(path, opts):
+    """Persist the Advanced Options so a backend restart keeps the room's server settings."""
+    if not path or not opts:
+        return
+    try:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(p.suffix + '.tmp')
+        tmp.write_text(json.dumps(opts, sort_keys=True), 'utf-8')
+        tmp.replace(p)
+    except OSError:
+        pass
+
+
 def make_lobby_server(auth, *, port=3074, event=None, game_server=('127.0.0.1', 28960), join_password='',
-                      rcon_password='r1modlocal'):
+                      rcon_password='r1modlocal', options_path=None):
     """game_server: (ip, port) a room is sent to when its host starts the match; None = only
     startgame.trigger starts one. join_password: sent with getmatchkey when the trigger names none."""
     server = LobbyServer(('127.0.0.1', port), LobbyHandler)
@@ -994,5 +1092,7 @@ def make_lobby_server(auth, *, port=3074, event=None, game_server=('127.0.0.1', 
     server.join_password = join_password
     server.rcon_password = rcon_password
     server.event = event or (lambda *args, **kwargs: None)
+    server.room_options_path = options_path
+    server.custom_room_options = load_room_options(options_path)
     return server
 

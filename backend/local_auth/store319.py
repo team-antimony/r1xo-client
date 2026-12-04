@@ -14,12 +14,17 @@ state/store319_catalog.json exists, see catalog319.py):
 ITEM (client reader sub_B8D050): u32 item id, u32 quantity, u32 xp, blob data (empty), u32 expiry date-time
 (0xFFFFFFFF = never), i64 expiry duration (i64 max for permanent), u16 0, u32 0xFFFFFFFF, u8 0.
 
-State is kept per user in state/store319.sqlite and seeded on first use: every item the client's own
-mp/coMarketplaceItems.csv lists, owned and permanent, and SEED_WALLET in COD points (1) and coins (2), as Ember
-Forge does. Purchases price against state/store319_catalog.json (sku -> currency, price, items) when that file
-exists; without it every sku is unknown (8001), which is harmless because everything is already owned.
+State is kept per user in state/store319.sqlite and seeded on first use from the staged 3.19
+mp_coMarketplaceItems319.csv: every non-`wat` row (3,989 items) is owned and permanent, plus SEED_WALLET in
+COD points (1) and coins (2). `wat` attachments are not inventory-managed by default and the full 20,208-row
+table does not fit the client's one-reply limit. The seed policy has a version, so a change re-seeds existing
+users without deleting the database. Purchases price against state/store319_catalog.json (sku -> currency,
+price, items) when that file exists; without it every sku is unknown (8001), which is harmless because the
+granted items are already owned. `catalog319 --build` writes the storefront catalog.
 """
+from collections import namedtuple
 from contextlib import closing, contextmanager
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -35,6 +40,12 @@ WALLET_TASK, PURCHASE_TASK, INVENTORY_TASK, SUMMARY_TASK = 130, 154, 203, 230
 CATALOG_SKU_TASK, CATALOG_PRODUCT_TASK = 70, 107       # served only when state/store319_catalog.json exists
 SEED_WALLET = {1: 500000, 2: 500000}
 MAX_ITEM_ID = 0xFFFE
+# Inventory is the client's own item table filtered to things the loadout/store path owns.
+# `wat` attachments are not inventory-managed the same way and the full set would exceed the
+# client's one-reply limit; they stay out of the default seed.
+DEFAULT_GRANT_TYPES = frozenset(('wea', 'cat', 'equ', 'per', 'kis', 'itm', 'pcb', 'pct', 'pci', 'cha', 'bdg'))
+SEED_POLICY_VERSION = 1
+MarketRow = namedtuple('MarketRow', 'id name type group offer')
 MAX_REPLY = 0x7FFE3                # the client reads at most 0x80000 bytes; Ember Forge's limit with padding
 ERR_NOT_FOUND, ERR_INVALID, ERR_FUNDS = 8001, 8003, 8007
 
@@ -104,29 +115,88 @@ def read_values(args):
     return values
 
 
-def catalog_items(path=ITEMS_CSV):
-    """Item ids of the client's marketplace table (the inventory seed); [] when the table is not there."""
-    ids = []
+def marketplace_rows(path=ITEMS_CSV):
+    """The client's marketplace table as (id, name, type, group, offer) rows; [] when it is not there.
+
+    Column 7 is the client's offer flag: 0 marks default/non-purchasable rows (character defaults,
+    non-sold perks). It is not a validity or grant filter.
+    """
+    rows = []
     try:
         with open(path, encoding='utf-8', errors='replace') as f:
             for line in f:
-                head = line.split(',', 1)[0].strip()
-                if head.isdigit() and 0 < int(head) <= MAX_ITEM_ID:
-                    ids.append(int(head))
+                cells = line.rstrip('\r\n').split(',')
+                if not cells or not cells[0].strip().isdigit():
+                    continue
+                item_id = int(cells[0])
+                if not 0 < item_id <= MAX_ITEM_ID:
+                    continue
+                cells += [''] * 12
+                offer = True
+                if cells[6].strip():
+                    offer = cells[6].strip() != '0'
+                rows.append(MarketRow(item_id, cells[1].strip(), cells[2].strip().lower(),
+                                      cells[3].strip(), offer))
     except OSError:
         return []
-    return sorted(set(ids))
+    return rows
+
+
+def catalog_items(path=ITEMS_CSV):
+    """Item ids of the client's marketplace table (all rows); [] when the table is not there."""
+    return sorted({row.id for row in marketplace_rows(path)})
+
+
+def grant_items(path=ITEMS_CSV, grant_types=DEFAULT_GRANT_TYPES):
+    """Item ids the backend owns by default (all non-`wat` rows)."""
+    return sorted(row.id for row in marketplace_rows(path) if row.type in grant_types)
+
+
+def grant_item_rows(path=ITEMS_CSV, grant_types=DEFAULT_GRANT_TYPES):
+    """The rows behind grant_items(), for secure item-gate stamping and catalog generation."""
+    return [row for row in marketplace_rows(path) if row.type in grant_types]
+
+
+def wat_items_for_weapons(path=ITEMS_CSV, weapon_ids=()):
+    """Targeted `wat` rows for the named base weapons.
+
+    The 3.19 table has no parent id on a `wat` row; the attachment/camo name ends in the
+    weapon's internal base (`red_rmrm4`, `muz_slnc45smgvector`). This is a conservative
+    name-suffix policy, not a full attachment table. It is used only when the caller asks
+    for specific weapons, never as the default mass grant.
+    """
+    rows = marketplace_rows(path)
+    by_id = {row.id: row for row in rows if row.type == 'wea'}
+    selected = {}
+    for weapon_id in weapon_ids or ():
+        weapon = by_id.get(int(weapon_id))
+        if weapon is None or not weapon.name:
+            continue
+        base = weapon.name[:-3] if weapon.name.endswith('_mp') else weapon.name
+        if not base:
+            continue
+        for row in rows:
+            if row.type == 'wat' and (row.name.endswith(base) or row.name.endswith('_' + base)):
+                selected[row.id] = row
+    return [selected[item_id] for item_id in sorted(selected)]
 
 
 class Store319:
-    def __init__(self, path, *, items_csv=ITEMS_CSV, catalog_path=None, seed_wallet=None, persistent=False):
+    def __init__(self, path, *, items_csv=ITEMS_CSV, catalog_path=None, seed_wallet=None,
+                 grant_types=None, wat_weapons=(), seed_policy_version=SEED_POLICY_VERSION,
+                 persistent=False):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.items_csv = Path(items_csv)
         self.catalog_path = Path(catalog_path) if catalog_path else self.path.parent / 'store319_catalog.json'
         self.seed_wallet = dict(SEED_WALLET if seed_wallet is None else seed_wallet)
+        self.grant_types = frozenset(DEFAULT_GRANT_TYPES if grant_types is None else grant_types)
+        self.wat_weapons = tuple(int(item) for item in wat_weapons or ())
+        self.seed_policy_version = int(seed_policy_version)
         self.lock = threading.Lock()
         self._seed_items = None
+        self._seed_policy_cached = None
+        self._grant_rows = None
         self._catalog_key = None
         self._catalog_cache = {}
         self._conn = None
@@ -138,6 +208,7 @@ class Store319:
             with conn:
                 conn.executescript(
                     'CREATE TABLE IF NOT EXISTS seeded (user_id INTEGER PRIMARY KEY);'
+                    'CREATE TABLE IF NOT EXISTS seed_policy (user_id INTEGER PRIMARY KEY, version INTEGER NOT NULL);'
                     'CREATE TABLE IF NOT EXISTS wallet (user_id INTEGER, currency_id INTEGER, balance INTEGER NOT NULL,'
                     ' PRIMARY KEY (user_id, currency_id));'
                     'CREATE TABLE IF NOT EXISTS inventory (user_id INTEGER, item_id INTEGER, quantity INTEGER NOT NULL,'
@@ -177,16 +248,50 @@ class Store319:
             pass
 
     # ---------- state ----------
+    def _effective_policy_version(self):
+        """The stored seed version: wat targeting is part of the policy."""
+        if not self.wat_weapons:
+            return self.seed_policy_version
+        material = ('%d|%s' % (self.seed_policy_version, ','.join(map(str, self.wat_weapons)))).encode()
+        return int(hashlib.sha1(material).hexdigest()[:15], 16)
+
     def _seed(self, conn, user_id):
-        if conn.execute('SELECT 1 FROM seeded WHERE user_id = ?', (user_id,)).fetchone():
+        """Seed the wallet and the curated inventory once per seed-policy version.
+
+        A policy change re-seeds existing users instead of requiring the database to be deleted.
+        Rows already present (including purchases) are left alone.
+        """
+        version = self._effective_policy_version()
+        row = conn.execute('SELECT version FROM seed_policy WHERE user_id = ?', (user_id,)).fetchone()
+        if row is not None and row[0] == version:
             return
-        if self._seed_items is None:
-            self._seed_items = catalog_items(self.items_csv)
+        if self._seed_items is None or self._seed_policy_cached != version:
+            items = set(grant_items(self.items_csv, self.grant_types))
+            items.update(row.id for row in wat_items_for_weapons(self.items_csv, self.wat_weapons))
+            self._seed_items = sorted(items)
+            self._seed_policy_cached = version
         conn.executemany('INSERT OR IGNORE INTO wallet VALUES (?, ?, ?)',
                          [(user_id, c, b) for c, b in sorted(self.seed_wallet.items())])
         conn.executemany('INSERT OR IGNORE INTO inventory VALUES (?, ?, 1, 0, NULL)',
                          [(user_id, i) for i in self._seed_items])
-        conn.execute('INSERT INTO seeded VALUES (?)', (user_id,))
+        conn.execute('INSERT OR REPLACE INTO seed_policy VALUES (?, ?)',
+                     (user_id, version))
+        conn.execute('INSERT OR IGNORE INTO seeded VALUES (?)', (user_id,))
+
+    def grant_item_rows(self):
+        """The marketplace rows the inventory seed owns, cached for secure item-gate stamping."""
+        if self._grant_rows is None:
+            rows = grant_item_rows(self.items_csv, self.grant_types)
+            if self.wat_weapons:
+                known = {row.id for row in rows}
+                rows += [row for row in wat_items_for_weapons(self.items_csv, self.wat_weapons)
+                         if row.id not in known]
+            self._grant_rows = rows
+        return self._grant_rows
+
+    def grant_item_names(self):
+        """Internal names of the seeded items, used to derive `uf_<name>_rank` gates."""
+        return [row.name for row in self.grant_item_rows() if row.name]
 
     def wallet(self, user_id):
         with self.lock, self._use_conn() as conn:
@@ -271,24 +376,30 @@ class Store319:
         if task == INVENTORY_TASK:
             prefix = w_u64(user_id) + w_str('')
             records = [prefix + item_record(i, q, x, e, now) for i, q, x, e in self.inventory(user_id, now)]
-            records = self._fit(task, transaction_id, records)
-            return build_task_reply(task, transaction_id, results=tuple(records))[1], {'items': len(records)}
+            records, dropped = self._fit(task, transaction_id, records)
+            note = {'items': len(records)}
+            if dropped:
+                note['dropped'] = dropped
+            return build_task_reply(task, transaction_id, results=tuple(records))[1], note
         if task == SUMMARY_TASK:
             wallet = self.wallet(user_id)[:10]
             wallet_bytes = b''.join(w_u8(c) + w_u32(b) for c, b in wallet)
             prefix = w_u64(user_id) + w_str('') + w_u32(len(wallet)) + wallet_bytes
             budget = MAX_REPLY - 64 - len(prefix) - 8  # 8 bytes = item count u32 + trailing u32(0)
+            inventory = self.inventory(user_id, now)
             kept = []
             used = 0
-            for i, q, x, e in self.inventory(user_id, now):
+            for i, q, x, e in inventory:
                 rec = item_record(i, q, x, e, now)
                 if used + len(rec) >= budget:
                     break
                 kept.append(rec)
                 used += len(rec)
             record = prefix + w_u32(len(kept)) + b''.join(kept) + w_u32(0)
-            return (build_task_reply(task, transaction_id, results=(record,))[1],
-                    {'currencies': len(wallet), 'items': len(kept)})
+            note = {'currencies': len(wallet), 'items': len(kept)}
+            if len(kept) < len(inventory):
+                note['dropped'] = len(inventory) - len(kept)
+            return (build_task_reply(task, transaction_id, results=(record,))[1], note)
         if task == PURCHASE_TASK:
             try:
                 values = read_values(args)
@@ -306,10 +417,11 @@ class Store319:
         return None
 
     def _catalog_reply(self, task, args, transaction_id):
-        """SKU (70) and product (107) lists from state/store319_catalog.json; None (empty fallback) without it.
+        """SKU (70) and product (107) pages from state/store319_catalog.json; None without it.
 
-        The request's page number was not traced, so the whole list goes out in one reply, cut to stay under the
-        page size so the client does not ask for a second page."""
+        The 3.19 task 70 builder serializes page number and page size; its completion callback
+        asks the next page while the returned count equals the page size. The shop is paged, not
+        capped; the reply carries the total for the client's own bookkeeping."""
         from . import catalog319
         skus = self.catalog()
         if not skus:
@@ -318,12 +430,17 @@ class Store319:
             values = read_values(args)
         except (ValueError, IndexError):
             values = []
-        limit = max(catalog319.page_size(values) - 1, 0)
+        page, size = catalog319.page_fields(values)
         if task == CATALOG_SKU_TASK:
-            records = catalog319.sku_records(skus)[:limit]
+            all_records = catalog319.sku_records(skus)
         else:
-            records = []                      # products stay empty until their meaning is known
-        return catalog319.reply_body(task, transaction_id, records), {'catalog': len(records)}
+            all_records = []                  # products stay empty until their meaning is known
+        start = max((page - 1) * size, 0)
+        records = all_records[start:start + size]
+        note = {'catalog': len(records), 'catalog_total': len(all_records), 'page': page,
+                'page_size': size}
+        return catalog319.reply_body(task, transaction_id, records,
+                                     total=len(all_records) if records else None), note
 
     @staticmethod
     def error_reply(task, transaction_id, error):
@@ -332,8 +449,14 @@ class Store319:
 
     @staticmethod
     def _fit(task, transaction_id, records):
-        """Drop records from the end until the reply stays under the client's limit."""
+        """Drop records from the end until the reply stays under the client's limit.
+
+        Returns (records, dropped). Callers put `dropped` in the log note so a policy that no
+        longer fits is visible instead of silently losing items.
+        """
         size = 30 + sum(len(r) for r in records)
+        dropped = 0
         while records and size + 20 >= MAX_REPLY:
             size -= len(records.pop())
-        return records
+            dropped += 1
+        return records, dropped

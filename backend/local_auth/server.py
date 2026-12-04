@@ -238,7 +238,8 @@ def main():
                              'the server is this player\'s own and a room start loads the room\'s map on it')
     parser.add_argument('--zm-game-server', default=None,
                         help='3.19 client: ip:port of a codoMP_319 set up for Zombies; a room on gametype zm or a '
-                             'zm_* map is sent there instead of --game-server (unset = all rooms to --game-server)')
+                             'zm_* map is sent there instead of --game-server (unset, "none" or "auto" = all rooms '
+                             'to --game-server)')
     parser.add_argument('--room-autostart', type=float, default=None,
                         help='3.19 client: send a new room to --game-server this many seconds after the room is '
                              'made (its own Ready countdown never reaches the backend); unset = off')
@@ -265,6 +266,12 @@ def main():
     parser.add_argument('--verbose-log', action='store_true',
                         help='Keep full RPC hex payloads (args_hex/reply_hex) in local-auth.jsonl')
     args = parser.parse_args()
+    zm_game_server = None
+    if args.zm_game_server and args.zm_game_server.strip().lower() not in ('auto', 'none'):
+        zm_host, sep, zm_port = args.zm_game_server.strip().rpartition(':')
+        if not sep or not zm_host or not zm_port.isdigit() or not 0 < int(zm_port) < 65536:
+            parser.error('--zm-game-server needs ip:port (or "auto"/"none" for no dedicated Zombies server)')
+        zm_game_server = (zm_host, int(zm_port))
     try:
         player = ProfileStore(args.database).get_or_create(args.player, args.account, adopt_name=args.adopt_name)
     except (ValueError, TypeError) as exc:
@@ -309,8 +316,9 @@ def main():
             if args.game_server.lower() not in ('none', 'auto'):
                 host, _, game_port = args.game_server.rpartition(':')
                 game_server = (host, int(game_port))
+            options_path = args.database.with_name(args.database.stem + '.room_options.json')
             lobby = make_lobby_server(server, port=args.lobby_port, event=event, game_server=game_server,
-                                      join_password=args.join_password)
+                                      join_password=args.join_password, options_path=options_path)
             if args.game_server.lower() == 'auto':
                 from .custom_server import CustomGameServers, find_launcher
                 launcher = find_launcher(args.custom_game_launcher, args.custom_game_dir)
@@ -324,9 +332,8 @@ def main():
                       atlas=args.atlas)
             lobby.room_autostart = args.room_autostart
             lobby.prepare_game_server = not args.shared_game_server
-            if args.zm_game_server:
-                zm_host, _, zm_port = args.zm_game_server.rpartition(':')
-                lobby.zm_game_server = (zm_host, int(zm_port))
+            if zm_game_server is not None:
+                lobby.zm_game_server = zm_game_server
             lobby_thread = threading.Thread(target=lobby.serve_forever, daemon=True)
             lobby_thread.start()
             event('lobby_listening', endpoint=f'127.0.0.1:{args.lobby_port}')
@@ -362,10 +369,11 @@ def main():
         if lobby is not None:
             if getattr(lobby, 'custom_games', None) is not None:
                 lobby.custom_games.close()
-            lobby.shutdown()
-            lobby.server_close()
-            if lobby_thread is not None:
+            if lobby_thread is not None and lobby_thread.is_alive():
+                # shutdown() waits for the serve_forever() thread; it would deadlock if that thread never started
+                lobby.shutdown()
                 lobby_thread.join(3)
+            lobby.server_close()
         log_writer.close()
 
 

@@ -324,14 +324,25 @@ class ControlHandler(socketserver.StreamRequestHandler):
                 cheats = 1 if int(request.get('cheats', 0)) != 0 else 0
                 bots = max(0, min(18, int(request.get('bots', 0))))
                 botfill = max(0, min(18, int(request.get('botfill', 0))))
+                legacy = 1 if int(request.get('legacy', 0)) != 0 else 0
             except (TypeError, ValueError):
                 return self.send({'state': 'failed', 'reason': 'bad numeric room option'})
             diff = str(request.get('bot_difficulty', 'regular')).lower()
             if diff not in ('recruit', 'regular', 'hardened', 'veteran'):
                 diff = 'regular'
             opts = {'cheats': cheats, 'bots': bots, 'botfill': botfill, 'bot_difficulty': diff}
+            # older clients send no legacy field: leave the server's own setting alone
+            if 'legacy' in request:
+                opts['legacy'] = legacy
             lobby.custom_room_options = opts
+            from .lobby import save_room_options
+            save_room_options(getattr(lobby, 'room_options_path', None), opts)
             control.event('room_options', source='control', **opts)
+            target, applied = _apply_room_options(lobby, opts)
+            if target:
+                control.event('room_options_applied', source='control',
+                              target='%s:%d' % target, applied=applied, **opts)
+                return self.send(dict(opts, state='set', target='%s:%d' % target, applied=applied))
             return self.send(dict(opts, state='set'))
         if op not in ('join', 'host_private', 'custom_game') or lobby is None:
             return self.send({'state': 'failed', 'reason': 'unknown op' if lobby else 'no lobby in this backend'})
@@ -374,6 +385,37 @@ class ControlHandler(socketserver.StreamRequestHandler):
 class ControlServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = False
     daemon_threads = True
+
+
+def _apply_room_options(lobby, opts):
+    """Send the Advanced Options to an owned server that is already running.
+
+    The room's own server may exist before its StartGame (a devmap / host
+    private server, or an on-demand custom server). Settings changed after the
+    server started must not wait for the next match. Returns (address, sent
+    command count), or (None, 0) when no owned server is up.
+    """
+    from . import matchmaking319 as mm
+    from .lobby import custom_games, room_option_commands, rcon_password_for
+    lock = getattr(lobby, 'private_lock', None)
+    record = getattr(lobby, 'private_record', None)
+    if lock is not None:
+        with lock:
+            record = dict(record) if record else None
+    target = password = None
+    if record and record.get('active'):
+        target, password = tuple(record['server']), record.get('password') or ''
+    else:
+        custom = custom_games(lobby)
+        addr = getattr(custom, 'addr', None) if custom is not None else None
+        if addr:
+            target = tuple(addr)
+            password = rcon_password_for(lobby, target)
+    if not target:
+        return None, 0
+    commands = room_option_commands(opts)
+    sent = sum(1 for line in commands if mm.send_rcon(target, password, line))
+    return target, sent
 
 
 def make_control_server(lobby, *, port=DEFAULT_PORT, event=None, runner_options=None):

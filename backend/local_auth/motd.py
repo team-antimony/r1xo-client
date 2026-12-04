@@ -86,7 +86,7 @@ ON_DEMAND = 'on demand'
 # Note: internal compatibility paths/keys (r1-mod.ini, r1-mod_binds.txt, r1_english.txt, r1_draw*) stay unchanged.
 PRODUCT = 'r1xo'
 CHANNEL = 'Public Testing Branch'
-DEFAULT_RELEASE = '2026.12.02'
+DEFAULT_RELEASE = '1.0.0'
 
 
 def debug_rows(*, player, client_version, game_server, version, server_info, now):
@@ -314,24 +314,19 @@ GAME_BUILD = GAME_BUILDS[220][1]      # kept for callers that predate game_build
 
 
 def release_version(path=VERSION_H):
-    """R1_VERSION from src/common/version.h, or DEFAULT_RELEASE in packaged builds without source headers."""
+    """The base SemVer (MAJOR.MINOR.PATCH) from src/common/version.h, or DEFAULT_RELEASE in packaged builds
+    without source headers. The exact build (its -dev/-ptb suffix and counter) is the client's banner."""
     try:
-        match = re.search(r'#define\s+R1_VERSION\s+"([^"]+)"', Path(path).read_text(encoding='utf-8'))
+        text = Path(path).read_text(encoding='utf-8')
     except OSError:
         return DEFAULT_RELEASE
-    return match.group(1) if match else DEFAULT_RELEASE
-
-
-def release_label(release, version):
-    """What the page calls this build, by the rule of version.h's R1_VERSION_LONG: a release shows its date
-    (R1_VERSION), a dev build (R1_VERSION ending in -dev) shows the git commit as premake's R1_GIT writes it,
-    '<short commit>[-dirty]', so the page, the banner, the console title and the launcher all say the same.
-    `version` is repo_version()'s '<branch>@<commit>[+dirty]'; without a commit the date stays.
-    -> (label, branch or None)"""
-    if not release.endswith('-dev') or '@' not in version:
-        return release, None
-    branch, _, commit = version.partition('@')
-    return commit.replace('+dirty', '-dirty'), branch
+    parts = []
+    for key in ('MAJOR', 'MINOR', 'PATCH'):
+        match = re.search(r'#define\s+R1_VERSION_%s\s+(\d+)' % key, text)
+        if not match:
+            return DEFAULT_RELEASE
+        parts.append(match.group(1))
+    return '.'.join(parts)
 
 
 def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0, news=NEWS, tips=TIPS,
@@ -339,12 +334,11 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
     """The welcome page (motd_page.html, written for the panel's Chromium 49) filled with this session. Every
     version, build and channel string on the page comes from here (none is written in the HTML)."""
     server = server_status(game_server, server_info)
-    release, branch = release_label(release or release_version(), version)
+    release = release or release_version()
     game_short, game_long = game_build(client_version)
     fields = {'release': release, 'channel': channel, 'channel_lower': channel.lower(),
               'channel_upper': channel.upper(), 'game': game_short, 'product': PRODUCT}
-    source_row = (['Branch', branch] if branch else
-                  ['Source', 'packaged release' if version == 'unknown' else version])
+    source_row = ['Source', 'packaged release' if version == 'unknown' else version]
     info = [['Release', '%s %s (%s)' % (PRODUCT, release, channel.lower())],
             source_row,
             ['Game build', game_long],
@@ -360,7 +354,7 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
         }
         for m in (menus or ()) if m.get('items')
     ]
-    source_foot = branch or ('packaged' if version == 'unknown' else version)
+    source_foot = 'packaged' if version == 'unknown' else version
     data = {'name': name, 'server': server, 'info': info, 'uptime': int(uptime),
             'product': PRODUCT, 'release': release, 'channel': channel, 'game': game_short,
             'text': {k: fill(v, fields) for k, v in PAGE_TEXT.items()},

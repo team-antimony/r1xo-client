@@ -58,7 +58,7 @@ class Catalog319Tests(unittest.TestCase):
     def test_sku_reply_counts_and_total(self):
         with tempfile.TemporaryDirectory() as tmp:
             s = make_store(tmp, {'90100': {'items': [{'item_id': 100}]}, '90200': {'items': [{'item_id': 200}]}})
-            body, note = s.handle(70, bytes([8]) + struct.pack('<I', 100) + bytes([8]) + struct.pack('<I', 1) + b'\x00',
+            body, note = s.handle(70, bytes([8]) + struct.pack('<I', 1) + bytes([8]) + struct.pack('<I', 100) + b'\x00',
                                   user_id=USER, transaction_id=TXN)
         self.assertEqual(note['catalog'], 2)
         head = bytes([10]) + struct.pack('<Q', TXN) + bytes([8, 0, 0, 0, 0, 3, 70, 8]) + struct.pack('<I', 2)
@@ -69,8 +69,9 @@ class Catalog319Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             skus = {str(i): {'items': [{'item_id': 100}]} for i in range(1, 11)}
             s = make_store(tmp, skus)
-            _, note = s.handle(70, bytes([8]) + struct.pack('<I', 5) + b'\x00', user_id=USER, transaction_id=TXN)
-        self.assertEqual(note['catalog'], 4)
+            _, note = s.handle(70, bytes([8]) + struct.pack('<I', 1) + bytes([8]) + struct.pack('<I', 5) + b'\x00',
+                              user_id=USER, transaction_id=TXN)
+        self.assertEqual(note['catalog'], 5)
 
     def test_products_stay_empty(self):
         with tempfile.TemporaryDirectory() as tmp:

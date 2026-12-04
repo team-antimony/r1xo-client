@@ -24,13 +24,26 @@ workspace "r1-mod"
 		local root = _MAIN_SCRIPT_DIR
 		local id = os.outputof('git -C "' .. root .. '" rev-parse --short HEAD 2>nul')
 		local git_line = ""
+		local dirty = false
 		if id and id:match("^%x+$") then
-			local dirty = os.outputof('git -C "' .. root .. '" status --porcelain --untracked-files=no 2>nul')
-			if dirty and #dirty > 0 then
+			local changes = os.outputof('git -C "' .. root .. '" status --porcelain --untracked-files=no 2>nul')
+			dirty = changes ~= nil and #changes > 0
+			if dirty then
 				id = id .. "-dirty"
 			end
 			git_line = '#define R1_GIT "' .. id .. '"\n'
 		end
+		-- SemVer (src/common/version.h): a clean vMAJOR.MINOR.PATCH tag or an
+		-- explicit R1_RELEASE=1 build is a release; every other build is the
+		-- public testing branch (branch name holds "ptb") or dev.
+		local branch = os.outputof('git -C "' .. root .. '" rev-parse --abbrev-ref HEAD 2>nul') or ""
+		branch = branch:gsub("%s+$", "")
+		local tag = os.outputof('git -C "' .. root .. '" describe --exact-match --tags HEAD 2>nul') or ""
+		tag = tag:gsub("%s+$", "")
+		local explicit = os.getenv("R1_RELEASE")
+		local release = not dirty and ((explicit ~= nil and explicit ~= "" and explicit ~= "0") or
+		                               tag:match("^v%d+%.%d+%.%d+$") ~= nil)
+		local channel = branch:match("ptb") and "ptb" or "dev"
 		local numfile = root .. "/build/build_num.txt"
 		local n = tonumber((io.readfile(numfile) or ""):match("%d+")) or 0
 		n = n + 1
@@ -39,6 +52,11 @@ workspace "r1-mod"
 		local stamp_h = git_line
 			.. '#define R1_BUILD_NUM "' .. n .. '"\n'
 			.. '#define R1_STAMP "' .. os.date("%a %b %d %Y %I:%M:%S%p") .. '"\n'
+		if release then
+			stamp_h = stamp_h .. '#define R1_RELEASE 1\n'
+		else
+			stamp_h = stamp_h .. '#define R1_CHANNEL "' .. channel .. '"\n'
+		end
 		io.writefile(root .. "/build/r1_stamp.h", stamp_h)
 	end
 

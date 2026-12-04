@@ -50,6 +50,22 @@
     titleText: "MULTIPLAYER",
     bladeRows: null,
     pills: null,
+    scene: null,
+    sceneSymbol: null,
+    sceneVariant: 0,
+    sceneDepth: 10,
+    scenePlaying: false,
+    sceneTime: 0,
+    sceneFrameOffset: 0,
+    sceneOverrides: {},
+    sceneSel: null,
+    sceneError: "",
+    snapPx: true,
+    snapGrid: false,
+    mode: "inspect",
+    camera: { zoom: 1, panX: 0, panY: 0 },
+    atlas: { external: {}, subImages: {} },
+    projectName: null,
   };
 
   function fontSpec(size, weight = "") {
@@ -72,11 +88,21 @@
   let mouse = { x: -1, y: -1 };
   let hitRegions = [];
   let hoveredRegion = null;
+  let suppressHits = false;
   let challengesOpen = false;
   let activeSymbol = null;
   let activeTree = null;
   let watchSig = "";
+  let viewTransform = { scale: 1, ox: 0, oy: 0 };
+  let dragState = null;
+  let resizeState = null;
+  let spaceDown = false;
+  let atlasTarget = null;
+  let undoStack = [];
+  let redoStack = [];
+  let outlinerRows = [];
   const imageCache = new Map();
+  const glyphPathCache = new Map();
 
   const MOCK_SERVERS = [
     { name: "r1xo US-East TDM 24/7", map: "mp_nuked", mode: "war", ply: "8/12", ping: "24 ms", addr: "127.0.0.1:28962" },
@@ -101,6 +127,44 @@
 
   function isHover(x, y, w, h) {
     return mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
+  }
+
+  function snapValue(v) {
+    if (cfg.snapGrid) return Math.round(v / 43) * 43;
+    if (cfg.snapPx) return Math.round(v);
+    return v;
+  }
+
+  function selectionRect() {
+    if (!cfg.sceneSel) return null;
+    const exact = hitRegions.find((r) => r.scenePath === cfg.sceneSel.path);
+    if (exact) return exact;
+    const prefix = cfg.sceneSel.path + ".";
+    const kids = hitRegions.filter((r) => r.scenePath.startsWith(prefix));
+    if (!kids.length) return null;
+    return {
+      x: Math.min(...kids.map((r) => r.x)),
+      y: Math.min(...kids.map((r) => r.y)),
+      w: Math.max(...kids.map((r) => r.x + r.w)) - Math.min(...kids.map((r) => r.x)),
+      h: Math.max(...kids.map((r) => r.y + r.h)) - Math.min(...kids.map((r) => r.y)),
+    };
+  }
+
+  function selectionCorners(rect) {
+    return {
+      nw: [rect.x, rect.y],
+      ne: [rect.x + rect.w, rect.y],
+      sw: [rect.x, rect.y + rect.h],
+      se: [rect.x + rect.w, rect.y + rect.h],
+    };
+  }
+
+  function cornerAt(mx, my, rect) {
+    if (!rect) return null;
+    for (const [name, [x, y]] of Object.entries(selectionCorners(rect))) {
+      if (Math.abs(mx - x) <= 9 && Math.abs(my - y) <= 9) return name;
+    }
+    return null;
   }
 
   function drawBackdrop() {
@@ -535,7 +599,7 @@
   function drawAdvancedOptions() {
     ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
     ctx.fillRect(0, 0, 1920, 1080);
-    const px = 517, py = 120, pw = 885, ph = 820;
+    const px = 517, py = 130, pw = 885, ph = 820;
     ctx.fillStyle = "#0e1620";
     ctx.strokeStyle = "#3a8bd6";
     ctx.fillRect(px, py, pw, ph);
@@ -559,6 +623,7 @@
       ["Bot Count", "6  (scr_codol_bots)", true],
       ["Bot Auto-Fill", "Fill to 8  (scr_codol_botfill)", true],
       ["Bot Difficulty", "Hardened  (sv_botDifficulty)", true],
+      ["Legacy Weapon Feel (MW2)", "Off  (bg_legacyTimings/Anims/DoubleTap)", true],
     ];
     rows.forEach(([k, v, custom], i) => {
       const ry = py + 140 + i * 50;
@@ -639,6 +704,1558 @@
     entry.img.src = `/api/image?name=${encodeURIComponent(fileName)}`;
     imageCache.set(fileName, entry);
     return entry;
+  }
+
+  // ---------------------------------------------------------------------
+  // Real .gfx scene renderer (shape paths, text, atlases, masks, timelines)
+  // ---------------------------------------------------------------------
+  function hexToRgb(hex) {
+    const h = (hex || "#FFFFFF").replace("#", "");
+    const n = parseInt(h, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function clamp255(v) {
+    return Math.max(0, Math.min(255, Math.round(v)));
+  }
+
+  function colorStr(c, cx, alpha = 1) {
+    if (!c) return "rgba(0,0,0,0)";
+    let r = c[0], g = c[1], b = c[2];
+    let a = (c[3] === undefined ? 255 : c[3]) / 255;
+    if (cx) {
+      r = r * cx[0] + cx[4];
+      g = g * cx[1] + cx[5];
+      b = b * cx[2] + cx[6];
+      a = a * cx[3] + cx[7] / 255;
+    }
+    return `rgba(${clamp255(r)},${clamp255(g)},${clamp255(b)},${Math.max(0, Math.min(1, a * alpha))})`;
+  }
+
+  function cxAlpha(cx) {
+    return cx ? Math.max(0, Math.min(1, cx[3] + cx[7] / 255)) : 1;
+  }
+
+  function matMul(a, b) {
+    return [
+      a[0] * b[0] + a[2] * b[1],
+      a[1] * b[0] + a[3] * b[1],
+      a[0] * b[2] + a[2] * b[3],
+      a[1] * b[2] + a[3] * b[3],
+      a[0] * b[4] + a[2] * b[5] + a[4],
+      a[1] * b[4] + a[3] * b[5] + a[5],
+    ];
+  }
+
+  function sceneFrameIndex(frameObj, clock) {
+    const count = Math.max(1, (frameObj.frames || []).length);
+    if (!cfg.scenePlaying) return ((cfg.sceneFrameOffset | 0) % count + count) % count;
+    const fps = (cfg.scene && cfg.scene.stage && cfg.scene.stage.fps) || 30;
+    return Math.floor(clock * fps) % count;
+  }
+
+  function addSubpath(path, cmds) {
+    for (const c of cmds) {
+      if (c[0] === 0) path.moveTo(c[1], c[2]);
+      else if (c[0] === 1) path.lineTo(c[1], c[2]);
+      else if (c[0] === 2) path.quadraticCurveTo(c[1], c[2], c[3], c[4]);
+    }
+    path.closePath();
+  }
+
+  function sceneImageById(id) {
+    const images = (cfg.scene && cfg.scene.images) || {};
+    if (images[id]) return images[id];
+    for (const key of Object.keys(images)) {
+      if ((parseInt(key, 10) & 0xFFFF) === id) return images[key];
+    }
+    return null;
+  }
+
+  function sceneExternalIdForLow(low) {
+    const images = (cfg.scene && cfg.scene.images) || {};
+    if (images[low]) return low;
+    for (const key of Object.keys(images)) {
+      if ((parseInt(key, 10) & 0xFFFF) === low) return parseInt(key, 10);
+    }
+    return low;
+  }
+
+  function atlasFileFor(externalId, lowId, fallback) {
+    const ext = (cfg.atlas && cfg.atlas.external) || {};
+    return ext[String(externalId)] || ext[String(lowId)] || fallback;
+  }
+
+  function atlasRectFor(subId, fallback) {
+    const rects = (cfg.atlas && cfg.atlas.subImages) || {};
+    return rects[String(subId)] || fallback;
+  }
+
+  function fillPaint(style, node, cx) {
+    if (!style) return null;
+    if (style.kind === "solid") return colorStr(style.color, cx);
+    if (style.kind === "linear" || style.kind === "radial" || style.kind === "focal") {
+      const stops = (style.gradient && style.gradient.stops) || [];
+      const m = style.matrix || [1, 0, 0, 1, 0, 0];
+      let g;
+      if (style.kind === "linear") {
+        g = ctx.createLinearGradient(m[4], m[5], m[4] + m[0], m[5] + m[1]);
+      } else {
+        const b = node.bounds || [0, 0, 100, 100];
+        const r = Math.max(1, Math.hypot(b[2] - b[0], b[3] - b[1]) / 2);
+        g = ctx.createRadialGradient(m[4], m[5], 0, m[4], m[5], r);
+      }
+      for (const s of stops) {
+        g.addColorStop(Math.max(0, Math.min(1, s[0] / 255)), colorStr([s[1], s[2], s[3], s[4]], cx));
+      }
+      return g;
+    }
+    if (style.kind === "bitmap") {
+      const scene = cfg.scene || {};
+      let imageId = style.imageId;
+      let rect = null;
+      let subId = null;
+      const si = scene.subImages && scene.subImages[imageId];
+      if (si) {
+        subId = imageId;
+        rect = atlasRectFor(subId, si.rect);
+        imageId = si.imageId;
+      }
+      const img = sceneImageById(imageId);
+      const file = atlasFileFor(sceneExternalIdForLow(imageId), imageId, img && img.fileName);
+      const entry = file && getAtlasImg(file);
+      if (entry && entry.ready) {
+        try {
+          const pattern = ctx.createPattern(entry.img, style.repeat ? "repeat" : "no-repeat");
+          const m = style.matrix || [1, 0, 0, 1, 0, 0];
+          if (rect && pattern.setTransform && typeof DOMMatrix !== "undefined") {
+            pattern.setTransform(new DOMMatrix([
+              m[0], m[1], m[2], m[3],
+              m[4] - (rect[0] * m[0] + rect[1] * m[2]),
+              m[5] - (rect[0] * m[1] + rect[1] * m[3]),
+            ]));
+          }
+          return pattern;
+        } catch (_) {}
+      }
+      return "rgba(232,168,56,0.18)";
+    }
+    return "rgba(180,70,220,0.25)";
+  }
+
+  function recordSceneHit(pathKey, node, info) {
+    if (suppressHits) return;
+    if (!node || !node.bounds) return;
+    const b = node.bounds;
+    const m = ctx.getTransform();
+    const xs = [];
+    const ys = [];
+    for (const [x, y] of [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]) {
+      xs.push(m.a * x + m.c * y + m.e);
+      ys.push(m.b * x + m.d * y + m.f);
+    }
+    const x1 = Math.min(...xs), x2 = Math.max(...xs);
+    const y1 = Math.min(...ys), y2 = Math.max(...ys);
+    if (x2 - x1 < 1 || y2 - y1 < 1) return;
+    hitRegions.push({
+      id: `gfx ${node.type} #${info.id}${info.name ? " " + info.name : ""}`,
+      x: x1, y: y1, w: x2 - x1, h: y2 - y1,
+      scenePath: pathKey,
+      nodeId: info.id,
+      nodeType: node.type,
+      nodeName: info.name || "",
+      varName: node.varName || "",
+      text: node.text || "",
+    });
+  }
+
+  function drawShapeNode(node, cx, pathKey, name) {
+    const groups = new Map();
+    for (const sp of node.paths || []) {
+      const key = `${sp.f0}|${sp.f1}|${sp.line}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = { f0: sp.f0, f1: sp.f1, line: sp.line, path: new Path2D() };
+        groups.set(key, group);
+      }
+      addSubpath(group.path, sp.cmds);
+    }
+    const rule = node.winding ? "nonzero" : "evenodd";
+    for (const group of groups.values()) {
+      const fills = node.fills || [];
+      for (const idx of [group.f0, group.f1]) {
+        if (idx === undefined || idx < 0 || !fills[idx]) continue;
+        const paint = fillPaint(fills[idx], node, cx);
+        if (!paint) continue;
+        ctx.fillStyle = paint;
+        ctx.fill(group.path, rule);
+      }
+      const lines = node.lines || [];
+      const line = group.line >= 0 ? lines[group.line] : null;
+      if (line) {
+        ctx.strokeStyle = line.fill ? fillPaint(line.fill, node, cx) : colorStr(line.color, cx);
+        ctx.lineWidth = Math.max(0.5, line.width || 1);
+        ctx.stroke(group.path);
+      }
+    }
+    recordSceneHit(pathKey, node, { id: node.id, name });
+  }
+
+  function textFallbackFamily(face) {
+    const f = (face || "").toLowerCase();
+    if (f.includes("agency")) return "'Agency FB', 'Bahnschrift Condensed', 'Arial Narrow', sans-serif";
+    if (f.includes("arial")) return "Arial, 'Segoe UI', sans-serif";
+    if (f.includes("segoe")) return "'Segoe UI', sans-serif";
+    if (f.includes("fzlanting") || f.includes("fzzongyi")) return `'${face}', 'Microsoft YaHei', sans-serif`;
+    if (face && !face.startsWith("$")) return `'${face}', 'Microsoft YaHei', 'Segoe UI', sans-serif`;
+    return "'FZLanTingHei-R-GBK', 'Microsoft YaHei', 'Segoe UI', sans-serif";
+  }
+
+  function sceneFonts() {
+    const fonts = (cfg.scene && cfg.scene.fonts) || {};
+    return Object.values(fonts);
+  }
+
+  function glyphPathFor(font, code) {
+    const key = `${font.id}:${code}`;
+    let path = glyphPathCache.get(key);
+    if (path) return path;
+    const glyph = font.glyphs[code];
+    path = new Path2D();
+    for (const sub of (glyph && glyph.paths) || []) {
+      addSubpath(path, sub.cmds);
+    }
+    glyphPathCache.set(key, path);
+    return path;
+  }
+
+  function embeddedFontFor(fonts, preferredId, code, face) {
+    const f = (face || "").toLowerCase();
+    const allow = !f || f.startsWith("$") || f.includes("arial");
+    if (!allow) return null;
+    const preferred = preferredId !== undefined && preferredId !== null
+      ? fonts.find((x) => String(x.id) === String(preferredId)) : null;
+    const ordered = preferred ? [preferred, ...fonts] : fonts;
+    for (const font of ordered) {
+      const glyph = font.glyphs && font.glyphs[code];
+      if (glyph && glyph.paths && glyph.paths.length) return font;
+    }
+    return null;
+  }
+
+  function charMetrics(c, fonts, node) {
+    const size = Math.max(1, c.size || node.fontSize || 16);
+    const code = c.ch.codePointAt(0);
+    const font = embeddedFontFor(fonts, node.fontId, code, c.face);
+    if (font) {
+      const glyph = font.glyphs[code];
+      const scale = (size * 20) / font.emUnits;
+      return {
+        w: Math.max(0, (glyph.advance / 20) * scale) + (c.spacing || 0),
+        ascent: Math.max(1, (font.ascent / 20) * scale),
+        descent: Math.max(0, (font.descent / 20) * scale),
+        size,
+        font,
+        glyph,
+        scale,
+        code,
+        wEmbedded: true,
+      };
+    }
+    ctx.save();
+    ctx.font = `${c.bold ? "600 " : ""}${size}px ${textFallbackFamily(c.face)}`;
+    const w = ctx.measureText(c.ch).width + (c.spacing || 0);
+    ctx.restore();
+    return { w, ascent: size * 0.82, descent: size * 0.22, size, font: null, glyph: null, scale: 1, code, wEmbedded: false };
+  }
+
+  function drawTextChar(c, m, pen, baseline, cx, colorCss) {
+    if (m.font) {
+      const path = glyphPathFor(m.font, m.code);
+      ctx.save();
+      ctx.translate(pen, baseline);
+      ctx.scale(m.scale, m.scale);
+      ctx.fillStyle = colorCss;
+      ctx.fill(path, "evenodd");
+      ctx.restore();
+      return;
+    }
+    ctx.save();
+    ctx.font = `${c.bold ? "600 " : ""}${m.size}px ${textFallbackFamily(c.face)}`;
+    ctx.fillStyle = colorCss;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(c.ch, pen, baseline);
+    ctx.restore();
+  }
+
+  function textParagraphs(node) {
+    if (node.textRuns && node.textRuns.length) return node.textRuns;
+    return [{
+      align: node.align || "left",
+      runs: [{
+        text: node.text || "",
+        size: node.fontSize || 16,
+        color: node.color || "#FFFFFF",
+        face: node.fontClass || "",
+        bold: false,
+        spacing: 0,
+      }],
+    }];
+  }
+
+  function drawTextNode(node, cx, pathKey, name) {
+    if (!node.bounds) return;
+    const scene = cfg.scene || {};
+    const fonts = sceneFonts();
+    const b = node.bounds;
+    const x1 = b[0], y1 = b[1], x2 = b[2];
+    const maxW = Math.max(1, (x2 - x1) - (node.leftMargin || 0) - (node.rightMargin || 0));
+    const nodeOverride = cfg.sceneOverrides[pathKey] || {};
+    const paragraphs = nodeOverride.text !== undefined && nodeOverride.text !== ""
+      ? [{
+        align: node.align || "left",
+        runs: [{
+          text: nodeOverride.text,
+          size: node.fontSize || 16,
+          color: node.color || "#FFFFFF",
+          face: node.fontClass || "",
+          bold: false,
+          spacing: 0,
+        }],
+      }]
+      : textParagraphs(node);
+    let cursorY = y1 + (node.leading || 0);
+
+    ctx.save();
+    ctx.globalAlpha *= cxAlpha(cx);
+    for (const para of paragraphs) {
+      const chars = [];
+      for (const run of para.runs || []) {
+        const text = run.text || "";
+        for (let i = 0; i < text.length;) {
+          const cp = text.codePointAt(i);
+          const ch = String.fromCodePoint(cp);
+          i += ch.length;
+          if (ch === "\n") {
+            chars.push({ lineBreak: true });
+            continue;
+          }
+          chars.push({
+            ch,
+            size: Math.max(1, run.size || node.fontSize || 16),
+            color: run.color || node.color || "#FFFFFF",
+            face: run.face || node.fontClass || "",
+            bold: !!run.bold,
+            spacing: run.spacing || 0,
+          });
+        }
+      }
+
+      const lines = [];
+      let line = [];
+      let lineWidth = 0;
+      const wrap = !!node.wordWrap;
+      for (const c of chars) {
+        if (c.lineBreak) {
+          lines.push(line);
+          line = [];
+          lineWidth = 0;
+          continue;
+        }
+        const m = charMetrics(c, fonts, node);
+        if (wrap && line.length && lineWidth + m.w > maxW) {
+          const lastSpace = line.map((e) => e.c.ch === " ").lastIndexOf(true);
+          if (lastSpace > 0) {
+            const carry = line.splice(lastSpace + 1);
+            lines.push(line);
+            line = carry;
+            lineWidth = carry.reduce((acc, e) => acc + e.m.w, 0);
+          } else {
+            lines.push(line);
+            line = [];
+            lineWidth = 0;
+          }
+        }
+        line.push({ c, m });
+        lineWidth += m.w;
+      }
+      if (line.length || !lines.length) lines.push(line);
+
+      for (const ln of lines) {
+        if (!ln.length) {
+          cursorY += (node.fontSize || 16) * 1.2;
+          continue;
+        }
+        const width = ln.reduce((acc, e) => acc + e.m.w, 0);
+        let maxAscent = 0;
+        let maxLineH = 0;
+        for (const e of ln) {
+          maxAscent = Math.max(maxAscent, e.m.ascent);
+          maxLineH = Math.max(maxLineH, e.m.size);
+        }
+        const align = para.align || node.align || "left";
+        let pen = x1 + (node.leftMargin || 0);
+        if (align === "center") pen += Math.max(0, (maxW - width) / 2);
+        else if (align === "right") pen += Math.max(0, maxW - width);
+        const baseline = cursorY + maxAscent;
+        for (const e of ln) {
+          const colorCss = colorStr(hexToRgb(e.c.color), cx,
+            (node.colorAlpha === undefined ? 255 : node.colorAlpha) / 255);
+          drawTextChar(e.c, e.m, pen, baseline, cx, colorCss);
+          pen += e.m.w;
+        }
+        cursorY += Math.max(maxLineH * 1.2, maxAscent + (node.leading || 0));
+      }
+    }
+    ctx.restore();
+    recordSceneHit(pathKey, node, { id: node.id, name });
+  }
+
+  function drawSubImageNode(node, cx, pathKey, name) {
+    const r = atlasRectFor(node.id, node.rect);
+    if (!r) return;
+    const w = Math.max(1, r[2] - r[0]);
+    const h = Math.max(1, r[3] - r[1]);
+    const low = node.imageId !== undefined ? node.imageId : node.id;
+    const file = atlasFileFor(node.externalId, sceneExternalIdForLow(low),
+      node.image && node.image.fileName);
+    const entry = getAtlasImg(file);
+    ctx.save();
+    ctx.globalAlpha *= cxAlpha(cx);
+    if (entry && entry.ready) {
+      ctx.drawImage(entry.img, r[0], r[1], w, h, 0, 0, w, h);
+    } else {
+      ctx.fillStyle = "rgba(232,168,56,0.10)";
+      ctx.strokeStyle = "rgba(232,168,56,0.42)";
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeRect(0, 0, w, h);
+      if (w > 40 && h > 14) {
+        ctx.fillStyle = "rgba(245,194,92,0.75)";
+        ctx.font = "10px Consolas";
+        ctx.fillText(file || "missing atlas", 3, 11);
+      }
+    }
+    ctx.restore();
+    const fake = { bounds: [0, 0, w, h] };
+    recordSceneHit(pathKey, fake, { id: node.id, name });
+  }
+
+  function buildNodePath2D(scene, node, matrix, clock, depth, stack) {
+    if (!node || depth > 16) return null;
+    const path = new Path2D();
+    const xf = (x, y) => [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]];
+    if (node.type === "shape") {
+      for (const sp of node.paths || []) {
+        for (const c of sp.cmds) {
+          if (c[0] === 0) { const p = xf(c[1], c[2]); path.moveTo(p[0], p[1]); }
+          else if (c[0] === 1) { const p = xf(c[1], c[2]); path.lineTo(p[0], p[1]); }
+          else if (c[0] === 2) {
+            const cp = xf(c[1], c[2]);
+            const ap = xf(c[3], c[4]);
+            path.quadraticCurveTo(cp[0], cp[1], ap[0], ap[1]);
+          }
+        }
+        path.closePath();
+      }
+      return path;
+    }
+    if (node.type === "subimage" && node.rect) {
+      const w = Math.max(1, node.rect[2] - node.rect[0]);
+      const h = Math.max(1, node.rect[3] - node.rect[1]);
+      const p1 = xf(0, 0), p2 = xf(w, 0), p3 = xf(w, h), p4 = xf(0, h);
+      path.moveTo(p1[0], p1[1]); path.lineTo(p2[0], p2[1]);
+      path.lineTo(p3[0], p3[1]); path.lineTo(p4[0], p4[1]); path.closePath();
+      return path;
+    }
+    if (node.type === "text" && node.bounds) {
+      const b = node.bounds;
+      const p1 = xf(b[0], b[1]), p2 = xf(b[2], b[1]), p3 = xf(b[2], b[3]), p4 = xf(b[0], b[3]);
+      path.moveTo(p1[0], p1[1]); path.lineTo(p2[0], p2[1]);
+      path.lineTo(p3[0], p3[1]); path.lineTo(p4[0], p4[1]); path.closePath();
+      return path;
+    }
+    if (node.type === "sprite" && node.frames && node.frames.length && !stack.has(node.id)) {
+      stack.add(node.id);
+      const idx = sceneFrameIndex(node, clock);
+      for (const pl of node.frames[idx] || []) {
+        const child = scene.nodes[pl.c];
+        if (!child || (pl.clip && pl.clip > pl.d)) continue;
+        const sub = buildNodePath2D(scene, child, matMul(matrix, pl.m), clock, depth + 1, stack);
+        if (sub) path.addPath(sub);
+      }
+      stack.delete(node.id);
+      return path;
+    }
+    if (node.type === "morph" && node.bounds) {
+      const b = node.bounds;
+      const p1 = xf(b[0], b[1]), p2 = xf(b[2], b[1]), p3 = xf(b[2], b[3]), p4 = xf(b[0], b[3]);
+      path.moveTo(p1[0], p1[1]); path.lineTo(p2[0], p2[1]);
+      path.lineTo(p3[0], p3[1]); path.lineTo(p4[0], p4[1]); path.closePath();
+      return path;
+    }
+    return null;
+  }
+
+  function applySceneOverride(matrix, override) {
+    ctx.transform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
+    if (override) {
+      if (override.dx) ctx.translate(override.dx, 0);
+      if (override.dy) ctx.translate(0, override.dy);
+      if (override.scale && override.scale !== 1) ctx.scale(override.scale, override.scale);
+      if (override.alpha !== undefined && override.alpha !== 1) ctx.globalAlpha *= override.alpha;
+    }
+  }
+
+  function drawNineSlice(scene, node, clock, pathKey, cx, sx, sy) {
+    const b = node.localBounds;
+    const g = node.scalingGrid;
+    if (!b || !g || b[2] <= b[0] || b[3] <= b[1]) {
+      drawSceneNode(scene, node, clock, pathKey, cx, 0);
+      return;
+    }
+    const gx1 = Math.max(b[0], Math.min(g[0], b[2]));
+    const gy1 = Math.max(b[1], Math.min(g[1], b[3]));
+    const gx2 = Math.max(gx1, Math.min(g[2], b[2]));
+    const gy2 = Math.max(gy1, Math.min(g[3], b[3]));
+    if (gx2 - gx1 < 0.01 || gy2 - gy1 < 0.01) {
+      drawSceneNode(scene, node, clock, pathKey, cx, 0);
+      return;
+    }
+    const xs = [b[0], gx1, gx2, b[2]];
+    const ys = [b[1], gy1, gy2, b[3]];
+    const wc = gx2 - gx1;
+    const hc = gy2 - gy1;
+    const dx = [b[0], gx1, gx1 + wc * sx, gx1 + wc * sx + (b[2] - gx2)];
+    const dy = [b[1], gy1, gy1 + hc * sy, gy1 + hc * sy + (b[3] - gy2)];
+
+    ctx.save();
+    ctx.globalAlpha *= cxAlpha(cx);
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        const sw = xs[i + 1] - xs[i];
+        const sh = ys[j + 1] - ys[j];
+        const dw = dx[i + 1] - dx[i];
+        const dh = dy[j + 1] - dy[j];
+        if (sw <= 0.01 || sh <= 0.01 || dw <= 0.01 || dh <= 0.01) continue;
+        const fx = dw / sw;
+        const fy = dh / sh;
+        ctx.save();
+        const clip = new Path2D();
+        clip.rect(dx[i], dy[j], dw, dh);
+        ctx.clip(clip);
+        ctx.transform(fx, 0, 0, fy, dx[i] - xs[i] * fx, dy[j] - ys[j] * fy);
+        drawSceneFrame(scene, node, clock, pathKey);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawSceneNode(scene, node, clock, pathKey, cx, depth) {
+    if (!node || depth > 24) return;
+    if (node.type === "shape") return drawShapeNode(node, cx, pathKey, "");
+    if (node.type === "text") return drawTextNode(node, cx, pathKey, "");
+    if (node.type === "subimage") return drawSubImageNode(node, cx, pathKey, "");
+    if (node.type === "sprite") {
+      ctx.save();
+      ctx.globalAlpha *= cxAlpha(cx);
+      drawSceneFrame(scene, node, clock, pathKey);
+      ctx.restore();
+      return;
+    }
+    if (node.type === "morph") {
+      const b = node.bounds || [0, 0, 0, 0];
+      ctx.save();
+      ctx.globalAlpha *= cxAlpha(cx);
+      ctx.fillStyle = "rgba(180,70,220,0.18)";
+      ctx.strokeStyle = "rgba(180,70,220,0.5)";
+      ctx.fillRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+      ctx.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+      ctx.restore();
+      recordSceneHit(pathKey, node, { id: node.id, name: "" });
+    }
+  }
+
+  function drawSceneFrame(scene, frameObj, clock, pathPrefix) {
+    const frames = frameObj.frames && frameObj.frames.length ? frameObj.frames : [[]];
+    const idx = Math.min(frames.length - 1, sceneFrameIndex(frameObj, clock));
+    const placements = (frames[idx] || []).slice().sort((a, b) => a.d - b.d);
+    const clipStack = [];
+    for (const pl of placements) {
+      while (clipStack.length && pl.d > clipStack[clipStack.length - 1].until) clipStack.pop();
+      if (pl.vis === 0) continue;
+      const node = scene.nodes[pl.c];
+      const pathKey = pathPrefix ? `${pathPrefix}.${pl.d}` : String(pl.d);
+      if (!node) continue;
+      const override = cfg.sceneOverrides[pathKey];
+      if (override && override.hidden) continue;
+      if (pl.clip && pl.clip > pl.d) {
+        const mask = buildNodePath2D(scene, node, pl.m, clock, 0, new Set());
+        if (mask) clipStack.push({ until: pl.clip, path: mask });
+        continue;
+      }
+      ctx.save();
+      // Masks are authored in the parent coordinate space: clip before the
+      // placement matrix, otherwise they get transformed twice.
+      for (const cs of clipStack) {
+        try { ctx.clip(cs.path, "evenodd"); } catch (_) {}
+      }
+      applySceneOverride(pl.m, override);
+
+      const sx = Math.hypot(pl.m[0], pl.m[1]);
+      const sy = Math.hypot(pl.m[2], pl.m[3]);
+      if (node.type === "sprite" && node.scalingGrid && node.localBounds
+          && (Math.abs(sx - 1) > 0.02 || Math.abs(sy - 1) > 0.02)) {
+        drawNineSlice(scene, node, clock, pathKey, pl.cx, sx, sy);
+      } else {
+        drawSceneNode(scene, node, clock, pathKey, pl.cx, 0);
+      }
+
+      if (override && override.duplicate) {
+        const dup = override.duplicate;
+        ctx.save();
+        if (dup.dx) ctx.translate(dup.dx, 0);
+        if (dup.dy) ctx.translate(0, dup.dy);
+        if (dup.scale && dup.scale !== 1) ctx.scale(dup.scale, dup.scale);
+        if (dup.alpha !== undefined && dup.alpha !== 1) ctx.globalAlpha *= dup.alpha;
+        suppressHits = true;
+        try {
+          drawSceneNode(scene, node, clock, pathKey + ".dup", pl.cx, 0);
+        } finally {
+          suppressHits = false;
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawSceneBackground(scene) {
+    const bg = scene && scene.stage && scene.stage.backgroundColor;
+    if (bg && (bg[0] || bg[1] || bg[2])) {
+      ctx.fillStyle = `rgb(${bg[0]},${bg[1]},${bg[2]})`;
+    } else {
+      const g = ctx.createLinearGradient(0, 0, 0, 1080);
+      g.addColorStop(0, "#0d1117");
+      g.addColorStop(1, "#05070a");
+      ctx.fillStyle = g;
+    }
+    ctx.fillRect(0, 0, 1920, 1080);
+  }
+
+  function computeSceneFit(scene) {
+    const stage = scene.stage || { width: 1920, height: 1080 };
+    const sw = Math.max(1, stage.width), sh = Math.max(1, stage.height);
+    let bx = 0, by = 0, bw = sw, bh = sh;
+    const cb = scene.contentBounds;
+    if (cb && cb[2] - cb[0] > 8 && cb[3] - cb[1] > 8
+        && (cb[2] - cb[0]) * (cb[3] - cb[1]) < sw * sh * 6) {
+      bx = cb[0]; by = cb[1];
+      bw = cb[2] - cb[0]; bh = cb[3] - cb[1];
+    }
+    const pad = 28;
+    const scale = Math.min((1920 - pad * 2) / bw, (1080 - pad * 2) / bh);
+    return {
+      scale,
+      ox: (1920 - bw * scale) / 2 - bx * scale,
+      oy: (1080 - bh * scale) / 2 - by * scale,
+      bx, by, bw, bh,
+    };
+  }
+
+  function drawScene() {
+    const scene = cfg.scene;
+    drawSceneBackground(scene);
+    if (!scene) {
+      viewTransform = { scale: 1, ox: 0, oy: 0 };
+      ctx.fillStyle = cfg.muted;
+      ctx.font = "18px 'Segoe UI'";
+      ctx.textAlign = "center";
+      ctx.fillText(cfg.sceneError || "Select a symbol in the Real .gfx Symbol Browser.", 960, 520);
+      return;
+    }
+    const stage = scene.stage || { width: 1920, height: 1080 };
+    const sw = Math.max(1, stage.width), sh = Math.max(1, stage.height);
+    const fit = computeSceneFit(scene);
+    const zoom = cfg.camera.zoom || 1;
+    const scale = fit.scale * zoom;
+    const ox = fit.ox + (cfg.camera.panX || 0);
+    const oy = fit.oy + (cfg.camera.panY || 0);
+    viewTransform = { scale, ox, oy, fit };
+
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+    const clock = cfg.scenePlaying ? (performance.now() / 1000) : (cfg.sceneFrameOffset / (stage.fps || 30));
+    drawSceneFrame(scene, scene.root, clock, "");
+    ctx.restore();
+
+    // Selected node outline and corner handles
+    if (cfg.sceneSel) {
+      const hit = selectionRect();
+      if (hit) {
+        ctx.save();
+        ctx.strokeStyle = "#f5c25c";
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(hit.x, hit.y, hit.w, hit.h);
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#f5c25c";
+        ctx.strokeStyle = "#0b0e12";
+        ctx.lineWidth = 1;
+        for (const [, [hx, hy]] of Object.entries(selectionCorners(hit))) {
+          ctx.fillRect(hx - 4, hy - 4, 8, 8);
+          ctx.strokeRect(hx - 4, hy - 4, 8, 8);
+        }
+        ctx.restore();
+      }
+    }
+
+    if (scene.documentClass && (scene.root.frames || [[]])[0].length === 0) {
+      ctx.save();
+      ctx.fillStyle = "rgba(8,10,13,0.72)";
+      ctx.fillRect(60, 60, 760, 110);
+      ctx.fillStyle = "#f5c25c";
+      ctx.font = "600 20px 'Segoe UI'";
+      ctx.textAlign = "left";
+      ctx.fillText(`${scene.symbol || "Document class"} is an AS3 document class`, 84, 104);
+      ctx.fillStyle = "#c8d2df";
+      ctx.font = "14px 'Segoe UI'";
+      ctx.fillText("Its root timeline is empty; pick a view/library symbol in the list to render it.", 84, 136);
+      ctx.restore();
+    }
+
+    ctx.fillStyle = "#8c95a3";
+    ctx.font = "12px Consolas";
+    ctx.textAlign = "left";
+    const truncated = scene.truncated ? ` | TRUNCATED at depth ${cfg.sceneDepth}` : "";
+    ctx.fillText(
+      `${scene.path} | ${sw}x${sh} @ ${stage.fps || 0}fps | nodes ${scene.nodeCount}${truncated}`,
+      14, 1070
+    );
+  }
+
+  async function loadScene(symbol) {
+    const movie = document.getElementById("movie-select").value;
+    const variant = document.getElementById("variant-select").value || "0";
+    const depth = parseInt(document.getElementById("scene-depth").value, 10) || 10;
+    const nextSymbol = symbol || cfg.sceneSymbol || "root";
+    const variantInt = parseInt(variant, 10) || 0;
+    const changed = !cfg.scene || cfg.scene.movie !== movie
+      || cfg.sceneVariant !== variantInt || cfg.sceneSymbol !== nextSymbol;
+    cfg.sceneVariant = variantInt;
+    cfg.sceneDepth = depth;
+    cfg.sceneSymbol = nextSymbol;
+    const symbolSelect = document.getElementById("symbol-select");
+    if (symbolSelect) {
+      if (![...symbolSelect.options].some((o) => o.value === nextSymbol)) {
+        symbolSelect.appendChild(new Option(nextSymbol, nextSymbol));
+      }
+      symbolSelect.value = nextSymbol;
+    }
+    if (changed) {
+      cfg.sceneFrameOffset = 0;
+      const slider = document.getElementById("scene-frame");
+      slider.value = "0";
+      document.getElementById("val-scene-frame").textContent = "0";
+      cfg.sceneSel = null;
+      atlasTarget = null;
+      undoStack = [];
+      redoStack = [];
+      updateHistoryButtons();
+      const st = loadEditorState(movie, variant, nextSymbol);
+      cfg.sceneOverrides = st.overrides;
+      cfg.atlas = st.atlas;
+      cfg.camera = Object.assign({ zoom: 1, panX: 0, panY: 0 }, st.camera || {});
+    }
+    const url = `/api/scene?movie=${encodeURIComponent(movie)}&variant=${encodeURIComponent(variant)}`
+      + `&depth=${depth}&symbol=${encodeURIComponent(cfg.sceneSymbol)}`;
+    try {
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data.error) {
+        cfg.scene = null;
+        cfg.sceneError = data.error;
+      } else {
+        cfg.scene = data;
+        cfg.sceneError = "";
+        if (!changed) {
+          const st = loadEditorState(movie, variant, cfg.sceneSymbol);
+          cfg.sceneOverrides = st.overrides;
+          cfg.atlas = st.atlas;
+        }
+        document.getElementById("scene-frame").max = String(Math.max(1, (data.stage && data.stage.frames) || 1) + 240);
+        refreshNodeInspector(true);
+        renderOutliner();
+        updateZoomLabel();
+        updateBottomStatus();
+        pollAtlases(movie, variant);
+      }
+    } catch (exc) {
+      cfg.scene = null;
+      cfg.sceneError = String(exc);
+    }
+    render();
+  }
+
+  function overrideStoreKey(movie, variant, symbol) {
+    return `r1_gfx_ov:${movie}:${variant}:${symbol || "root"}`;
+  }
+
+  function loadOverrides(movie, variant, symbol) {
+    try {
+      return JSON.parse(localStorage.getItem(overrideStoreKey(movie, variant, symbol)) || "{}") || {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveOverrides() {
+    const movie = document.getElementById("movie-select").value;
+    const variant = document.getElementById("variant-select").value || "0";
+    try {
+      localStorage.setItem(overrideStoreKey(movie, variant, cfg.sceneSymbol), JSON.stringify(cfg.sceneOverrides));
+    } catch (_) {}
+  }
+
+  async function pollAtlases(movie, variant) {
+    try {
+      const res = await fetch(`/api/atlases?movie=${encodeURIComponent(movie)}&variant=${encodeURIComponent(variant)}`);
+      const data = await res.json();
+      document.getElementById("atlas-status").textContent =
+        `Atlases: ${data.found}/${data.total} loose textures found (${(data.images || []).length} refs)`;
+    } catch (_) {}
+    try {
+      const res = await fetch(`/api/bindings?movie=${encodeURIComponent(movie)}&variant=${encodeURIComponent(variant)}`);
+      const data = await res.json();
+      document.getElementById("bindings-status").textContent =
+        `Text fields: ${data.total || 0} (${data.varNameCount ?? 0} with varName)`;
+    } catch (_) {}
+  }
+
+  function selectSceneNode(hit) {
+    if (!hit || !hit.scenePath) return;
+    cfg.sceneSel = {
+      path: hit.scenePath,
+      id: hit.nodeId,
+      type: hit.nodeType,
+      name: hit.nodeName,
+      varName: hit.varName,
+    };
+    atlasTarget = null;
+    refreshNodeInspector(true);
+    syncOutlinerSelection();
+    render();
+  }
+
+  function clearSelection() {
+    cfg.sceneSel = null;
+    atlasTarget = null;
+    refreshNodeInspector(false);
+    syncOutlinerSelection();
+    render();
+  }
+
+  function atlasRefsFor(node) {
+    if (!node) return [];
+    if (node.type === "subimage") {
+      return [{
+        subImageId: node.id,
+        externalId: node.externalId,
+        fileName: node.image && node.image.fileName,
+        rect: node.rect,
+      }];
+    }
+    return node.atlasRefs || [];
+  }
+
+  function setAtlasTarget(ref) {
+    atlasTarget = ref;
+    const fileEl = document.getElementById("atlas-file");
+    const ext = (cfg.atlas.external || {})[String(ref.externalId)];
+    const rect = (cfg.atlas.subImages || {})[String(ref.subImageId)] || ref.rect;
+    fileEl.value = ext || ref.fileName || "";
+    if (rect) {
+      document.getElementById("atlas-x1").value = rect[0];
+      document.getElementById("atlas-y1").value = rect[1];
+      document.getElementById("atlas-x2").value = rect[2];
+      document.getElementById("atlas-y2").value = rect[3];
+    }
+    document.getElementById("atlas-current").textContent =
+      `${ref.fileName || "(no file)"}${ref.subImageId !== null ? "  sub #" + ref.subImageId : ""}`
+      + `${ref.externalId ? "  ext #" + ref.externalId : ""}`;
+    document.querySelectorAll("#atlas-refs .atlas-ref").forEach((el) => {
+      el.classList.toggle("active", el.dataset.key === String(ref.subImageId ?? ref.externalId));
+    });
+  }
+
+  function renderAtlasSection(node) {
+    const refs = atlasRefsFor(node);
+    const list = document.getElementById("atlas-refs");
+    list.innerHTML = "";
+    if (!refs.length) {
+      document.getElementById("sec-atlas").classList.add("hidden");
+      return;
+    }
+    document.getElementById("sec-atlas").classList.remove("hidden");
+    if (!atlasTarget || !refs.some((r) => String(r.subImageId ?? r.externalId) === String(atlasTarget.subImageId ?? atlasTarget.externalId))) {
+      atlasTarget = refs[0];
+    }
+    for (const ref of refs) {
+      const el = document.createElement("div");
+      el.className = "atlas-ref";
+      el.dataset.key = String(ref.subImageId ?? ref.externalId);
+      el.innerHTML = `<span>${ref.fileName || "(no file)"}</span><span>${ref.subImageId !== null ? "sub " + ref.subImageId : ""}</span>`;
+      el.onclick = () => setAtlasTarget(ref);
+      list.appendChild(el);
+    }
+    setAtlasTarget(atlasTarget);
+  }
+
+  function refreshNodeInspector(fillInputs) {
+    const el = document.getElementById("scene-node");
+    const sel = cfg.sceneSel;
+    const inspector = document.getElementById("inspector");
+    const empty = document.getElementById("inspector-empty");
+    if (!sel) {
+      inspector.classList.add("hidden");
+      empty.classList.remove("hidden");
+      return;
+    }
+    inspector.classList.remove("hidden");
+    empty.classList.add("hidden");
+    const node = cfg.scene && cfg.scene.nodes && cfg.scene.nodes[sel.id];
+    const lines = [
+      `id: ${sel.id}`,
+      `type: ${sel.type}`,
+      `path: ${sel.path}`,
+    ];
+    if (sel.name) lines.push(`name: ${sel.name}`);
+    if (node && node.varName) lines.push(`varName: ${node.varName}`);
+    if (node && node.text) lines.push(`text: ${node.text}`);
+    if (node && node.type === "sprite") lines.push(`frames: ${node.frameCount}`);
+    if (node && node.type === "subimage" && node.image) lines.push(`atlas: ${node.image.fileName}`);
+    if (node && node.atlasRefs && node.atlasRefs.length) lines.push(`atlas refs: ${node.atlasRefs.length}`);
+    const ov = cfg.sceneOverrides[sel.path] || {};
+    document.getElementById("sec-text").classList.toggle("hidden", !(node && node.type === "text"));
+    renderAtlasSection(node);
+    document.getElementById("sec-atlas").classList.toggle("hidden", atlasRefsFor(node).length === 0);
+    if (fillInputs) {
+      document.getElementById("ov-dx").value = ov.dx || 0;
+      document.getElementById("ov-dy").value = ov.dy || 0;
+      document.getElementById("ov-scale").value = ov.scale === undefined ? 1 : ov.scale;
+      document.getElementById("ov-alpha").value = ov.alpha === undefined ? 1 : ov.alpha;
+      const textEl = document.getElementById("ov-text");
+      textEl.disabled = !(node && node.type === "text");
+      textEl.value = ov.text !== undefined ? ov.text : ((node && node.type === "text") ? (node.text || "") : "");
+      document.getElementById("btn-ov-hide").textContent = ov.hidden ? "Unhide" : "Hide";
+      const dup = ov.duplicate || {};
+      document.getElementById("dup-dx").value = dup.dx === undefined ? 24 : dup.dx;
+      document.getElementById("dup-dy").value = dup.dy === undefined ? 24 : dup.dy;
+      document.getElementById("dup-scale").value = dup.scale === undefined ? 1 : dup.scale;
+      document.getElementById("dup-alpha").value = dup.alpha === undefined ? 1 : dup.alpha;
+    }
+    el.textContent = lines.join("\n");
+  }
+
+  function applyAtlasRect() {
+    if (!atlasTarget) return;
+    const x1 = parseFloat(document.getElementById("atlas-x1").value);
+    const y1 = parseFloat(document.getElementById("atlas-y1").value);
+    const x2 = parseFloat(document.getElementById("atlas-x2").value);
+    const y2 = parseFloat(document.getElementById("atlas-y2").value);
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return;
+    pushHistory("Atlas rect");
+    if (atlasTarget.subImageId !== null && atlasTarget.subImageId !== undefined) {
+      cfg.atlas.subImages[String(atlasTarget.subImageId)] = [x1, y1, x2, y2];
+    }
+    if (atlasTarget.externalId !== null && atlasTarget.externalId !== undefined) {
+      const key = String(atlasTarget.externalId);
+      const file = document.getElementById("atlas-file").value.trim();
+      if (file && (file !== (atlasTarget.fileName || "") || cfg.atlas.external[key])) {
+        cfg.atlas.external[key] = file;
+      }
+    }
+    saveEditorState();
+    setAtlasTarget(atlasTarget);
+    render();
+  }
+
+  function clearAtlasOverride() {
+    if (!atlasTarget) return;
+    pushHistory("Clear atlas");
+    if (atlasTarget.subImageId !== null && atlasTarget.subImageId !== undefined) {
+      delete cfg.atlas.subImages[String(atlasTarget.subImageId)];
+    }
+    if (atlasTarget.externalId !== null && atlasTarget.externalId !== undefined) {
+      delete cfg.atlas.external[String(atlasTarget.externalId)];
+    }
+    saveEditorState();
+    setAtlasTarget(atlasTarget);
+    render();
+  }
+
+  function updateSelectedOverride() {
+    if (!cfg.sceneSel) return;
+    pushHistory("Move");
+    const ov = Object.assign({}, cfg.sceneOverrides[cfg.sceneSel.path] || {});
+    ov.dx = parseFloat(document.getElementById("ov-dx").value) || 0;
+    ov.dy = parseFloat(document.getElementById("ov-dy").value) || 0;
+    ov.scale = parseFloat(document.getElementById("ov-scale").value) || 1;
+    ov.alpha = parseFloat(document.getElementById("ov-alpha").value);
+    if (isNaN(ov.alpha)) ov.alpha = 1;
+    cfg.sceneOverrides[cfg.sceneSel.path] = ov;
+    saveEditorState();
+    render();
+  }
+
+  function updateSelectedText() {
+    if (!cfg.sceneSel) return;
+    pushHistory("Text");
+    const ov = Object.assign({}, cfg.sceneOverrides[cfg.sceneSel.path] || {});
+    const text = document.getElementById("ov-text").value;
+    if (text) ov.text = text; else delete ov.text;
+    cfg.sceneOverrides[cfg.sceneSel.path] = ov;
+    saveEditorState();
+    render();
+  }
+
+  function toggleSelectedHidden() {
+    if (!cfg.sceneSel) return;
+    pushHistory("Hide");
+    const ov = Object.assign({}, cfg.sceneOverrides[cfg.sceneSel.path] || {});
+    if (ov.hidden) delete ov.hidden; else ov.hidden = true;
+    cfg.sceneOverrides[cfg.sceneSel.path] = ov;
+    saveEditorState();
+    refreshNodeInspector(true);
+    render();
+  }
+
+  function duplicateSelectedNode() {
+    if (!cfg.sceneSel) return;
+    pushHistory("Duplicate");
+    const ov = Object.assign({}, cfg.sceneOverrides[cfg.sceneSel.path] || {});
+    if (!ov.duplicate) ov.duplicate = { dx: 24, dy: 24, scale: 1, alpha: 1 };
+    cfg.sceneOverrides[cfg.sceneSel.path] = ov;
+    saveEditorState();
+    refreshNodeInspector(true);
+    render();
+  }
+
+  function updateSelectedDuplicate() {
+    if (!cfg.sceneSel) return;
+    pushHistory("Duplicate transform");
+    const ov = Object.assign({}, cfg.sceneOverrides[cfg.sceneSel.path] || {});
+    ov.duplicate = {
+      dx: parseFloat(document.getElementById("dup-dx").value) || 0,
+      dy: parseFloat(document.getElementById("dup-dy").value) || 0,
+      scale: parseFloat(document.getElementById("dup-scale").value) || 1,
+      alpha: parseFloat(document.getElementById("dup-alpha").value),
+    };
+    if (isNaN(ov.duplicate.alpha)) ov.duplicate.alpha = 1;
+    cfg.sceneOverrides[cfg.sceneSel.path] = ov;
+    saveEditorState();
+    render();
+  }
+
+  function removeSelectedDuplicate() {
+    if (!cfg.sceneSel) return;
+    pushHistory("Remove duplicate");
+    const ov = Object.assign({}, cfg.sceneOverrides[cfg.sceneSel.path] || {});
+    delete ov.duplicate;
+    cfg.sceneOverrides[cfg.sceneSel.path] = ov;
+    saveEditorState();
+    refreshNodeInspector(true);
+    render();
+  }
+
+  function resetSelectedNode() {
+    if (!cfg.sceneSel) return;
+    pushHistory("Reset node");
+    delete cfg.sceneOverrides[cfg.sceneSel.path];
+    saveEditorState();
+    refreshNodeInspector(true);
+    render();
+  }
+
+  function resetAllOverrides() {
+    pushHistory("Reset all");
+    cfg.sceneOverrides = {};
+    cfg.atlas = { external: {}, subImages: {} };
+    cfg.sceneSel = null;
+    atlasTarget = null;
+    saveEditorState();
+    refreshNodeInspector(false);
+    syncOutlinerSelection();
+    render();
+  }
+
+  // ---------------------------------------------------------------------
+  // Editor shell: history, outliner, camera, projects, atlas, bake
+  // ---------------------------------------------------------------------
+  function snapshotState() {
+    return JSON.stringify({
+      overrides: cfg.sceneOverrides,
+      atlas: cfg.atlas,
+      camera: cfg.camera,
+    });
+  }
+
+  function updateHistoryButtons() {
+    const u = document.getElementById("btn-undo");
+    const r = document.getElementById("btn-redo");
+    if (u) u.disabled = !undoStack.length;
+    if (r) r.disabled = !redoStack.length;
+  }
+
+  function pushHistory(action) {
+    undoStack.push({ action, state: snapshotState() });
+    if (undoStack.length > 200) undoStack.shift();
+    redoStack = [];
+    updateHistoryButtons();
+  }
+
+  function restoreState(raw) {
+    const st = JSON.parse(raw);
+    cfg.sceneOverrides = st.overrides || {};
+    cfg.atlas = st.atlas || { external: {}, subImages: {} };
+    cfg.camera = Object.assign({ zoom: 1, panX: 0, panY: 0 }, st.camera || {});
+    saveEditorState();
+    refreshNodeInspector(true);
+    syncOutlinerSelection();
+    updateZoomLabel();
+    render();
+  }
+
+  function undo() {
+    const entry = undoStack.pop();
+    if (!entry) return;
+    redoStack.push({ action: entry.action, state: snapshotState() });
+    restoreState(entry.state);
+    setStatus(`Undo: ${entry.action}`);
+    updateHistoryButtons();
+  }
+
+  function redo() {
+    const entry = redoStack.pop();
+    if (!entry) return;
+    undoStack.push({ action: entry.action, state: snapshotState() });
+    restoreState(entry.state);
+    setStatus(`Redo: ${entry.action}`);
+    updateHistoryButtons();
+  }
+
+  function saveEditorState() {
+    const movie = document.getElementById("movie-select").value;
+    const variant = document.getElementById("variant-select").value || "0";
+    try {
+      localStorage.setItem(overrideStoreKey(movie, variant, cfg.sceneSymbol), JSON.stringify({
+        overrides: cfg.sceneOverrides,
+        atlas: cfg.atlas,
+        camera: cfg.camera,
+      }));
+    } catch (_) {}
+  }
+
+  function loadEditorState(movie, variant, symbol) {
+    try {
+      const raw = localStorage.getItem(overrideStoreKey(movie, variant, symbol));
+      const st = JSON.parse(raw || "{}") || {};
+      return {
+        overrides: st.overrides || st || {},
+        atlas: st.atlas || { external: {}, subImages: {} },
+        camera: Object.assign({ zoom: 1, panX: 0, panY: 0 }, st.camera || {}),
+      };
+    } catch (_) {
+      return { overrides: {}, atlas: { external: {}, subImages: {} }, camera: { zoom: 1, panX: 0, panY: 0 } };
+    }
+  }
+
+  function updateZoomLabel() {
+    const el = document.getElementById("zoom-label");
+    if (el) el.textContent = `${Math.round((cfg.camera.zoom || 1) * 100)}%`;
+  }
+
+  function fitView() {
+    cfg.camera = { zoom: 1, panX: 0, panY: 0 };
+    updateZoomLabel();
+    render();
+  }
+
+  function zoomSceneAt(mx, my, factor) {
+    if (!cfg.scene) return;
+    const fit = computeSceneFit(cfg.scene);
+    const oldZoom = cfg.camera.zoom || 1;
+    const oldScale = fit.scale * oldZoom;
+    const stageX = (mx - (fit.ox + cfg.camera.panX)) / oldScale;
+    const stageY = (my - (fit.oy + cfg.camera.panY)) / oldScale;
+    const newZoom = Math.max(0.25, Math.min(8, oldZoom * factor));
+    const newScale = fit.scale * newZoom;
+    cfg.camera.zoom = newZoom;
+    cfg.camera.panX = mx - stageX * newScale - fit.ox;
+    cfg.camera.panY = my - stageY * newScale - fit.oy;
+    updateZoomLabel();
+    render();
+  }
+
+  let statusTimer = 0;
+
+  function paintBottomStatus() {
+    const movie = document.getElementById("movie-select").value;
+    const variant = document.getElementById("variant-select").value || "0";
+    const nodes = cfg.scene ? cfg.scene.nodeCount : 0;
+    const el = document.getElementById("bottom-status");
+    if (el) {
+      el.textContent = `${movie}.gfx · v${variant} · ${cfg.sceneSymbol || "—"} · ${nodes} nodes · ${Math.round((cfg.camera.zoom || 1) * 100)}%`;
+    }
+    const deploy = document.getElementById("deploy-status");
+    if (deploy) {
+      const file = `${movie}.gfx`;
+      deploy.textContent = `deploy: mods\\<client_mod>\\ui\\scaleform\\default\\${file}  |  <dll dir>\\ui_319\\scaleform\\default\\${file}`;
+    }
+  }
+
+  function updateBottomStatus() {
+    paintBottomStatus();
+  }
+
+  function setStatus(text) {
+    const el = document.getElementById("bottom-status");
+    if (el) el.textContent = text;
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(paintBottomStatus, 3500);
+  }
+
+  function setMode(mode) {
+    cfg.mode = mode === "edit" ? "edit" : "inspect";
+    document.querySelectorAll("#mode-switch button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === cfg.mode);
+    });
+    canvas.classList.toggle("edit", cfg.mode === "edit");
+    setStatus(cfg.mode === "edit" ? "Edit mode: drag nodes, D duplicate, H hide, Del remove" : "Inspect mode");
+  }
+
+  function outlinerLabel(node, pl) {
+    if (pl.n) return pl.n;
+    if (node.type === "text") return node.text ? `"${node.text}"` : `text #${node.id}`;
+    if (node.type === "subimage") return (node.image && node.image.fileName) || `subimage #${node.id}`;
+    if (node.type === "sprite") return `sprite #${node.id}`;
+    return `${node.type} #${node.id}`;
+  }
+
+  function buildOutlinerRows() {
+    const scene = cfg.scene;
+    const rows = [];
+    if (!scene) return rows;
+    const visit = (frameObj, prefix, depth, guard) => {
+      if (depth > 14) return;
+      const frames = frameObj.frames || [];
+      const placements = (frames[0] || []).slice().sort((a, b) => a.d - b.d);
+      for (const pl of placements) {
+        const node = scene.nodes[pl.c];
+        if (!node) continue;
+        const path = prefix ? `${prefix}.${pl.d}` : String(pl.d);
+        const key = `${path}:${pl.c}`;
+        if (guard.has(key)) continue;
+        guard.add(key);
+        rows.push({
+          path, id: pl.c, type: node.type, name: pl.n || "",
+          label: outlinerLabel(node, pl), depth, node,
+          hidden: !!(cfg.sceneOverrides[path] && cfg.sceneOverrides[path].hidden),
+        });
+        if (node.type === "sprite") visit(node, path, depth + 1, guard);
+      }
+    };
+    visit(scene.root, "", 0, new Set());
+    return rows;
+  }
+
+  function renderOutliner() {
+    const host = document.getElementById("outliner");
+    if (!host) return;
+    outlinerRows = buildOutlinerRows();
+    const filter = (document.getElementById("outliner-filter").value || "").toLowerCase();
+    host.innerHTML = "";
+    let shown = 0;
+    for (const row of outlinerRows) {
+      if (filter && !(`${row.label} ${row.path} ${row.type}`.toLowerCase().includes(filter))) continue;
+      const el = document.createElement("div");
+      el.className = "out-row" + (row.hidden ? " out-hidden" : "");
+      el.dataset.path = row.path;
+      el.style.paddingLeft = `${6 + row.depth * 10}px`;
+      if (cfg.sceneSel && cfg.sceneSel.path === row.path) el.classList.add("active");
+      el.innerHTML = `<span class="out-type">${row.type}</span><span class="out-name">${row.label}</span>`;
+      el.onclick = () => selectSceneNode({
+        scenePath: row.path, nodeId: row.id, nodeType: row.type, nodeName: row.name,
+      });
+      host.appendChild(el);
+      shown++;
+    }
+    if (!shown) host.innerHTML = `<div class="empty">${cfg.scene ? "No matching nodes" : "Load a symbol to see its tree"}</div>`;
+  }
+
+  function syncOutlinerSelection() {
+    document.querySelectorAll("#outliner .out-row").forEach((el) => {
+      el.classList.toggle("active", !!(cfg.sceneSel && el.dataset.path === cfg.sceneSel.path));
+    });
+  }
+
+  const SESSION_PRESETS = [
+    { movie: "codo", symbol: "homeView", label: "Home" },
+    { movie: "codo", symbol: "gameLobbyView", label: "Lobby" },
+    { movie: "codo", symbol: "matchSelectView", label: "Match select" },
+    { movie: "codo", symbol: "createRoomOptionsView", label: "Room options" },
+    { movie: "codo", symbol: "loadoutView", label: "Create a class" },
+    { movie: "codo", symbol: "persistentView", label: "Shell" },
+    { movie: "codo", symbol: "marketplaceView", label: "Store" },
+    { movie: "codo", symbol: "careerTabsView", label: "Career" },
+    { movie: "codo", symbol: "fsgOptionsView", label: "Options" },
+    { movie: "codo", symbol: "chatView", label: "Chat" },
+    { movie: "codoingame", symbol: "hudSpy", label: "HUD Spy" },
+    { movie: "codoingame", symbol: "hudDMZ", label: "HUD DMZ" },
+    { movie: "codoingame", symbol: "hudZombieArena", label: "HUD ZA" },
+    { movie: "codoingame", symbol: "fsg.pausemenu.fsgPauseMenuView", label: "Pause" },
+    { movie: "codoingame", symbol: "fsgHudScoreboardView", label: "Scoreboard" },
+    { movie: "codoingame", symbol: "hudServerMessageView", label: "HUD msg" },
+  ];
+
+  async function openPreset(movie, symbol) {
+    const sel = document.getElementById("movie-select");
+    if (sel.value !== movie) {
+      sel.value = movie;
+      await loadInfo();
+      cfg.scene = null;
+      cfg.sceneSel = null;
+      cfg.sceneOverrides = {};
+      cfg.atlas = { external: {}, subImages: {} };
+      cfg.camera = { zoom: 1, panX: 0, panY: 0 };
+    }
+    activeSymbol = symbol;
+    await loadSymbols();
+    await loadScene(symbol);
+    renderOutliner();
+    renderPresets();
+  }
+
+  function renderPresets() {
+    const host = document.getElementById("preset-list");
+    if (!host) return;
+    const current = document.getElementById("movie-select").value;
+    host.innerHTML = "";
+    for (const p of SESSION_PRESETS) {
+      const b = document.createElement("button");
+      b.textContent = p.movie === current ? p.label
+        : `${p.movie === "codoingame" ? "HUD" : "Menu"} · ${p.label}`;
+      b.title = `${p.movie}: ${p.symbol}`;
+      b.classList.toggle("active", p.movie === current && p.symbol === cfg.sceneSymbol);
+      b.onclick = () => openPreset(p.movie, p.symbol);
+      host.appendChild(b);
+    }
+  }
+
+  function collectLayout(name) {
+    return {
+      name: name || cfg.projectName || `${document.getElementById("movie-select").value}_${cfg.sceneSymbol || "layout"}`,
+      movie: document.getElementById("movie-select").value,
+      variant: parseInt(document.getElementById("variant-select").value || "0", 10) || 0,
+      symbol: cfg.sceneSymbol,
+      overrides: cfg.sceneOverrides,
+      atlas: cfg.atlas,
+      camera: cfg.camera,
+    };
+  }
+
+  async function refreshProjectList() {
+    const sel = document.getElementById("project-list");
+    if (!sel) return;
+    try {
+      const res = await fetch("/api/layouts");
+      const data = await res.json();
+      sel.innerHTML = "";
+      for (const name of data.layouts || []) {
+        sel.appendChild(new Option(name, name));
+      }
+      if (cfg.projectName && [...sel.options].some((o) => o.value === cfg.projectName)) sel.value = cfg.projectName;
+    } catch (_) {}
+  }
+
+  function openProjectDialog() {
+    const dlg = document.getElementById("project-dialog");
+    document.getElementById("project-name").value = cfg.projectName || collectLayout().name;
+    refreshProjectList();
+    dlg.showModal();
+  }
+
+  async function saveProject() {
+    const name = (document.getElementById("project-name").value || "").trim();
+    if (!name) { setStatus("Layout name required"); return; }
+    const layout = collectLayout(name);
+    try {
+      const res = await fetch("/api/layouts", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, layout }),
+      });
+      const data = await res.json();
+      if (!data.ok) { setStatus(`Save failed: ${data.error}`); return; }
+      cfg.projectName = name;
+      await refreshProjectList();
+      setStatus(`Saved layout: ${name}`);
+    } catch (exc) {
+      setStatus(`Save failed: ${exc}`);
+    }
+  }
+
+  async function loadProjectByName(name) {
+    if (!name) return;
+    try {
+      const res = await fetch(`/api/layouts/${encodeURIComponent(name)}`);
+      const data = await res.json();
+      if (data.error) { setStatus(`Load failed: ${data.error}`); return; }
+      document.getElementById("movie-select").value = data.movie || "codoingame";
+      await loadInfo();
+      document.getElementById("variant-select").value = String(data.variant || 0);
+      await loadSymbols();
+      await loadScene(data.symbol);
+      cfg.sceneOverrides = data.overrides || {};
+      cfg.atlas = data.atlas || { external: {}, subImages: {} };
+      cfg.camera = Object.assign({ zoom: 1, panX: 0, panY: 0 }, data.camera || {});
+      cfg.projectName = name;
+      undoStack = [];
+      redoStack = [];
+      updateHistoryButtons();
+      saveEditorState();
+      updateZoomLabel();
+      refreshNodeInspector(true);
+      renderOutliner();
+      render();
+      setStatus(`Loaded layout: ${name}`);
+      document.getElementById("project-dialog").close();
+    } catch (exc) {
+      setStatus(`Load failed: ${exc}`);
+    }
+  }
+
+  async function deleteProjectByName(name) {
+    if (!name) return;
+    try {
+      await fetch(`/api/layouts/${encodeURIComponent(name)}`, { method: "DELETE" });
+      if (cfg.projectName === name) cfg.projectName = null;
+      await refreshProjectList();
+      setStatus(`Deleted layout: ${name}`);
+    } catch (_) {}
+  }
+
+  let atlasAssets = [];
+  async function loadAssets() {
+    if (atlasAssets.length) return;
+    try {
+      const res = await fetch("/api/assets");
+      const data = await res.json();
+      atlasAssets = data.assets || [];
+    } catch (_) {
+      atlasAssets = [];
+    }
+  }
+
+  function renderAssetGrid() {
+    const host = document.getElementById("atlas-grid");
+    if (!host) return;
+    const q = (document.getElementById("atlas-search").value || "").toLowerCase();
+    host.innerHTML = "";
+    for (const asset of atlasAssets) {
+      if (q && !`${asset.name} ${asset.file}`.toLowerCase().includes(q)) continue;
+      const el = document.createElement("div");
+      el.className = "asset";
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.src = `/api/image?name=${encodeURIComponent(asset.file)}`;
+      img.alt = asset.name;
+      const span = document.createElement("span");
+      span.textContent = asset.file;
+      el.appendChild(img);
+      el.appendChild(span);
+      el.onclick = () => pickAtlasAsset(asset);
+      host.appendChild(el);
+    }
+    if (!host.children.length) host.innerHTML = `<div class="empty">No loose atlas files indexed (start with --images-dir / R1_UI_IMAGES).</div>`;
+  }
+
+  async function openAtlasDrawer() {
+    if (!atlasTarget) { setStatus("Select a subimage or bitmap node first"); return; }
+    await loadAssets();
+    renderAssetGrid();
+    document.getElementById("atlas-drawer").classList.remove("hidden");
+  }
+
+  function pickAtlasAsset(asset) {
+    if (!atlasTarget) return;
+    pushHistory("Atlas file");
+    if (atlasTarget.externalId) {
+      cfg.atlas.external[String(atlasTarget.externalId)] = asset.file;
+    }
+    document.getElementById("atlas-file").value = asset.file;
+    saveEditorState();
+    render();
+    document.getElementById("atlas-drawer").classList.add("hidden");
+  }
+
+  let pendingBakePayload = null;
+  function collectBakePayload() {
+    return {
+      movie: document.getElementById("movie-select").value,
+      variant: document.getElementById("variant-select").value || "0",
+      symbol: cfg.sceneSymbol,
+      overrides: cfg.sceneOverrides,
+      atlas: cfg.atlas,
+    };
+  }
+
+  async function openBakeDialog() {
+    if (!cfg.sceneSymbol) { setStatus("Select a symbol first"); return; }
+    const dlg = document.getElementById("bake-dialog");
+    const summary = document.getElementById("bake-summary");
+    summary.textContent = "Preparing bake plan…";
+    dlg.showModal();
+    pendingBakePayload = collectBakePayload();
+    try {
+      const res = await fetch("/api/bake", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({ dryRun: true }, pendingBakePayload)),
+      });
+      const data = await res.json();
+      if (!data.ok) { summary.textContent = `Bake failed: ${data.error || "unknown error"}`; return; }
+      summary.textContent = [
+        `movie:   ${pendingBakePayload.movie}.gfx (variant ${pendingBakePayload.variant})`,
+        `symbol:  ${pendingBakePayload.symbol}`,
+        `edits:   ${data.patchedPlacements || 0} placements, ${data.insertedPlacements || 0} inserts, ${data.removedPlacements || 0} removals`,
+        `content: ${(data.patchedText || []).length} text fields, ${(data.patchedAtlas || []).length} atlas refs`,
+        `output:  ${data.output}`,
+        `deploy:  ${(data.deployPaths || []).join("  |  ")}`,
+        data.skipped && data.skipped.length ? `skipped: ${data.skipped.join(", ")}` : "",
+      ].filter(Boolean).join("\n");
+    } catch (exc) {
+      summary.textContent = `Bake failed: ${exc}`;
+    }
+  }
+
+  async function confirmBake() {
+    if (!pendingBakePayload) return;
+    const summary = document.getElementById("bake-summary");
+    summary.textContent += "\n\nWriting…";
+    try {
+      const res = await fetch("/api/bake", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(pendingBakePayload),
+      });
+      const data = await res.json();
+      document.getElementById("bake-dialog").close();
+      if (!data.ok) { setStatus(`Bake failed: ${data.error}`); return; }
+      setStatus(`Baked ${data.insertedPlacements || 0} inserts, ${data.patchedPlacements || 0} edits -> ${data.output}`);
+      document.getElementById("as3-out").value = JSON.stringify(data, null, 2);
+    } catch (exc) {
+      setStatus(`Bake failed: ${exc}`);
+    }
   }
 
   function drawGfxNode(node, depth, label) {
@@ -723,6 +2340,26 @@
 
   function render() {
     hitRegions = [];
+
+    if (cfg.screen === "scene") {
+      drawScene();
+      if (cfg.grid) drawGrid43();
+      if (cfg.bounds) drawBoundsOverlay();
+      hoveredRegion = null;
+      for (let i = hitRegions.length - 1; i >= 0; i--) {
+        const r = hitRegions[i];
+        if (isHover(r.x, r.y, r.w, r.h)) {
+          hoveredRegion = r;
+          break;
+        }
+      }
+      const infoEl = document.getElementById("hover-info");
+      infoEl.textContent = hoveredRegion
+        ? `${hoveredRegion.id} — x=${Math.round(hoveredRegion.x)}, y=${Math.round(hoveredRegion.y)}, w=${Math.round(hoveredRegion.w)}, h=${Math.round(hoveredRegion.h)}`
+        : "Hover a real .gfx node to inspect it; click to select.";
+      return;
+    }
+
     drawBackdrop();
 
     if ((cfg.underlay || cfg.screen === "symbol") && activeTree) {
@@ -769,10 +2406,18 @@
       : "Hover any element to inspect bounds";
   }
 
+  function defaultSceneSymbol(movie) {
+    return movie === "codoingame" ? "hudSpy" : "gameLobbyView";
+  }
+
   function setScreen(s) {
     cfg.screen = s;
     document.getElementById("screen-select").value = s;
-    render();
+    if (s === "scene") {
+      loadScene(activeSymbol || cfg.sceneSymbol || defaultSceneSymbol(document.getElementById("movie-select").value));
+    } else {
+      render();
+    }
   }
 
   function exportAs3() {
@@ -793,35 +2438,79 @@
     try { navigator.clipboard.writeText(out); } catch (_) {}
   }
 
+  function refreshVariantOptions(info) {
+    const movie = document.getElementById("movie-select").value;
+    const sel = document.getElementById("variant-select");
+    const variants = (info.movies && info.movies[movie] && info.movies[movie].variants) || [];
+    const prev = sel.value;
+    sel.innerHTML = "";
+    if (!variants.length) {
+      sel.appendChild(new Option("(no .gfx found)", "0"));
+      return;
+    }
+    variants.forEach((v) => {
+      const file = (v.path || "").split(/[\\/]/).pop();
+      sel.appendChild(new Option(`${v.label}: ${file}`, String(v.index)));
+    });
+    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  }
+
   async function loadInfo() {
     const res = await fetch("/api/info");
     const data = await res.json();
     watchSig = data.watchSig || "";
-    const codo = data.movies && data.movies.codo && data.movies.codo.counts;
-    document.getElementById("gfx-meta").textContent = codo
-      ? `codo.gfx: ${codo.symbols} symbols | ${codo.subImages} sub-images | ${codo.externalImages} atlases`
+    const key = document.getElementById("movie-select").value || "codo";
+    const movie = data.movies && data.movies[key];
+    const count = (movie && movie.counts) || {};
+    const metaEl = document.getElementById("gfx-meta");
+    metaEl.textContent = count.symbols
+      ? `${key}.gfx: ${count.symbols} symbols | ${count.subImages} sub-images | ${count.externalImages} texture refs`
       : "No .gfx loaded";
+    metaEl.title = metaEl.textContent;
+    refreshVariantOptions(data);
+    const hud = (data.movies && data.movies.codoingame && data.movies.codoingame.counts) || {};
+    if (hud.symbols) {
+      document.getElementById("bindings-status").textContent =
+        `HUD: codoingame.gfx ${hud.symbols} symbols, ${hud.shapesWithGeometry || 0} vector shapes`;
+    }
   }
 
   async function loadSymbols() {
     const movie = document.getElementById("movie-select").value;
+    const variant = document.getElementById("variant-select").value || "0";
     const q = document.getElementById("symbol-search").value;
-    const res = await fetch(`/api/symbols?movie=${encodeURIComponent(movie)}&q=${encodeURIComponent(q)}`);
+    const res = await fetch(`/api/symbols?movie=${encodeURIComponent(movie)}&variant=${encodeURIComponent(variant)}&q=${encodeURIComponent(q)}`);
     const data = await res.json();
     const list = document.getElementById("symbol-list");
     list.innerHTML = "";
     (data.symbols || []).forEach((s) => {
       const div = document.createElement("div");
       div.className = "sym-item" + (s.name === activeSymbol ? " active" : "");
-      div.innerHTML = `<span>${s.name}</span><span class="sym-cnt">${s.type}:${s.children}</span>`;
+      div.innerHTML = `<span>${s.name}</span><span class="sym-cnt">${s.type}:${s.children}${s.frames > 1 ? " f" + s.frames : ""}</span>`;
       div.onclick = () => selectSymbol(movie, s.name);
       list.appendChild(div);
     });
+    const sel = document.getElementById("symbol-select");
+    if (sel) {
+      const current = activeSymbol || cfg.sceneSymbol || "";
+      sel.innerHTML = "";
+      for (const s of data.symbols || []) sel.appendChild(new Option(s.name, s.name));
+      if (current && ![...sel.options].some((o) => o.value === current)) {
+        sel.appendChild(new Option(current, current));
+      }
+      sel.value = current;
+    }
   }
 
   async function selectSymbol(movie, name) {
     activeSymbol = name;
-    const res = await fetch(`/api/sprite?movie=${encodeURIComponent(movie)}&symbol=${encodeURIComponent(name)}`);
+    if (cfg.screen === "scene") {
+      await loadScene(name);
+      await loadSymbols();
+      return;
+    }
+    const variant = document.getElementById("variant-select").value || "0";
+    const res = await fetch(`/api/sprite?movie=${encodeURIComponent(movie)}&variant=${encodeURIComponent(variant)}&symbol=${encodeURIComponent(name)}`);
     const data = await res.json();
     activeTree = data.tree || null;
     document.getElementById("as3-out").value = JSON.stringify({ symbol: name, cid: data.cid, children: activeTree && activeTree.children ? activeTree.children.length : 0 }, null, 2);
@@ -938,21 +2627,325 @@
     } catch (_) {}
   }
 
+  // ---------------------------------------------------------------------
   // Event wiring
-  canvas.addEventListener("mousemove", (e) => {
+  // ---------------------------------------------------------------------
+  function canvasPoint(e) {
     const r = canvas.getBoundingClientRect();
-    mouse.x = ((e.clientX - r.left) / r.width) * 1920;
-    mouse.y = ((e.clientY - r.top) / r.height) * 1080;
+    return {
+      x: ((e.clientX - r.left) / r.width) * 1920,
+      y: ((e.clientY - r.top) / r.height) * 1080,
+    };
+  }
+
+  function nudgeSelected(dx, dy) {
+    if (!cfg.sceneSel) return;
+    pushHistory("Nudge");
+    const ov = Object.assign({}, cfg.sceneOverrides[cfg.sceneSel.path] || {});
+    ov.dx = (ov.dx || 0) + dx;
+    ov.dy = (ov.dy || 0) + dy;
+    cfg.sceneOverrides[cfg.sceneSel.path] = ov;
+    saveEditorState();
+    refreshNodeInspector(true);
+    render();
+  }
+
+  let panStart = null;
+  let lastDragMoved = false;
+
+  canvas.addEventListener("mousemove", (e) => {
+    const p = canvasPoint(e);
+    mouse.x = p.x;
+    mouse.y = p.y;
     document.getElementById("cursor-coords").textContent = `Stage: ${Math.round(mouse.x)}, ${Math.round(mouse.y)}`;
+    if (panStart) {
+      const r = canvas.getBoundingClientRect();
+      cfg.camera.panX = panStart.panX + ((e.clientX - panStart.x) / r.width) * 1920;
+      cfg.camera.panY = panStart.panY + ((e.clientY - panStart.y) / r.height) * 1080;
+      render();
+      return;
+    }
+    if (resizeState) {
+      const r = resizeState;
+      if (Math.abs(mouse.x - r.startX) + Math.abs(mouse.y - r.startY) > 1) {
+        r.moved = true;
+        lastDragMoved = true;
+      }
+      const ax = r.corner.includes("w") ? r.rect.x + r.rect.w : r.rect.x;
+      const ay = r.corner.includes("n") ? r.rect.y + r.rect.h : r.rect.y;
+      const newW = Math.max(1, Math.abs(mouse.x - ax));
+      const newH = Math.max(1, Math.abs(mouse.y - ay));
+      const ratio = Math.max(0.05, Math.hypot(newW, newH) / Math.max(1, Math.hypot(r.rect.w, r.rect.h)));
+      if (r.moved && !r.pushed) {
+        pushHistory("Resize");
+        r.pushed = true;
+      }
+      if (r.moved) {
+        const scale = Math.max(0.05, Math.min(20, r.baseScale * ratio));
+        const ov = Object.assign({}, r.base, { scale: Math.round(scale * 1000) / 1000 });
+        cfg.sceneOverrides[r.path] = ov;
+        document.getElementById("ov-scale").value = ov.scale;
+        render();
+      }
+      return;
+    }
+    if (dragState) {
+      const scale = viewTransform.scale || 1;
+      const dx = (mouse.x - dragState.startX) / scale;
+      const dy = (mouse.y - dragState.startY) / scale;
+      if (Math.abs(dx) + Math.abs(dy) > 0.5) {
+        dragState.moved = true;
+        lastDragMoved = true;
+      }
+      const ov = Object.assign({}, dragState.base, {
+        dx: snapValue((dragState.base.dx || 0) + dx),
+        dy: snapValue((dragState.base.dy || 0) + dy),
+      });
+      cfg.sceneOverrides[dragState.path] = ov;
+      document.getElementById("ov-dx").value = Math.round(ov.dx * 10) / 10;
+      document.getElementById("ov-dy").value = Math.round(ov.dy * 10) / 10;
+      render();
+      return;
+    }
+    if (cfg.screen === "scene" && cfg.mode === "edit" && cfg.sceneSel) {
+      const c = cornerAt(mouse.x, mouse.y, selectionRect());
+      canvas.style.cursor = c ? (/[ns]/.test(c) === /[ew]/.test(c) ? "nwse-resize" : "nesw-resize") : "";
+    } else {
+      canvas.style.cursor = "";
+    }
     render();
   });
+
+  canvas.addEventListener("mousedown", (e) => {
+    const r = canvas.getBoundingClientRect();
+    if (e.button === 1 || spaceDown || e.altKey) {
+      e.preventDefault();
+      panStart = { x: e.clientX, y: e.clientY, panX: cfg.camera.panX, panY: cfg.camera.panY };
+      document.getElementById("canvas-holder").classList.add("panning");
+      return;
+    }
+    if (cfg.screen === "scene" && cfg.mode === "edit" && cfg.sceneSel) {
+      const rect = selectionRect();
+      const corner = cornerAt(mouse.x, mouse.y, rect);
+      if (corner) {
+        const ov = cfg.sceneOverrides[cfg.sceneSel.path] || {};
+        resizeState = {
+          corner, rect, path: cfg.sceneSel.path,
+          base: Object.assign({}, ov),
+          baseScale: ov.scale === undefined ? 1 : ov.scale,
+          startX: mouse.x, startY: mouse.y,
+          moved: false, pushed: false,
+        };
+        return;
+      }
+    }
+    if (cfg.screen === "scene" && cfg.mode === "edit" && hoveredRegion && hoveredRegion.scenePath) {
+      pushHistory("Move");
+      dragState = {
+        path: hoveredRegion.scenePath,
+        startX: mouse.x,
+        startY: mouse.y,
+        base: Object.assign({}, cfg.sceneOverrides[hoveredRegion.scenePath] || {}),
+        moved: false,
+      };
+      selectSceneNode(hoveredRegion);
+    }
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (panStart) {
+      panStart = null;
+      document.getElementById("canvas-holder").classList.remove("panning");
+    }
+    if (resizeState) {
+      if (resizeState.moved) {
+        saveEditorState();
+        updateBottomStatus();
+      }
+      resizeState = null;
+    }
+    if (dragState) {
+      if (dragState.moved) {
+        saveEditorState();
+        updateBottomStatus();
+      }
+      dragState = null;
+    }
+  });
+
+  canvas.addEventListener("wheel", (e) => {
+    if (cfg.screen !== "scene" || !cfg.scene) return;
+    e.preventDefault();
+    const p = canvasPoint(e);
+    zoomSceneAt(p.x, p.y, e.deltaY < 0 ? 1.12 : 1 / 1.12);
+  }, { passive: false });
+
   canvas.addEventListener("click", () => {
+    if (lastDragMoved) { lastDragMoved = false; return; }
+    if (cfg.screen === "scene") {
+      if (hoveredRegion) selectSceneNode(hoveredRegion);
+      else clearSelection();
+      return;
+    }
     if (hoveredRegion && hoveredRegion.onClick) {
       hoveredRegion.onClick();
       render();
     }
   });
 
+  window.addEventListener("keydown", (e) => {
+    const tag = (e.target && e.target.tagName) || "";
+    if (/INPUT|SELECT|TEXTAREA/.test(tag)) return;
+    if (e.code === "Space") { spaceDown = true; return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      undo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      redo();
+      return;
+    }
+    if (e.key === "Escape") {
+      const drawer = document.getElementById("atlas-drawer");
+      if (!drawer.classList.contains("hidden")) drawer.classList.add("hidden");
+      else clearSelection();
+      return;
+    }
+    if (e.key === "v" || e.key === "V") return setMode("inspect");
+    if (e.key === "e" || e.key === "E") return setMode(cfg.mode === "edit" ? "inspect" : "edit");
+    if (e.key === "d" || e.key === "D") return duplicateSelectedNode();
+    if (e.key === "h" || e.key === "H") return toggleSelectedHidden();
+    if (e.key === "f" || e.key === "F") return fitView();
+    if (e.key === "Delete" || e.key === "Backspace") {
+      if (cfg.sceneSel) {
+        pushHistory("Remove");
+        const ov = Object.assign({}, cfg.sceneOverrides[cfg.sceneSel.path] || {});
+        ov.hidden = true;
+        cfg.sceneOverrides[cfg.sceneSel.path] = ov;
+        saveEditorState();
+        refreshNodeInspector(true);
+        render();
+      }
+      return;
+    }
+    const step = e.shiftKey ? 10 : 1;
+    if (e.key === "ArrowLeft") { e.preventDefault(); nudgeSelected(-step, 0); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); nudgeSelected(step, 0); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); nudgeSelected(0, -step); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); nudgeSelected(0, step); }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space") spaceDown = false;
+  });
+
+  // Mode / docks / tabs
+  document.querySelectorAll("#mode-switch button").forEach((b) => {
+    b.onclick = () => setMode(b.dataset.mode);
+  });
+  document.getElementById("btn-fit").onclick = fitView;
+  document.getElementById("btn-undo").onclick = undo;
+  document.getElementById("btn-redo").onclick = redo;
+  document.getElementById("btn-save-project").onclick = openProjectDialog;
+  document.getElementById("btn-bake").onclick = openBakeDialog;
+  document.getElementById("btn-menu").onclick = () => {
+    const panel = document.getElementById("legacy-panel");
+    panel.open = true;
+    panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  document.getElementById("dock-left-collapse").onclick = () => {
+    document.getElementById("dock-left").classList.toggle("collapsed");
+    document.querySelector(".workspace").classList.toggle("left-collapsed");
+  };
+  document.getElementById("dock-right-collapse").onclick = () => {
+    document.getElementById("dock-right").classList.toggle("collapsed");
+    document.querySelector(".workspace").classList.toggle("right-collapsed");
+  };
+  document.querySelectorAll("#explorer-tabs button").forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll("#explorer-tabs button").forEach((x) => x.classList.toggle("active", x === b));
+      document.getElementById("tab-symbols").classList.toggle("hidden", b.dataset.tab !== "symbols");
+      document.getElementById("tab-outliner").classList.toggle("hidden", b.dataset.tab !== "outliner");
+    };
+  });
+  document.getElementById("outliner-filter").oninput = renderOutliner;
+  document.getElementById("btn-assets").onclick = async () => {
+    let current = "";
+    try {
+      const info = await (await fetch("/api/info")).json();
+      current = (info.imagesDirs || []).join(";");
+    } catch (_) {}
+    const input = prompt("Texture folders (launcher .iwi/.png/.tga directories, separated by ;)",
+      current || "");
+    if (input === null) return;
+    const dirs = input.split(";").map((d) => d.trim()).filter(Boolean);
+    const res = await fetch("/api/assets/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dirs }),
+    });
+    const data = await res.json();
+    atlasAssets = [];
+    document.getElementById("atlas-status").textContent =
+      `Atlases: ${data.imageCount || 0} loose textures indexed`;
+    pollAtlases(document.getElementById("movie-select").value,
+      document.getElementById("variant-select").value || "0");
+    render();
+  };
+
+  // Inspector actions
+  ["ov-dx", "ov-dy", "ov-scale", "ov-alpha"].forEach((id) => {
+    document.getElementById(id).oninput = updateSelectedOverride;
+  });
+  document.getElementById("ov-text").oninput = updateSelectedText;
+  document.getElementById("btn-ov-hide").onclick = toggleSelectedHidden;
+  ["dup-dx", "dup-dy", "dup-scale", "dup-alpha"].forEach((id) => {
+    document.getElementById(id).oninput = updateSelectedDuplicate;
+  });
+  document.getElementById("btn-ov-dup").onclick = duplicateSelectedNode;
+  document.getElementById("btn-dup-remove").onclick = removeSelectedDuplicate;
+  document.getElementById("btn-ov-reset").onclick = resetSelectedNode;
+  document.getElementById("btn-reset-all").onclick = resetAllOverrides;
+  document.getElementById("btn-ov-export").onclick = () => {
+    const out = JSON.stringify(collectLayout(), null, 2);
+    document.getElementById("as3-out").value = out;
+    try { navigator.clipboard.writeText(out); } catch (_) {}
+  };
+
+  // Atlas
+  document.getElementById("btn-atlas-swap").onclick = openAtlasDrawer;
+  document.getElementById("btn-atlas-apply").onclick = applyAtlasRect;
+  document.getElementById("btn-atlas-clear").onclick = clearAtlasOverride;
+  document.getElementById("atlas-close").onclick = () => document.getElementById("atlas-drawer").classList.add("hidden");
+  document.getElementById("atlas-search").oninput = renderAssetGrid;
+
+  // Bake dialog
+  document.getElementById("bake-cancel").onclick = (e) => {
+    e.preventDefault();
+    document.getElementById("bake-dialog").close();
+  };
+  document.getElementById("bake-confirm").onclick = (e) => {
+    e.preventDefault();
+    confirmBake();
+  };
+
+  // Project dialog
+  document.getElementById("project-save").onclick = (e) => { e.preventDefault(); saveProject(); };
+  document.getElementById("project-load").onclick = (e) => {
+    e.preventDefault();
+    loadProjectByName(document.getElementById("project-list").value);
+  };
+  document.getElementById("project-delete").onclick = (e) => {
+    e.preventDefault();
+    deleteProjectByName(document.getElementById("project-list").value);
+  };
+  document.getElementById("project-close").onclick = (e) => {
+    e.preventDefault();
+    document.getElementById("project-dialog").close();
+  };
+
+  // Legacy prototype / theme controls
   document.getElementById("screen-select").onchange = (e) => setScreen(e.target.value);
   document.getElementById("theme-select").onchange = (e) => { cfg.theme = parseInt(e.target.value, 10); render(); };
   document.getElementById("btn-export").onclick = exportAs3;
@@ -961,27 +2954,12 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        accent: cfg.accent,
-        panel: cfg.panel,
-        header: cfg.header,
-        border: cfg.border,
-        text: cfg.text,
-        muted: cfg.muted,
-        alpha: cfg.alpha,
-        headerH: cfg.headerH,
-        footerH: cfg.footerH,
-        bladeX: cfg.bladeX,
-        bladeY: cfg.bladeY,
-        bladeW: cfg.bladeW,
-        rowH: cfg.rowH,
-        rowGap: cfg.rowGap,
-        borderW: cfg.borderW,
-        accentBarW: cfg.accentBarW,
-        titleSize: cfg.titleSize,
-        rowLabelSize: cfg.rowLabelSize,
-        rowSubSize: cfg.rowSubSize,
-        footerSize: cfg.footerSize,
-        fontExpr: cfg.fontExpr,
+        accent: cfg.accent, panel: cfg.panel, header: cfg.header, border: cfg.border,
+        text: cfg.text, muted: cfg.muted, alpha: cfg.alpha, headerH: cfg.headerH,
+        footerH: cfg.footerH, bladeX: cfg.bladeX, bladeY: cfg.bladeY, bladeW: cfg.bladeW,
+        rowH: cfg.rowH, rowGap: cfg.rowGap, borderW: cfg.borderW, accentBarW: cfg.accentBarW,
+        titleSize: cfg.titleSize, rowLabelSize: cfg.rowLabelSize, rowSubSize: cfg.rowSubSize,
+        footerSize: cfg.footerSize, fontExpr: cfg.fontExpr,
       }),
     });
     const data = await res.json();
@@ -996,6 +2974,8 @@
     await loadInfo();
     await loadThemeState();
     await loadSymbols();
+    if (cfg.sceneSymbol) await loadScene(cfg.sceneSymbol);
+    renderOutliner();
     render();
   };
   document.getElementById("btn-build").onclick = async () => {
@@ -1009,58 +2989,99 @@
     render();
   };
 
-  [
-    ["opt-grid", "grid"],
-    ["opt-bounds", "bounds"],
-    ["opt-operator", "operator"],
-    ["opt-underlay", "underlay"],
-  ].forEach(([id, key]) => {
-    document.getElementById(id).onchange = (e) => { cfg[key] = e.target.checked; render(); };
+  [["opt-grid", "grid"], ["opt-bounds", "bounds"], ["opt-operator", "operator"], ["opt-underlay", "underlay"],
+   ["opt-snap-px", "snapPx"], ["opt-snap-grid", "snapGrid"]].forEach(([id, key]) => {
+    const el = document.getElementById(id);
+    if (el) el.onchange = (e) => { cfg[key] = e.target.checked; render(); };
   });
-
-  [
-    ["col-accent", "accent"],
-    ["col-panel", "panel"],
-    ["col-header", "header"],
-    ["col-border", "border"],
-    ["col-text", "text"],
-    ["col-muted", "muted"],
-  ].forEach(([id, key]) => {
-    document.getElementById(id).oninput = (e) => { cfg[key] = e.target.value; render(); };
+  [["col-accent", "accent"], ["col-panel", "panel"], ["col-header", "header"], ["col-border", "border"], ["col-text", "text"], ["col-muted", "muted"]].forEach(([id, key]) => {
+    const el = document.getElementById(id);
+    if (el) el.oninput = (e) => { cfg[key] = e.target.value; render(); };
   });
-
-  [
-    ["sl-alpha", "alpha", "val-alpha", true],
-    ["sl-headerH", "headerH", "val-headerH", false],
-    ["sl-footerH", "footerH", "val-footerH", false],
-    ["sl-bladeX", "bladeX", "val-bladeX", false],
-    ["sl-bladeY", "bladeY", "val-bladeY", false],
-    ["sl-bladeW", "bladeW", "val-bladeW", false],
-    ["sl-rowH", "rowH", "val-rowH", false],
-    ["sl-rowGap", "rowGap", "val-rowGap", false],
-    ["sl-titleSize", "titleSize", "val-titleSize", false],
-    ["sl-rowLabelSize", "rowLabelSize", "val-rowLabelSize", false],
-    ["sl-rowSubSize", "rowSubSize", "val-rowSubSize", false],
-    ["sl-footerSize", "footerSize", "val-footerSize", false],
-    ["sl-borderW", "borderW", "val-borderW", true],
-    ["sl-accentBarW", "accentBarW", "val-accentBarW", false],
+  [["sl-alpha", "alpha", "val-alpha", true], ["sl-headerH", "headerH", "val-headerH", false],
+   ["sl-footerH", "footerH", "val-footerH", false], ["sl-bladeX", "bladeX", "val-bladeX", false],
+   ["sl-bladeY", "bladeY", "val-bladeY", false], ["sl-bladeW", "bladeW", "val-bladeW", false],
+   ["sl-rowH", "rowH", "val-rowH", false], ["sl-rowGap", "rowGap", "val-rowGap", false],
+   ["sl-titleSize", "titleSize", "val-titleSize", false], ["sl-rowLabelSize", "rowLabelSize", "val-rowLabelSize", false],
+   ["sl-rowSubSize", "rowSubSize", "val-rowSubSize", false], ["sl-footerSize", "footerSize", "val-footerSize", false],
+   ["sl-borderW", "borderW", "val-borderW", true], ["sl-accentBarW", "accentBarW", "val-accentBarW", false]
   ].forEach(([id, key, valId, isFloat]) => {
-    document.getElementById(id).oninput = (e) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.oninput = (e) => {
       cfg[key] = isFloat ? parseFloat(e.target.value) : parseInt(e.target.value, 10);
-      document.getElementById(valId).textContent = e.target.value;
+      const valEl = document.getElementById(valId);
+      if (valEl) valEl.textContent = e.target.value;
       render();
     };
   });
-
   document.getElementById("sel-font").onchange = (e) => {
     cfg.fontExpr = e.target.value;
     cfg.fontCss = fontExprToCss(cfg.fontExpr);
     render();
   };
 
-  document.getElementById("movie-select").onchange = loadSymbols;
+  document.getElementById("movie-select").onchange = async () => {
+    activeSymbol = null;
+    await loadInfo();
+    await loadSymbols();
+    renderPresets();
+    cfg.scene = null;
+    cfg.sceneSel = null;
+    cfg.sceneOverrides = {};
+    cfg.atlas = { external: {}, subImages: {} };
+    cfg.projectName = null;
+    if (cfg.screen === "scene") await loadScene(activeSymbol || defaultSceneSymbol(document.getElementById("movie-select").value));
+    else render();
+  };
+  document.getElementById("variant-select").onchange = async () => {
+    await loadSymbols();
+    cfg.scene = null;
+    cfg.sceneSel = null;
+    cfg.sceneOverrides = {};
+    cfg.atlas = { external: {}, subImages: {} };
+    if (cfg.screen === "scene") await loadScene(activeSymbol || cfg.sceneSymbol);
+  };
+  document.getElementById("scene-depth").onchange = () => {
+    if (cfg.screen === "scene" && cfg.sceneSymbol) loadScene(cfg.sceneSymbol);
+  };
+  document.getElementById("scene-play").onchange = (e) => {
+    cfg.scenePlaying = e.target.checked;
+    render();
+  };
+  document.getElementById("scene-frame").oninput = (e) => {
+    cfg.sceneFrameOffset = parseInt(e.target.value, 10) || 0;
+    cfg.scenePlaying = false;
+    document.getElementById("scene-play").checked = false;
+    document.getElementById("val-scene-frame").textContent = e.target.value;
+    render();
+  };
   document.getElementById("symbol-search").oninput = loadSymbols;
+  document.getElementById("symbol-select").onchange = (e) => {
+    if (e.target.value) selectSymbol(document.getElementById("movie-select").value, e.target.value);
+  };
 
-  loadInfo().then(loadThemeState).then(loadSymbols).then(render);
+  let sceneAnimAt = 0;
+  function sceneTick(ts) {
+    if (cfg.screen === "scene" && cfg.scene && cfg.scenePlaying) {
+      if (!sceneAnimAt || ts - sceneAnimAt > 30) {
+        sceneAnimAt = ts;
+        render();
+      }
+    }
+    requestAnimationFrame(sceneTick);
+  }
+  requestAnimationFrame(sceneTick);
+
+  setMode("inspect");
+  updateHistoryButtons();
+  (async () => {
+    await loadInfo();
+    await loadThemeState();
+    await loadSymbols();
+    renderPresets();
+    setScreen("scene");
+    renderOutliner();
+  })();
   setInterval(pollWatch, 1200);
 })();

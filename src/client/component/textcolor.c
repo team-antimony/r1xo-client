@@ -170,7 +170,7 @@ void textcolor_set_custom(const char *text)
     InterlockedExchange(&g_custom_rgba, (LONG)rgba(r, g, b));
 }
 
-/* the sample line render.c draws above the banner while cx_textcolors show is on, NULL otherwise */
+/* the sample line render.c draws above the version line while cx_textcolors show is on, NULL otherwise */
 const char *textcolor_sample(void)
 {
     if (!g_show_sample || !g_installed)
@@ -312,7 +312,7 @@ static void __cdecl cmd_cx_textcolors(void)
         }
     } else if (!_stricmp(a, "show")) {
         g_show_sample = Cmd_Argc() >= 3 ? atoi(Cmd_Argv(2)) != 0 : !g_show_sample;
-        out("colour sample above the banner %s\n", g_show_sample ? "on" : "off");
+        out("colour sample above the version line %s\n", g_show_sample ? "on" : "off");
         return;
     } else if (a[0]) {
         for (i = 0; i < 3; i++)

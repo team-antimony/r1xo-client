@@ -11,20 +11,8 @@
 /* ---- 3.19 ----
  * dw_username starts as "unknown_user" and sub_7E84A0 turns it into <Windows user name>Client (a1Client for a user
  * called "a"). The player name dvar is registered under a numeric id, so it is found by value: every string dvar
- * that still holds the old dw_username is set to the new name too. Dvar_SetString (0x771240, esi = dvar, cdecl
- * string) is the engine's own setter and is not refused by the dvar flags like the `set` command. */
-#define EA319_DVAR_SET_STRING 0x771240u
-
-static void dvar_set_string_319(unsigned char *d, const char *value)
-{
-    void *fn = (void *)A(EA319_DVAR_SET_STRING);
-    __asm {
-        push value
-        mov esi, d
-        call fn
-        add esp, 4
-    }
-}
+ * that still holds the old dw_username is set to the new name too. Dvar_SetString (game.c) is the engine's own
+ * setter and is not refused by the dvar flags like the `set` command. */
 
 static void cx_name_319(const char *name)
 {
@@ -44,7 +32,7 @@ static void cx_name_319(const char *name)
     }
     if (strcmp(old, name) == 0)
         return;
-    dvar_set_string_319(user, name);
+    Dvar_SetString(user, name);
     changed++;
     if (old[0]) {
         __try {
@@ -56,7 +44,7 @@ static void cx_name_319(const char *name)
                         const char *dn = *(const char **)d;
                         _snprintf(nm, sizeof nm - 1, "%s", dn ? dn : "?");
                         nm[sizeof nm - 1] = 0;
-                        dvar_set_string_319(d, name);
+                        Dvar_SetString(d, name);
                         out("cx_name: dvar %s also set\n", nm);
                         changed++;
                     }
@@ -81,7 +69,7 @@ static void __cdecl cmd_cx_notutorial(void)
         out("cx_notutorial: dvar 3402 not registered yet\n");
         return;
     }
-    dvar_set_string_319(d, "1");
+    Dvar_SetString(d, "1");
     out("cx_notutorial: onboarding help overlays off (dvar 3402 = 1)\n");
 }
 

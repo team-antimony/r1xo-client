@@ -213,6 +213,20 @@ unsigned char *Dvar_FindVar(const char *name)
     return ((Dvar_FindVar_t)A(g_engine->dvar_find))(name);
 }
 
+void Dvar_SetString(unsigned char *dvar, const char *value)
+{
+    void *fn;
+    if (!dvar || !g_engine || g_engine->build != BUILD_RETAIL_319)
+        return;
+    fn = (void *)A(EA319_DVAR_SET_STRING);
+    __asm {
+        push value
+        mov esi, dvar
+        call fn
+        add esp, 4
+    }
+}
+
 const char *name_dvar_value(void)
 {
     unsigned char *d = *(unsigned char **)A(VA_NAME_DVAR);

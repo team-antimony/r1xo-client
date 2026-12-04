@@ -41,11 +41,15 @@ host table at the `sub_B166D0` call 0xB16B8B), patches the start-up logo videos,
 ### Window, command line and profiles
 
 Started with no options from Explorer, a shortcut, Steam or Proton (it has no console to share), `r1xo.exe` opens
-a settings window: profile, player name, game folder / executable / arguments, match server, backend folder, and
-the skip-intro / close-after-launch / start-backend / Custom text switches (the last is `english`: your own
-`r1_english.txt` over the game's Chinese text, see `cx_loc`), the "Text files" list (`localization`), with a log
-of the launch and a Launch button. Everything else in `r1-mod.ini` (the DLL's settings) is one click away in "Edit r1-mod.ini";
-the window rereads the file when it changes outside it. "Close this window once the game starts"
+a settings window: profile, player name, launch resolution / window mode / refresh rate (`video_resolution`,
+`video_window_mode`, `video_refresh`; empty keeps the game's own), game folder / executable / arguments, match
+server, backend folder, and the skip-intro / close-after-launch / start-backend / Custom text switches (the last is
+`english`: your own `r1_english.txt` over the game's Chinese text, see `cx_loc`), the "Text files" list
+(`localization`), with a log of the launch and a Launch button. The video values are passed as `+set r_mode`,
+`+set r_displayMode` (`fullscreen` / `windowed fullscreen (no border)` / `windowed`) and `+set r_displayRefresh`
+after `extra_args_319`, before the renderer starts. Everything else in `r1-mod.ini` (the DLL's settings) is one
+click away in "Edit r1-mod.ini"; the window rereads the file when it changes outside it. "Close this window once
+the game starts"
 (`[launcher] close_on_launch=1`) launches without waiting for the game. The window is plain Win32 (user32,
 comctl32, comdlg32, shell32), so Wine and Proton draw it like Windows does.
 
@@ -118,7 +122,7 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_trace <text>` / `off` / `*` | log `Com_sprintf` results containing the text |
 | `cx_gdvars` | run G_RegisterDvars (0x4E2AC0) so `g_gametype` and friends exist in a remote match |
 | `cx_name [new name]` | show or set the player name (dvar `name`, userinfo `name`, 31 bytes max) |
-| `cx_version [0\|1]` | show or hide the on-screen banner |
+| `cx_version [0\|1]` | show or hide the version line (on 3.19, publishes or clears dvar `version`, which the game's own UI draws) |
 | `cx_menu` | skip the first-run operator screen by hand with dvar 3233 (normally not needed: see Launcher, step 6) |
 | `cx_playerdata [reset\|list\|restore [n]]` | re-apply the saved playerdata (classes, tutorial flags); `reset` drops the saved file and reloads the seed. Every launch backs the file up to `playerdata_backups\` first (newest 20 kept); `list` shows them (1 = newest), `restore n` puts one back after backing up the current file. Class and character ints in the buffer are stored as `key ^ rotr(value, 8)` with a key the game picks every launch (stats object +37156, flag +37160); the file keeps that key and flag after the buffer (12-byte `R1PK` trailer) and r1-mod puts them back on load. Files saved without it decode to garbage item ids, which crashed the class item lookup or reset every class |
 | `cx_unlock [0\|1]` | mark every item owned (default on; create `r1-mod_nounlock.txt` to start with it off) |
@@ -166,6 +170,7 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_loc` / `on` / `off` / `reload` / `apply` / `<KEY>` | your own translation of the game's text from `r1_english.txt` (`KEY<TAB>text`, `\n` escapes, `#` comments; on 3.19 `r1_english_319.txt` first when it exists) in the client mod's folder or next to the DLL: whether it is on, how many strings it holds and how many are in use; `on` / `off` apply it or put the game's own text back (saved as `english` in `r1-mod.ini`, the launcher's "Custom text" box); read the file again, apply it again, or show one string. Applied at start and whenever the connection state changes. A line whose `&&1`..`&&9` placeholders differ from the game's own string is left out (a string the build changed). r1-mod ships no game text. Both builds |
 | `cx_loc files [<list>\|default\|none]` | custom localizations: `custom_localization.txt` in `r1_english.txt`'s form is read after it when it is there. `localization=<file>;<file>;<folder>` in `r1-mod.ini` (the launcher's "Text files", default `custom_localization.txt`) names other files instead, read in that order; empty reads none. A folder gives every `*.txt` in it by name; a path is absolute or relative to the client mod's folder, then the DLL's. For a key in several files the last file wins, so a file of fixes or a whole other language can sit on top (or be used without `r1_english.txt`). Without arguments: each file read and its line count; with a list (quote it: `;` ends a console command), set `localization` and reload. `on` / `off` cover every file |
 | `cx_loc dump <file> [all]` | 3.19: every loaded string your file has no line for (`all`: every loaded string), written as `KEY<TAB>text` in the file's own form with the game's own text, to translate. It is game text: keep it to yourself |
+| `cx_loc playlists [on\|off]` | 3.19: English playlist names, descriptions and category names from the publisher file's own `english` lines. The parser call is rewritten, so `loc_language`, localized zone paths and IIPS lookups are untouched; `playlist_english` in `r1-mod.ini` (default follows `english`) and this command switch it. Applies the next time the playlist publisher is parsed |
 | `cx_textcolors [game\|iw4x\|iw4]` / `server <r g b>` / `show [0\|1]` | IW4x's colour codes in all of the game's text, on both builds: `^0`..`^9` as before, `^:` rainbow, `^;` the server's colour (`^<` too, see COMPATIBILITY.md), and IW4x's extra colours `^=` real yellow, `^>` dark purple, `^?` teal, `^A` olive, `^B` blurple, `^C`/`^D`/`^E` pure red/green/blue, `^F` maroon, `^G` hot pink, `^H` mint, `^I` peach, `^J` pastel green, `^K` light red; on 3.19 also its own `^a` gold. The argument picks the palette of `^0`..`^7`: the build's own (default), IW4x's `cg_newColors` one or IW4's, saved as `text_colors` in `r1-mod.ini`. `server r g b` (0..1) sets the `^;` colour by hand (it is otherwise read from the server's getinfo when a join starts, QA only); `show` draws a line of every code above the banner |
 | `cx_crashtest` | crash the main thread on purpose, to try the crash handler. Every crash nothing else handles writes `minidumps
 1-mod-<qa\|319>-<date>-<time>-<ms>.dmp` and a `.txt` (version, build, exception, IDA address, module) next to the DLL; a crash on the main thread after the first frame is turned into `Com_Error(ERR_DROP)`, which puts the game back in the menu (at most 3 times a session, a minute apart, as h1-mod does). Other crashes go to the game's own handling as before. `crash_dumps=0` / `crash_recovery=0` in `r1-mod.ini` turn either off. Both builds |
@@ -195,9 +200,15 @@ Registered inside the game (usable from game scripts and the engine console path
 Automatic on load: onboarding skip (disable with `r1-mod_noskip.txt`), playerdata seed/persistence (`r1-mod_playerdata.bin`, seeded from `data\qa_playerdata.bin`),
 unlock-all, secure stats overlay.
 
-The banner (`r1-mod <version> | codoMP 3.3.3.3 build 983545 | <name>`; on 3.19 `codoMP 3.19.26.22 build 1649370`)
-is drawn bottom-left every frame in every connection
-state by a call-site hook at 0x47010F (the per-frame 2D pass) that queues text with R_AddCmdDrawText (0xAA61A0).
+The version line: QA's is drawn bottom-left every frame in every connection state by a call-site hook at 0x47010F
+(the per-frame 2D pass) that queues text with R_AddCmdDrawText (0xAA61A0)
+(`r1-mod <version> | codoMP 3.3.3.3 build 983545 | <name>`). On 3.19 the game draws it itself from the string dvar
+`version`: `Com_Init` (0x4FCEE0, at 0x4FD31F) composes `codoMP release 0x0 1649370 May  8 2021 21:20:01 win-x86` from
+`buildconfig.ini` (`main_version`, `stream`), `dwauth.ini`'s fifth `%x` and the compiled build number and
+`__DATE__`/`__TIME__`. `r1xo.dll` retargets that one `va` call (0x4FD353) before `Com_Init`, so the engine
+composes and publishes `r1xo MP <version> 0x<compat> <stamp> win-x86` itself and the front end
+reads it exactly as it read the retail line. The launcher still ships a `buildconfig.ini` with our name as the
+fallback for an exe where that site is not recognised (the dvar is then replaced after start-up).
 
 The game part is read at run time (`engine_build_label`, game.c): the name is the module name in the exe's export table up to its first `_`
 (every client build names itself `codoMP_client_shipRetail.exe` there, renamed or not; no debug data is read), the release number is `<Version>` in `TCLS\mmog_data.xml` next to the exe (the exe does not hold it; left
@@ -412,8 +423,11 @@ were opened by the game's own `FS_FOpenFileRead` from the mod (search path 0) wh
 
 ## Stats overlay
 
-The secure playerdata (`mp/playersecuredata.def`) holds rank, prestige and the unlock flags; the local backend serves
-none, so r1-mod writes the values it is asked for into the buffer (offsets in `component/stats.c`). Every value it
+The secure playerdata (`mp/playersecuredata.def`) holds rank, prestige and the unlock flags. The backend serves the
+player's own profile with service 8 task 2 (`secure319.py`): the map gate slots of the typical PvP modes
+(`war dm dom sd conf cha`) are raised to 100 so those map selections unlock, and rows of the PvE modes keep their
+gates. Everything else in the buffer is the stored profile or zero. r1-mod also writes the values it is asked for
+into the buffer (offsets in `component/stats.c`). Every value it
 replaces keeps the value that was there (when the engine or backend changes a value behind the overlay, that becomes
 the profile's value), and each pass every 2 s writes what the settings want and puts back every value no setting wants
 any more: lowering a setting, removing an override or `cx_stats 0` restores the profile's own values. The overlay's
@@ -513,19 +527,19 @@ stock QA.
 
 ## HUD info
 
-Text for players and mod developers, drawn like the version banner (the dev font, white, half scale, values coloured
+Text for players and mod developers, drawn like the version line (the dev font, white, half scale, values coloured
 with `^2` / `^3` / `^1`) and stacked in one corner. Real dvars on both builds, so `r1_drawCamera 1` works in the
 console, a config or a bind; changes are saved in `r1-mod.ini` (key in brackets).
 
 | dvar | values |
 |---|---|
-| `r1_drawFps` (`draw_fps`) | 0 off, 1 frame rate, 2 + frame time, 3 + the slowest frame of the last second, 4 IW4's verbose layout: `(lowest-highest, hitches) N FPS` over `(shortest-longest) X.XX cg ms/frame`, all over the last second (a hitch is a frame longer than twice that second's average) |
+| `r1_drawFps` (`draw_fps`) | 0 off, 1 frame rate, 2 + frame time, 3 + the slowest frame of the last second, 4 IW4's verbose layout: `(lowest-highest, hitches) N FPS` over `(shortest-longest) X.XX cg ms/frame`, all over the last second (a hitch is a frame longer than twice that second's average), plus IW4's viewpos line (x/y/z position and pitch/yaw/roll) |
 | `r1_drawNet` (`draw_ping`) | in a match: 0 off, 1 ping, 2 + jitter and packet loss (last 5 s), 3 + packets per second in and out, 4 + KB/s in and out and the server address, map and game type |
 | `r1_drawSpeed` (`draw_speed`) | in a match: 0 off, 1 horizontal speed in units/s, 2 + vertical speed and the peak of the last 2 s |
 | `r1_drawCamera` (`draw_camera`) | in a match: 0 off, 1 camera origin, angles (pitch yaw roll) and fov (horizontal x vertical), 2 + forward vector, viewport and `cg_fov` / `cg_fovScale`, 3 + the predicted player state (origin, view angles, velocity, view height) |
 | `r1_hudInfoOnScores` (`hud_on_scores`) | 0 (default) always draw; 1: in a match the r1_draw* text shows only while the scoreboard key is held. Keyboard and mouse keys only, not a controller button |
-| `r1_hudInfoCorner` (`hud_corner`) | 0 top right (right-aligned), 1 top left, 2 bottom right, 3 bottom left (above the banner), 4 top centre, 5 bottom centre (default) |
-| `r1_hudInfoScale` (`hud_scale`) | text scale 0.2 to 2, 0.5 = the banner's |
+| `r1_hudInfoCorner` (`hud_corner`) | 0 top right (right-aligned), 1 top left, 2 bottom right, 3 bottom left (above the version line), 4 top centre, 5 bottom centre (default) |
+| `r1_hudInfoScale` (`hud_scale`) | text scale 0.2 to 2, 0.5 = the version line's |
 
 Where the values come from:
 
@@ -706,14 +720,14 @@ Test loop: `tools\net\udp_listen.py 28969 udp_listen.log [--reply]` answers or l
 ## 3.19.26.22
 
 `r1xo.dll` also recognises the 3.19.26.22 retail client (file version 1649370). There it starts the console,
-the in-game console, the version banner and the parts of r1-mod listed below; the rest of this file is QA's:
+the in-game console, the version line and the parts of r1-mod listed below; the rest of this file is QA's:
 
 - the console window and `r1-mod_in.txt` take lines; `dvar <name>`, `cmdlist [filter]`, `cx_dvar`, `r1mod`;
 - any other line goes to the game's command buffer, so engine commands run and `<dvar> <value>` sets a dvar
   (the engine's own `Dvar_Command`);
 - the in-game console (`` ` ``, Shift+`` ` `` taller, Tab completes, the same ImGui panel as on QA) with r1-mod's
-  output; `cx_version [0|1]` (the banner at the bottom left: r1-mod's version and the game's build, read from the
-  exe's own version resource) and `cx_shot <file.bmp>`. The server browser (F6, `cx_browser`) runs here too and joins through `cx_match`: `room.leave`, `room.create`
+  output; `cx_version [0|1]` (the version line at the bottom left: the game's own text, fed into dvar `version`
+  from `buildconfig.ini` and r1xo's build stamp) and `cx_shot <file.bmp>`. The server browser (F6, `cx_browser`) runs here too and joins through `cx_match`: `room.leave`, `room.create`
   (both are engine commands in 3.19 as in QA), then the backend's StartGame push from `startgame.trigger`. A server on
   this PC needs no `getmatchkey` (the backend writes `backend\state\securitykey.bin`, which the server reads through
   `codol_securityKeyPath`); a remote one needs an r1-server that answers it. 3.19's room pool is not mapped, so the
@@ -750,7 +764,7 @@ The frame hooks are the QA ones at the same places in 3.19's code (`render.c`, r
 
 | | QA 3.3.3.3 | 3.19.26.22 |
 |---|---|---|
-| end of the 2D pass, main thread: banner, window subclass, key catcher | 0x47010F -> 0xAA7300 | 0x47550C -> 0xBEC880 |
+| end of the 2D pass, main thread: version line (QA), window subclass, key catcher | 0x47010F -> 0xAA7300 | 0x47550C -> 0xBEC880 |
 | right before the frame's EndScene, render thread: ImGui, `cx_shot` | 0xA98795 -> 0xAD3DA0 | 0xBE08D5 -> 0xC1AE70 |
 | `dx.device` | 0x103208C | 0x11C0E8C |
 | main window / keyCatchers / connState | 0x3749AAC / 0x1A2E7E4 / 0x1A2E7EC | 0x81AA758 / 0x76446A8 / 0x76446B0 |
@@ -919,9 +933,9 @@ Discord SDK is used.
 - Shown in the menus: "In the menus". While loading or in a match: "`<mode>` on `<map>`", from `g_gametype`
   (`war` becomes Team Deathmatch, and so on) and `mapname` without the `mp_` prefix. Also shown: the time since
   the match or the menus began.
-- The line under the details names the build, `dev <git commit>` (`R1_BRANCH` plus `R1_VERSION_LONG` without
-  `-dirty`), with `Loading - ` in front until the match runs (connection state 10). The image hover text has the
-  full `R1_VERSION_LONG`. Only a dev build exists, so there is no separate release channel yet.
+- The line under the details names the version (`R1_VERSION_LONG` without `-dirty`: `1.0.0` for a release,
+  `1.0.0-dev.39+f1fd4ea` between releases), with `Loading - ` in front until the match runs (connection state
+  10). The image hover text has the full `R1_VERSION_LONG`.
 - It checks every 5 s and sends only on a change; Discord allows 5 updates per 20 s. It reconnects when Discord
   restarts and clears the status on `cx_discord 0`.
 - A wrong ID is answered with `{"code":4000,"message":"Invalid Client ID"}`, which `cx_discord` shows.

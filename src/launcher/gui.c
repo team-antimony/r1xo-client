@@ -26,12 +26,13 @@
 #define WM_APP_DONE (WM_APP + 2)
 
 /* ---- palettes ----
- * "plain" (the default) is sampled from CoD Online 3.19's own menus (the loadout / pre-match screen): charcoal
- * background darkening to the top, a dark slate panel with a steel-blue frame and a blue stripe on its top edge, blue
- * captions, blue selection fill with a light-blue edge, square corners everywhere, dark grey gradient buttons. The
- * game's orange main-action button is left out on purpose: Play is blue.
- * "pony" is the optional skin (skin.c + skins\pony\*.bmp, [launcher] theme_pony=1): light lilac and pink, a
- * translucent panel and a character beside it, in the manner of the CrystalDiskMark / CrystalDiskInfo editions. */
+ * "plain" (the default) follows site/css/tokens.css: matte charcoal surfaces (#0d0d11 / #111115 / #19191d), a 1px
+ * hairline border, the CoDOL electric blue (#2f80ff) as the only accent, white / #c9d0da / #8f98a6 type, and the
+ * web's flat 2-4px corners. The primary button is #1b6fe0 so white text still reaches 4.5:1 (the site's #2f80ff
+ * fill is 3.7:1); the hue stays r1xo blue.
+ * "anon" is the optional skin (skin.c + skins\anon\*.bmp): a light green panel, the profile's pony in the left
+ * column, and one character beside the launcher's controls. Every text pair is >= 4.5:1 and every edge / focus
+ * ring >= 3:1 (tools/assets/contrast.py checks both palettes). */
 struct palette {
     COLORREF bg_top, bg_bottom, border, panel, panel_line, stripe, field, field_line, field_hot, focus, select,
         select_line, check, text, caption, dim, faint, log_text, primary_top, primary_bottom, primary_hot_top,
@@ -42,32 +43,25 @@ struct palette {
 #define PAL(...) {__VA_ARGS__}
 #define H(v) RGB(((v) >> 16) & 255, ((v) >> 8) & 255, (v) & 255)
 static const struct palette PAL_PLAIN = PAL(
-    H(0x0b0b0c), H(0x242424), H(0x2b353b), H(0x1d2327), H(0x4d6977), H(0x2e8cb2), H(0x111518), H(0x28505c),
-    H(0x4095be), H(0x42c3fd), H(0x115584), H(0x4095be), H(0x1f8fd0), H(0xeaeced), H(0x4986a2), H(0x86959c),
-    H(0x55636a), H(0x9fb3bd), H(0x2b8fd0), H(0x135c92), H(0x3ea8e8), H(0x1a6eab), H(0x135c92), H(0x0e4874),
-    H(0x223340), H(0x1a2731), H(0x08263b), H(0x393939), H(0x2a2c2b), H(0x474849), H(0x343636), H(0x0b0b0b),
-    H(0x115584), H(0x262c30), H(0xc6cdd0), H(0x4a4a4a), H(0x585a5c), H(0x6cc4f5), H(0x8ad4fa), H(0x2e4454),
+    H(0x0d0d11), H(0x111115), H(0x5e5e6b), H(0x19191d), H(0x26262b), H(0x2f80ff), H(0x0f1014), H(0x666673),
+    H(0x8a8a97), H(0x2f80ff), H(0x232a3a), H(0x2f80ff), H(0x1b6fe0), H(0xffffff), H(0x8f98a6), H(0x8f98a6),
+    H(0x7a8390), H(0xc9d0da), H(0x1b6fe0), H(0x1b6fe0), H(0x2470e8), H(0x2470e8), H(0x1556b8), H(0x1556b8),
+    H(0x1b1b20), H(0x1b1b20), H(0x2f80ff), H(0x16161b), H(0x16161b), H(0x232329), H(0x232329), H(0x666673),
+    H(0x2f2f36), H(0x222226), H(0xc9d0da), H(0x8a8a97), H(0xffffff), H(0x2f80ff), H(0x2470e8), H(0x666673),
     H(0xffffff), H(0xffffff));
 /* the skin's palette: every text / background pair is >= 4.5:1 and every edge / focus ring >= 3:1 against what it sits
  * on (tools/assets/contrast.py checks the pairs) */
 static const struct palette PAL_ANON = PAL(
     H(0xe3f6dc), H(0xbee5b4), H(0x2e7d32), H(0xffffff), H(0x2e7d32), H(0x1b7a22), H(0xffffff), H(0x2e7d32),
     H(0x14501a), H(0x007a1a), H(0xc8f0c4), H(0x14501a), H(0x1b7a22), H(0x0b2410), H(0x1b5e20), H(0x2f4f33),
-    H(0x44624a), H(0x0b2410), H(0x1a7c26), H(0x126a1d), H(0x14661f), H(0x0c4d14), H(0x0c4d14), H(0x083a0f),
-    H(0xdde8db), H(0xcfdecb), H(0x083d0f), H(0xe9f5e5), H(0xd3e8ce), H(0xf4fbf1), H(0xe2f2dd), H(0x2e7d32),
+    H(0x44624a), H(0x0b2410), H(0x1a7c26), H(0x1a7c26), H(0x14661f), H(0x14661f), H(0x0c4d14), H(0x0c4d14),
+    H(0xdde8db), H(0xcfdecb), H(0x083d0f), H(0xe9f5e5), H(0xe9f5e5), H(0xf4fbf1), H(0xf4fbf1), H(0x2e7d32),
     H(0xbfe6b8), H(0xd8efd3), H(0x0b2410), H(0xffffff), H(0xffffff), H(0x4fb05c), H(0x6fc87a), H(0xffffff),
     H(0xffffff), H(0xffffff));
-static const struct palette PAL_NIGHT = PAL(
-    H(0x050a08), H(0x0d1612), H(0x2f8f3a), H(0x0b120f), H(0x2f8f3a), H(0x3cdc4c), H(0x070d0a), H(0x3a9a46),
-    H(0x6fe87a), H(0x7cff8a), H(0x14401f), H(0x6fe87a), H(0x1a7c26), H(0xeaf7ec), H(0x6fe87a), H(0xa9c4ae),
-    H(0x86a38c), H(0xcfe8d3), H(0x1a7c26), H(0x126a1d), H(0x1e862b), H(0x167425), H(0x0e5a18), H(0x0a4712),
-    H(0x1c2a21), H(0x16211a), H(0x3cdc4c), H(0x1c2e22), H(0x15241a), H(0x264030), H(0x1e3526), H(0x3a9a46),
-    H(0x1f5a2a), H(0x16301d), H(0xeaf7ec), H(0x2a4a32), H(0x3a6a44), H(0x6fe87a), H(0x9cf4a4), H(0x2a4a32),
-    H(0xffffff), H(0xffffff));
-enum { THEME_DEFAULT, THEME_ANON, THEME_NIGHT, THEME_CLEAN, N_THEMES };
-static const struct palette *const THEME_PALS[N_THEMES] = {&PAL_PLAIN, &PAL_ANON, &PAL_NIGHT, &PAL_ANON};
-static const char *const THEME_KEYS[N_THEMES] = {"default", "anon", "night", "clean"};
-static const char *const THEME_LABELS[N_THEMES] = {"Default", "Anon", "Night", "Clean"};
+enum { THEME_DEFAULT, THEME_ANON, N_THEMES };
+static const struct palette *const THEME_PALS[N_THEMES] = {&PAL_PLAIN, &PAL_ANON};
+static const char *const THEME_KEYS[N_THEMES] = {"default", "anon"};
+static const char *const THEME_LABELS[N_THEMES] = {"Default", "Anon"};
 static const struct palette *g_pal = &PAL_PLAIN;
 #define C_BG_TOP (g_pal->bg_top)
 #define C_BG_BOTTOM (g_pal->bg_bottom)
@@ -148,26 +142,41 @@ static struct field g_fields[NFIELDS] = {
 };
 
 #define SIDE_W 230
+#define HEADER_H 52
 #define N_CHARS 5
 static int g_side, g_theme, g_pony; /* column width; THEME_*; non-default skin theme on */
-static struct sprite g_char, g_char_fit, g_avatar, g_avatar_fit;
-static int g_fit_w, g_fit_h, g_av_w, g_av_h;
+static struct sprite g_char, g_char_fit, g_avatar, g_avatar_fit, g_logo, g_logo_fit;
+static int g_fit_w, g_fit_h, g_av_w, g_av_h, g_lg_w, g_lg_h;
 static const char *const CHAR_FILES[N_CHARS] = {"char_sit", "char_bust", "char_point", "char_shrug", "char_stand"};
 static const struct sprite *fit_sprite(const struct sprite *src, struct sprite *cache, int *cw, int *ch, int maxw, int maxh);
 
 /* ---- widgets: everything drawn and clicked on the window itself ---- */
 enum {
-    W_TITLE, W_CAPTION, W_SECTION, W_LABEL, W_FIELD, W_DROPDOWN, W_LANG, W_THEME, W_CHECK, W_BUTTON, W_PRIMARY, W_BACK,
-    W_TITLEBTN, W_LINK, W_STATUS, W_DIMTEXT
+    W_TITLE, W_CAPTION, W_SECTION, W_LABEL, W_FIELD, W_DROPDOWN, W_LANG, W_THEME, W_CHOICE, W_CHECK, W_BUTTON, W_PRIMARY,
+    W_BACK, W_TITLEBTN, W_LINK, W_STATUS, W_DIMTEXT
 };
 enum {
     CMD_NONE, CMD_CLOSE, CMD_MIN, CMD_PROFILE, CMD_LANG, CMD_THEME, CMD_PLAY, CMD_SETTINGS, CMD_BACK, CMD_LOG,
-    CMD_EDIT_INI, CMD_OPEN_DIR, CMD_FOCUS = 100, CMD_CHECK = 200, CMD_BROWSE = 300
+    CMD_EDIT_INI, CMD_OPEN_DIR, CMD_VIDEO_RES, CMD_VIDEO_MODE, CMD_VIDEO_REFRESH, CMD_FOCUS = 100, CMD_CHECK = 200,
+    CMD_BROWSE = 300
 };
 enum {
     MENU_PROFILE = 1000, MENU_NEW = 1900, MENU_RENAME, MENU_DELETE,
-    MENU_LANG_ORIG = 2000, MENU_LANG_EN, MENU_LANG_CUSTOM, MENU_LANG_PACK = 2100
+    MENU_LANG_ORIG = 2000, MENU_LANG_EN, MENU_LANG_CUSTOM, MENU_LANG_PACK = 2100,
+    MENU_VIDEO_GAME = 3000, MENU_VIDEO_DESKTOP, MENU_VIDEO_MODE = 3100, MENU_VIDEO_REFRESH_GAME = 3200,
+    MENU_VIDEO_REFRESH = 3210, MENU_VIDEO_WINDOW_GAME = 3400, MENU_VIDEO_WINDOW = 3410
 };
+
+/* video settings: empty keeps the value the game's own settings have. Applied as +set r_mode / r_displayMode /
+ * r_displayRefresh at launch (main.c); the 3.19 renderer registers all three at start-up (0xBE4370). */
+#define VIDEO_RES_MAX 32
+#define VIDEO_REFRESH_MAX 16
+static char g_resolution[VIDEO_RES_MAX];
+static char g_refresh[VIDEO_REFRESH_MAX];
+static int g_window_mode; /* 0 game, 1 fullscreen, 2 borderless, 3 windowed */
+static const char *const WINDOW_MODE_KEYS[] = {"", "fullscreen", "borderless", "windowed"};
+static const char *const WINDOW_MODE_LABELS[] = {"Game", "Fullscreen", "Borderless", "Windowed"};
+#define N_WINDOW_MODES ((int)(sizeof WINDOW_MODE_KEYS / sizeof WINDOW_MODE_KEYS[0]))
 
 struct widget {
     int kind, cmd;
@@ -182,7 +191,8 @@ static int g_nw, g_hot = -1, g_down = -1, g_tracking, g_hover_seg = -1;
 static int g_view = VIEW_MAIN, g_show_log, g_running, g_width;
 static int g_inline; /* 0, MENU_NEW or MENU_RENAME: the profile name is being typed */
 static HWND g_wnd, g_log, g_inline_edit;
-static HFONT g_font_semi, g_font_mono, g_font_mono_logo, g_font_mark, g_font, g_font_small, g_font_bold, g_font_title, g_font_log;
+static HFONT g_font_semi, g_font_mono, g_font_mono_logo, g_font_mark, g_font, g_font_small, g_font_title, g_font_log,
+    g_font_eyebrow;
 static HBRUSH g_field_brush, g_bg_brush;
 static int g_font_h;
 static double g_scale = 1.0;
@@ -274,8 +284,27 @@ static void load_fields(void)
         else
             f->on = atoi(v) != 0;
     }
+    GetPrivateProfileStringA(SECTION, "video_resolution", "", g_resolution, sizeof g_resolution, g_ini);
+    GetPrivateProfileStringA(SECTION, "video_refresh", "", g_refresh, sizeof g_refresh, g_ini);
+    {
+        char mode[32];
+        int i;
+        GetPrivateProfileStringA(SECTION, "video_window_mode", "", mode, sizeof mode, g_ini);
+        g_window_mode = 0;
+        for (i = 1; i < N_WINDOW_MODES; i++)
+            if (!_stricmp(mode, WINDOW_MODE_KEYS[i]))
+                g_window_mode = i;
+    }
     g_ini_time = ini_time();
     InvalidateRect(g_wnd, NULL, FALSE);
+}
+
+static void save_video_key(const char *key, const char *want)
+{
+    char have[VIDEO_RES_MAX];
+    GetPrivateProfileStringA(SECTION, key, "", have, sizeof have, g_ini);
+    if (strcmp(want, have))
+        WritePrivateProfileStringA(SECTION, key, want, g_ini);
 }
 
 /* only keys whose value changed are written, so the comments and layout of r1-mod.ini stay as they are */
@@ -283,6 +312,9 @@ static void save_fields(void)
 {
     char want[1024], have[1024];
     int i;
+    save_video_key("video_resolution", g_resolution);
+    save_video_key("video_refresh", g_refresh);
+    save_video_key("video_window_mode", WINDOW_MODE_KEYS[g_window_mode]);
     for (i = 0; i < NFIELDS; i++) {
         struct field *f = &g_fields[i];
         if (f->kind == F_TEXT)
@@ -320,7 +352,7 @@ static void box_r(HDC dc, const RECT *r, COLORREF fill_c, COLORREF line_c, int r
 
 static void box(HDC dc, const RECT *r, COLORREF fill_c, COLORREF line_c)
 {
-    box_r(dc, r, fill_c, line_c, S(10));
+    box_r(dc, r, fill_c, line_c, S(4));
 }
 
 static void fill(HDC dc, const RECT *r, COLORREF c)
@@ -367,28 +399,6 @@ static void line(HDC dc, COLORREF c, int width, int x0, int y0, int x1, int y1)
     DeleteObject(p);
 }
 
-static void polygon(HDC dc, COLORREF c, const POINT *pts, int n)
-{
-    HBRUSH b = CreateSolidBrush(c);
-    HPEN p = CreatePen(PS_SOLID, 1, c);
-    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, p);
-    Polygon(dc, pts, n);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(b);
-    DeleteObject(p);
-}
-
-/* the small corner triangles the game puts inside a selected slot (top left, bottom right) */
-static void corner_ticks(HDC dc, const RECT *r, COLORREF c)
-{
-    int k = S(5);
-    POINT a[3] = {{r->left + 1, r->top + 1}, {r->left + 1 + k, r->top + 1}, {r->left + 1, r->top + 1 + k}};
-    POINT b[3] = {{r->right - 2, r->bottom - 2}, {r->right - 2 - k, r->bottom - 2}, {r->right - 2, r->bottom - 2 - k}};
-    polygon(dc, c, a, 3);
-    polygon(dc, c, b, 3);
-}
-
 static void chevron(HDC dc, COLORREF c, int cx, int cy, int size, int down)
 {
     HPEN p = CreatePen(PS_SOLID, S(2), c);
@@ -408,28 +418,12 @@ static void chevron(HDC dc, COLORREF c, int cx, int cy, int size, int down)
     DeleteObject(p);
 }
 
-/* a game-style button: vertical gradient, dark frame, a one-pixel highlight along the top */
+/* the site's flat buttons: one solid fill, a 1px border, a 2px corner. The palette still carries top/bottom
+ * variants for hover and press; only the top one is used so the surface stays flat like site/css/components.css. */
 static void bevel(HDC dc, const RECT *r, COLORREF top, COLORREF bottom, COLORREF frame, COLORREF highlight)
 {
-    RECT in = *r;
-    { /* rounded gradient button */
-        HRGN rgn = CreateRoundRectRgn(r->left, r->top, r->right + 1, r->bottom + 1, S(12), S(12));
-        HPEN pen = CreatePen(PS_SOLID, 1, frame);
-        HGDIOBJ op, ob;
-        SaveDC(dc);
-        SelectClipRgn(dc, rgn);
-        gradient(dc, r, top, bottom);
-        RestoreDC(dc, -1);
-        op = SelectObject(dc, pen);
-        ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-        RoundRect(dc, r->left, r->top, r->right, r->bottom, S(12), S(12));
-        SelectObject(dc, op);
-        SelectObject(dc, ob);
-        DeleteObject(pen);
-        DeleteObject(rgn);
-        (void)in, (void)highlight;
-        return;
-    }
+    (void)bottom, (void)highlight;
+    box_r(dc, r, top, frame, S(2));
 }
 
 static int field_focused(int fi)
@@ -450,7 +444,7 @@ static void glow_ring(HDC dc, const RECT *r, COLORREF c)
     for (k = 1; k <= 2; k++) {
         HPEN pen = CreatePen(PS_SOLID, 1, lerp_c(c, C_PANEL, k == 1 ? 120 : 200));
         HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-        RoundRect(dc, r->left - k, r->top - k, r->right + k, r->bottom + k, S(10) + 2 * k, S(10) + 2 * k);
+        RoundRect(dc, r->left - k, r->top - k, r->right + k, r->bottom + k, S(4) + 2 * k, S(4) + 2 * k);
         SelectObject(dc, op);
         SelectObject(dc, ob);
         DeleteObject(pen);
@@ -474,39 +468,79 @@ static void panel_shadow(HDC dc, const RECT *panel)
 
 static void lang_current_label(char *out, size_t n);
 
+static void choice_label(int cmd, char *out, size_t n)
+{
+    if (cmd == CMD_VIDEO_RES)
+        _snprintf(out, n, "%s", g_resolution[0] ? g_resolution : "Default");
+    else if (cmd == CMD_VIDEO_MODE)
+        _snprintf(out, n, "%s", WINDOW_MODE_LABELS[g_window_mode]);
+    else if (cmd == CMD_VIDEO_REFRESH) {
+        if (g_refresh[0])
+            _snprintf(out, n, "%s Hz", g_refresh);
+        else
+            _snprintf(out, n, "%s", "Default");
+    }
+    else
+        _snprintf(out, n, "%s", "Game default");
+    out[n - 1] = 0;
+}
+
 static void draw_widget(HDC dc, int i)
 {
     struct widget *w = &g_w[i];
     RECT r = w->r;
     int hot = i == g_hot && w->cmd != CMD_NONE, down = hot && i == g_down;
-    int disabled = g_running && (w->cmd == CMD_PLAY || w->cmd == CMD_PROFILE);
+    int disabled = g_running && (w->cmd == CMD_PLAY || w->cmd == CMD_PROFILE || w->cmd == CMD_VIDEO_RES ||
+                                 w->cmd == CMD_VIDEO_MODE || w->cmd == CMD_VIDEO_REFRESH);
 
     switch (w->kind) {
     case W_TITLE: {
         RECT t = r;
-        char sub[128], wine[64];
-        RECT mark = {r.left, r.top + (r.bottom - r.top) / 2 - S(8), r.left + S(4), r.top + (r.bottom - r.top) / 2 + S(8)};
+        char sub[128];
         if (g_side && g_avatar.bmp) {
-            int sz = S(34);
+            int sz = S(30);
             const struct sprite *av = fit_sprite(&g_avatar, &g_avatar_fit, &g_av_w, &g_av_h, sz, sz);
             if (av)
                 sprite_draw(dc, av, r.left, r.top + (r.bottom - r.top - av->h) / 2, 255);
-            t.left += sz + S(4);
+            t.left += sz + S(9);
         } else {
-            fill(dc, &mark, C_STRIPE);
+            /* the site's wordmark (branding/r1xo/logo.bmp: white R X O, electric-blue 1), never stretched */
+            const struct sprite *lg = fit_sprite(&g_logo, &g_logo_fit, &g_lg_w, &g_lg_h, S(1000), S(22));
+            if (lg) {
+                sprite_draw(dc, lg, r.left, r.top + (r.bottom - r.top - lg->h) / 2, 255);
+                t.left += lg->w + S(12);
+            } else {
+                /* no resource (a hand-built exe): draw R1XO with the 1 in brand blue */
+                RECT q = t;
+                SIZE sz;
+                const char *parts[3] = {"R", "1", "XO"};
+                int k;
+                for (k = 0; k < 3; k++) {
+                    SelectObject(dc, g_font_title);
+                    GetTextExtentPoint32A(dc, parts[k], (int)strlen(parts[k]), &sz);
+                    q.right = q.left + sz.cx + S(2);
+                    text(dc, g_font_title, k == 1 ? C_STRIPE : C_TEXT, q, parts[k], DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    q.left += sz.cx;
+                }
+                t.left = q.left + S(12);
+            }
         }
-        t.left += S(12);
-        text(dc, g_pony ? g_font_mono_logo : g_font_title, C_TEXT, t, BRAND_NAME_UPPER,
-             DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        _snprintf(sub, sizeof sub, "%s%s%s", R1_VERSION_LONG, wine_version(wine, sizeof wine) ? "   |   Wine " : "",
-                  wine_version(wine, sizeof wine) ? wine : "");
-        sub[sizeof sub - 1] = 0;
-        t.left += S(g_pony ? 84 : 74);
         if (g_pony) {
-            _snprintf(sub, sizeof sub, g_theme == THEME_CLEAN ? "%s" : "anon // %s", R1_VERSION_LONG);
+            SIZE lw;
+            SelectObject(dc, g_font_mono_logo);
+            GetTextExtentPoint32A(dc, BRAND_NAME_UPPER, (int)strlen(BRAND_NAME_UPPER), &lw);
+            text(dc, g_font_mono_logo, C_TEXT, t, BRAND_NAME_UPPER, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            t.left += lw.cx + S(12);
+            _snprintf(sub, sizeof sub, "anon // %s", R1_VERSION);
             sub[sizeof sub - 1] = 0;
+            text(dc, g_font_mono, C_FAINT, t, sub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        } else {
+            /* version over the game build, like the identity card in the reference launcher */
+            RECT vt = {t.left, r.top + S(8), r.right, r.top + S(27)};
+            RECT bt = {t.left, r.top + S(26), r.right, r.top + S(45)};
+            text(dc, g_font_eyebrow, C_TEXT, vt, R1_VERSION, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            text(dc, g_font_eyebrow, C_FAINT, bt, "build 1649370", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
-        text(dc, g_pony ? g_font_mono : g_font_small, C_FAINT, t, sub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         break;
     }
     case W_TITLEBTN: {
@@ -523,10 +557,10 @@ static void draw_widget(HDC dc, int i)
         break;
     }
     case W_CAPTION:
-        text(dc, g_pony ? g_font_mono : g_font_small, C_CAPTION, r, w->text, DT_LEFT | DT_BOTTOM | DT_SINGLELINE);
+        text(dc, g_pony ? g_font_mono : g_font_eyebrow, C_CAPTION, r, w->text, DT_LEFT | DT_BOTTOM | DT_SINGLELINE);
         break;
     case W_SECTION: {
-        HFONT sf = g_pony ? g_font_mono : g_font_small;
+        HFONT sf = g_pony ? g_font_mono : g_font_eyebrow;
         SIZE sz;
         SelectObject(dc, sf);
         GetTextExtentPoint32A(dc, w->text, (int)strlen(w->text), &sz);
@@ -571,6 +605,18 @@ static void draw_widget(HDC dc, int i)
         chevron(dc, lerp_c(C_CAPTION, C_FOCUS, w->anim), r.right - S(18), (r.top + r.bottom) / 2, S(4), 1);
         break;
     }
+    case W_CHOICE: {
+        char label[64];
+        RECT t = r;
+        box(dc, &r, C_FIELD, disabled ? C_FIELD_LINE : lerp_c(C_FIELD_LINE, C_FIELD_HOT, w->anim));
+        choice_label(w->cmd, label, sizeof label);
+        t.left += S(12);
+        t.right -= S(28);
+        text(dc, g_font, disabled ? C_DIM : C_TEXT, t, label, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        chevron(dc, disabled ? C_CAPTION : lerp_c(C_CAPTION, C_FOCUS, w->anim), r.right - S(16),
+                (r.top + r.bottom) / 2, S(4), 1);
+        break;
+    }
     case W_THEME: {
         int s, inset = S(3), total = r.right - r.left;
         box(dc, &r, C_FIELD, lerp_c(C_FIELD_LINE, C_FIELD_HOT, w->anim));
@@ -582,9 +628,9 @@ static void draw_widget(HDC dc, int i)
             seg.right = r.left + total * (s + 1) / N_THEMES;
             InflateRect(&seg, -inset, -inset);
             if (active)
-                box_r(dc, &seg, C_SELECT, C_SELECT_LINE, S(7));
+                box_r(dc, &seg, C_SELECT, C_SELECT_LINE, S(3));
             else if (seg_hot)
-                box_r(dc, &seg, lerp_c(C_FIELD, C_TITLE_HOT, 160), C_FIELD, S(7));
+                box_r(dc, &seg, lerp_c(C_FIELD, C_TITLE_HOT, 160), C_FIELD, S(3));
             text(dc, active ? g_font_semi : g_font, active ? C_TEXT : seg_hot ? C_CHECK_TEXT : C_DIM, seg,
                  THEME_LABELS[s], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
@@ -593,7 +639,7 @@ static void draw_widget(HDC dc, int i)
     case W_CHECK: {
         int on = g_fields[w->field].on, size = S(16);
         RECT b = {r.left, (r.top + r.bottom - size) / 2, r.left + size, (r.top + r.bottom + size) / 2}, t = r;
-        box_r(dc, &b, on ? C_CHECK : C_FIELD, on ? C_FOCUS : lerp_c(C_PANEL_LINE, C_FIELD_HOT, w->anim), S(5));
+        box_r(dc, &b, on ? C_CHECK : C_FIELD, on ? C_FOCUS : lerp_c(C_PANEL_LINE, C_FIELD_HOT, w->anim), S(2));
         if (on) {
             HPEN p = CreatePen(PS_SOLID, S(2), C_CHECK_MARK);
             HGDIOBJ op = SelectObject(dc, p);
@@ -629,7 +675,7 @@ static void draw_widget(HDC dc, int i)
         else
             bevel(dc, &r, lerp_c(C_PRIMARY_TOP, C_PRIMARY_HOT_TOP, w->anim),
                   lerp_c(C_PRIMARY_BOTTOM, C_PRIMARY_HOT_BOTTOM, w->anim), C_PRIMARY_FRAME, C_PRIMARY_EDGE);
-        text(dc, g_font_bold, disabled ? C_DIM : C_PRIMARY_TEXT, r,
+        text(dc, g_font_semi, disabled ? C_DIM : C_PRIMARY_TEXT, r,
              g_running ? "RUNNING" : w->text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
     case W_STATUS: {
@@ -670,60 +716,36 @@ static const struct sprite *fit_sprite(const struct sprite *src, struct sprite *
     return cache;
 }
 
-/* the pony backdrop: lilac to pink, the profile's cutie mark large and faint behind everything, the character in the
- * left column, then the panel as a translucent white sheet so the colours show through */
+/* the anon backdrop: light green gradient, the profile's cutie mark faint in the left column, the character fitted
+ * inside that column (never past the window edge), then the white panel */
 static void draw_backdrop_pony(HDC dc, const RECT *rc)
 {
-    RECT panel = {rc->left + S(g_side - 14), rc->top + S(46), rc->right - S(12), rc->bottom - S(12)};
+    RECT panel = {rc->left + S(g_side - 14), rc->top + S(HEADER_H + 4), rc->right - S(12), rc->bottom - S(12)};
     const struct sprite *sp;
-    HPEN pen;
-    HGDIOBJ op, ob;
-    HRGN rgn;
     gradient(dc, rc, C_BG_TOP, C_BG_BOTTOM);
-    if (g_theme == THEME_ANON) {
-        {   /* her cutie mark, very faint, high in the left column */
-            RECT q = {rc->left, rc->top + S(20), rc->left + S(g_side), rc->top + S(300)};
-            text(dc, g_font_mark, C_BG_BOTTOM, q, "?", DT_CENTER | DT_TOP | DT_SINGLELINE);
-        }
-        /* large, running on under the panel, which is translucent enough to show her through it */
-        sp = fit_sprite(&g_char, &g_char_fit, &g_fit_w, &g_fit_h, S(g_side) + S(110), rc->bottom - S(24));
-        if (sp)
-            sprite_draw(dc, sp, rc->left + S(4), rc->bottom - S(8) - sp->h, 255);
-    } else {
-        /* night: the hooded art across the whole window, darkened under the title so its text stays readable */
-        RECT bar = {rc->left, rc->top, rc->right, rc->top + S(46)};
-        RECT cr = {rc->left + S(12), rc->bottom - S(34), rc->left + S(g_side), rc->bottom - S(12)};
-        sp = fit_sprite(&g_char, &g_char_fit, &g_fit_w, &g_fit_h, rc->right, 1 << 14);
-        if (sp)
-            sprite_draw(dc, sp, rc->left, rc->top, 255);
-        blend_rect(dc, &bar, RGB(0, 0, 0), 150);
-        text(dc, g_font_mono, C_DIM, cr, "art: isaac_pony", DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    {   /* her cutie mark, very faint, high in the left column */
+        RECT q = {rc->left, rc->top + S(HEADER_H + 8), rc->left + S(g_side), rc->top + S(HEADER_H + 260)};
+        text(dc, g_font_mark, C_BG_BOTTOM, q, "?", DT_CENTER | DT_TOP | DT_SINGLELINE);
     }
+    sp = fit_sprite(&g_char, &g_char_fit, &g_fit_w, &g_fit_h, S(g_side - 26),
+                    rc->bottom - S(HEADER_H + 16) - S(12));
+    if (sp)
+        sprite_draw(dc, sp, rc->left + S(12), rc->bottom - S(12) - sp->h, 255);
     panel_shadow(dc, &panel);
-    rgn = CreateRoundRectRgn(panel.left, panel.top, panel.right + 1, panel.bottom + 1, S(18), S(18));
-    SaveDC(dc);
-    SelectClipRgn(dc, rgn);
-    blend_rect(dc, &panel, C_PANEL, g_theme == THEME_NIGHT ? 214 : 232);
-    RestoreDC(dc, -1);
-    DeleteObject(rgn);
-    pen = CreatePen(PS_SOLID, 1, C_BORDER);
-    op = SelectObject(dc, pen);
-    ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    RoundRect(dc, panel.left, panel.top, panel.right, panel.bottom, S(18), S(18));
-    SelectObject(dc, op);
-    SelectObject(dc, ob);
-    DeleteObject(pen);
+    box_r(dc, &panel, C_PANEL, C_BORDER, S(6)); /* the white sheet, fully opaque so the art stays in its column */
+    line(dc, C_PANEL_LINE, 1, rc->left, S(HEADER_H), rc->right, S(HEADER_H));
 }
 
+/* the main backdrop: the site's matte charcoal, a hairline header, and the content card on #19191d */
 static void draw_backdrop(HDC dc, const RECT *rc)
 {
-    RECT panel = {rc->left + S(10), rc->top + S(46), rc->right - S(10), rc->bottom - S(10)};
-    int x0 = panel.left + (panel.right - panel.left) * 45 / 100, x1 = panel.right - S(28), t = S(4);
-    POINT stripe[4] = {{x0, panel.top}, {x0 + t, panel.top - t}, {x1 - t, panel.top - t}, {x1, panel.top}};
+    RECT panel = {rc->left + S(10), rc->top + S(HEADER_H + 4), rc->right - S(10), rc->bottom - S(10)};
+    RECT head = {rc->left, rc->top, rc->right, rc->top + S(HEADER_H)};
     gradient(dc, rc, C_BG_TOP, C_BG_BOTTOM);
+    fill(dc, &head, C_BG_TOP);
+    line(dc, C_PANEL_LINE, 1, rc->left, S(HEADER_H) - 1, rc->right, S(HEADER_H) - 1);
     panel_shadow(dc, &panel);
     box(dc, &panel, C_PANEL, C_BORDER);
-    polygon(dc, C_STRIPE, stripe, 4);
     {
         HBRUSH b = CreateSolidBrush(C_BORDER);
         FrameRect(dc, rc, b);
@@ -763,9 +785,9 @@ static void paint(HWND hwnd)
     EndPaint(hwnd, &ps);
 }
 
-/* ---- pony theme ----
- * g_side is the width (logical px) of the character column left of the panel; 0 in the plain theme. The pictures
- * live in skins/anon/ and skins/night/ next to the exe; if they are missing the theme is just the pony palette. */
+/* ---- anon skin ----
+ * g_side is the width (logical px) of the character column left of the panel; 0 in the default theme. The pictures
+ * live in skins/anon/ next to the exe; if they are missing the theme is just the green palette. */
 
 static void skin_unload(void)
 {
@@ -808,17 +830,12 @@ static void skin_pick(void)
 static void skin_load_all(void)
 {
     skin_unload();
-    if (g_theme == THEME_ANON) {
-        skin_sprite_load(&g_avatar, "anon", "avatar");
-        skin_pick();
-    } else if (g_theme == THEME_NIGHT) {
-        skin_sprite_load(&g_char, "night", "backdrop");
-    } else {
-        return; /* Default and Clean have no sprites */
-    }
+    if (g_theme != THEME_ANON)
+        return; /* the default theme has no sprites */
+    skin_sprite_load(&g_avatar, "anon", "avatar");
+    skin_pick();
     if (!g_char.bmp)
-        say("skin: pictures not found in %sskins/%s/ or embedded resources (the palette is used alone)%c",
-            g_dir, g_theme == THEME_NIGHT ? "night" : "anon", 10);
+        say("skin: pictures not found in %sskins/anon/ or embedded resources (the palette is used alone)%c", g_dir, 10);
 }
 
 /* ---- window / taskbar icon: the avatar when the anon skin has one, else a small "R1" tile in the palette ---- */
@@ -912,13 +929,11 @@ static void apply_icon(void)
 
 static int parse_theme_name(const char *s)
 {
-    if (!_stricmp(s, "anon"))
-        return THEME_ANON;
-    if (!_stricmp(s, "night"))
-        return THEME_NIGHT;
-    if (!_stricmp(s, "clean"))
-        return THEME_CLEAN;
-    return THEME_DEFAULT;
+    /* only two themes remain: an old skin=night / skin=clean (the removed hooded and no-art variants) lands on the
+     * anon skin instead of silently dropping the user back to the default theme */
+    if (!s[0] || !_stricmp(s, "default") || !_stricmp(s, "plain"))
+        return THEME_DEFAULT;
+    return THEME_ANON;
 }
 
 static int read_theme_ini(void)
@@ -942,7 +957,7 @@ static void set_theme_state(int theme)
     g_theme = theme;
     g_pony = theme != THEME_DEFAULT;
     g_pal = THEME_PALS[theme];
-    g_side = (theme == THEME_ANON || theme == THEME_NIGHT) ? SIDE_W : 0;
+    g_side = theme == THEME_ANON ? SIDE_W : 0;
     if (g_field_brush)
         DeleteObject(g_field_brush);
     g_field_brush = CreateSolidBrush(C_FIELD);
@@ -1008,10 +1023,10 @@ static int layout(void)
     ShowWindow(g_inline_edit, SW_HIDE);
     ShowWindow(g_log, SW_HIDE);
 
-    add_w(W_TITLE, CMD_NONE, PAD, 0, WIN_W - 100, 44, NULL, -1);
-    add_w(W_TITLEBTN, CMD_MIN, WIN_W - 92, 1, WIN_W - 47, 36, NULL, -1);
-    add_w(W_TITLEBTN, CMD_CLOSE, WIN_W - 46, 1, WIN_W - 1, 36, NULL, -1);
-    y = 56;
+    add_w(W_TITLE, CMD_NONE, PAD, 0, WIN_W - 104, HEADER_H, NULL, -1);
+    add_w(W_TITLEBTN, CMD_MIN, WIN_W - 96, 8, WIN_W - 60, 44, NULL, -1);
+    add_w(W_TITLEBTN, CMD_CLOSE, WIN_W - 52, 8, WIN_W - 16, 44, NULL, -1);
+    y = HEADER_H + 14;
 
     if (g_view == VIEW_MAIN) {
         struct widget *dd;
@@ -1031,10 +1046,19 @@ static int layout(void)
         y += 38 + 18;
         add_w(W_CHECK, CMD_CHECK + FI_SKIP_INTRO, PAD, y, WIN_W / 2, y + 24, g_fields[FI_SKIP_INTRO].label, FI_SKIP_INTRO);
         add_w(W_CHECK, CMD_CHECK + FI_CLOSE, WIN_W / 2 + 4, y, WIN_W - PAD, y + 24, g_fields[FI_CLOSE].label, FI_CLOSE);
-        y += 24 + 22;
-        add_w(W_BUTTON, CMD_SETTINGS, PAD, y, PAD + 108, y + 38, "Settings", -1);
-        add_w(W_PRIMARY, CMD_PLAY, PAD + 118, y, WIN_W - PAD, y + 38, "PLAY", -1);
-        y += 38 + 14;
+        y += 24 + 20;
+        /* the three launch-time video dvars, one row of the site's compact selects */
+        add_w(W_CAPTION, CMD_NONE, PAD, y, PAD + 120, y + 14, "RESOLUTION", -1);
+        add_w(W_CAPTION, CMD_NONE, PAD + 130, y, PAD + 250, y + 14, "WINDOW MODE", -1);
+        add_w(W_CAPTION, CMD_NONE, PAD + 260, y, WIN_W - PAD, y + 14, "REFRESH RATE", -1);
+        y += 16;
+        add_w(W_CHOICE, CMD_VIDEO_RES, PAD, y, PAD + 120, y + 34, NULL, -1);
+        add_w(W_CHOICE, CMD_VIDEO_MODE, PAD + 130, y, PAD + 250, y + 34, NULL, -1);
+        add_w(W_CHOICE, CMD_VIDEO_REFRESH, PAD + 260, y, WIN_W - PAD, y + 34, NULL, -1);
+        y += 34 + 20;
+        add_w(W_BUTTON, CMD_SETTINGS, PAD, y, PAD + 112, y + 40, "Settings", -1);
+        add_w(W_PRIMARY, CMD_PLAY, PAD + 122, y, WIN_W - PAD, y + 40, "PLAY", -1);
+        y += 40 + 14;
         add_w(W_STATUS, CMD_NONE, PAD, y, WIN_W - PAD - 76, y + 20, NULL, -1);
         add_w(W_LINK, CMD_LOG, WIN_W - PAD - 70, y, WIN_W - PAD, y + 20, NULL, -1);
         y += 20 + 14;
@@ -1388,6 +1412,163 @@ static void lang_menu(void)
     }
 }
 
+/* ---- video menus ----
+ * r_mode is a WxH string ("1920x1080"), r_displayMode an enum (fullscreen / windowed fullscreen (no border) /
+ * windowed) and r_displayRefresh a Hz value (verified in the unpacked 3.19 client: r_mode is parsed with
+ * sscanf("%ix%i") at 0x4F9B70 and r_displayMode's three strings live at 0xE3CD18). The lists come from the
+ * monitors as Windows reports them; a value not listed can still be typed into r1-mod.ini. */
+struct res_mode {
+    int w, h;
+};
+static int res_cmp(const void *a, const void *b)
+{
+    const struct res_mode *x = (const struct res_mode *)a, *y = (const struct res_mode *)b;
+    int ax = x->w * x->h, ay = y->w * y->h;
+    if (ax != ay)
+        return ay - ax;
+    return y->w - x->w;
+}
+
+static int res_scan(struct res_mode *out, int max)
+{
+    DEVMODEA dm;
+    int i, n = 0, k;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    for (i = 0; i < 512 && EnumDisplaySettingsA(NULL, i, &dm) && n < max; i++) {
+        for (k = 0; k < n; k++)
+            if (out[k].w == (int)dm.dmPelsWidth && out[k].h == (int)dm.dmPelsHeight)
+                break;
+        /* the renderer only registers modes from 1024x720 up to the desktop (0xBE4370) */
+        if (k == n && dm.dmPelsWidth >= 1024 && dm.dmPelsHeight >= 720 &&
+            (int)dm.dmPelsWidth <= GetSystemMetrics(SM_CXSCREEN) &&
+            (int)dm.dmPelsHeight <= GetSystemMetrics(SM_CYSCREEN)) {
+            out[n].w = (int)dm.dmPelsWidth;
+            out[n].h = (int)dm.dmPelsHeight;
+            n++;
+        }
+    }
+    if (n > 1)
+        qsort(out, n, sizeof out[0], res_cmp);
+    return n;
+}
+
+static struct widget *widget_for(int cmd)
+{
+    int i;
+    for (i = 0; i < g_nw; i++)
+        if (g_w[i].cmd == cmd)
+            return &g_w[i];
+    return NULL;
+}
+
+static int popup_at(HMENU m, struct widget *w)
+{
+    POINT pt = {w->r.left, w->r.bottom + S(4)};
+    int cmd;
+    ClientToScreen(g_wnd, &pt);
+    cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, g_wnd, NULL);
+    DestroyMenu(m);
+    return cmd;
+}
+
+static void video_res_menu(void)
+{
+    struct res_mode modes[96];
+    struct widget *w = widget_for(CMD_VIDEO_RES);
+    HMENU m = CreatePopupMenu();
+    char cur[VIDEO_RES_MAX], label[48];
+    int n, i, cmd, desktop_w = GetSystemMetrics(SM_CXSCREEN), desktop_h = GetSystemMetrics(SM_CYSCREEN);
+    if (!w || !m)
+        return;
+    _snprintf(cur, sizeof cur, "%dx%d", desktop_w, desktop_h);
+    AppendMenuA(m, MF_STRING | (!g_resolution[0] ? MF_CHECKED : 0), MENU_VIDEO_GAME, "Game default");
+    AppendMenuA(m, MF_STRING | (!_stricmp(g_resolution, cur) ? MF_CHECKED : 0), MENU_VIDEO_DESKTOP, "Desktop");
+    AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+    n = res_scan(modes, (int)(sizeof modes / sizeof modes[0]));
+    for (i = 0; i < n; i++) {
+        _snprintf(label, sizeof label, "%dx%d", modes[i].w, modes[i].h);
+        AppendMenuA(m, MF_STRING | (!_stricmp(g_resolution, label) ? MF_CHECKED : 0), MENU_VIDEO_MODE + i, label);
+    }
+    cmd = popup_at(m, w);
+    if (cmd == MENU_VIDEO_GAME)
+        g_resolution[0] = 0;
+    else if (cmd == MENU_VIDEO_DESKTOP)
+        _snprintf(g_resolution, sizeof g_resolution, "%dx%d", desktop_w, desktop_h);
+    else if (cmd >= MENU_VIDEO_MODE && cmd < MENU_VIDEO_MODE + n) {
+        int k = cmd - MENU_VIDEO_MODE;
+        _snprintf(g_resolution, sizeof g_resolution, "%dx%d", modes[k].w, modes[k].h);
+    } else {
+        return;
+    }
+    save_fields();
+    InvalidateRect(g_wnd, NULL, FALSE);
+}
+
+static void video_mode_menu(void)
+{
+    struct widget *w = widget_for(CMD_VIDEO_MODE);
+    HMENU m = CreatePopupMenu();
+    int i, cmd;
+    if (!w || !m)
+        return;
+    for (i = 0; i < N_WINDOW_MODES; i++)
+        AppendMenuA(m, MF_STRING | (i == g_window_mode ? MF_CHECKED : 0), MENU_VIDEO_WINDOW + i, WINDOW_MODE_LABELS[i]);
+    cmd = popup_at(m, w);
+    if (cmd >= MENU_VIDEO_WINDOW && cmd < MENU_VIDEO_WINDOW + N_WINDOW_MODES) {
+        g_window_mode = cmd - MENU_VIDEO_WINDOW;
+        save_fields();
+        InvalidateRect(g_wnd, NULL, FALSE);
+    }
+}
+
+static int freq_cmp(const void *a, const void *b)
+{
+    return *(const int *)a - *(const int *)b;
+}
+
+static void video_refresh_menu(void)
+{
+    DEVMODEA dm;
+    int freqs[96], n = 0, i, k, cmd;
+    struct widget *w = widget_for(CMD_VIDEO_REFRESH);
+    HMENU m = CreatePopupMenu();
+    char label[32];
+    if (!w || !m)
+        return;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    for (i = 0; i < 512 && EnumDisplaySettingsA(NULL, i, &dm) && n < (int)(sizeof freqs / sizeof freqs[0]); i++) {
+        int hz = (int)dm.dmDisplayFrequency;
+        if (hz < 24 || hz > 500)
+            continue;
+        for (k = 0; k < n; k++)
+            if (freqs[k] == hz)
+                break;
+        if (k == n)
+            freqs[n++] = hz;
+    }
+    if (n > 1)
+        qsort(freqs, n, sizeof freqs[0], freq_cmp);
+    AppendMenuA(m, MF_STRING | (!g_refresh[0] ? MF_CHECKED : 0), MENU_VIDEO_REFRESH_GAME, "Game default");
+    AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+    for (i = 0; i < n; i++) {
+        _snprintf(label, sizeof label, "%d Hz", freqs[i]);
+        AppendMenuA(m, MF_STRING | (atoi(g_refresh) == freqs[i] ? MF_CHECKED : 0), MENU_VIDEO_REFRESH + i, label);
+    }
+    cmd = popup_at(m, w);
+    if (cmd == MENU_VIDEO_REFRESH_GAME)
+        g_refresh[0] = 0;
+    else if (cmd >= MENU_VIDEO_REFRESH && cmd < MENU_VIDEO_REFRESH + n) {
+        /* the ini carries the number; the label carries the unit */
+        _snprintf(g_refresh, sizeof g_refresh, "%d", freqs[cmd - MENU_VIDEO_REFRESH]);
+    } else {
+        return;
+    }
+    save_fields();
+    InvalidateRect(g_wnd, NULL, FALSE);
+}
+
 /* ---- browse ---- */
 
 static int CALLBACK browse_init(HWND hwnd, UINT msg, LPARAM lp, LPARAM data)
@@ -1529,6 +1710,15 @@ static void run_cmd(int cmd, int x)
             profile_menu();
     } else if (cmd == CMD_LANG) {
         lang_menu();
+    } else if (cmd == CMD_VIDEO_RES) {
+        if (!g_running)
+            video_res_menu();
+    } else if (cmd == CMD_VIDEO_MODE) {
+        if (!g_running)
+            video_mode_menu();
+    } else if (cmd == CMD_VIDEO_REFRESH) {
+        if (!g_running)
+            video_refresh_menu();
     } else if (cmd == CMD_THEME) {
         int i;
         for (i = 0; i < g_nw; i++)
@@ -1610,7 +1800,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_NCHITTEST: {
         POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
         ScreenToClient(hwnd, &p);
-        if (p.y < S(44) && widget_at(p.x, p.y) < 0)
+        if (p.y < S(HEADER_H) && widget_at(p.x, p.y) < 0)
             return HTCAPTION; /* drag the window by its title area */
         return HTCLIENT;
     }
@@ -1802,8 +1992,9 @@ int gui_run(void)
     g_font_semi = make_font(14, FW_BOLD, "Segoe UI");
     g_font_mono = make_font(12, FW_BOLD, "Courier New"); /* the skin's banner and captions: a light keygen nod */
     g_font_mono_logo = make_font(21, FW_BOLD, "Courier New");
-    g_font_bold = make_font(19, FW_BOLD, "Bahnschrift");
+    g_font_eyebrow = make_font(11, FW_BOLD, "Consolas"); /* the site's mono eyebrow labels */
     g_font_title = make_font(19, FW_BOLD, "Bahnschrift");
+    sprite_load_res(&g_logo, "R1XO_LOGO_BMP");
     SelectObject(dc, g_font);
     GetTextMetricsA(dc, &tm);
     g_font_h = tm.tmHeight + 1;

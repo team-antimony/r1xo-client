@@ -77,6 +77,9 @@ void Cbuf_AddText(const char *text);
 int Cmd_Argc(void);
 const char *Cmd_Argv(int i);
 unsigned char *Dvar_FindVar(const char *name);
+/* 3.19: Dvar_SetString (0x771240, esi = dvar), the engine's own setter, which the dvar flags do not refuse like
+ * the console `set` path does. No-op on QA, whose setter is not mapped. */
+void Dvar_SetString(unsigned char *dvar, const char *value);
 const char *engine_build_label(void); /* "3.19.26.22 build 1649370": label plus the build from the exe's version resource */
 
 /* "name" dvar value, "" when not registered or unreadable */

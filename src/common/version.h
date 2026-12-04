@@ -1,13 +1,16 @@
 /* r1-mod version, shared by the client DLL and the launcher.
- * Date of the release, YYYY.MM.DD (a second release on the same day adds .2,
- * .3, ...). Between releases the version is the last release's date with -dev
- * and R1_DEV is defined. See CHANGELOG.md.
  *
- * R1_VERSION (the date) travels to servers in the connect userinfo (r1_version,
- * component/compat.c) and names releases. What the banner, console title,
- * launcher and logs show is R1_VERSION_LONG: the release date for release
- * builds, or the git commit (premake5.lua's R1_GIT, with -dirty when dirty) on
- * -dev builds. */
+ * SemVer 2.0.0: MAJOR.MINOR.PATCH. Bump MAJOR when saved data/config or the
+ * mod API breaks, MINOR for a feature, PATCH for a fix. A build that is not a
+ * release appends the channel and premake5.lua's per-build counter:
+ * "1.2.0-dev.39" between releases, "1.2.0-ptb.39" on the public testing branch;
+ * R1_VERSION_LONG adds the git commit as build metadata ("+f1fd4ea-dirty").
+ * A release build defines R1_RELEASE and carries neither suffix. See
+ * CHANGELOG.md.
+ *
+ * R1_VERSION (without build metadata) travels to servers in the connect
+ * userinfo (r1_version, component/compat.c) and names releases; the version
+ * line, console title, launcher, Discord and logs show R1_VERSION_LONG. */
 #ifndef R1_VERSION_H
 #define R1_VERSION_H
 
@@ -17,25 +20,40 @@
 #endif
 #endif
 
-#define R1_VERSION "2026.12.02"
+/* The base version: the release these builds lead to. */
+#define R1_VERSION_MAJOR 1
+#define R1_VERSION_MINOR 0
+#define R1_VERSION_PATCH 0
 
-#if defined(R1_DEV) && defined(R1_GIT)
-#define R1_VERSION_LONG R1_GIT
-#else
-#define R1_VERSION_LONG R1_VERSION
-#endif
+#define R1_VERSION_STR_(x) #x
+#define R1_VERSION_STR(x) R1_VERSION_STR_(x)
+#define R1_VERSION_CORE R1_VERSION_STR(R1_VERSION_MAJOR) "." R1_VERSION_STR(R1_VERSION_MINOR) "." \
+                       R1_VERSION_STR(R1_VERSION_PATCH)
 
-/* The banner's "build <n> <label> <stamp>" fields: premake5.lua's per-build
- * counter, the kind of build
- * ("ptb" for public testing branch, "dev" between releases; old builds said
- * "nightly" / "latest"), and the build time like "Wed Nov 18 2026 11:45:12PM".
- * A build made outside premake still gets a stamp. */
+/* premake5.lua: R1_BUILD_NUM, R1_STAMP and R1_GIT on every build; R1_RELEASE on
+ * a clean vX.Y.Z tag or an R1_RELEASE=1 build, otherwise R1_CHANNEL ("dev", or
+ * "ptb" on a branch whose name contains ptb). A build made outside premake
+ * still gets a stamp. */
 #ifndef R1_BUILD_NUM
 #define R1_BUILD_NUM "0"
 #endif
-#define R1_BRANCH "ptb"
 #ifndef R1_STAMP
 #define R1_STAMP __DATE__ " " __TIME__
+#endif
+#ifndef R1_CHANNEL
+#define R1_CHANNEL "dev"
+#endif
+
+#if defined(R1_RELEASE)
+#define R1_VERSION R1_VERSION_CORE
+#else
+#define R1_VERSION R1_VERSION_CORE "-" R1_CHANNEL "." R1_BUILD_NUM
+#endif
+
+#if defined(R1_RELEASE) || !defined(R1_GIT)
+#define R1_VERSION_LONG R1_VERSION
+#else
+#define R1_VERSION_LONG R1_VERSION "+" R1_GIT
 #endif
 
 #endif

@@ -1,11 +1,13 @@
 """Scaleform GFx 4 binary parser for Call of Duty: Online (.gfx / .swf).
 
 Extracts stage header, DefineExternalImage2 (1009), DefineSubImage (1008),
-DefineShape bounds, DefineEditText (37), DefineSprite (39) display lists
-(PlaceObject2 / PlaceObject3), and SymbolClass (76) mappings using only the
-Python standard library.
+DefineShape bounds + vector geometry, DefineEditText (37), DefineFont2/3
+glyph outlines, DefineSprite (39) display lists (PlaceObject2/3), masks and
+SymbolClass (76) mappings using only the Python standard library.
 """
+import html
 import os
+import re
 import struct
 import zlib
 
@@ -53,6 +55,16 @@ class BitReader:
 
     def read_fb(self, nbits):
         return self.read_sb(nbits) / 65536.0
+
+    def read_ui16(self):
+        """Byte-aligned SWF UI16 field (little-endian)."""
+        self.align()
+        if self.byte_pos + 2 > len(self.data):
+            self.byte_pos = len(self.data)
+            return 0
+        val = struct.unpack_from("<H", self.data, self.byte_pos)[0]
+        self.byte_pos += 2
+        return val
 
     def read_rect(self):
         self.align()
@@ -107,11 +119,20 @@ class BitReader:
         return [round(mr, 3), round(mg, 3), round(mb, 3), round(ma, 3), ar, ag, ab, aa]
 
 
+def _decode_swf(raw):
+    for enc in ("utf-8", "gbk"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("latin-1")
+
+
 def _read_cstr(data, pos):
     end = data.find(b"\x00", pos)
     if end < 0:
-        return data[pos:].decode("utf-8", "replace"), len(data)
-    return data[pos:end].decode("utf-8", "replace"), end + 1
+        return _decode_swf(data[pos:]), len(data)
+    return _decode_swf(data[pos:end]), end + 1
 
 
 def _iter_tags(buf, start=0):
@@ -165,7 +186,9 @@ def _parse_place_object2(data):
             cxform = br.read_cxform(True)
         pos = br.byte_pos
 
-    if has_ratio:
+    ratio = None
+    if has_ratio and pos + 2 <= len(data):
+        ratio = struct.unpack_from("<H", data, pos)[0]
         pos += 2
     name = ""
     if has_name and pos < len(data):
@@ -181,9 +204,16 @@ def _parse_place_object2(data):
         "charId": char_id,
         "matrix": matrix,
         "cxform": cxform,
+        "ratio": ratio,
         "name": name,
         "clipDepth": clip_depth,
         "hasActions": has_actions,
+        "hasChar": has_char,
+        "hasMatrix": has_matrix,
+        "hasCxform": has_cxform,
+        "hasName": has_name,
+        "hasRatio": has_ratio,
+        "hasClipDepth": has_clip_depth,
     }
 
 
@@ -201,11 +231,14 @@ def _parse_place_object3(data):
     has_matrix = bool(flags1 & 0x04)
     has_char = bool(flags1 & 0x02)
     move = bool(flags1 & 0x01)
+    has_filter_list = bool(flags2 & 0x01)
+    has_blend_mode = bool(flags2 & 0x02)
+    has_cache_as_bitmap = bool(flags2 & 0x04)
     has_class_name = bool(flags2 & 0x08)
-    has_image = bool(flags2 & 0x10)
+    has_visible = bool(flags2 & 0x20)
 
     class_name = ""
-    if has_class_name or (has_image and has_char):
+    if has_class_name and pos < len(data):
         class_name, pos = _read_cstr(data, pos)
 
     char_id = None
@@ -223,7 +256,9 @@ def _parse_place_object3(data):
             cxform = br.read_cxform(True)
         pos = br.byte_pos
 
-    if has_ratio:
+    ratio = None
+    if has_ratio and pos + 2 <= len(data):
+        ratio = struct.unpack_from("<H", data, pos)[0]
         pos += 2
     name = ""
     if has_name and pos < len(data):
@@ -233,16 +268,108 @@ def _parse_place_object3(data):
         clip_depth = struct.unpack_from("<H", data, pos)[0]
         pos += 2
 
+    blend_mode = None
+    visible = None
+    if has_filter_list and pos < len(data):
+        filter_len = data[pos]
+        pos += 1 + filter_len
+    if has_blend_mode and pos < len(data):
+        blend_mode = data[pos]
+        pos += 1
+    if has_cache_as_bitmap and pos < len(data):
+        pos += 1
+    if has_visible and pos < len(data):
+        visible = data[pos]
+        pos += 1
+
     return {
         "depth": depth,
         "move": move,
         "charId": char_id,
         "matrix": matrix,
         "cxform": cxform,
+        "ratio": ratio,
         "name": name,
         "className": class_name,
         "clipDepth": clip_depth,
+        "blendMode": blend_mode,
+        "visible": visible,
+        "hasChar": has_char,
+        "hasMatrix": has_matrix,
+        "hasCxform": has_cxform,
+        "hasName": has_name,
+        "hasRatio": has_ratio,
+        "hasClipDepth": has_clip_depth,
     }
+
+
+_TAG_RE = re.compile(r"<[^>]+>")
+_ATTR_RE = re.compile(r'([\w-]+)\s*=\s*"([^"]*)"')
+_FONT_RE = re.compile(r"<font\b([^>]*)>(.*?)</font>", re.S | re.I)
+_P_RE = re.compile(r"<p\b([^>]*)>(.*?)</p>", re.S | re.I)
+
+
+def _tag_attrs(text):
+    return dict(_ATTR_RE.findall(text))
+
+
+def _plain_text(markup):
+    return html.unescape(_TAG_RE.sub("", markup or ""))
+
+
+def _run(text, size, color, face, bold, spacing):
+    return {
+        "text": text,
+        "size": size,
+        "color": color,
+        "face": face,
+        "bold": bold,
+        "spacing": spacing,
+    }
+
+
+def parse_text_markup(markup, default_size, default_color, default_face="", default_align="left"):
+    """Parse the HTML subset used by CoDOL text fields into paragraph runs."""
+    if not markup:
+        return []
+    parts = _P_RE.findall(markup)
+    if not parts:
+        parts = [("", markup)]
+    paragraphs = []
+    for pattrs, body in parts:
+        align = _tag_attrs(pattrs).get("align", default_align)
+        runs = []
+        pos = 0
+        for match in _FONT_RE.finditer(body):
+            pre = _plain_text(body[pos : match.start()])
+            if pre:
+                runs.append(_run(pre, default_size, default_color, default_face, False, 0.0))
+            attrs = _tag_attrs(match.group(1))
+            inner = match.group(2)
+            bold = "<b>" in inner.lower()
+            text = _plain_text(inner)
+            try:
+                size = float(attrs.get("size", default_size))
+            except ValueError:
+                size = default_size
+            color = attrs.get("color", default_color)
+            face = attrs.get("face", default_face)
+            try:
+                spacing = float(attrs.get("letterSpacing", 0.0))
+            except ValueError:
+                spacing = 0.0
+            if text:
+                runs.append(_run(text, size, color, face, bold, spacing))
+            pos = match.end()
+        tail = _plain_text(body[pos:])
+        if tail:
+            runs.append(_run(tail, default_size, default_color, default_face, False, 0.0))
+        if not runs:
+            plain = _plain_text(body)
+            if plain:
+                runs.append(_run(plain, default_size, default_color, default_face, False, 0.0))
+        paragraphs.append({"align": align or default_align, "runs": runs})
+    return paragraphs
 
 
 def _parse_edit_text(data):
@@ -258,31 +385,51 @@ def _parse_edit_text(data):
     flags2 = data[pos + 1]
     pos += 2
     has_text = bool(flags1 & 0x80)
+    word_wrap = bool(flags1 & 0x40)
+    multiline = bool(flags1 & 0x20)
+    password = bool(flags1 & 0x10)
+    read_only = bool(flags1 & 0x08)
     has_color = bool(flags1 & 0x04)
     has_max_len = bool(flags1 & 0x02)
     has_font = bool(flags1 & 0x01)
     has_font_class = bool(flags2 & 0x80)
+    auto_size = bool(flags2 & 0x40)
     has_layout = bool(flags2 & 0x20)
+    border = bool(flags2 & 0x08)
+    html = bool(flags2 & 0x02)
+    use_outlines = bool(flags2 & 0x01)
 
     font_size = 16.0
+    font_id = None
+    font_class = ""
     color = "#F2F4F7"
+    color_alpha = 255
     align = "left"
+    left_margin = right_margin = indent = leading = 0
     if has_font and pos + 2 <= len(data):
+        font_id = struct.unpack_from("<H", data, pos)[0]
         pos += 2
     if has_font_class and pos < len(data):
-        _, pos = _read_cstr(data, pos)
-    if has_font and pos + 2 <= len(data):
+        font_class, pos = _read_cstr(data, pos)
+    # Scaleform emits FontHeight whenever a font is selected, including the
+    # font-class path where HasFont itself is clear.
+    if (has_font or has_font_class) and pos + 2 <= len(data):
         font_size = round(struct.unpack_from("<H", data, pos)[0] / 20.0, 1)
         pos += 2
     if has_color and pos + 4 <= len(data):
         r, g, b, _a = data[pos : pos + 4]
         color = "#{:02X}{:02X}{:02X}".format(r, g, b)
+        color_alpha = _a
         pos += 4
     if has_max_len:
         pos += 2
     if has_layout and pos + 9 <= len(data):
         al = data[pos]
         align = ("left", "right", "center", "justify")[al] if al < 4 else "left"
+        left_margin = struct.unpack_from("<H", data, pos + 1)[0] / 20.0
+        right_margin = struct.unpack_from("<H", data, pos + 3)[0] / 20.0
+        indent = struct.unpack_from("<H", data, pos + 5)[0] / 20.0
+        leading = struct.unpack_from("<H", data, pos + 7)[0] / 20.0
         pos += 9
     var_name = ""
     if pos < len(data):
@@ -290,71 +437,457 @@ def _parse_edit_text(data):
     initial_text = ""
     if has_text and pos < len(data):
         initial_text, pos = _read_cstr(data, pos)
+    paragraphs = parse_text_markup(initial_text, font_size, color, font_class, align)
     return {
         "id": char_id,
         "type": "text",
         "bounds": bounds,
         "fontSize": font_size,
+        "fontId": font_id,
+        "fontClass": font_class,
         "color": color,
         "align": align,
+        "colorAlpha": color_alpha,
+        "leftMargin": left_margin,
+        "rightMargin": right_margin,
+        "indent": indent,
+        "leading": leading,
+        "wordWrap": word_wrap,
+        "multiline": multiline,
+        "password": password,
+        "readOnly": read_only,
+        "autoSize": auto_size,
+        "border": border,
+        "html": html,
+        "useOutlines": use_outlines,
         "varName": var_name,
-        "text": initial_text,
+        "htmlText": initial_text,
+        "text": _plain_text(initial_text),
+        "textRuns": paragraphs,
     }
 
 
-def _parse_shape(data):
+def _read_rgba(br, with_alpha):
+    r = br.read_ub(8)
+    g = br.read_ub(8)
+    b = br.read_ub(8)
+    a = br.read_ub(8) if with_alpha else 255
+    return [r, g, b, a]
+
+
+def _read_gradient(br, with_alpha):
+    br.align()
+    spread = br.read_ub(2)
+    interp = br.read_ub(2)
+    count = br.read_ub(4)
+    stops = []
+    for _ in range(count):
+        ratio = br.read_ub(8)
+        stops.append([ratio] + _read_rgba(br, with_alpha))
+    return {"spread": spread, "interpolation": interp, "stops": stops}
+
+
+def _read_fill_style(br, with_alpha):
+    ftype = br.read_ub(8)
+    if ftype == 0x00:
+        return {"kind": "solid", "color": _read_rgba(br, with_alpha)}
+    if ftype in (0x10, 0x12, 0x13):
+        matrix = br.read_matrix()
+        style = {
+            "kind": "linear" if ftype == 0x10 else ("radial" if ftype == 0x12 else "focal"),
+            "matrix": matrix,
+            "gradient": _read_gradient(br, with_alpha),
+        }
+        if ftype == 0x13:
+            style["focalPoint"] = round(br.read_ui16() / 256.0, 3)
+        return style
+    if ftype in (0x40, 0x41, 0x42, 0x43):
+        return {
+            "kind": "bitmap",
+            "imageId": br.read_ui16(),
+            "matrix": br.read_matrix(),
+            "repeat": bool(ftype & 0x01),
+        }
+    return {"kind": "unsupported", "fillType": ftype}
+
+
+def _read_fill_styles(br, with_alpha):
+    count = br.read_ub(8)
+    if count == 0xFF:
+        count = br.read_ub(16)
+    return [_read_fill_style(br, with_alpha) for _ in range(count)]
+
+
+def _read_line_style(br, with_alpha, shape4):
+    style = {"width": round(br.read_ui16() / 20.0, 2)}
+    if shape4:
+        style["startCap"] = br.read_ub(2)
+        style["join"] = br.read_ub(2)
+        has_fill = bool(br.read_ub(1))
+        style["noHScale"] = bool(br.read_ub(1))
+        style["noVScale"] = bool(br.read_ub(1))
+        style["pixelHinting"] = bool(br.read_ub(1))
+        br.read_ub(5)
+        style["noClose"] = bool(br.read_ub(1))
+        style["endCap"] = br.read_ub(2)
+        if style["join"] == 2:
+            style["miterLimit"] = round(br.read_ui16() / 256.0, 2)
+        if has_fill:
+            style["fill"] = _read_fill_style(br, with_alpha)
+        else:
+            style["color"] = _read_rgba(br, with_alpha)
+    else:
+        style["color"] = _read_rgba(br, with_alpha)
+    return style
+
+
+def _read_line_styles(br, with_alpha, shape4):
+    count = br.read_ub(8)
+    if count == 0xFF:
+        count = br.read_ub(16)
+    return [_read_line_style(br, with_alpha, shape4) for _ in range(count)]
+
+
+def _parse_shape_records(data, pos, with_alpha, shape4):
+    """Parse SHAPEWITHSTYLE into fill/line style tables and subpath commands."""
+    br = BitReader(data, pos)
+    fills = _read_fill_styles(br, with_alpha)
+    lines = _read_line_styles(br, with_alpha, shape4)
+    num_fill = br.read_ub(4)
+    num_line = br.read_ub(4)
+    total = len(data)
+    paths = []
+    cur = None
+    x = y = 0.0
+    fill0 = fill1 = line = -1
+    fill_offset = line_offset = 0
+    while br.byte_pos < total and len(paths) < 20000:
+        if br.read_ub(1):  # edge record
+            straight = br.read_ub(1)
+            nbits = br.read_ub(4) + 2
+            if straight:
+                general = br.read_ub(1)
+                if general:
+                    x += br.read_sb(nbits) / 20.0
+                    y += br.read_sb(nbits) / 20.0
+                elif br.read_ub(1):  # vertical
+                    y += br.read_sb(nbits) / 20.0
+                else:  # horizontal
+                    x += br.read_sb(nbits) / 20.0
+                if cur is None:
+                    cur = {"f0": fill0, "f1": fill1, "line": line,
+                           "cmds": [[0, round(x, 2), round(y, 2)]]}
+                    paths.append(cur)
+                else:
+                    cur["cmds"].append([1, round(x, 2), round(y, 2)])
+            else:
+                cx = x + br.read_sb(nbits) / 20.0
+                cy = y + br.read_sb(nbits) / 20.0
+                x = cx + br.read_sb(nbits) / 20.0
+                y = cy + br.read_sb(nbits) / 20.0
+                if cur is None:
+                    cur = {"f0": fill0, "f1": fill1, "line": line,
+                           "cmds": [[0, round(x, 2), round(y, 2)]]}
+                    paths.append(cur)
+                cur["cmds"].append([2, round(cx, 2), round(cy, 2), round(x, 2), round(y, 2)])
+            continue
+
+        flags = (
+            br.read_ub(1),
+            br.read_ub(1),
+            br.read_ub(1),
+            br.read_ub(1),
+            br.read_ub(1),
+        )
+        state_new, state_line, state_f1, state_f0, state_move = flags
+        if not any(flags):  # EndOfShape
+            break
+        if state_move:
+            nbits = br.read_ub(5)
+            x = br.read_sb(nbits) / 20.0
+            y = br.read_sb(nbits) / 20.0
+        if state_f0:
+            raw = br.read_ub(num_fill)
+            fill0 = raw + fill_offset - 1 if raw > 0 else -1
+        if state_f1:
+            raw = br.read_ub(num_fill)
+            fill1 = raw + fill_offset - 1 if raw > 0 else -1
+        if state_line:
+            raw = br.read_ub(num_line)
+            line = raw + line_offset - 1 if raw > 0 else -1
+        if state_new:
+            br.align()
+            fill_offset = len(fills)
+            line_offset = len(lines)
+            fills = fills + _read_fill_styles(br, with_alpha)
+            lines = lines + _read_line_styles(br, with_alpha, shape4)
+            num_fill = br.read_ub(4)
+            num_line = br.read_ub(4)
+        if state_move:
+            cur = {"f0": fill0, "f1": fill1, "line": line,
+                   "cmds": [[0, round(x, 2), round(y, 2)]]}
+            paths.append(cur)
+    return fills, lines, paths
+
+
+def _parse_glyph_shape(data, pos, divisor=20.0):
+    """Parse a font glyph SHAPE (no style tables) into path commands."""
+    br = BitReader(data, pos)
+    num_fill = br.read_ub(4)
+    num_line = br.read_ub(4)
+    total = len(data)
+    paths = []
+    cur = None
+    x = y = 0.0
+    while br.byte_pos < total and len(paths) < 2000:
+        if br.read_ub(1):
+            straight = br.read_ub(1)
+            nbits = br.read_ub(4) + 2
+            if straight:
+                if br.read_ub(1):
+                    x += br.read_sb(nbits) / divisor
+                    y += br.read_sb(nbits) / divisor
+                elif br.read_ub(1):
+                    y += br.read_sb(nbits) / divisor
+                else:
+                    x += br.read_sb(nbits) / divisor
+                if cur is None:
+                    cur = {"cmds": [[0, round(x, 2), round(y, 2)]]}
+                    paths.append(cur)
+                else:
+                    cur["cmds"].append([1, round(x, 2), round(y, 2)])
+            else:
+                cx = x + br.read_sb(nbits) / divisor
+                cy = y + br.read_sb(nbits) / divisor
+                x = cx + br.read_sb(nbits) / divisor
+                y = cy + br.read_sb(nbits) / divisor
+                if cur is None:
+                    cur = {"cmds": [[0, round(x, 2), round(y, 2)]]}
+                    paths.append(cur)
+                cur["cmds"].append([2, round(cx, 2), round(cy, 2), round(x, 2), round(y, 2)])
+            continue
+
+        flags = (br.read_ub(1), br.read_ub(1), br.read_ub(1), br.read_ub(1), br.read_ub(1))
+        if not any(flags):
+            break
+        state_new, state_line, state_f1, state_f0, state_move = flags
+        if state_move:
+            nbits = br.read_ub(5)
+            x = br.read_sb(nbits) / divisor
+            y = br.read_sb(nbits) / divisor
+        if state_f0:
+            br.read_ub(num_fill)
+        if state_f1:
+            br.read_ub(num_fill)
+        if state_line:
+            br.read_ub(num_line)
+        if state_new:
+            br.align()
+            _read_fill_styles(br, True)
+            _read_line_styles(br, True, True)
+            num_fill = br.read_ub(4)
+            num_line = br.read_ub(4)
+        if state_move:
+            cur = {"cmds": [[0, round(x, 2), round(y, 2)]]}
+            paths.append(cur)
+    return paths
+
+
+def _parse_font(data, tag=75):
+    """Parse DefineFont2/3 into glyph outlines, advances and layout metrics."""
+    if len(data) < 8:
+        return None
+    font_id = struct.unpack_from("<H", data, 0)[0]
+    flags = data[2]
+    name_len = data[4]
+    name = data[5 : 5 + name_len].decode("latin-1", "replace").rstrip("\x00")
+    pos = 5 + name_len
+    if pos + 2 > len(data):
+        return None
+    num_glyphs = struct.unpack_from("<H", data, pos)[0]
+    pos += 2
+    wide_offsets = bool(flags & 0x08)
+    wide_codes = bool(flags & 0x04)
+    offset_start = pos
+    offsets = []
+    for _ in range(num_glyphs):
+        if pos + (4 if wide_offsets else 2) > len(data):
+            return None
+        offsets.append(struct.unpack_from("<I" if wide_offsets else "<H", data, pos)[0])
+        pos += 4 if wide_offsets else 2
+    if pos + (4 if wide_offsets else 2) > len(data):
+        return None
+    code_table_offset = struct.unpack_from("<I" if wide_offsets else "<H", data, pos)[0]
+    pos += 4 if wide_offsets else 2
+
+    glyph_paths = []
+    for off in offsets:
+        try:
+            glyph_paths.append(_parse_glyph_shape(data, offset_start + off))
+        except Exception:
+            glyph_paths.append([])
+
+    codes = []
+    q = offset_start + code_table_offset
+    for _ in range(num_glyphs):
+        if wide_codes:
+            if q + 2 > len(data):
+                break
+            codes.append(struct.unpack_from("<H", data, q)[0])
+            q += 2
+        else:
+            if q + 1 > len(data):
+                break
+            codes.append(data[q])
+            q += 1
+
+    ascent = descent = leading = 0
+    advances = [0] * num_glyphs
+    bounds = []
+    if flags & 0x80 and q + 6 <= len(data):
+        ascent, descent, leading = struct.unpack_from("<hhh", data, q)
+        q += 6
+        if q + 2 * num_glyphs <= len(data):
+            advances = list(struct.unpack_from("<%dh" % num_glyphs, data, q))
+            q += 2 * num_glyphs
+        for _ in range(num_glyphs):
+            br = BitReader(data, q)
+            bounds.append(br.read_rect())
+            q = br.byte_pos
+
+    glyphs = {}
+    for i, code in enumerate(codes):
+        glyphs[str(code)] = {
+            "advance": advances[i] if i < len(advances) else 0,
+            "paths": glyph_paths[i] if i < len(glyph_paths) else [],
+            "bounds": bounds[i] if i < len(bounds) else None,
+        }
+    return {
+        "id": font_id,
+        "type": "font",
+        "tag": tag,
+        "name": name,
+        "flags": flags,
+        "emUnits": 20480 if tag == 75 else 1024,
+        "ascent": ascent,
+        "descent": descent,
+        "leading": leading,
+        "glyphs": glyphs,
+    }
+
+
+def _shape_geometry_bounds(paths):
+    xs = []
+    ys = []
+    for path in paths:
+        for cmd in path["cmds"]:
+            for i in range(1, len(cmd), 2):
+                xs.append(cmd[i])
+                ys.append(cmd[i + 1])
+    if not xs:
+        return None
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _parse_shape(data, tag=2):
     if len(data) < 6:
         return None
     char_id = struct.unpack_from("<H", data, 0)[0]
     br = BitReader(data, 2)
     bounds = br.read_rect()
-    return {"id": char_id, "type": "shape", "bounds": bounds}
+    shape4 = tag == 83
+    winding = False
+    if shape4:
+        br.read_rect()  # EdgeBounds
+        winding = bool(br.read_ub(8) & 0x04)
+    with_alpha = tag in (32, 83)
+    fills, lines, paths = _parse_shape_records(data, br.byte_pos, with_alpha, shape4)
+    out = {"id": char_id, "type": "shape", "bounds": bounds}
+    if paths:
+        out["fills"] = fills
+        out["lines"] = lines
+        out["paths"] = paths
+        out["winding"] = winding
+        geom = _shape_geometry_bounds(paths)
+        if geom:
+            out["geometryBounds"] = [round(v, 2) for v in geom]
+    return out
+
+
+def _apply_placement(children, po):
+    depth = po["depth"]
+    cur = children.get(depth)
+    if cur is not None and po.get("move"):
+        merged = dict(cur)
+        if po.get("hasChar"):
+            merged["charId"] = po["charId"]
+        if po.get("hasMatrix"):
+            merged["matrix"] = po["matrix"]
+        if po.get("hasCxform"):
+            merged["cxform"] = po["cxform"]
+        if po.get("hasName"):
+            merged["name"] = po["name"]
+        if po.get("hasClipDepth"):
+            merged["clipDepth"] = po["clipDepth"]
+        if po.get("hasRatio"):
+            merged["ratio"] = po["ratio"]
+        children[depth] = merged
+    else:
+        children[depth] = dict(po)
+
+
+def _snapshot(children):
+    return [dict(children[d]) for d in sorted(children)]
+
+
+def _parse_timeline(data, start=0, max_frames=2000):
+    """Replay a display list over ShowFrame boundaries, returning every frame."""
+    children = {}
+    frames = []
+    labels = {}
+    background = None
+    for tag, tdata in _iter_tags(data, start):
+        if tag == 0:
+            break
+        if tag == 1:  # ShowFrame
+            frames.append(_snapshot(children))
+            if len(frames) >= max_frames:
+                break
+        elif tag == 26:
+            po = _parse_place_object2(tdata)
+            if po:
+                _apply_placement(children, po)
+        elif tag == 70:
+            try:
+                po = _parse_place_object3(tdata)
+                if po:
+                    _apply_placement(children, po)
+            except Exception:
+                pass
+        elif tag == 28 and len(tdata) >= 2:  # RemoveObject2
+            children.pop(struct.unpack_from("<H", tdata, 0)[0], None)
+        elif tag == 43:  # FrameLabel
+            label, _ = _read_cstr(tdata, 0)
+            labels[len(frames)] = label
+        elif tag == 9 and len(tdata) >= 3:  # SetBackgroundColor
+            background = [tdata[0], tdata[1], tdata[2]]
+    if not frames:
+        frames.append(_snapshot(children))
+    return frames, labels, background
 
 
 def _parse_sprite(data):
     if len(data) < 4:
         return None
     char_id, frame_count = struct.unpack_from("<HH", data, 0)
-    children = {}
-    order = []
-    for tag, tdata in _iter_tags(data, 4):
-        if tag == 1:  # ShowFrame — capture first frame snapshot for static layout preview
-            break
-        if tag == 26:
-            p = _parse_place_object2(tdata)
-            if p:
-                d = p["depth"]
-                if p["move"] and d in children:
-                    cur = children[d]
-                    if p["charId"] is not None:
-                        cur["charId"] = p["charId"]
-                    if p["matrix"] != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]:
-                        cur["matrix"] = p["matrix"]
-                    if p["name"]:
-                        cur["name"] = p["name"]
-                else:
-                    children[d] = p
-                    if d not in order:
-                        order.append(d)
-        elif tag == 70:
-            try:
-                p = _parse_place_object3(tdata)
-                if p:
-                    d = p["depth"]
-                    children[d] = p
-                    if d not in order:
-                        order.append(d)
-            except Exception:
-                pass
-        elif tag == 28 and len(tdata) >= 2:  # RemoveObject2
-            d = struct.unpack_from("<H", tdata, 0)[0]
-            children.pop(d, None)
-    ordered = [children[d] for d in sorted(children.keys())]
+    frames, labels, _ = _parse_timeline(data, 4)
     return {
         "id": char_id,
         "type": "sprite",
-        "frameCount": frame_count,
-        "children": ordered,
+        "frameCount": max(frame_count, len(frames)),
+        "children": frames[0],
+        "frames": frames,
+        "frameLabels": labels,
     }
 
 
@@ -378,8 +911,8 @@ def parse_gfx_file(path):
     sub_images = {}
     characters = {}
     symbols = {}
-    root_children = {}
-    root_frame_done = False
+    fonts = {}
+    scaling_grids = {}
 
     for tag, tdata in _iter_tags(body, pos):
         if tag == 1009 and len(tdata) >= 12:  # GFX_DefineExternalImage2
@@ -407,7 +940,7 @@ def parse_gfx_file(path):
                 "rect": [x1, y1, x2, y2],
             }
         elif tag in (2, 22, 32, 83):  # DefineShape1..4
-            sh = _parse_shape(tdata)
+            sh = _parse_shape(tdata, tag)
             if sh:
                 characters[sh["id"]] = sh
         elif tag == 37:  # DefineEditText
@@ -418,6 +951,25 @@ def parse_gfx_file(path):
             sp = _parse_sprite(tdata)
             if sp:
                 characters[sp["id"]] = sp
+        elif tag in (48, 75):  # DefineFont2 / DefineFont3
+            ft = _parse_font(tdata, tag)
+            if ft:
+                fonts[ft["id"]] = ft
+        elif tag == 46 and len(tdata) >= 12:  # DefineMorphShape
+            cid = struct.unpack_from("<H", tdata, 0)[0]
+            mbr = BitReader(tdata, 2)
+            start_bounds = mbr.read_rect()
+            end_bounds = mbr.read_rect()
+            characters[cid] = {
+                "id": cid,
+                "type": "morph",
+                "bounds": start_bounds,
+                "endBounds": end_bounds,
+            }
+        elif tag == 78 and len(tdata) >= 3:  # DefineScalingGrid
+            cid = struct.unpack_from("<H", tdata, 0)[0]
+            gbr = BitReader(tdata, 2)
+            scaling_grids[cid] = gbr.read_rect()
         elif tag == 76 and len(tdata) >= 2:  # SymbolClass
             cnt = struct.unpack_from("<H", tdata, 0)[0]
             p = 2
@@ -428,20 +980,12 @@ def parse_gfx_file(path):
                 p += 2
                 name, p = _read_cstr(tdata, p)
                 symbols[name] = cid
-        elif not root_frame_done:
-            if tag == 1:
-                root_frame_done = True
-            elif tag == 26:
-                po = _parse_place_object2(tdata)
-                if po:
-                    root_children[po["depth"]] = po
-            elif tag == 70:
-                try:
-                    po = _parse_place_object3(tdata)
-                    if po:
-                        root_children[po["depth"]] = po
-                except Exception:
-                    pass
+
+    for cid, grid in scaling_grids.items():
+        if cid in characters:
+            characters[cid]["scalingGrid"] = grid
+
+    root_frames, root_labels, root_bg = _parse_timeline(body, pos)
 
     return {
         "file": os.path.basename(path),
@@ -453,17 +997,23 @@ def parse_gfx_file(path):
             "width": round(stage_rect[2] - stage_rect[0], 1),
             "height": round(stage_rect[3] - stage_rect[1], 1),
             "fps": fps,
-            "frames": frame_count,
+            "frames": max(frame_count, len(root_frames)),
+            "backgroundColor": root_bg,
         },
         "counts": {
             "externalImages": len(external_images),
             "subImages": len(sub_images),
             "characters": len(characters),
             "symbols": len(symbols),
+            "fonts": len(fonts),
+            "shapesWithGeometry": sum(1 for c in characters.values() if c.get("paths")),
         },
         "externalImages": external_images,
         "subImages": sub_images,
         "characters": characters,
         "symbols": symbols,
-        "rootChildren": [root_children[d] for d in sorted(root_children.keys())],
+        "fonts": fonts,
+        "rootFrames": root_frames,
+        "rootFrameLabels": root_labels,
+        "rootChildren": root_frames[0] if root_frames else [],
     }

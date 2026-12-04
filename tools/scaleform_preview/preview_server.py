@@ -2,9 +2,11 @@
 
 Zero third-party dependencies (Python stdlib only). Serves an interactive
 1920x1080 HTML5 Canvas workbench that:
-  - Parses real codo.gfx / codoingame.gfx binary tags (DefineSprite,
-    PlaceObject2/3, DefineEditText, DefineShape, DefineSubImage, SymbolClass)
-  - Optionally decodes loose .iwi / .png UI atlases from --images-dir
+  - Parses real codo.gfx / codoingame.gfx binary tags (DefineSprite timelines,
+    PlaceObject2/3, masks, DefineEditText, DefineShape paths, DefineSubImage,
+    SymbolClass)
+  - Resolves retail / modified .gfx variants and loose .iwi / .png / .tga atlases
+  - Serves a renderable scene graph for real menu/HUD symbols
   - Simulates interactive menus & themes (ui_theme=0..6) with live sliders
   - Watches AS3 patch scripts and runs build_ui.py [--deploy] on demand
 """
@@ -13,6 +15,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -27,25 +30,196 @@ if HERE not in sys.path:
 
 import as3_sync
 import gfx_parser
+import gfx_patch
 import iwi_decoder
+import tga_decoder
 
+
+# The patched AS3 sources and the .gfx builder are game-derived material and
+# stay outside this repository. Point R1_PRIVATE_UI319 at the private ui319
+# folder (env, or a private/ui319 folder inside the checkout); the preview's
+# read-only .gfx inspection works without it.
+GAME_DIR = os.environ.get("R1_GAME_DIR", r"D:\CODOL_v3.19.26.22")
+PRIVATE_UI319 = os.environ.get("R1_PRIVATE_UI319") or os.path.join(REPO_ROOT, "private", "ui319")
+PATCHES_DIR = os.path.join(PRIVATE_UI319, "patches")
+CODO_AS3_DIR = os.path.join(PRIVATE_UI319, "codo_as3")
+BUILD_UI_PY = os.path.join(PRIVATE_UI319, "build_ui.py")
 
 DEFAULT_MOVIES = {
     "codo": [
-        r"D:\CODOL_v3.19.26.22\ui_319\scaleform\default\codo.gfx",
-        os.path.join(REPO_ROOT, "private", "ui319", "out", "scaleform", "default", "codo.gfx"),
+        os.path.join(GAME_DIR, "ui_319", "scaleform", "default", "codo.gfx"),
+        os.path.join(PRIVATE_UI319, "out", "scaleform", "default", "codo.gfx"),
         os.path.join(REPO_ROOT, "build", "atlas319_data", "rawfiles", "scaleform", "default", "codo.gfx"),
     ],
     "codoingame": [
-        r"D:\CODOL_v3.19.26.22\ui_319\scaleform\default\codoingame.gfx",
-        os.path.join(REPO_ROOT, "private", "ui319", "out", "scaleform", "default", "codoingame.gfx"),
+        os.path.join(GAME_DIR, "ui_319", "scaleform", "default", "codoingame.gfx"),
+        os.path.join(PRIVATE_UI319, "out", "scaleform", "default", "codoingame.gfx"),
         os.path.join(REPO_ROOT, "build", "atlas319_data", "rawfiles", "scaleform", "default", "codoingame.gfx"),
     ],
 }
 
-PATCHES_DIR = os.path.join(REPO_ROOT, "private", "ui319", "patches")
-CODO_AS3_DIR = os.path.join(REPO_ROOT, "private", "ui319", "codo_as3")
-BUILD_UI_PY = os.path.join(REPO_ROOT, "private", "ui319", "build_ui.py")
+
+_LAYOUT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$")
+
+
+def layout_dir():
+    base = PRIVATE_UI319 if os.path.isdir(PRIVATE_UI319) else os.path.join(REPO_ROOT, "work")
+    path = os.path.join(base, "hud_layouts")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _layout_path(name):
+    if not _LAYOUT_NAME_RE.match(name or ""):
+        return None
+    return os.path.join(layout_dir(), name + ".json")
+
+
+def _variant_label(path):
+    low = path.replace("\\", "/").lower()
+    if GAME_DIR.replace("\\", "/").lower() in low:
+        return "retail"
+    if PRIVATE_UI319.replace("\\", "/").lower() in low:
+        return "modified"
+    return "build"
+
+
+def _placement(p):
+    return {
+        "d": p.get("depth", 0),
+        "c": p.get("charId"),
+        "m": p.get("matrix") or [1, 0, 0, 1, 0, 0],
+        "cx": p.get("cxform"),
+        "n": p.get("name", ""),
+        "clip": p.get("clipDepth") or None,
+        "ratio": p.get("ratio"),
+        "vis": p.get("visible"),
+        "blend": p.get("blendMode"),
+    }
+
+
+def _mat_mul(a, b):
+    return [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+
+
+def _transform_bounds(m, b):
+    if not b:
+        return None
+    xs = []
+    ys = []
+    for x, y in ((b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])):
+        xs.append(m[0] * x + m[2] * y + m[4])
+        ys.append(m[1] * x + m[3] * y + m[5])
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _node_bounds(node):
+    if not node:
+        return None
+    if node.get("type") == "subimage":
+        r = node.get("rect") or [0, 0, 1, 1]
+        return [0, 0, max(1, r[2] - r[0]), max(1, r[3] - r[1])]
+    return node.get("bounds")
+
+
+def _external_image(external_images, image_id):
+    """GFx sub-images store only the low 16 bits of the external image id."""
+    if image_id is None:
+        return None
+    hit = external_images.get(image_id)
+    if hit:
+        return hit
+    for cid, info in external_images.items():
+        if (cid & 0xFFFF) == image_id:
+            return info
+    return None
+
+
+def _external_image_entry(external_images, image_id):
+    """Return (full 32-bit id, info) for a GFx sub-image low-word id."""
+    if image_id is None:
+        return None, None
+    hit = external_images.get(image_id)
+    if hit:
+        return image_id, hit
+    for cid, info in external_images.items():
+        if (cid & 0xFFFF) == image_id:
+            return cid, info
+    return None, None
+
+
+def _atlas_refs_for_fills(fills, sub_images, external_images):
+    refs = []
+    seen = set()
+    for fill in fills or []:
+        if fill.get("kind") != "bitmap":
+            continue
+        sub_id = fill.get("imageId")
+        si = sub_images.get(sub_id)
+        image_id = si["imageId"] if si else sub_id
+        ext_id, info = _external_image_entry(external_images, image_id)
+        key = (sub_id, ext_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        refs.append({
+            "subImageId": sub_id if si else None,
+            "externalId": ext_id,
+            "fileName": info.get("fileName", "") if info else "",
+            "rect": si["rect"] if si else None,
+        })
+    return refs
+
+
+def _frames_of(char):
+    frames = char.get("frames")
+    if frames is None:
+        frames = [char.get("children", [])]
+    return [[_placement(p) for p in frame] for frame in frames]
+
+
+def _char_local_bounds(chars, sub_images, char_id, cache, stack):
+    """Union of a character's first-frame geometry in its own local space."""
+    if char_id in cache:
+        return cache[char_id]
+    if char_id in stack:
+        return None
+    ch = chars.get(char_id)
+    if ch is None:
+        si = sub_images.get(char_id)
+        if si:
+            b = [0, 0, max(1, si["rect"][2] - si["rect"][0]),
+                 max(1, si["rect"][3] - si["rect"][1])]
+        else:
+            b = None
+        cache[char_id] = b
+        return b
+    kind = ch.get("type")
+    if kind in ("shape", "text", "morph"):
+        b = ch.get("bounds")
+    elif kind == "sprite":
+        frames = ch.get("frames") or [ch.get("children", [])]
+        acc = []
+        for pl in (frames[0] if frames else []):
+            child = pl.get("charId")
+            if child is None:
+                continue
+            cb = _char_local_bounds(chars, sub_images, child, cache, stack | {char_id})
+            if cb:
+                acc.append(_transform_bounds(pl.get("matrix") or [1, 0, 0, 1, 0, 0], cb))
+        b = [min(x[0] for x in acc), min(x[1] for x in acc),
+             max(x[2] for x in acc), max(x[3] for x in acc)] if acc else None
+    else:
+        b = None
+    cache[char_id] = b
+    return b
 
 
 class PreviewState:
@@ -53,33 +227,99 @@ class PreviewState:
         self.lock = threading.RLock()
         self.movies = {}
         self.movie_paths = {}
-        self.images_dirs = [d for d in (images_dirs or []) if d and os.path.isdir(d)]
-        self.png_cache = {}
+        self.variants = {}
+        self.scene_cache = {}
+        self.image_index = {}
+        self.image_cache = {}
+        env_dirs = [d for d in os.environ.get("R1_UI_IMAGES", "").split(os.pathsep) if d]
+        self.images_dirs = [d for d in ((images_dirs or []) + env_dirs) if d and os.path.isdir(d)]
         self.gfx_override = gfx_override
+        self._scan_images()
         self.reload_movies()
 
-    def _pick_path(self, key):
+    # -- discovery ---------------------------------------------------------
+    def _pick_paths(self, key):
+        paths = []
         if key == "codo" and self.gfx_override and os.path.isfile(self.gfx_override):
-            return self.gfx_override
+            paths.append(os.path.abspath(self.gfx_override))
         for p in DEFAULT_MOVIES.get(key, []):
-            if os.path.isfile(p):
-                return p
-        return None
+            if os.path.isfile(p) and os.path.abspath(p) not in paths:
+                paths.append(os.path.abspath(p))
+        return paths
+
+    def set_images_dirs(self, dirs):
+        valid = []
+        for d in dirs or []:
+            d = os.path.abspath(os.path.expanduser(str(d)))
+            if os.path.isdir(d) and d not in valid:
+                valid.append(d)
+        with self.lock:
+            self.images_dirs = valid
+            self.image_cache = {}
+        self._scan_images()
+        return self.images_dirs
+
+    def _scan_images(self):
+        index = {}
+        for d in self.images_dirs:
+            for root, _dirs, files in os.walk(d):
+                for fn in files:
+                    stem, ext = os.path.splitext(fn)
+                    if ext.lower() in (".iwi", ".png", ".tga"):
+                        index.setdefault(stem.lower(), os.path.join(root, fn))
+        with self.lock:
+            self.image_index = index
+            self.image_cache = {}
 
     def reload_movies(self):
         with self.lock:
+            self.variants = {}
+            self.movies = {}
+            self.movie_paths = {}
+            self.scene_cache = {}
             for key in ("codo", "codoingame"):
-                p = self._pick_path(key)
-                if p:
-                    self.movie_paths[key] = p
-                    try:
-                        self.movies[key] = gfx_parser.parse_gfx_file(p)
-                    except Exception as exc:
-                        self.movies[key] = {"error": str(exc), "path": p}
+                paths = self._pick_paths(key)
+                self.variants[key] = paths
+                if not paths:
+                    continue
+                self.movie_paths[key] = paths[0]
+                self.movies[key] = self._parse_file(paths[0])
+        self._scan_images()
+
+    @staticmethod
+    def _parse_file(path):
+        try:
+            return gfx_parser.parse_gfx_file(path)
+        except Exception as exc:  # keep the workbench usable on a damaged build
+            return {"error": str(exc), "path": path}
+
+    def get_scene(self, movie, variant=0):
+        with self.lock:
+            paths = self.variants.get(movie) or []
+            if not paths:
+                raise KeyError(f"movie not loaded: {movie}")
+            try:
+                idx = int(variant or 0)
+            except (TypeError, ValueError):
+                idx = 0
+            if idx < 0 or idx >= len(paths):
+                raise KeyError(f"variant out of range: {idx}")
+            path = paths[idx]
+            if movie == "codo" and idx == 0 and movie in self.movies:
+                return self.movies[movie], path
+            cached = self.scene_cache.get(path)
+            if cached is not None:
+                return cached, path
+        scene = self._parse_file(path)
+        with self.lock:
+            self.scene_cache[path] = scene
+        return scene, path
 
     def watch_signature(self):
         h = hashlib.sha1()
-        for key, p in sorted(self.movie_paths.items()):
+        with self.lock:
+            paths = [(f"{k}:{i}", p) for k, ps in self.variants.items() for i, p in enumerate(ps)]
+        for key, p in sorted(paths):
             try:
                 st = os.stat(p)
                 h.update(f"{key}:{st.st_mtime_ns}:{st.st_size};".encode("utf-8"))
@@ -97,10 +337,193 @@ class PreviewState:
                             pass
         return h.hexdigest()[:16]
 
-    def resolve_sprite_tree(self, movie_key, cid, max_depth=6):
+    # -- scene graph -------------------------------------------------------
+    def build_scene(self, movie, variant=0, symbol=None, cid=None, max_depth=10, budget=8000):
+        scene, path = self.get_scene(movie, variant)
+        if "characters" not in scene:
+            raise ValueError(scene.get("error") or "movie has no characters")
+        chars = scene["characters"]
+        subs = scene["subImages"]
+        ext = scene["externalImages"]
+        symbols = scene["symbols"]
+        stage = dict(scene.get("stage") or {})
+        stage.setdefault("backgroundColor", [0, 0, 0])
+
+        if cid is None and symbol:
+            if symbol in ("root", "$root"):
+                cid = 0
+            else:
+                cid = symbols.get(symbol)
+                if cid is None and str(symbol).isdigit():
+                    cid = int(symbol)
+        document_class = cid == 0 or (symbol in ("root", "$root") if symbol else False)
+        if cid is None and not document_class:
+            raise KeyError(f"symbol not found: {symbol}")
+
+        nodes = {}
+        counter = {"count": 0, "truncated": False}
+        local_bounds_cache = {}
+
+        def add_char(char_id, depth, stack):
+            if char_id in nodes:
+                return
+            if counter["count"] >= budget:
+                counter["truncated"] = True
+                return
+            counter["count"] += 1
+            ch = chars.get(char_id)
+            if ch is None:
+                if char_id in subs:
+                    si = subs[char_id]
+                    ext_id, image_info = _external_image_entry(ext, si["imageId"])
+                    image = image_info or {}
+                    nodes[char_id] = {
+                        "id": char_id,
+                        "type": "subimage",
+                        "rect": si["rect"],
+                        "imageId": si["imageId"],
+                        "externalId": ext_id,
+                        "image": {
+                            "fileName": image.get("fileName", ""),
+                            "exportName": image.get("exportName", ""),
+                            "width": image.get("width", 0),
+                            "height": image.get("height", 0),
+                            "format": image.get("format", 0),
+                        },
+                    }
+                else:
+                    nodes[char_id] = {"type": "unknown", "id": char_id}
+                return
+            kind = ch.get("type")
+            if kind == "shape":
+                nodes[char_id] = {
+                    "id": char_id,
+                    "type": "shape",
+                    "bounds": ch.get("bounds"),
+                    "fills": ch.get("fills") or [],
+                    "lines": ch.get("lines") or [],
+                    "paths": ch.get("paths") or [],
+                    "winding": bool(ch.get("winding")),
+                    "atlasRefs": _atlas_refs_for_fills(ch.get("fills"), subs, ext),
+                }
+            elif kind == "text":
+                nodes[char_id] = {
+                    "id": char_id,
+                    "type": "text",
+                    "bounds": ch.get("bounds"),
+                    "fontSize": ch.get("fontSize", 16),
+                    "color": ch.get("color", "#F2F4F7"),
+                    "colorAlpha": ch.get("colorAlpha", 255),
+                    "align": ch.get("align", "left"),
+                    "varName": ch.get("varName", ""),
+                    "text": ch.get("text", ""),
+                    "htmlText": ch.get("htmlText", ""),
+                    "textRuns": ch.get("textRuns") or [],
+                    "fontId": ch.get("fontId"),
+                    "fontClass": ch.get("fontClass", ""),
+                    "leftMargin": ch.get("leftMargin", 0),
+                    "rightMargin": ch.get("rightMargin", 0),
+                    "indent": ch.get("indent", 0),
+                    "leading": ch.get("leading", 0),
+                    "wordWrap": ch.get("wordWrap"),
+                    "multiline": ch.get("multiline"),
+                    "autoSize": ch.get("autoSize"),
+                    "html": ch.get("html"),
+                    "readOnly": ch.get("readOnly"),
+                }
+            elif kind == "sprite":
+                frames = _frames_of(ch)
+                nodes[char_id] = {
+                    "id": char_id,
+                    "type": "sprite",
+                    "frameCount": max(ch.get("frameCount", 1), len(frames)),
+                    "labels": ch.get("frameLabels") or {},
+                    "frames": frames,
+                    "scalingGrid": ch.get("scalingGrid"),
+                    "localBounds": _char_local_bounds(chars, subs, char_id, local_bounds_cache, set()),
+                }
+                if depth < max_depth:
+                    seen = set()
+                    for frame in frames:
+                        for pl in frame:
+                            child = pl.get("c")
+                            if child is not None and child not in seen:
+                                seen.add(child)
+                                add_char(child, depth + 1, stack | {char_id})
+            elif kind == "morph":
+                nodes[char_id] = {
+                    "id": char_id,
+                    "type": "morph",
+                    "bounds": ch.get("bounds"),
+                    "endBounds": ch.get("endBounds"),
+                }
+            else:
+                nodes[char_id] = {"id": char_id, "type": str(kind)}
+
+        if document_class:
+            root_frames = [[_placement(p) for p in frame] for frame in (scene.get("rootFrames") or [[]])]
+            labels = scene.get("rootFrameLabels") or {}
+        else:
+            root_frames = [[{"d": 0, "c": cid, "m": [1, 0, 0, 1, 0, 0], "cx": None,
+                             "n": symbol or "", "clip": None, "ratio": None, "vis": None, "blend": None}]]
+            labels = {}
+            add_char(cid, 0, set())
+
+        root_obj = {"type": "root", "frames": root_frames, "labels": labels}
+        bounds_acc = []
+
+        def walk_bounds(frame_obj, matrix, depth, stack):
+            if depth > 16:
+                return
+            frames = frame_obj.get("frames") or []
+            for pl in (frames[0] if frames else []):
+                node = nodes.get(pl.get("c"))
+                if not node or pl.get("vis") == 0:
+                    continue
+                m = _mat_mul(matrix, pl.get("m") or [1, 0, 0, 1, 0, 0])
+                b = _transform_bounds(m, _node_bounds(node))
+                if b:
+                    bounds_acc.append(b)
+                if node.get("type") == "sprite" and node.get("id") not in stack:
+                    walk_bounds(node, m, depth + 1, stack | {node.get("id")})
+
+        walk_bounds(root_obj, [1, 0, 0, 1, 0, 0], 0, set())
+        content_bounds = None
+        if bounds_acc:
+            content_bounds = [
+                round(min(b[0] for b in bounds_acc), 1),
+                round(min(b[1] for b in bounds_acc), 1),
+                round(max(b[2] for b in bounds_acc), 1),
+                round(max(b[3] for b in bounds_acc), 1),
+            ]
+
+        return {
+            "movie": movie,
+            "variant": int(variant or 0),
+            "path": path,
+            "symbol": symbol,
+            "cid": cid,
+            "documentClass": bool(document_class),
+            "stage": stage,
+            "root": {"type": "root", "frames": root_frames, "labels": labels},
+            "contentBounds": content_bounds,
+            "nodes": nodes,
+            "nodeCount": counter["count"],
+            "maxDepth": max_depth,
+            "truncated": counter["truncated"],
+            "images": {str(k): v for k, v in ext.items()},
+            "subImages": {str(k): v for k, v in subs.items()},
+            "fonts": {str(k): v for k, v in (scene.get("fonts") or {}).items()},
+        }
+
+    def resolve_sprite_tree(self, movie, cid, max_depth=6, variant=0):
+        """Legacy first-frame inspector tree (kept for /api/sprite clients)."""
         with self.lock:
-            scene = self.movies.get(movie_key)
-            if not scene or "characters" not in scene:
+            try:
+                scene, _path = self.get_scene(movie, variant)
+            except KeyError:
+                return None
+            if "characters" not in scene:
                 return None
             chars = scene["characters"]
             sub_images = scene["subImages"]
@@ -111,7 +534,7 @@ class PreviewState:
                 if ch is None:
                     if char_id in sub_images:
                         si = sub_images[char_id]
-                        ei = ext_images.get(si["imageId"])
+                        ei = _external_image(ext_images, si["imageId"])
                         return {
                             "id": char_id,
                             "type": "subimage",
@@ -121,7 +544,8 @@ class PreviewState:
                     return {"id": char_id, "type": "unknown"}
                 t = ch.get("type")
                 if t == "shape":
-                    return {"id": char_id, "type": "shape", "bounds": ch["bounds"]}
+                    return {"id": char_id, "type": "shape", "bounds": ch["bounds"],
+                            "paths": ch.get("paths", [])}
                 if t == "text":
                     return dict(ch)
                 if t == "sprite":
@@ -136,6 +560,7 @@ class PreviewState:
                                 "name": po.get("name", ""),
                                 "matrix": po.get("matrix", [1, 0, 0, 1, 0, 0]),
                                 "cxform": po.get("cxform"),
+                                "clipDepth": po.get("clipDepth", 0),
                                 "node": walk(child_cid, depth + 1),
                             })
                     return {
@@ -148,31 +573,95 @@ class PreviewState:
 
             return walk(cid, 0)
 
-    def load_image_png(self, file_name):
+    # -- atlases -----------------------------------------------------------
+    def _resolve_image_path(self, file_name):
+        if not file_name:
+            return None
         base = os.path.basename(file_name)
-        stem = os.path.splitext(base)[0]
-        if base in self.png_cache:
-            return self.png_cache[base]
-        for d in self.images_dirs:
-            for cand in (
-                os.path.join(d, stem + ".png"),
-                os.path.join(d, base),
-                os.path.join(d, stem + ".iwi"),
-            ):
-                if os.path.isfile(cand):
-                    with open(cand, "rb") as f:
-                        raw = f.read()
-                    if cand.lower().endswith(".png"):
-                        self.png_cache[base] = raw
-                        return raw
-                    if cand.lower().endswith(".iwi"):
-                        try:
-                            png = iwi_decoder.decode_iwi_to_png(raw)
-                            self.png_cache[base] = png
-                            return png
-                        except ValueError:
-                            return None
-        return None
+        stem = os.path.splitext(base)[0].lower()
+        with self.lock:
+            return self.image_index.get(stem)
+
+    def load_image_png(self, file_name):
+        path = self._resolve_image_path(file_name)
+        if not path:
+            return None
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        key = (path, st.st_mtime_ns, st.st_size)
+        with self.lock:
+            cached = self.image_cache.get(key)
+        if cached is not None:
+            return cached
+        with open(path, "rb") as f:
+            raw = f.read()
+        ext = os.path.splitext(path)[1].lower()
+        try:
+            if ext == ".png":
+                png = raw
+            elif ext == ".iwi":
+                png = iwi_decoder.decode_iwi_to_png(raw)
+            elif ext == ".tga":
+                png = tga_decoder.decode_tga_to_png(raw)
+            else:
+                return None
+        except ValueError:
+            return None
+        with self.lock:
+            self.image_cache[key] = png
+        return png
+
+    def atlas_report(self, movie, variant=0):
+        scene, path = self.get_scene(movie, variant)
+        ext = scene.get("externalImages") or {}
+        rows = []
+        found = 0
+        with self.lock:
+            index = dict(self.image_index)
+        for img in sorted(ext.values(), key=lambda x: x.get("fileName", "")):
+            stem = os.path.splitext(os.path.basename(img.get("fileName", "")))[0].lower()
+            ok = stem in index
+            found += 1 if ok else 0
+            rows.append({
+                "fileName": img.get("fileName", ""),
+                "exportName": img.get("exportName", ""),
+                "width": img.get("width", 0),
+                "height": img.get("height", 0),
+                "found": ok,
+            })
+        return {"movie": movie, "path": path, "total": len(rows), "found": found, "images": rows}
+
+    def bindings(self, movie, variant=0, query=""):
+        """Every DefineEditText field, with varName and initial text.
+
+        CoDOL builds most labels from AS3, so varName is usually empty; the
+        inventory still exposes the field ids and authored text for editing.
+        """
+        scene, _path = self.get_scene(movie, variant)
+        q = (query or "").lower()
+        out = []
+        named = 0
+        for ch in (scene.get("characters") or {}).values():
+            if ch.get("type") != "text":
+                continue
+            var = ch.get("varName") or ""
+            text = ch.get("text") or ""
+            if var:
+                named += 1
+            if q and q not in var.lower() and q not in text.lower() and q not in str(ch.get("id")):
+                continue
+            out.append({
+                "id": ch.get("id"),
+                "varName": var,
+                "text": text,
+                "htmlText": ch.get("htmlText", ""),
+                "fontSize": ch.get("fontSize"),
+            })
+        out.sort(key=lambda x: (x["varName"] or "", x["id"]))
+        return {"movie": movie, "total": len(out), "varNameCount": named,
+                "bindings": out[:2000]}
 
 
 def make_handler(state):
@@ -181,7 +670,7 @@ def make_handler(state):
             pass
 
         def _send_json(self, obj, code=200):
-            body = json.dumps(obj).encode("utf-8")
+            body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -217,18 +706,27 @@ def make_handler(state):
             if path == "/api/info":
                 info = {}
                 with state.lock:
-                    for k, sc in state.movies.items():
-                        info[k] = {
-                            "path": sc.get("path", ""),
-                            "stage": sc.get("stage"),
-                            "counts": sc.get("counts"),
-                            "error": sc.get("error"),
-                        }
+                    variants = {k: list(v) for k, v in state.variants.items()}
+                    movies = dict(state.movies)
+                for key in ("codo", "codoingame"):
+                    paths = variants.get(key) or []
+                    sc = movies.get(key) or {}
+                    info[key] = {
+                        "path": sc.get("path", paths[0] if paths else ""),
+                        "stage": sc.get("stage"),
+                        "counts": sc.get("counts"),
+                        "error": sc.get("error"),
+                        "variants": [
+                            {"index": i, "path": p, "label": _variant_label(p)} for i, p in enumerate(paths)
+                        ],
+                    }
                 return self._send_json({
                     "movies": info,
                     "watchSig": state.watch_signature(),
                     "hasBuildScript": os.path.isfile(BUILD_UI_PY),
                     "imagesDirs": state.images_dirs,
+                    "imageCount": len(state.image_index),
+                    "gameDir": GAME_DIR,
                 })
 
             if path == "/api/watch":
@@ -239,34 +737,119 @@ def make_handler(state):
 
             if path == "/api/symbols":
                 movie = qs.get("movie", ["codo"])[0]
+                variant = qs.get("variant", ["0"])[0]
                 q = qs.get("q", [""])[0].lower()
+                try:
+                    sc, _ = state.get_scene(movie, variant)
+                except KeyError as exc:
+                    return self._send_json({"symbols": [], "error": str(exc)}, 404)
+                if "symbols" not in sc:
+                    return self._send_json({"symbols": [], "error": sc.get("error")})
+                chars = sc["characters"]
+                out = []
+                for name, cid in sorted(sc["symbols"].items()):
+                    if q and q not in name.lower():
+                        continue
+                    ch = chars.get(cid)
+                    kids = len(ch.get("children", [])) if ch and ch.get("type") == "sprite" else 0
+                    frames = len(ch.get("frames", [])) if ch and ch.get("type") == "sprite" else 0
+                    out.append({
+                        "name": name,
+                        "cid": cid,
+                        "type": ch.get("type", "?") if ch else ("root" if cid == 0 else "?"),
+                        "children": kids,
+                        "frames": frames,
+                    })
+                return self._send_json({"movie": movie, "variant": variant, "total": len(out),
+                                        "symbols": out[:600]})
+
+            if path == "/api/layouts":
+                names = []
+                try:
+                    for fn in sorted(os.listdir(layout_dir())):
+                        if fn.endswith(".json"):
+                            names.append(fn[:-5])
+                except OSError:
+                    pass
+                return self._send_json({"layouts": names})
+
+            if path.startswith("/api/layouts/"):
+                name = urllib.parse.unquote(path[len("/api/layouts/"):])
+                lp = _layout_path(name)
+                if not lp or not os.path.isfile(lp):
+                    return self._send_json({"error": "layout not found"}, 404)
+                try:
+                    with open(lp, encoding="utf-8") as f:
+                        return self._send_json(json.load(f))
+                except Exception as exc:
+                    return self._send_json({"error": str(exc)}, 500)
+
+            if path == "/api/assets":
+                rows = []
                 with state.lock:
-                    sc = state.movies.get(movie)
-                    if not sc or "symbols" not in sc:
-                        return self._send_json({"symbols": []})
-                    chars = sc["characters"]
-                    out = []
-                    for name, cid in sorted(sc["symbols"].items()):
-                        if q and q not in name.lower():
-                            continue
-                        ch = chars.get(cid)
-                        kids = len(ch.get("children", [])) if ch and ch.get("type") == "sprite" else 0
-                        out.append({"name": name, "cid": cid, "type": ch.get("type", "?") if ch else "?", "children": kids})
-                return self._send_json({"movie": movie, "total": len(out), "symbols": out[:400]})
+                    index = dict(state.image_index)
+                for stem, p in sorted(index.items()):
+                    rows.append({
+                        "name": stem,
+                        "file": os.path.basename(p),
+                        "path": p,
+                        "kind": os.path.splitext(p)[1].lower().lstrip("."),
+                    })
+                return self._send_json({"total": len(rows), "assets": rows})
+
+            if path == "/api/scene":
+                movie = qs.get("movie", ["codo"])[0]
+                variant = qs.get("variant", ["0"])[0]
+                symbol = qs.get("symbol", [""])[0] or None
+                cid_s = qs.get("cid", [""])[0]
+                cid = int(cid_s) if cid_s.isdigit() else None
+                try:
+                    depth = max(1, min(24, int(qs.get("depth", ["10"])[0])))
+                    budget = max(200, min(50000, int(qs.get("budget", ["8000"])[0])))
+                except ValueError:
+                    depth, budget = 10, 8000
+                try:
+                    scene = state.build_scene(movie, variant, symbol=symbol, cid=cid,
+                                              max_depth=depth, budget=budget)
+                except KeyError as exc:
+                    return self._send_json({"error": str(exc)}, 404)
+                except ValueError as exc:
+                    return self._send_json({"error": str(exc)}, 422)
+                return self._send_json(scene)
 
             if path == "/api/sprite":
                 movie = qs.get("movie", ["codo"])[0]
+                variant = qs.get("variant", ["0"])[0]
                 sym = qs.get("symbol", [""])[0]
                 cid_str = qs.get("cid", [""])[0]
-                with state.lock:
-                    sc = state.movies.get(movie)
-                    if not sc or "symbols" not in sc:
-                        return self._send_json({"error": "movie not loaded"}, 404)
-                    cid = int(cid_str) if cid_str.isdigit() else sc["symbols"].get(sym)
+                try:
+                    sc, _ = state.get_scene(movie, variant)
+                except KeyError as exc:
+                    return self._send_json({"error": str(exc)}, 404)
+                if "symbols" not in sc:
+                    return self._send_json({"error": "movie not loaded"}, 404)
+                cid = int(cid_str) if cid_str.isdigit() else sc["symbols"].get(sym)
                 if cid is None:
                     return self._send_json({"error": f"symbol not found: {sym}"}, 404)
-                tree = state.resolve_sprite_tree(movie, cid)
+                tree = state.resolve_sprite_tree(movie, cid, variant=variant)
                 return self._send_json({"movie": movie, "symbol": sym, "cid": cid, "tree": tree})
+
+            if path == "/api/atlases":
+                movie = qs.get("movie", ["codo"])[0]
+                variant = qs.get("variant", ["0"])[0]
+                try:
+                    return self._send_json(state.atlas_report(movie, variant))
+                except KeyError as exc:
+                    return self._send_json({"error": str(exc)}, 404)
+
+            if path == "/api/bindings":
+                movie = qs.get("movie", ["codo"])[0]
+                variant = qs.get("variant", ["0"])[0]
+                q = qs.get("q", [""])[0]
+                try:
+                    return self._send_json(state.bindings(movie, variant, q))
+                except KeyError as exc:
+                    return self._send_json({"error": str(exc)}, 404)
 
             if path == "/api/image":
                 name = qs.get("name", [""])[0]
@@ -285,6 +868,20 @@ def make_handler(state):
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/api/assets/scan":
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                try:
+                    req = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    req = {}
+                dirs = req.get("dirs") or []
+                if isinstance(dirs, str):
+                    dirs = [d for d in dirs.split(os.pathsep) if d]
+                found = state.set_images_dirs(dirs)
+                return self._send_json({"ok": True, "imagesDirs": found,
+                                        "imageCount": len(state.image_index)})
+
             if parsed.path == "/api/reload":
                 state.reload_movies()
                 return self._send_json({"ok": True, "watchSig": state.watch_signature()})
@@ -324,6 +921,93 @@ def make_handler(state):
                     "watchSig": state.watch_signature(),
                 })
 
+            if parsed.path == "/api/layouts":
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                try:
+                    req = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    return self._send_json({"ok": False, "error": "bad json"}, 400)
+                name = req.get("name") or (req.get("layout") or {}).get("name")
+                lp = _layout_path(name)
+                if not lp:
+                    return self._send_json({"ok": False, "error": "invalid layout name"}, 400)
+                layout = req.get("layout")
+                if not isinstance(layout, dict):
+                    return self._send_json({"ok": False, "error": "layout object required"}, 400)
+                layout = dict(layout)
+                layout["name"] = name
+                tmp = lp + ".tmp"
+                try:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(layout, f, indent=2)
+                    os.replace(tmp, lp)
+                except OSError as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 500)
+                return self._send_json({"ok": True, "name": name, "path": lp})
+
+            if parsed.path == "/api/bake":
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                try:
+                    req = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    req = {}
+                movie = req.get("movie", "codoingame")
+                variant = req.get("variant", 0)
+                symbol = req.get("symbol")
+                overrides = req.get("overrides") or {}
+                if not symbol:
+                    return self._send_json({"ok": False, "error": "missing symbol"}, 400)
+                try:
+                    scene, src = state.get_scene(movie, variant)
+                except KeyError as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 404)
+                out = req.get("out")
+                if out:
+                    out = os.path.abspath(out)
+                    work_root = os.path.join(REPO_ROOT, "work")
+                    if not (out.startswith(os.path.abspath(PRIVATE_UI319) + os.sep)
+                            or out.startswith(os.path.abspath(work_root) + os.sep)):
+                        return self._send_json(
+                            {"ok": False, "error": "out must be under private/ui319 or <repo>/work"}, 403)
+                else:
+                    out = os.path.join(REPO_ROOT, "work", "gfx_out", os.path.basename(src))
+                dry_run = bool(req.get("dryRun"))
+                try:
+                    report = gfx_patch.patch_gfx(src, out, symbol, overrides,
+                                                 movie_data=scene, force=True,
+                                                 atlas=req.get("atlas"),
+                                                 write=not dry_run)
+                except Exception as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 422)
+                rel = os.path.join("scaleform", "default", os.path.basename(src))
+                report.update({
+                    "ok": True,
+                    "dryRun": dry_run,
+                    "movie": movie,
+                    "variant": variant,
+                    "deployPaths": [
+                        os.path.join("mods", "<client_mod>", "ui", rel),
+                        os.path.join("<dll dir>", "ui_319", rel),
+                    ],
+                })
+                return self._send_json(report)
+
+            self.send_error(404)
+
+        def do_DELETE(self):
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path.startswith("/api/layouts/"):
+                name = urllib.parse.unquote(parsed.path[len("/api/layouts/"):])
+                lp = _layout_path(name)
+                if not lp or not os.path.isfile(lp):
+                    return self._send_json({"ok": False, "error": "layout not found"}, 404)
+                try:
+                    os.remove(lp)
+                except OSError as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 500)
+                return self._send_json({"ok": True, "name": name})
             self.send_error(404)
 
     return Handler
@@ -333,8 +1017,9 @@ def main():
     ap = argparse.ArgumentParser(description="Scaleform UI Prototype & Live-Reload Renderer")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--gfx", default=None, help="Explicit path to codo.gfx")
-    ap.add_argument("--images-dir", action="append", default=[], help="Directory containing .iwi/.png UI atlases")
+    ap.add_argument("--gfx", default=None, help="Explicit path to codo.gfx (first variant)")
+    ap.add_argument("--images-dir", action="append", default=[],
+                    help="Directory containing .iwi/.png/.tga UI atlases")
     args = ap.parse_args()
 
     state = PreviewState(gfx_override=args.gfx, images_dirs=args.images_dir)
@@ -342,7 +1027,12 @@ def main():
     print(f"Scaleform UI Previewer listening on http://{args.host}:{args.port}")
     for k, sc in state.movies.items():
         c = sc.get("counts") or {}
-        print(f"  [{k}] {sc.get('path')} -> {c.get('symbols', 0)} symbols, {c.get('subImages', 0)} sub-images")
+        print(f"  [{k}] {sc.get('path')} -> {c.get('symbols', 0)} symbols, "
+              f"{c.get('subImages', 0)} sub-images, {c.get('shapesWithGeometry', 0)} vector shapes")
+    for k, paths in state.variants.items():
+        for i, p in enumerate(paths):
+            print(f"    variant {k}#{i}: {_variant_label(p)} -> {p}")
+    print(f"  atlases indexed: {len(state.image_index)} from {state.images_dirs or 'no --images-dir'}")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

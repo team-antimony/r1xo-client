@@ -10,7 +10,9 @@ bytes) in its Demonware public profile, class dwProfile:
   +32; dwProfile::deserialize 0x7F6330 checks the checksum against the inflated data).
 The backend answered task 1 with no record and dropped every upload, so each login started from a blank profile:
 the classes reset and the onboarding came back. Uploads are now kept per user under state/dwprofiles and served
-back. QA 3.3.3.3 is left alone: r1-mod keeps its playerdata in a local file (playerdata.c).
+back. A missing user can fall back to a local, untracked `data/319/playerdata_seed.bin` record (see
+classseed319.py) so a first login gets a valid class layout. QA 3.3.3.3 is left alone: r1-mod keeps its
+playerdata in a local file (playerdata.c).
 """
 import os
 from pathlib import Path
@@ -31,6 +33,16 @@ def _record_args(args):
     return args[:-1] if args.endswith(b'\x00') else args
 
 
+def _record_shape(data):
+    """True when `data` looks like the stored setPublicInfo record (without the trailing 0)."""
+    if len(data) < 26 or data[0] != 8 or data[5] != 8 or data[10] != 8 or data[15] != 8 or data[20] != 19:
+        return False
+    if data[21] != 8:
+        return False
+    length = struct.unpack_from('<I', data, 22)[0]
+    return 26 + length <= len(data)      # definition fields may follow the blob
+
+
 def _user_ids(args):
     """The tagged u64 user ids of a getPublicInfos request (other tags end the list)."""
     ids, offset = [], 0
@@ -41,8 +53,21 @@ def _user_ids(args):
 
 
 class DwProfileStore:
-    def __init__(self, root):
+    def __init__(self, root, *, seed_path=None):
         self.root = Path(root)
+        self.seed_path = Path(seed_path) if seed_path else None
+        self._seed = False
+
+    def _seed_record(self):
+        """An optional local 3.19 public-profile record for a first login; game-derived, untracked."""
+        if self._seed is not False:
+            return self._seed
+        self._seed = None
+        if self.seed_path and self.seed_path.is_file():
+            data = self.seed_path.read_bytes()
+            if _record_shape(data):
+                self._seed = data
+        return self._seed
 
     def _path(self, user_id):
         return self.root / ('%016x.bin' % (user_id & 0xFFFFFFFFFFFFFFFF))
@@ -61,11 +86,20 @@ class DwProfileStore:
         return {'stored': True, 'bytes': len(record), 'counter': counter}
 
     def results(self, args):
-        """-> (results, log note) for a getPublicInfos request: a record per requested user with a stored profile."""
-        results, found = [], []
-        for user_id in _user_ids(args):
+        """-> (results, log note) for a getPublicInfos request: a record per requested user with a stored profile.
+
+        A missing per-user profile falls back to the optional local seed, so a fresh login gets a
+        valid class layout instead of a blank one. The seed is local, game-derived and untracked.
+        """
+        results, found, seeded = [], [], []
+        seed = self._seed_record()
+        requested = _user_ids(args)
+        for user_id in requested:
             path = self._path(user_id)
             if path.is_file():
                 results.append(w_u64(user_id) + path.read_bytes())
                 found.append('%016x' % user_id)
-        return tuple(results), {'requested': len(_user_ids(args)), 'found': found}
+            elif seed is not None:
+                results.append(w_u64(user_id) + seed)
+                seeded.append('%016x' % user_id)
+        return tuple(results), {'requested': len(requested), 'found': found, 'seeded': seeded}

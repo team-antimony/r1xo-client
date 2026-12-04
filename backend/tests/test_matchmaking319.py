@@ -200,6 +200,19 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual([c.args[2] for c in rcon.call_args_list],
                          ['scr_cha_timelimit 20'])
 
+    def test_mmstart_applies_the_room_legacy_weapon_switch(self):
+        self.handler.server.custom_room_options = {'legacy': 1, 'cheats': 1, 'bots': 2}
+        self.call(21, 1, ADVERTISE)
+        self.search()
+        with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            self.call(6, 14, ds_args(1, MMSTART))
+        commands = [c.args[2] for c in rcon.call_args_list]
+        self.assertIn('set sv_cheats 1', commands)
+        self.assertIn('set scr_codol_bots 2', commands)
+        self.assertIn('set bg_legacyTimings 1', commands)
+        self.assertIn('set bg_legacyAnims 1', commands)
+        self.assertIn('set bg_legacyDoubleTap 1', commands)
+
     def test_devmap_room_keeps_the_devmap_map(self):
         # the client's devmap: its room names the room's default map and no mode; the server keeps mp_nuked / war
         import tempfile, pathlib
@@ -255,7 +268,9 @@ class HandlerTests(unittest.TestCase):
         self.handler.server.zm_game_server = ('127.0.0.1', 28966)
         self.call(21, 1, ADVERTISE)
         self.handler.room_choice = ('zm_prototype_sh', 'zm')
-        reply = self.search()
+        with mock.patch.object(mm, 'query_status',
+                               return_value={'mapname': 'zm_prototype_sh', 'g_gametype': 'zm'}):
+            reply = self.search()
         self.assertEqual(self.prepare_call.args[:4], (('127.0.0.1', 28966), 'pw', 'zm_prototype_sh', 'zm'))
         self.assertEqual(self.handler.match_server, ('127.0.0.1', 28966))
         self.assertEqual(len(reply), 1)
@@ -263,6 +278,35 @@ class HandlerTests(unittest.TestCase):
         self.handler.room_choice = ('mp_dome', 'dm')
         self.search()
         self.assertEqual(self.prepare_call.args[0], ('127.0.0.1', 28963))
+
+    def test_random_map_zombies_follows_the_zm_server_map(self):
+        import tempfile, pathlib
+        # live 2026-12-03: a Random Map Zombie Siege room (map_crc 0xFFFFFFFF) must not send a map change to the
+        # fixed ZM server; it plays the map the server already runs.
+        self.handler.server.zm_game_server = ('127.0.0.1', 28966)
+        self.call(21, 1, ADVERTISE)
+        self.handler.room_session = dict(self.handler.room_session, map_crc=0xFFFFFFFF, mode_crc=3615625517,
+                                         playlist=236)
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / 'mp_playlists_shipRetail_release.info').write_text(self.PLAYLISTS)
+            with mock.patch.object(lobby, 'PUBLISHER_ROOT_319', pathlib.Path(d)), \
+                    mock.patch.object(mm, 'query_status',
+                                      return_value={'mapname': 'zm_sumpf_sh', 'g_gametype': 'zm'}):
+                reply = self.search()
+        self.assertEqual(len(reply), 1)
+        self.assertEqual(self.prepare_call.args[:4], (('127.0.0.1', 28966), 'pw', 'zm_sumpf_sh', 'zm'))
+        self.assertIn('zm_server_map_used', [name for name, _ in self.events])
+
+    def test_zombie_room_naming_another_map_gets_no_server(self):
+        # a specific zm map against a server running another one: no rcon map change (it wedges codoMP_319)
+        self.handler.server.zm_game_server = ('127.0.0.1', 28966)
+        self.call(21, 1, ADVERTISE)
+        self.handler.room_choice = ('zm_factory_sh', 'zm')
+        with mock.patch.object(mm, 'query_status',
+                               return_value={'mapname': 'zm_asylum_sh', 'g_gametype': 'zm'}):
+            self.assertEqual(self.search(), [])
+        self.assertIsNone(self.prepare_call)
+        self.assertIn('zm_server_map_mismatch', [name for name, _ in self.events])
 
     def on_demand(self):
         """--game-server auto: no fixed server, a stub custom game manager."""
@@ -431,7 +475,9 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(self.search(), [])
         self.assertEqual(calls, [])
         self.handler.server.zm_game_server = ('127.0.0.1', 28966)
-        self.assertEqual(len(self.search()), 1)
+        with mock.patch.object(mm, 'query_status',
+                               return_value={'mapname': 'zm_prototype_sh', 'g_gametype': 'zm'}):
+            self.assertEqual(len(self.search()), 1)
         self.assertEqual(self.prepare_call.args[:2], (('127.0.0.1', 28966), 'pw'))
         self.assertEqual(calls, [])
 
@@ -501,8 +547,8 @@ class HandlerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (pathlib.Path(d) / 'mp_playlists_shipRetail_release.info').write_text(self.PLAYLISTS)
             with mock.patch.object(lobby, 'PUBLISHER_ROOT_319', pathlib.Path(d)), \
-                    mock.patch.object(mm, 'query_status', return_value={'mapname': 'mp_deathmarch_chap1',
-                                                                         'g_gametype': 'zhunt'}):
+                    mock.patch.object(mm, 'query_status', return_value={'mapname': 'zm_factory_sh',
+                                                                         'g_gametype': 'zm'}):
                 reply = self.search()
         self.assertEqual(self.prepare_call.args[:4], (('127.0.0.1', 28966), 'pw', 'zm_factory_sh', 'zm'))
         self.assertEqual(len(reply), 1)

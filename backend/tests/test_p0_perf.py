@@ -18,7 +18,7 @@ class P0PerfTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             csv_path = tmp_path / 'items.csv'
-            csv_path.write_text('\n'.join(f'{i},item_{i}' for i in range(1, 3001)), encoding='utf-8')
+            csv_path.write_text('\n'.join(f'{i},item_{i},wea,,,' for i in range(1, 3001)), encoding='utf-8')
             cat_path = tmp_path / 'store319_catalog.json'
             cat_path.write_text(json.dumps({'skus': {'1': {'price': 10, 'currency': 1, 'items': []}}}), encoding='utf-8')
 

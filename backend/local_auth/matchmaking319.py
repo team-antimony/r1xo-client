@@ -311,8 +311,16 @@ KNOWN_MODES = ('dm', 'war', 'dom', 'sd', 'sr', 'conf', 'cha', 'koth', 'sab', 'ct
 # gametype zones, so a join numbers weapons differently ("181 *a ... 1159 1224" on a Zombie Hunter room sent to the mp
 # server, 2026-11-18). A room on one gets no server; an mmstart naming one is not applied.
 UNSUPPORTED_MODES = ('zhunt', 'zsurv', 'zarena', 'zchamp', 'td', 'spy', 'dmz', 'tdmz', 'hostage', 'clash', 'asym',
-                     'borg', 'sdp', 'vip', 'robbery', 'chicken', 'ph', 'coop', 'nftbl', 'tjugg', 'mugger', 'tag', 'sas',
+                     'borg', 'sdp', 'vip', 'robbery', 'chicken', 'ph', 'nftbl', 'tjugg', 'mugger', 'tag', 'sas',
                      'collect', 'role', 'des', 'train', 'test')
+# Gametypes whose server side needs the coop asset category (common_gametype_coop) even on an mp_* level.
+COOP_CATEGORY_MODES = ('coop', 'survival')
+COOP_SURVIVAL_PREFIX = 'coop_survival_'
+
+
+def level_map(map_name):
+    """The mp_* level a survival session zone runs on: coop_survival_mp_x -> mp_x."""
+    return map_name[len(COOP_SURVIVAL_PREFIX):] if map_name.startswith(COOP_SURVIVAL_PREFIX) else map_name
 
 
 _PLAYLIST_CACHE = {}
@@ -412,7 +420,15 @@ def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, 
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
     current = status(server)
-    if current and current.get('mapname') == map_name and current.get('g_gametype') == mode:
+    level = level_map(map_name)
+    if mode in COOP_CATEGORY_MODES:
+        # the coop chain mounts common_gametype_coop for an mp_* level only when fs_game names the category for
+        # this map load; the server consumes it one-shot at spawn and resets fs_game itself.
+        rcon(server, password, 'set fs_game coop')
+        if map_name != level:
+            # the mission zone travels separately from the level; the survival script keys off this name
+            rcon(server, password, 'set codol_sessionMap %s' % map_name)
+    if current and current.get('mapname') == level and current.get('g_gametype') == mode:
         # already there, but its match may have run for an hour: start a fresh one (Ember Forge always starts a
         # fresh server; a time limit applied to an old match ends it at once)
         rcon(server, password, 'map_restart')
@@ -425,13 +441,13 @@ def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, 
         return 'timeout'
     old_map = current.get('mapname') if current else None
     rcon(server, password, 'g_gametype %s' % mode)
-    rcon(server, password, '%s %s' % (map_command, map_name))
+    rcon(server, password, '%s %s' % (map_command, level))
     started = clock()
     deadline = started + timeout
     sleep(poll)
     while clock() < deadline:
         current = status(server)
-        if current and current.get('mapname') == map_name:
+        if current and current.get('mapname') == level:
             return 'loaded'
         # a map the server has makes it stop answering while it loads; one it lacks leaves it answering on the
         # old map (the map command fails at once)

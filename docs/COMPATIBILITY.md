@@ -14,7 +14,7 @@ CI runs that check.
 
 | Side | Where | Since |
 |---|---|---|
-| Client | the connect userinfo: `r1_compat` (the number) and `r1_version` (r1-mod's release, e.g. `2026.11.11.3`) | 1 |
+| Client | the connect userinfo: `r1_compat` (the number) and `r1_version` (r1-mod's SemVer, e.g. `1.0.0-dev.39`) | 1 |
 | Server | its `getinfo` reply: `r1_compat` | codoMP_319 / r1-server builds from 2026-11-26 |
 
 Before a join (`cx_match`, the server browser) the client reads the server's `getinfo` reply. A server that declares
@@ -28,7 +28,7 @@ server's.
 |---|---|---|---|
 | Server list | client → master | `getservers <gamename> 6 full empty` (`CoDOL319` / `CoDOLQA`), answered with `getserversResponse` (`--require-reachable` hides NAT-blocked servers on public masters) | 1 |
 | Server info | client → server | `getinfo` reply keys read by the browser: `hostname`, `mapname`, `gametype`, `clients`, `g_humanplayers`, `sv_maxclients`, `pswrd` | 1 |
-| Message of the day | client → server | `getinfo` keys `hostname` and `sv_motd`, shown on the loading screen | 1 |
+| Message of the day | client → server | `getinfo` keys `hostname` and `sv_motd`, shown in the loading screen's first tip (`setLoadingHint` on QA and 3.19) | 1 |
 | Server text colour | client → server | `getinfo` key `sv_customTextColor`, `"r g b"` from 0 to 1, for `^;` text | 1 |
 | Match key | backend → server | `getmatchkey [password]`, answered with `matchkey <32 hex key> <16 hex security id>`, `matchkey refused` or `matchkey unavailable` (`backend/local_auth/matchkey.py`) | 1 |
 | Match variables | server → client | one server command each, `s <name> "<value>"`: `bg_bounces`, `bg_bouncesAllAngles`, `bg_disableLandingSlowdown`, `bg_bunnyHopAuto`, `bg_playerCollision`, `bg_climbAnything`, `player_duckedSpeedScale`, `player_proneSpeedScale`, `cg_noclip_scaler`, `cg_ufo_scaler`, `bg_weaponSwapStyle`, `bg_weaponAnimFix`, `r1_clientMod` (a folder name, or empty) | 1 |

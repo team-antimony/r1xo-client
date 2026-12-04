@@ -44,6 +44,8 @@ Its core goals are to extend Call of Duty: Online and its underlying engine for 
 ### 4. Dedicated Server Parity & Gameplay Integrity
 
 - **Prediction vs. Authority**: In the IW engine, the dedicated server is authoritative over movement (`pmove`) and weapon logic (`PM_Weapon`), while the client predicts locally. Any movement or weapon mechanic backport must align client prediction with server behavior to prevent rubber-banding, desync, or animation/spread mismatch.
+- **Server weapon contract (2026-12)**: The default `r1xo-server` now runs 3.19's own `PM_Weapon` (`bg_weaponDispatch 0`). The serverinfo key `codol_319NativeWeapons\1` still marks that contract and `checksum.c` still turns `cx_weappredict` off from it. Serverinfo is written once per gamestate, so a server that flips `bg_weaponDispatch` mid-match leaves this client on the old prediction model until the map reloads — expect animation/state mismatches in that window, and do not add client-side workarounds for it.
+- **Legacy overlays**: `bg_legacyTimings`, `bg_legacyAnims`, `bg_legacyDoubleTap` are the admin-facing MW2 switches; the server writes the same 3.19 definition offsets the client's `legacy_anims.c` writes. Keep the two implementations in lockstep when either changes.
 - **Explicit Compatibility Contracts**: Keep client–server protocol extensions, custom info keys, and wire fields explicitly typed (fixed-width integers, explicit endianness/serialization) and versioned so mismatches fail cleanly with clear diagnostics.
 - **Fair Play & Cheat Gating**: Visual or mechanical aids that grant an unfair advantage in live play (such as collision x-ray, movement/strafe HUDs, path trails, or third-person toggles) must only activate when the server permits cheats (`sv_cheats`).
 
@@ -70,3 +72,9 @@ Its core goals are to extend Call of Duty: Online and its underlying engine for 
 - **No Game Assets or Protection Circumvention**: Never commit copyrighted game files, game binaries, extracted asset/table dumps, encryption/AES keys, or tools that decrypt, unpack, or circumvent game protection. Game-derived metadata must be generated locally by the user from their own copy and kept untracked.
 - **License Compliance**: Respect the project's GPL-3.0 license and all third-party licenses. Attribute ported mechanics or third-party code accurately. Treat unlicensed third-party repositories strictly as read-only reference for ideas—never copy unlicensed source code.
 - **Public vs. Local Boundaries**: Never commit local credentials, private research notes, machine-specific paths, or build artifacts.
+
+### 9. Commits, Changelogs & Documentation
+
+- **Follow the shared guide**: [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) defines the commit subject/body format, `CHANGELOG.md` sections, and which document an explanation belongs in (player, server host, modder, developer).
+- **Message checks**: `tools/check_commit_style.py` runs from the installed `commit-msg` hook and in CI. Fix the message or changelog when it blocks; never `--no-verify` / `no_verify=True`.
+- **Audience split**: user-visible behaviour gets a `CHANGELOG.md` bullet; addresses, RVAs and root-cause reasoning go in the commit body or `docs/ARCHITECTURE.md`, never the site or README.

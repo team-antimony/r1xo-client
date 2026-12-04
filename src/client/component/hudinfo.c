@@ -1,12 +1,13 @@
 /* ---- on-screen info for players and mod developers: frame rate, network, speed, camera ----
- * Drawn from the per-frame 2D hook (render.c draw_banner) the way the version banner is: the same dev font
+ * Drawn from the per-frame 2D hook (render.c draw_banner) the way the version line is: the same dev font
  * ("fonts/smallDevFont"), white, half scale by default, style 0. Values are coloured with the game's own colour codes
  * (^2 good, ^3 fair, ^1 bad), so the labels look like any other text the game draws. The lines stack in one corner,
  * right-aligned on the right side with R_TextWidth (QA 0xAA3B70, 3.19 0xBE9080: cdecl int(text, maxChars, font),
  * colour codes skipped, font units).
  *
  * Dvars (registered on the game thread by `cx_hudinfo install`, queued once at start; flags 0):
- *   r1_drawFps     0 off, 1 fps, 2 + frame time, 3 + the worst frame of the last second, 4 IW4 verbose layout:
+ *   r1_drawFps     0 off, 1 fps, 2 + frame time, 3 + the worst frame of the last second, 4 IW4 verbose layout
+ *                  (ranges, ms/frame) plus viewpos (position and pitch/yaw/roll):
  *                  "(lowest-highest, hitches) N FPS" over "(shortest-longest) X.XX cg ms/frame", over the last
  *                  second; a hitch is a frame longer than twice that second average
  *   r1_drawNet     0 off, 1 ping, 2 + jitter and packet loss, 3 + packets per second each way,
@@ -14,13 +15,13 @@
  *   r1_drawSpeed   0 off, 1 horizontal speed (units/s), 2 + vertical speed and the peak of the last 2 s (in a match)
  *   r1_drawCamera  0 off, 1 camera position, angles and field of view, 2 + view axis, viewport and the fov dvars,
  *                  3 + the predicted player state (origin, view angles, velocity, view height)  (in a match)
- *   r1_hudInfoCorner  0 top right, 1 top left, 2 bottom right (default), 3 bottom left (above the banner),
+ *   r1_hudInfoCorner  0 top right, 1 top left, 2 bottom right (default), 3 bottom left (above the version line),
  *                  4 top centre, 5 bottom centre (default). The 3.19 match HUD has its score panel and kill
  *                  feed top right, the minimap top left, the red broadcast notice top centre and the ammo / weapon
  *                  readout bottom right (it blended with the text there); the bottom centre, between the version
- *                  banner and the ammo block, is free (2026-11-20).
- *   r1_hudInfoScale   text scale, 0.5 = the banner's
- *   r1_drawVersion    1 (default) the r1-mod version line at the bottom left (render.c), 0 off; cx_version toggles
+ *                  line and the ammo block, is free (2026-11-20).
+ *   r1_hudInfoScale   text scale, 0.5 = the version line's
+ *   r1_drawVersion    1 (default) the version line at the bottom left (3.19: the game's own UI, fed through dvar "version"; QA: drawn by render.c), 0 off; cx_version toggles
  * Saved in r1-mod.ini as draw_fps, draw_ping (the net mode, the old key), draw_speed, draw_camera, hud_corner,
  * hud_scale when they change; until the dvars exist the .ini values are used. cx_drawfps / cx_drawping set the first
  * two; cx_camera prints the camera and copies it to the clipboard; cx_hudinfo shows all of them.
@@ -90,7 +91,7 @@ static const struct {
     int max;
     const char *desc;
 } g_set[S_COUNT] = {
-    {"r1_drawFps", "draw_fps", 4, "Draw the frame rate: 0 off, 1 fps, 2 + frame time, 3 + worst frame of the last second, 4 IW4 style (ranges and ms/frame)"},
+    {"r1_drawFps", "draw_fps", 4, "Draw the frame rate: 0 off, 1 fps, 2 + frame time, 3 + worst frame of the last second, 4 IW4 style (ranges, ms/frame) + viewpos (position, angles)"},
     {"r1_drawNet", "draw_ping", 4,
      "Draw network info in a match: 0 off, 1 ping, 2 + jitter and loss, 3 + packets/s, 4 + bytes/s and server"},
     {"r1_drawSpeed", "draw_speed", 2, "Draw the player's speed in a match: 0 off, 1 horizontal, 2 + vertical and peak"},
@@ -98,7 +99,7 @@ static const struct {
      "Draw camera debug info in a match: 0 off, 1 position/angles/fov, 2 + axis/viewport/fov dvars, 3 + player state"},
     {"r1_hudInfoCorner", "hud_corner", 5,
      "Place of the r1_draw* text: 0 top right, 1 top left, 2 bottom right, 3 bottom left, 4 top centre, 5 bottom centre"},
-    {"r1_drawVersion", "draw_version", 1, "Draw the " BRAND_NAME " version line at the bottom left: 0 off, 1 on (cx_version toggles)"},
+    {"r1_drawVersion", "draw_version", 1, "Show the " BRAND_NAME " version line at the bottom left: 0 off, 1 on (cx_version toggles)"},
     {"r1_hudInfoOnScores", "hud_on_scores", 1,
      "In a match, draw the r1_draw* text only while the scoreboard key is held: 0 always, 1 scoreboard only"},
 };
@@ -504,11 +505,16 @@ static void build_fps(int mode)
     else if (mode == 3)
         line("^%c%.0f^7 fps  %.1f ms  worst ^%c%.1f^7 ms", grade(g_fps, 60, 30, 1), g_fps, g_frame_ms,
              grade(g_worst_ms, 17.0f, 34.0f, 0), g_worst_ms);
-    else { /* IW4's verbose cg_drawFPS layout, over the last full second */
+    else { /* IW4's verbose cg_drawFPS layout, over the last full second; "Verbose+Viewpos" adds the viewpos */
         int lo = g_sec_max > 0.0f ? (int)(1000.0f / g_sec_max) : 0, hi = g_sec_min > 0.0f ? (int)(1000.0f / g_sec_min) : 0;
+        struct camera c;
         line("(%d-%d, %d) ^%c%.0f^7 FPS", lo, hi, g_sec_hitches, grade(g_fps, 60, 30, 1), g_fps);
         line("(%d-%d) %.2f cg ms/frame", (int)g_sec_min, (int)(g_sec_max + 0.5f),
              g_sec_avg > 0.0f ? g_sec_avg : g_frame_ms);
+        if (read_camera(&c)) {
+            line("x %.1f  y %.1f  z %.1f", c.org[0], c.org[1], c.org[2]);
+            line("pitch %.1f  yaw %.1f  roll %.1f", c.ang[0], c.ang[1], c.ang[2]);
+        }
     }
 }
 
@@ -647,8 +653,8 @@ void hudinfo_draw_shadowed(uintptr_t draw_text, const char *text, int font, floa
     ((draw_text_fn)draw_text)(text, 0x7FFFFFFF, font, x, y, xs, ys, 0.0f, (int)color, 0);
 }
 
-/* called every frame on the main thread (render.c); draw_text/font/sc are the banner's, banner_lines how many lines
- * the banner takes at the bottom left */
+/* called every frame on the main thread (render.c); draw_text/font/sc are the version line's, banner_lines how many lines
+ * the version line takes at the bottom left */
 void hudinfo_draw(uintptr_t draw_text, int font, const float *sc, int connstate, int banner_lines)
 {
     float scale, line_h, margin, x, y, w;
@@ -673,7 +679,7 @@ void hudinfo_draw(uintptr_t draw_text, int font, const float *sc, int connstate,
     if (!g_nlines)
         return;
     scale = g_scale;
-    line_h = 24.0f * scale; /* virtual units: the banner's 12 at 0.5 */
+    line_h = 24.0f * scale; /* virtual units: the version line's 12 at 0.5 */
     margin = 6.0f;
     corner = g_val[S_CORNER];
     for (i = 0; i < g_nlines; i++) {
@@ -703,7 +709,7 @@ static void __cdecl cmd_cx_drawfps(void)
 {
     if (Cmd_Argc() >= 2)
         set_setting(S_FPS, atoi(Cmd_Argv(1)));
-    out("r1_drawFps %ld (0 off, 1 fps, 2 + frame time, 3 + worst frame, 4 IW4 style), now %.0f fps / %.1f ms, worst "
+    out("r1_drawFps %ld (0 off, 1 fps, 2 + frame time, 3 + worst frame, 4 IW4 style + viewpos), now %.0f fps / %.1f ms, worst "
         "%.1f ms; last second %.1f-%.1f ms, average %.2f, %d hitches\n", g_val[S_FPS], g_fps, g_frame_ms, g_worst_ms,
         (double)g_sec_min, (double)g_sec_max, (double)g_sec_avg, g_sec_hitches);
 }
@@ -761,7 +767,7 @@ static void __cdecl cmd_cx_hudinfo(void)
         for (i = 0; i < S_COUNT; i++)
             g_dvar[i] = reg_int(g_set[i].dvar, g_val[i], 0, g_set[i].max, 0, g_set[i].desc);
         g_scale_dvar = reg_float("r1_hudInfoScale", g_scale, 0.2f, 2.0f, 0,
-                                 "Scale of the r1_draw* text (0.5 = the version banner's)");
+                                 "Scale of the r1_draw* text (0.5 = the version line's)");
         g_installed = g_dvar[0] && g_scale_dvar ? 1 : -1;
         /* 3.19's Zombie Siege HUD (sub_466450, the cyborg energy bar) divides by (battery_multiplier * 1000) and the
          * client never registers that dvar: a zm match crashed it with 0xC0000094 (divide by zero at 0x4665EC) on

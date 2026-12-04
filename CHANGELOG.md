@@ -1,7 +1,39 @@
 # Changelog
 
-Versions are release dates: `YYYY.MM.DD`, tagged `vYYYY.MM.DD` (a second release that day adds `.2`, `.3`, ...).
-Between releases `src/common/version.h` holds the last release's date with `-dev`.
+Versions are SemVer 2.0.0: `MAJOR.MINOR.PATCH`, tagged `v1.2.3`. MAJOR rises when saved data/config or the mod
+API breaks, MINOR for a feature, PATCH for a fix. Builds between releases carry the channel and premake's build
+counter (`1.2.0-dev.39`, `1.2.0-ptb.39`) and the git commit as build metadata; `src/common/version.h` holds the
+base version. The dated `YYYY.MM.DD` sections below are history from the previous scheme.
+
+## Unreleased
+
+- Message of the day on 3.19: the loading screen's `setLoadingHint` command (0x5F53E0, UI command
+  table pair at 0xDAA698/0xDAA69C) is wrapped like QA's, so the server's name and `sv_motd` replace the first
+  loading tip after the game picks it from `mp/loadingscreenhints.csv`. The keys are LocalizeEntry
+  names, resolved through the new `localize_entry_slot` on either build's asset database.
+  (`src/client/component/match.c`, `src/client/component/localize.c`,
+  `src/client/component/components.h`)
+
+- Playlist text: the 3.19 publisher parser call (`sub_50EBC0 -> sub_75ED90`) is hooked so playlist names,
+  descriptions and `catinfo` category names use the file's own `english` lines instead of the selected language.
+  `loc_language` is untouched, so localized zone and IIPS paths still resolve `client_shipRetail\chinese`.
+  `playlist_english` in `r1-mod.ini` (default follows `english`) and `cx_loc playlists [on|off]` switch it; the
+  rewrite covers `mp_playlists.info`, `playlists_allmaps.info` and every other file through that parser.
+  (`src/client/component/localize.c`, `src/client/main.c`, `src/client/component/components.h`,
+  `src/client/component/command_usage.h`, `docs/CLIENT.md`)
+
+- Launcher: the default theme now follows `site/css/tokens.css` and the r1xo wordmark (matte charcoal surfaces,
+  one electric-blue accent, flat 2-4px corners, mono eyebrow labels), the optional anon skin's character is fitted
+  inside its column, and the Night and Clean themes are gone. Both remaining palettes pass the 4.5:1 / 3:1 check in
+  `tools/assets/contrast.py`. The main view adds launch-resolution, window-mode and refresh-rate selects
+  (`video_resolution`, `video_window_mode`, `video_refresh`), passed as `+set r_mode` / `r_displayMode` /
+  `r_displayRefresh`. (`src/launcher/gui.c`, `src/launcher/main.c`, `src/launcher/launcher.rc`, `assets/launcher/`,
+  `tools/assets/`, `build.bat`, `README.md`, `docs/CLIENT.md`)
+- Version numbering is now SemVer 2.0.0 (`src/common/version.h`): the version line, console title, launcher,
+  Discord status, crash dumps and the `r1_version` connect userinfo show `1.0.0`, a dev build
+  `1.0.0-dev.<build>+<commit>` (public testing branch: `-ptb.<build>`), and a release tag is `v1.0.0`. The
+  separate build counter is folded into the version instead of printed next to it. (`src/common/version.h`,
+  `premake5.lua`, `tools/check_commit_style.py`)
 
 ## 2026.12.02
 
@@ -25,6 +57,12 @@ Between releases `src/common/version.h` holds the last release's date with `-dev
   (`src/launcher/main.c`, `src/launcher/gui.c`)
 - Launcher window: compact dark UI with theme palettes (`Default` / `Anon` / `Night` / `Clean`), per-setting text
   fields, and localization mode labels. (`src/launcher/gui.c`)
+- Backend: the player's secure playerdata (rank, prestige, unlock flags) is served on Demonware service 8 task 2,
+  which the 3.19 client asks for at login and which the backend answered empty: the map gate slots of the typical
+  PvP modes (`war dm dom sd conf cha`) are raised to 100, so every map those modes list is selectable instead of
+  being spliced out of the map list, while the PvE rows (`cf_ch_coop_*`, `zm_*`, `zsurv`/`zhunt`/`zchamp`) keep
+  their gates. The answer is the game server's own `mpdata_s.<uid>` profile when it exists, zeroed otherwise.
+  (`backend/local_auth/secure319.py`, `backend/local_auth/lobby.py`, `backend/tests/test_secure319.py`, `docs/CLIENT.md`)
 - Backend: Control TCP gains `room_options` (cheats, bots, botfill, bot difficulty) applied to the on-demand
   custom-game server at `Ready` (`set scr_codol_bots/botfill`, `sv_botDifficulty`, `ensure(..., cheats=...)`);
   the pre-warm path is removed so a server only starts from room search or the console `map` command, with
