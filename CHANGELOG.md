@@ -7,6 +7,13 @@ base version. The dated `YYYY.MM.DD` sections below are history from the previou
 
 ## Unreleased
 
+- Backend: the default marketplace seed no longer owns catalogue rows the game has no WeaponDef
+  for — `spbcgunship_mp`, `l86gunship_mp`, `minigungunship_mp`, `mortar_pro_mp`, `dogs_pro_mp` and
+  `emo_UNUSED1/2` (3,982 granted, was 3,989). Seed policy version 2 prunes those ids from an
+  existing inventory, and the storefront applies the same exclusion. The stale melee names
+  `hazmatknife_mp`/`tacknife_mp` stay: their WeaponDefs exist under `melhazmat_mp`/`meltacknife_mp`.
+  (`backend/local_auth/store319.py`, `backend/local_auth/catalog319.py`)
+
 - Message of the day on 3.19: the loading screen's `setLoadingHint` command (0x5F53E0, UI command
   table pair at 0xDAA698/0xDAA69C) is wrapped like QA's, so the server's name and `sv_motd` replace the first
   loading tip after the game picks it from `mp/loadingscreenhints.csv`. The keys are LocalizeEntry

@@ -75,10 +75,11 @@ The 3.19 data files are local and untracked:
 
 Restart a running backend after changing Python or the staged data. The targeted `wat` policy is
 `Store319(..., wat_weapons=[...])`: only attachment/camo rows whose name ends in that weapon's
-base are added; the default remains every non-`wat` row.
+base are added; the default remains every non-`wat` row with a spawnable definition.
 
 - **Store** (`store319.py`, service 80, `state\store319.sqlite`): wallet balances, inventory and the player summary.
-  A player starts owning the client's 3.19 `mp/coMarketplaceItems319.csv` non-`wat` rows (3,989 items; from
+  A player starts owning the client's 3.19 `mp/coMarketplaceItems319.csv` non-`wat` rows that have a
+  spawnable definition (3,982 items; the 7 `UNRESOLVABLE_ITEMS` rows with no WeaponDef are dropped; from
   `data\319\tables\`) with 500,000 COD points and coins. The 20,208-row table does not fit one client reply, and
   `wat` attachments are not inventory-managed by default. The seed policy is versioned, so a policy change re-seeds
   existing users without deleting the database. `python -m local_auth.catalog319 --build` writes the storefront

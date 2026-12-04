@@ -9,8 +9,8 @@ from pathlib import Path
 from local_auth import catalog319, classseed319, secure319
 from local_auth.dwprofiles import DwProfileStore
 from local_auth.frames import w_u64
-from local_auth.store319 import (ITEMS_CSV, MAX_REPLY, Store319, grant_items, grant_item_rows,
-                                 marketplace_rows, wat_items_for_weapons)
+from local_auth.store319 import (ITEMS_CSV, MAX_REPLY, Store319, UNRESOLVABLE_ITEMS, grant_items,
+                                 grant_item_rows, marketplace_rows, wat_items_for_weapons)
 
 USER = 0x1122334455667788
 
@@ -28,10 +28,17 @@ class TableTests(unittest.TestCase):
         self.assertEqual(types, {'wat': 16219, 'cat': 1534, 'wea': 1412, 'pcb': 397, 'pct': 215,
                                  'pci': 139, 'equ': 120, 'itm': 55, 'kis': 44, 'cha': 27,
                                  'per': 25, 'bdg': 21})
-        self.assertEqual(len(grant_items(ITEMS_CSV)), 3989)
-        self.assertEqual(len(grant_item_rows(ITEMS_CSV)), 3989)
+        self.assertEqual(len(grant_items(ITEMS_CSV)), 3982)
+        self.assertEqual(len(grant_item_rows(ITEMS_CSV)), 3982)
         self.assertFalse(any(row.type == 'wat' for row in grant_item_rows(ITEMS_CSV)))
         self.assertEqual(sum(1 for row in rows if not row.offer), 592)
+
+    def test_rows_without_a_spawnable_definition_are_not_granted(self):
+        rows = marketplace_rows(ITEMS_CSV)
+        if not rows:
+            self.skipTest('3.19 marketplace table not staged')
+        self.assertTrue(UNRESOLVABLE_ITEMS <= {row.name for row in rows})
+        self.assertFalse(UNRESOLVABLE_ITEMS & {row.name for row in grant_item_rows(ITEMS_CSV)})
 
     def test_offer_column_is_not_a_validity_filter(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -55,6 +62,17 @@ class GrantTests(unittest.TestCase):
             store.seed_policy_version += 1
             self.assertEqual([row[0] for row in store.inventory(USER)], [100, 200])
 
+    def test_reseed_prunes_rows_the_policy_rejects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'items.csv'
+            path.write_text('100,a,wea,,,1,0\n101,b,wea,,,1,0\n', encoding='utf-8')
+            store = Store319(Path(tmp) / 's.sqlite', items_csv=path)
+            self.assertEqual([row[0] for row in store.inventory(USER)], [100, 101])
+            # the same id becomes a catalogue row with no spawnable definition
+            path.write_text('100,a,wea,,,1,0\n101,spbcgunship_mp,wea,,,0,0\n', encoding='utf-8')
+            store.seed_policy_version += 1
+            self.assertEqual([row[0] for row in store.inventory(USER)], [100])
+
     def test_curated_3_19_inventory_fits_one_reply(self):
         if not marketplace_rows(ITEMS_CSV):
             self.skipTest('3.19 marketplace table not staged')
@@ -62,7 +80,7 @@ class GrantTests(unittest.TestCase):
             store = Store319(Path(tmp) / 's.sqlite')
             for task, args in ((203, b'\x10\x00\x06\x20\x4e\x00'), (230, b'\x10\x00\x00')):
                 body, note = store.handle(task, args, user_id=USER, transaction_id=1)
-                self.assertEqual(note['items'], 3989)
+                self.assertEqual(note['items'], 3982)
                 self.assertNotIn('dropped', note)
                 self.assertLess(len(body) + 20, MAX_REPLY)
 
@@ -127,7 +145,7 @@ class WatTests(unittest.TestCase):
             inventory = store.inventory(USER)
             extra = set(row.id for row in selected)
             self.assertTrue(extra.issubset({item_id for item_id, *_ in inventory}))
-            self.assertGreater(len(inventory), 3989)
+            self.assertGreater(len(inventory), 3982)
             body, note = store.handle(203, b'\x10\x00\x06\x20\x4e\x00', user_id=USER, transaction_id=1)
             self.assertLessEqual(len(body) + 20, MAX_REPLY)
             self.assertNotIn('dropped', note)

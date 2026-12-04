@@ -18,7 +18,7 @@ from pathlib import Path
 import struct
 
 from .frames import w_blob, w_u8, w_u32
-from .store319 import default_items_csv, marketplace_rows
+from .store319 import UNRESOLVABLE_ITEMS, default_items_csv, marketplace_rows
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG_PATH = ROOT / 'state' / 'store319_catalog.json'
@@ -96,7 +96,8 @@ def sold_rows(rows, cap=SOLD_CAP):
     The cap is a storefront page limit, not an ownership limit. The inventory grant owns every
     non-`wat` row; this list only decides what the shop lists.
     """
-    candidates = [row for row in rows if row.type in SOLD_TYPES and row.offer]
+    candidates = [row for row in rows if row.type in SOLD_TYPES and row.offer
+                  and row.name not in UNRESOLVABLE_ITEMS]
     candidates.sort(key=lambda row: (SOLD_PRIORITY.get(row.type, 9), row.id))
     return candidates[:cap]
 

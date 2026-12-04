@@ -15,7 +15,8 @@ ITEM (client reader sub_B8D050): u32 item id, u32 quantity, u32 xp, blob data (e
 (0xFFFFFFFF = never), i64 expiry duration (i64 max for permanent), u16 0, u32 0xFFFFFFFF, u8 0.
 
 State is kept per user in state/store319.sqlite and seeded on first use from the staged 3.19
-mp_coMarketplaceItems319.csv: every non-`wat` row (3,989 items) is owned and permanent, plus SEED_WALLET in
+mp_coMarketplaceItems319.csv: every non-`wat` row with a mounted WeaponDef (3,982 items; the seven
+rows without one are listed in UNRESOLVABLE_ITEMS) is owned and permanent, plus SEED_WALLET in
 COD points (1) and coins (2). `wat` attachments are not inventory-managed by default and the full 20,208-row
 table does not fit the client's one-reply limit. The seed policy has a version, so a change re-seeds existing
 users without deleting the database. Purchases price against state/store319_catalog.json (sku -> currency,
@@ -44,7 +45,17 @@ MAX_ITEM_ID = 0xFFFE
 # `wat` attachments are not inventory-managed the same way and the full set would exceed the
 # client's one-reply limit; they stay out of the default seed.
 DEFAULT_GRANT_TYPES = frozenset(('wea', 'cat', 'equ', 'per', 'kis', 'itm', 'pcb', 'pct', 'pci', 'cha', 'bdg'))
-SEED_POLICY_VERSION = 1
+# Catalogue rows the game has no spawnable definition for. Probed 2026-12-04 against the retail zones:
+# `V461_NcsWeaponId` returns 0 for the three `*gunship_mp` weapons (their type-43 parts exist, their
+# WeaponDefs do not), and the `*_pro` killstreaks plus `emo_UNUSED*` are unused/test rows. Granting or
+# selling them advertises a loadout entry no server can spawn, so they are dropped from the default seed
+# and the storefront. The melee rows `hazmatknife_mp`/`tacknife_mp` are deliberately kept: their
+# WeaponDefs exist under the `mel*` names, so they are stale names rather than absent items.
+UNRESOLVABLE_ITEMS = frozenset((
+    'spbcgunship_mp', 'l86gunship_mp', 'minigungunship_mp',
+    'mortar_pro_mp', 'dogs_pro_mp', 'emo_UNUSED1', 'emo_UNUSED2',
+))
+SEED_POLICY_VERSION = 2
 MarketRow = namedtuple('MarketRow', 'id name type group offer')
 MAX_REPLY = 0x7FFE3                # the client reads at most 0x80000 bytes; Ember Forge's limit with padding
 ERR_NOT_FOUND, ERR_INVALID, ERR_FUNDS = 8001, 8003, 8007
@@ -147,14 +158,24 @@ def catalog_items(path=ITEMS_CSV):
     return sorted({row.id for row in marketplace_rows(path)})
 
 
+def _grantable(row, grant_types):
+    """A non-`wat` row the game can actually spawn."""
+    return row.type in grant_types and row.name not in UNRESOLVABLE_ITEMS
+
+
 def grant_items(path=ITEMS_CSV, grant_types=DEFAULT_GRANT_TYPES):
-    """Item ids the backend owns by default (all non-`wat` rows)."""
-    return sorted(row.id for row in marketplace_rows(path) if row.type in grant_types)
+    """Item ids the backend owns by default (non-`wat` rows with a spawnable definition)."""
+    return sorted(row.id for row in marketplace_rows(path) if _grantable(row, grant_types))
 
 
 def grant_item_rows(path=ITEMS_CSV, grant_types=DEFAULT_GRANT_TYPES):
     """The rows behind grant_items(), for secure item-gate stamping and catalog generation."""
-    return [row for row in marketplace_rows(path) if row.type in grant_types]
+    return [row for row in marketplace_rows(path) if _grantable(row, grant_types)]
+
+
+def blocked_item_ids(path=ITEMS_CSV):
+    """Catalogue ids in UNRESOLVABLE_ITEMS, so a re-seed can prune them from an older inventory."""
+    return sorted(row.id for row in marketplace_rows(path) if row.name in UNRESOLVABLE_ITEMS)
 
 
 def wat_items_for_weapons(path=ITEMS_CSV, weapon_ids=()):
@@ -270,6 +291,11 @@ class Store319:
             items.update(row.id for row in wat_items_for_weapons(self.items_csv, self.wat_weapons))
             self._seed_items = sorted(items)
             self._seed_policy_cached = version
+        # An older policy granted catalogue rows that have no spawnable definition; a re-seed
+        # removes them instead of leaving a loadout entry the server cannot resolve.
+        blocked = blocked_item_ids(self.items_csv)
+        if blocked:
+            conn.executemany('DELETE FROM inventory WHERE item_id = ?', [(item_id,) for item_id in blocked])
         conn.executemany('INSERT OR IGNORE INTO wallet VALUES (?, ?, ?)',
                          [(user_id, c, b) for c, b in sorted(self.seed_wallet.items())])
         conn.executemany('INSERT OR IGNORE INTO inventory VALUES (?, ?, 1, 0, NULL)',
