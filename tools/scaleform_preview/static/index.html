@@ -51,6 +51,14 @@
         <div id="outliner" class="outliner"></div>
       </div>
       <div class="dock-foot">
+        <div class="dock-label">Simulations</div>
+        <select id="session-select" class="session-select"></select>
+        <div class="row session-start-row">
+          <label class="chk"><input type="checkbox" id="session-host" checked /> Host</label>
+          <button id="btn-session-start" class="btn">Start</button>
+          <button id="btn-session-exit" class="btn">Exit</button>
+        </div>
+        <div id="session-status" class="meta">no session</div>
         <div class="dock-label">HUD presets</div>
         <div id="preset-list" class="preset-list"></div>
         <div class="row"><button id="btn-assets" class="btn">Textures…</button></div>
@@ -86,6 +94,17 @@
         <span>Inspector</span>
         <button id="dock-right-collapse" class="btn icon" title="Collapse">»</button>
       </div>
+      <section class="sec session-panel hidden" id="session-panel">
+        <h3>Session</h3>
+        <div id="session-crumb" class="mono session-crumb">—</div>
+        <div id="session-hint" class="meta"></div>
+        <div class="btn-row">
+          <button id="btn-session-back" class="btn">Back</button>
+          <button id="btn-session-reset" class="btn">Reset</button>
+        </div>
+        <pre id="session-state" class="scene-node"></pre>
+        <div id="session-transcript" class="mono session-transcript"></div>
+      </section>
       <div id="inspector-empty" class="empty">Select a node on the canvas or in the outliner.</div>
       <div id="inspector" class="inspector hidden">
         <pre id="scene-node" class="scene-node"></pre>

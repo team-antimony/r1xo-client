@@ -237,3 +237,11 @@ dialog::backdrop { background: rgba(0,0,0,0.62); }
 .dialog-body h2 { font-size: 14px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; }
 .summary { background: #0a0d11; border: 1px solid #1e2630; padding: 10px; font-family: Consolas, monospace; font-size: 11px; white-space: pre-wrap; max-height: 320px; overflow: auto; color: #c8d2df; }
 #project-list { background: #0a0d11; border: 1px solid #1e2630; color: var(--fg); font-family: Consolas, monospace; font-size: 11px; padding: 4px; min-height: 140px; }
+
+/* ---- session simulation ---- */
+.session-select { width: 100%; background: #0b0e12; border: 1px solid var(--border2); color: var(--fg); font-size: 11px; padding: 4px; }
+.session-start-row { align-items: center; gap: 6px; }
+.session-start-row .btn { padding: 4px 8px; }
+.session-panel { border-bottom: 1px solid #1c242e; margin-bottom: 8px; padding-bottom: 8px; }
+.session-crumb { color: var(--accent); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-transcript { margin-top: 6px; max-height: 140px; overflow: auto; font-size: 10px; color: #b4bcc8; white-space: pre-wrap; }

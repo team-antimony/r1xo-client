@@ -11,6 +11,7 @@ Zero third-party dependencies (Python stdlib only). Serves an interactive
   - Watches AS3 patch scripts and runs build_ui.py [--deploy] on demand
 """
 import argparse
+import copy
 import hashlib
 import http.server
 import json
@@ -24,6 +25,7 @@ import urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 STATIC_DIR = os.path.join(HERE, "static")
+SESSIONS_DIR = os.path.join(HERE, "sessions")
 
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
@@ -234,6 +236,10 @@ class PreviewState:
         env_dirs = [d for d in os.environ.get("R1_UI_IMAGES", "").split(os.pathsep) if d]
         self.images_dirs = [d for d in ((images_dirs or []) + env_dirs) if d and os.path.isdir(d)]
         self.gfx_override = gfx_override
+        self.sessions = {}
+        self.session_errors = []
+        self.session_instances = {}
+        self.session_seq = 0
         self._scan_images()
         self.reload_movies()
 
@@ -284,7 +290,14 @@ class PreviewState:
                     continue
                 self.movie_paths[key] = paths[0]
                 self.movies[key] = self._parse_file(paths[0])
+        self._load_sessions()
         self._scan_images()
+
+    def _load_sessions(self):
+        sessions, errors = load_sessions(self.movies)
+        with self.lock:
+            self.sessions = sessions
+            self.session_errors = errors
 
     @staticmethod
     def _parse_file(path):
@@ -664,6 +677,395 @@ class PreviewState:
                 "bindings": out[:2000]}
 
 
+_SESSION_ACTION_TYPES = {
+    "goto", "back", "exit", "set", "toggle", "cycle", "toggleItem",
+    "banAll", "unbanAll", "commit",
+}
+_SESSION_WIDGET_KINDS = {"button", "tab", "row", "cell", "label"}
+
+
+def _state_get(state, key):
+    cur = state
+    for part in str(key).split("."):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        elif isinstance(cur, list) and part.lstrip("-").isdigit():
+            i = int(part)
+            if not -len(cur) <= i < len(cur):
+                return None
+            cur = cur[i]
+        else:
+            return None
+    return cur
+
+
+def _state_set(state, key, value):
+    parts = str(key).split(".")
+    cur = state
+    for part in parts[:-1]:
+        nxt = cur.get(part)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            cur[part] = nxt
+        cur = nxt
+    cur[parts[-1]] = value
+
+
+def _session_cond(cond, state):
+    """Evaluate a declarative condition against session state.
+
+    A condition is ``{"key": "tab", "eq": "match"}`` (also ne/in/contains/
+    truthy) or a combinator ``{"all": [...]}``, ``{"any": [...]}``,
+    ``{"not": {...}}``. Missing conditions are true.
+    """
+    if cond in (None, {}):
+        return True
+    if not isinstance(cond, dict):
+        return bool(cond)
+    if "all" in cond:
+        return all(_session_cond(c, state) for c in cond["all"])
+    if "any" in cond:
+        return any(_session_cond(c, state) for c in cond["any"])
+    if "not" in cond:
+        return not _session_cond(cond["not"], state)
+    val = _state_get(state, cond.get("key"))
+    if "eq" in cond:
+        return val == cond["eq"]
+    if "ne" in cond:
+        return val != cond["ne"]
+    if "in" in cond:
+        return val in cond["in"]
+    if "contains" in cond:
+        return isinstance(val, (list, tuple)) and cond["contains"] in val
+    if "truthy" in cond:
+        return bool(val) == bool(cond["truthy"])
+    return bool(val)
+
+
+def _session_rect_ok(rect):
+    return (
+        isinstance(rect, list) and len(rect) == 4
+        and all(isinstance(v, (int, float)) for v in rect)
+        and all(0 <= v <= 1 for v in rect)
+        and rect[2] > 0 and rect[3] > 0
+        and rect[0] + rect[2] <= 1.001 and rect[1] + rect[3] <= 1.001
+    )
+
+
+def validate_session(defn, movies):
+    """Return a list of structural errors for one session definition."""
+    errors = []
+    if not isinstance(defn, dict):
+        return ["session definition must be an object"]
+    name = defn.get("name")
+    if not isinstance(name, str) or not name:
+        errors.append("name is required")
+    movie = defn.get("movie")
+    scene = movies.get(movie) or {}
+    if "symbols" not in scene:
+        errors.append(f"movie not loaded: {movie}")
+    symbols = scene.get("symbols") or {}
+    nodes = defn.get("nodes")
+    if not isinstance(nodes, dict) or not nodes:
+        return errors + ["nodes object is required"]
+    start = defn.get("start")
+    if start not in nodes:
+        errors.append(f"start node missing: {start}")
+    if not isinstance(defn.get("state", {}), dict):
+        errors.append("state must be an object")
+    for node_id, node in nodes.items():
+        where = f"node {node_id}"
+        if not isinstance(node, dict):
+            errors.append(f"{where}: must be an object")
+            continue
+        sym = node.get("symbol")
+        if not isinstance(sym, str) or not sym:
+            errors.append(f"{where}: symbol is required")
+        elif "symbols" in scene and sym not in symbols and sym not in ("root", "$root"):
+            errors.append(f"{where}: symbol not exported by {movie}: {sym}")
+        widgets = node.get("widgets") or []
+        hotspots = node.get("hotspots") or []
+        if not isinstance(widgets, list) or not isinstance(hotspots, list):
+            errors.append(f"{where}: widgets/hotspots must be arrays")
+            continue
+        bindings = node.get("textBindings") or []
+        if not isinstance(bindings, list):
+            errors.append(f"{where}: textBindings must be an array")
+        else:
+            for b in bindings:
+                if not isinstance(b, dict) or not isinstance(b.get("path"), str) \
+                        or not isinstance(b.get("valueKey"), str):
+                    errors.append(f"{where}: textBindings entries need path and valueKey")
+        seen = set()
+        for w in widgets:
+            if not isinstance(w, dict):
+                errors.append(f"{where}: widget must be an object")
+                continue
+            wid = w.get("id")
+            if not isinstance(wid, str) or not wid:
+                errors.append(f"{where}: widget id is required")
+            elif wid in seen:
+                errors.append(f"{where}: duplicate hotspot id {wid}")
+            seen.add(wid)
+            if w.get("kind") not in _SESSION_WIDGET_KINDS:
+                errors.append(f"{where}/{wid}: unknown kind {w.get('kind')}")
+            if not _session_rect_ok(w.get("rect")):
+                errors.append(f"{where}/{wid}: rect must be normalized [x,y,w,h] in 0..1")
+            if not isinstance(w.get("label"), str):
+                errors.append(f"{where}/{wid}: label is required")
+            actions = w.get("actions") or []
+            if not isinstance(actions, list):
+                errors.append(f"{where}/{wid}: actions must be an array")
+                continue
+            if not actions and w.get("kind") != "label":
+                errors.append(f"{where}/{wid}: actions array is required")
+                continue
+            for action in actions:
+                errors.extend(_validate_action(action, nodes, f"{where}/{wid}"))
+        for h in hotspots:
+            if not isinstance(h, dict):
+                errors.append(f"{where}: hotspot must be an object")
+                continue
+            hid = h.get("id")
+            if not isinstance(hid, str) or not hid:
+                errors.append(f"{where}: hotspot id is required")
+            elif hid in seen:
+                errors.append(f"{where}: duplicate hotspot id {hid}")
+            seen.add(hid)
+            if not isinstance(h.get("path"), str) or not h.get("path"):
+                errors.append(f"{where}/{hid}: path hotspot needs a node path")
+            if not isinstance(h.get("label"), str):
+                errors.append(f"{where}/{hid}: label is required")
+            if not isinstance(h.get("actions", []), list) or not h.get("actions"):
+                errors.append(f"{where}/{hid}: actions array is required")
+                continue
+            for action in h["actions"]:
+                errors.extend(_validate_action(action, nodes, f"{where}/{hid}"))
+    return errors
+
+
+def _validate_action(action, nodes, where):
+    if not isinstance(action, dict):
+        return [f"{where}: action must be an object"]
+    kind = action.get("type")
+    if kind not in _SESSION_ACTION_TYPES:
+        return [f"{where}: unknown action {kind}"]
+    errs = []
+    if kind == "goto":
+        target = action.get("node")
+        if target not in nodes:
+            errs.append(f"{where}: goto target missing: {target}")
+    elif kind in ("set", "toggle", "cycle", "toggleItem", "banAll", "unbanAll"):
+        if not isinstance(action.get("key"), str) or not action.get("key"):
+            errs.append(f"{where}: {kind} needs a state key")
+        if kind == "set" and "value" not in action:
+            errs.append(f"{where}: set needs a value")
+        if kind == "cycle" and not isinstance(action.get("values"), list):
+            errs.append(f"{where}: cycle needs a values array")
+        if kind == "toggleItem" and not isinstance(action.get("item"), str):
+            errs.append(f"{where}: toggleItem needs an item")
+        if kind == "banAll" and not isinstance(action.get("items"), list):
+            errs.append(f"{where}: banAll needs an items array")
+    elif kind == "commit":
+        if not isinstance(action.get("event"), str) or not action.get("event"):
+            errs.append(f"{where}: commit needs an event name")
+        if not isinstance(action.get("from"), list) or not action.get("from"):
+            errs.append(f"{where}: commit needs a from array")
+    return errs
+
+
+def load_sessions(movies):
+    """Load every sessions/*.json; return (definitions, errors)."""
+    defs, errors = {}, []
+    if not os.path.isdir(SESSIONS_DIR):
+        return defs, errors
+    for fn in sorted(os.listdir(SESSIONS_DIR)):
+        if not fn.endswith(".json"):
+            continue
+        path = os.path.join(SESSIONS_DIR, fn)
+        try:
+            with open(path, encoding="utf-8") as f:
+                defn = json.load(f)
+        except (OSError, ValueError) as exc:
+            errors.append(f"{fn}: {exc}")
+            continue
+        errs = validate_session(defn, movies)
+        if errs:
+            errors.extend(f"{fn}: {e}" for e in errs)
+            continue
+        defs[defn["name"]] = defn
+    return defs, errors
+
+
+class SessionInstance:
+    """Small declarative state machine for one interactive walkthrough."""
+
+    def __init__(self, defn):
+        self.defn = defn
+        self.state = copy.deepcopy(defn.get("state") or {})
+        self.stack = [defn["start"]]
+        self.transcript = []
+        self.history = []
+        self.steps = 0
+        self.done = False
+
+    @property
+    def node_id(self):
+        return self.stack[-1]
+
+    def node(self):
+        return self.defn["nodes"][self.node_id]
+
+    def entries(self):
+        node = self.node()
+        return list(node.get("widgets") or []) + list(node.get("hotspots") or [])
+
+    def find(self, hotspot_id):
+        for entry in self.entries():
+            if entry.get("id") == hotspot_id:
+                return entry
+        return None
+
+    def step(self, hotspot_id):
+        entry = self.find(hotspot_id)
+        if entry is None:
+            raise KeyError(f"hotspot not found: {hotspot_id}")
+        if not _session_cond(entry.get("when"), self.state):
+            raise ValueError(f"hotspot hidden: {hotspot_id}")
+        if not _session_cond(entry.get("enabledWhen"), self.state):
+            raise ValueError("hotspot disabled: " + (entry.get("disabledReason") or hotspot_id))
+        before = self.node_id
+        for action in entry.get("actions") or []:
+            self._apply(action, hotspot_id)
+        self.steps += 1
+        self.history.append({"node": before, "hotspot": hotspot_id, "to": self.node_id})
+        if len(self.history) > 200:
+            self.history = self.history[-200:]
+        return self.snapshot()
+
+    def _apply(self, action, hotspot_id):
+        kind = action.get("type")
+        key = action.get("key")
+        if kind == "goto":
+            target = action["node"]
+            if target not in self.defn["nodes"]:
+                raise ValueError(f"goto target missing: {target}")
+            self.stack.append(target)
+            return
+        if kind == "back":
+            if len(self.stack) > 1:
+                self.stack.pop()
+            else:
+                self.done = True
+            return
+        if kind == "exit":
+            self.done = True
+            return
+        if kind == "set":
+            _state_set(self.state, key, copy.deepcopy(action.get("value")))
+            return
+        if kind == "toggle":
+            _state_set(self.state, key, not bool(_state_get(self.state, key)))
+            return
+        if kind == "cycle":
+            values = action.get("values") or []
+            cur = _state_get(self.state, key)
+            try:
+                idx = values.index(cur)
+                nxt = values[(idx + 1) % len(values)]
+            except ValueError:
+                nxt = values[0] if values else cur
+            _state_set(self.state, key, nxt)
+            return
+        if kind == "toggleItem":
+            cur = _state_get(self.state, key)
+            if not isinstance(cur, list):
+                cur = []
+                _state_set(self.state, key, cur)
+            item = action["item"]
+            if item in cur:
+                cur.remove(item)
+            else:
+                cur.append(item)
+            return
+        if kind == "banAll":
+            _state_set(self.state, key, list(dict.fromkeys(action.get("items") or [])))
+            return
+        if kind == "unbanAll":
+            _state_set(self.state, key, [])
+            return
+        if kind == "commit":
+            payload = {k: copy.deepcopy(_state_get(self.state, k)) for k in action.get("from") or []}
+            event = action["event"]
+            self.transcript.append({"event": event, "node": self.node_id, "hotspot": hotspot_id, "data": payload})
+            if len(self.transcript) > 100:
+                self.transcript = self.transcript[-100:]
+            _state_set(self.state, "commits", int(_state_get(self.state, "commits") or 0) + 1)
+            return
+        raise ValueError(f"unknown action: {kind}")
+
+    def snapshot(self):
+        node = self.node()
+        widgets = []
+        for w in node.get("widgets") or []:
+            if not _session_cond(w.get("when"), self.state):
+                continue
+            item = {
+                "id": w["id"],
+                "kind": w.get("kind", "button"),
+                "rect": list(w["rect"]),
+                "label": w.get("label", ""),
+                "source": "widget",
+                "enabled": _session_cond(w.get("enabledWhen"), self.state),
+                "active": _session_cond(w.get("activeWhen"), self.state),
+            }
+            if not item["enabled"]:
+                item["reason"] = w.get("disabledReason") or ""
+            if w.get("valueKey"):
+                item["value"] = _state_get(self.state, w["valueKey"])
+            if w.get("countKey"):
+                val = _state_get(self.state, w["countKey"])
+                item["count"] = len(val) if isinstance(val, (list, tuple)) else 0
+            widgets.append(item)
+        hotspots = []
+        for h in node.get("hotspots") or []:
+            if not _session_cond(h.get("when"), self.state):
+                continue
+            hotspots.append({
+                "id": h["id"],
+                "path": h["path"],
+                "label": h.get("label", ""),
+                "source": "node",
+                "enabled": _session_cond(h.get("enabledWhen"), self.state),
+            })
+        if self.done:
+            widgets = []
+            hotspots = []
+        text_overrides = {}
+        for binding in node.get("textBindings") or []:
+            value = _state_get(self.state, binding["valueKey"])
+            if value is not None:
+                text_overrides[binding["path"]] = str(value)
+        return {
+            "session": self.defn.get("name"),
+            "title": self.defn.get("title"),
+            "movie": self.defn.get("movie"),
+            "node": self.node_id,
+            "nodeTitle": node.get("title", self.node_id),
+            "symbol": node.get("symbol"),
+            "overlay": node.get("overlay", "none"),
+            "hint": node.get("hint", ""),
+            "stack": list(self.stack),
+            "state": copy.deepcopy(self.state),
+            "widgets": widgets,
+            "hotspots": hotspots,
+            "textOverrides": text_overrides,
+            "transcript": list(self.transcript),
+            "done": self.done,
+            "steps": self.steps,
+        }
+
+
 def make_handler(state):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -691,6 +1093,16 @@ def make_handler(state):
             self.end_headers()
             self.wfile.write(body)
 
+        def _read_json(self, default=None):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0:
+                return default if default is not None else {}
+            raw = self.rfile.read(length)
+            try:
+                return json.loads(raw.decode("utf-8"))
+            except Exception:
+                return default if default is not None else {}
+
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
@@ -702,6 +1114,33 @@ def make_handler(state):
                 return self._send_file(os.path.join(STATIC_DIR, "app.js"), "application/javascript; charset=utf-8")
             if path == "/style.css":
                 return self._send_file(os.path.join(STATIC_DIR, "style.css"), "text/css; charset=utf-8")
+
+            if path == "/api/sessions":
+                with state.lock:
+                    defs = [state.sessions[k] for k in sorted(state.sessions)]
+                    errors = list(state.session_errors)
+                return self._send_json({
+                    "sessions": [
+                        {
+                            "name": d.get("name"),
+                            "title": d.get("title"),
+                            "movie": d.get("movie"),
+                            "start": d.get("start"),
+                            "nodes": len(d.get("nodes") or {}),
+                            "description": d.get("description", ""),
+                        }
+                        for d in defs
+                    ],
+                    "errors": errors,
+                })
+
+            if path == "/api/session":
+                name = qs.get("name", [""])[0]
+                with state.lock:
+                    defn = state.sessions.get(name)
+                if not defn:
+                    return self._send_json({"error": f"session not found: {name}", "known": sorted(state.sessions)}, 404)
+                return self._send_json(defn)
 
             if path == "/api/info":
                 info = {}
@@ -993,6 +1432,75 @@ def make_handler(state):
                     ],
                 })
                 return self._send_json(report)
+
+            if parsed.path.startswith("/api/session/"):
+                req = self._read_json()
+                op = parsed.path[len("/api/session/"):]
+                if op == "start":
+                    name = req.get("name")
+                    with state.lock:
+                        defn = state.sessions.get(name)
+                    if not defn:
+                        return self._send_json(
+                            {"ok": False, "error": f"session not found: {name}",
+                             "known": sorted(state.sessions)}, 404)
+                    inst = SessionInstance(defn)
+                    overrides = req.get("state")
+                    if isinstance(overrides, dict):
+                        for k, v in overrides.items():
+                            inst.state[k] = copy.deepcopy(v)
+                    with state.lock:
+                        state.session_seq += 1
+                        sid = f"s{state.session_seq}"
+                        state.session_instances[sid] = inst
+                        while len(state.session_instances) > 64:
+                            state.session_instances.pop(next(iter(state.session_instances)))
+                    return self._send_json({"ok": True, "id": sid, "snapshot": inst.snapshot()})
+
+                sid = req.get("id")
+                with state.lock:
+                    inst = state.session_instances.get(sid)
+                if inst is None:
+                    return self._send_json({"ok": False, "error": f"session instance not found: {sid}"}, 404)
+                if op == "step":
+                    try:
+                        with state.lock:
+                            snap = inst.step(req.get("hotspot"))
+                    except KeyError as exc:
+                        return self._send_json({"ok": False, "error": str(exc)}, 404)
+                    except ValueError as exc:
+                        return self._send_json({"ok": False, "error": str(exc)}, 409)
+                    return self._send_json({"ok": True, "id": sid, "snapshot": snap})
+                if op == "state":
+                    key = req.get("key")
+                    if not isinstance(key, str) or not key:
+                        return self._send_json({"ok": False, "error": "state key required"}, 400)
+                    with state.lock:
+                        _state_set(inst.state, key, copy.deepcopy(req.get("value")))
+                        snap = inst.snapshot()
+                    return self._send_json({"ok": True, "id": sid, "snapshot": snap})
+                if op == "back":
+                    with state.lock:
+                        if len(inst.stack) > 1:
+                            inst.stack.pop()
+                        else:
+                            inst.done = True
+                        snap = inst.snapshot()
+                    return self._send_json({"ok": True, "id": sid, "snapshot": snap})
+                if op == "reset":
+                    fresh = SessionInstance(inst.defn)
+                    overrides = req.get("state")
+                    if isinstance(overrides, dict):
+                        for k, v in overrides.items():
+                            fresh.state[k] = copy.deepcopy(v)
+                    with state.lock:
+                        state.session_instances[sid] = fresh
+                    return self._send_json({"ok": True, "id": sid, "snapshot": fresh.snapshot()})
+                if op == "end":
+                    with state.lock:
+                        state.session_instances.pop(sid, None)
+                    return self._send_json({"ok": True, "id": sid})
+                return self._send_json({"ok": False, "error": f"unknown session op: {op}"}, 404)
 
             self.send_error(404)
 

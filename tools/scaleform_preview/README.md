@@ -37,6 +37,7 @@ amber placeholders; supply extracted textures with `--images-dir` for full art.
   - **Save/Load layout** projects under `work/hud_layouts/` (or `PRIVATE_UI319/hud_layouts/` when that folder exists), and **Bake modified .gfx** with a confirm summary before writing.
   - Runtime **Textures…** scan: point the server at loose `.iwi`/`.png`/`.tga` folders without restarting.
   - `varName` binding inventory (`/api/bindings`) to audit dvar/AS3-bound text fields before rebuilding menus.
+- **Declarative menu sessions** (`sessions/*.json`): click-through simulations of a retail menu and its submenus, with server-held state, conditional hotspots, host/guest gating, tab and option mutations, ban toggles, and a committed-event transcript. Ships with `frontend_room_options` (Lobby → CreateRoomOptionsView → Match / Weapon Bans / Item Bans) and `in_game_pause` (pause → Options / Video / Leave Game / Back to Lobby, with real slider and record-button paths). Every node, label and action carries provenance; AVM2-built controls are simulated and marked as inference.
 - **Mock menu session + theme editor** (original feature set): screen presets (Home, Server Browser, Custom Game, Armory, Advanced Options, Weapon Tooltip), live palette/layout sliders, `ui_theme=0` vs `6`, 43px grid, bounds overlay, Export AS3, and Build & Deploy via the private toolchain.
 
 ## Quick Start
@@ -72,6 +73,22 @@ bar or left browser, or use a session preset.
 | `Wheel` | Zoom at cursor |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
 | `Esc` | Close atlas drawer, then clear selection |
+
+### Menu session simulation
+
+A session is a JSON screen graph in `sessions/` (see `frontend_room_options.json` and `in_game_pause.json`). Each node names a retail movie symbol and carries:
+- `widgets` — session-drawn controls with a rect normalized to the symbol's `contentBounds`, a label (localization key or text), optional `when`/`enabledWhen`/`activeWhen` conditions, and actions;
+- `hotspots` — a real node path (`"0.284.1"`) whose rendered sub-tree becomes the clickable rect; and
+- `textBindings` — a real text path bound to a state key, so the retail counter (`0.1.14.1`) shows the simulated value.
+
+Actions are declarative: `goto`, `back`, `exit`, `set`, `toggle`, `cycle`, `toggleItem`, `banAll`, `unbanAll`, `commit`. A `commit` appends `{event, data}` to the transcript, so a walkthrough shows exactly what the game would send (for example `change_room_options`, `quit_game`, `gamemoments_record`). Conditions use `{key, eq|ne|in|contains|truthy}` or `all`/`any`/`not`. State lives on the server per session id, so the scripted assertions and the browser drive the same machine.
+
+1. Start the workbench, pick a session in **Simulations**, choose Host/Guest, and press **Start**.
+2. Click the highlighted controls on the canvas: real `.gfx` nodes get a dashed outline, simulated AS3 controls are drawn as panels/rows.
+3. The right dock shows the stack, state, and committed events; **Back**/**Reset** replay a branch without reloading the client.
+4. `node --check static/app.js` and `python -m unittest tools.scaleform_preview.test_preview` cover both graphs, every node's symbol rendering, every hotspot/text-binding path, and full walkthroughs including quit confirmation (35 tests).
+
+Unknown AS3-built geometry is intentionally not guessed: rects are a simulation layout marked `INFERENCE` in the session's `provenance`, while real node paths and localization keys are evidence-backed.
 
 ### CLI Options
 
@@ -134,6 +151,8 @@ Limits of the baker: inserted duplicates reuse an existing character and are pla
 
 
 
+- `GET /api/sessions`, `GET /api/session?name=` – session index and one graph (validated at load).
+- `POST /api/session/start`, `/step`, `/state`, `/back`, `/reset`, `/end` – instance lifecycle; `step` takes `{id, hotspot}`.
 - `GET /api/info` – loaded movies, stage, counts, variant paths/labels, atlas index size.
 - `GET /api/symbols?movie=&variant=&q=` – exported symbols with type/child/frame counts.
 - `GET /api/scene?movie=&variant=&symbol=&depth=&budget=` – renderable scene graph (`root`, `nodes`, `images`, `subImages`, `contentBounds`, timeline frames).

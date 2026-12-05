@@ -59,6 +59,7 @@
     sceneFrameOffset: 0,
     sceneOverrides: {},
     sceneSel: null,
+    sessionText: {},
     sceneError: "",
     snapPx: true,
     snapGrid: false,
@@ -101,6 +102,9 @@
   let undoStack = [];
   let redoStack = [];
   let outlinerRows = [];
+  let sessionHits = [];
+  let hoveredSession = null;
+  let sessionBusy = false;
   const imageCache = new Map();
   const glyphPathCache = new Map();
 
@@ -1012,11 +1016,14 @@
     const x1 = b[0], y1 = b[1], x2 = b[2];
     const maxW = Math.max(1, (x2 - x1) - (node.leftMargin || 0) - (node.rightMargin || 0));
     const nodeOverride = cfg.sceneOverrides[pathKey] || {};
-    const paragraphs = nodeOverride.text !== undefined && nodeOverride.text !== ""
+    const sessionText = (cfg.session && cfg.sessionText && cfg.sessionText[pathKey] !== undefined)
+      ? cfg.sessionText[pathKey] : null;
+    const overrideText = sessionText !== null ? sessionText : nodeOverride.text;
+    const paragraphs = overrideText !== undefined && overrideText !== ""
       ? [{
         align: node.align || "left",
         runs: [{
-          text: nodeOverride.text,
+          text: overrideText,
           size: node.fontSize || 16,
           color: node.color || "#FFFFFF",
           face: node.fontClass || "",
@@ -1362,6 +1369,307 @@
       oy: (1080 - bh * scale) / 2 - by * scale,
       bx, by, bw, bh,
     };
+  }
+
+  // ---- Session simulation (declarative views, server-held state) ----------
+  function sessionLabel(text) {
+    if (!text) return "";
+    if (text[0] !== "@") return text;
+    const key = text.slice(1)
+      .replace(/^SF_UI_/, "")
+      .replace(/^GAME_OPTION_TAB_/, "")
+      .replace(/^GAME_OPTION_/, "");
+    return key.replace(/_/g, " ")
+      .toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+  }
+
+  function sessionValueText(value) {
+    if (value === true) return "On";
+    if (value === false) return "Off";
+    if (value === null || value === undefined) return "";
+    return String(value);
+  }
+
+  function sceneFrameScreen() {
+    const sc = cfg.scene;
+    if (!sc) return null;
+    const cb = (sc.contentBounds && sc.contentBounds.length === 4)
+      ? sc.contentBounds
+      : [0, 0, (sc.stage && sc.stage.width) || 1920, (sc.stage && sc.stage.height) || 1080];
+    const vt = viewTransform;
+    return {
+      x: vt.ox + cb[0] * vt.scale,
+      y: vt.oy + cb[1] * vt.scale,
+      w: Math.max(1, (cb[2] - cb[0]) * vt.scale),
+      h: Math.max(1, (cb[3] - cb[1]) * vt.scale),
+    };
+  }
+
+  function sessionScreenRect(rect) {
+    const f = sceneFrameScreen();
+    if (!f || !rect) return null;
+    return { x: f.x + rect[0] * f.w, y: f.y + rect[1] * f.h, w: rect[2] * f.w, h: rect[3] * f.h };
+  }
+
+  function unionSessionPath(path) {
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity, found = false;
+    for (const r of hitRegions) {
+      if (r.scenePath === path || (r.scenePath && r.scenePath.startsWith(path + "."))) {
+        found = true;
+        x1 = Math.min(x1, r.x); y1 = Math.min(y1, r.y);
+        x2 = Math.max(x2, r.x + r.w); y2 = Math.max(y2, r.y + r.h);
+      }
+    }
+    return found ? { x: x1, y: y1, w: x2 - x1, h: y2 - y1 } : null;
+  }
+
+  function drawSessionOverlay() {
+    sessionHits = [];
+    hoveredSession = null;
+    if (!cfg.session || cfg.screen !== "scene" || !cfg.scene) return;
+    const frame = sceneFrameScreen();
+    if (!frame) return;
+    const snap = cfg.session;
+    const panel = snap.overlay === "panel";
+    const accent = "#f5c25c";
+
+    if (panel) {
+      ctx.save();
+      ctx.fillStyle = "rgba(6,8,11,0.93)";
+      ctx.fillRect(frame.x, frame.y, frame.w, frame.h);
+      ctx.strokeStyle = "rgba(232,168,56,0.9)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(frame.x, frame.y, frame.w, frame.h);
+      ctx.restore();
+    }
+
+    for (const w of snap.widgets || []) {
+      const r = sessionScreenRect(w.rect);
+      if (!r) continue;
+      const enabled = w.enabled !== false;
+      const active = !!w.active;
+      const fs = Math.max(10, Math.min(18, r.h * 0.40));
+      sessionHits.push({ id: w.id, x: r.x, y: r.y, w: r.w, h: r.h, label: w.label, enabled });
+      ctx.save();
+      ctx.globalAlpha = enabled ? 1 : 0.45;
+      ctx.textBaseline = "middle";
+      if (w.kind === "tab") {
+        ctx.fillStyle = active ? "rgba(232,168,56,0.30)" : "rgba(20,26,33,0.95)";
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.strokeStyle = active ? accent : "#33404d";
+        ctx.lineWidth = active ? 2 : 1;
+        ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+        ctx.fillStyle = active ? accent : "#c8d2df";
+        ctx.font = `600 ${fs}px 'Segoe UI'`;
+        ctx.textAlign = "center";
+        ctx.fillText(sessionLabel(w.label), r.x + r.w / 2, r.y + r.h / 2);
+      } else if (w.kind === "row") {
+        ctx.fillStyle = "rgba(20,26,33,0.92)";
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.strokeStyle = "#28323d";
+        ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+        ctx.textAlign = "left";
+        ctx.fillStyle = enabled ? "#f2f4f7" : "#8c95a3";
+        ctx.font = `${fs}px 'Segoe UI'`;
+        ctx.fillText(sessionLabel(w.label), r.x + 10, r.y + r.h / 2);
+        ctx.textAlign = "right";
+        ctx.fillStyle = accent;
+        ctx.font = `600 ${fs}px Consolas`;
+        ctx.fillText(sessionValueText(w.value), r.x + r.w - 10, r.y + r.h / 2);
+        if (!enabled && w.reason) {
+          ctx.textAlign = "left";
+          ctx.fillStyle = "#8c95a3";
+          ctx.font = `10px Consolas`;
+          ctx.fillText(w.reason, r.x + 10, r.y + r.h - 8);
+        }
+      } else if (w.kind === "cell") {
+        ctx.fillStyle = active ? "rgba(232,168,56,0.34)" : "rgba(17,22,29,0.95)";
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.strokeStyle = active ? accent : "#2a323b";
+        ctx.lineWidth = active ? 2 : 1;
+        ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+        ctx.fillStyle = active ? accent : "#aab4c0";
+        ctx.font = `600 ${Math.max(10, Math.min(16, r.h * 0.32))}px Consolas`;
+        ctx.textAlign = "center";
+        ctx.fillText(w.label || "", r.x + r.w / 2, r.y + r.h / 2);
+      } else if (w.kind === "label") {
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#c8d2df";
+        ctx.font = `12px Consolas`;
+        const text = w.count === undefined
+          ? sessionLabel(w.label)
+          : `${sessionLabel(w.label)}: ${w.count}`;
+        ctx.fillText(text, r.x, r.y + r.h / 2);
+      } else {
+        ctx.fillStyle = "rgba(29,40,52,0.95)";
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.strokeStyle = "#4a5b6c";
+        ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+        ctx.fillStyle = "#f2f4f7";
+        ctx.font = `600 ${Math.max(10, Math.min(15, r.h * 0.42))}px 'Segoe UI'`;
+        ctx.textAlign = "center";
+        ctx.fillText(sessionLabel(w.label), r.x + r.w / 2, r.y + r.h / 2);
+      }
+      ctx.restore();
+    }
+
+    for (const h of snap.hotspots || []) {
+      const rect = unionSessionPath(h.path);
+      if (!rect) continue;
+      const enabled = h.enabled !== false;
+      sessionHits.push({
+        id: h.id, x: rect.x, y: rect.y, w: rect.w, h: rect.h,
+        label: h.label, enabled, source: "node",
+      });
+      ctx.save();
+      ctx.globalAlpha = enabled ? 0.9 : 0.4;
+      ctx.strokeStyle = "rgba(245,194,92,0.8)";
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, Math.max(1, rect.w - 1), Math.max(1, rect.h - 1));
+      ctx.restore();
+    }
+  }
+
+  function drawSessionHover() {
+    if (!hoveredSession) return;
+    ctx.save();
+    ctx.strokeStyle = "#ffffff";
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(hoveredSession.x + 1, hoveredSession.y + 1,
+      Math.max(1, hoveredSession.w - 2), Math.max(1, hoveredSession.h - 2));
+    ctx.restore();
+  }
+
+  async function postJson(url, body) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    try {
+      return await res.json();
+    } catch (_) {
+      return { ok: false, error: `HTTP ${res.status}` };
+    }
+  }
+
+  async function loadSessions() {
+    const sel = document.getElementById("session-select");
+    const status = document.getElementById("session-status");
+    if (!sel) return;
+    try {
+      const data = await (await fetch("/api/sessions")).json();
+      sel.innerHTML = "";
+      for (const s of data.sessions || []) {
+        sel.appendChild(new Option(s.title || s.name, s.name));
+      }
+      if (!data.sessions || !data.sessions.length) {
+        status.textContent = (data.errors && data.errors.length)
+          ? `no sessions (${data.errors.length} error${data.errors.length > 1 ? "s" : ""})`
+          : "no sessions";
+      } else if (data.errors && data.errors.length) {
+        status.textContent = `${data.errors.length} session error${data.errors.length > 1 ? "s" : ""}`;
+      } else if (!cfg.session) {
+        status.textContent = "no session";
+      }
+    } catch (exc) {
+      status.textContent = `sessions unavailable: ${exc}`;
+    }
+  }
+
+  async function applySessionSnapshot(snap) {
+    cfg.session = snap;
+    cfg.sessionOverlay = snap.overlay || "none";
+    cfg.sessionText = snap.textOverrides || {};
+    sessionHits = [];
+    const movieSel = document.getElementById("movie-select");
+    if (movieSel.value !== snap.movie) {
+      movieSel.value = snap.movie;
+      await loadInfo();
+      cfg.scene = null;
+      cfg.sceneSel = null;
+      await loadSymbols();
+      renderPresets();
+    }
+    if (cfg.screen !== "scene") setScreen("scene");
+    await loadScene(snap.symbol);
+    renderSessionPanel();
+    render();
+  }
+
+  async function startSession() {
+    const sel = document.getElementById("session-select");
+    const name = sel && sel.value;
+    if (!name) return;
+    const host = !!(document.getElementById("session-host") || {}).checked;
+    const res = await postJson("/api/session/start", { name, state: { isHost: host } });
+    if (!res.ok) {
+      document.getElementById("session-status").textContent = res.error || "start failed";
+      return;
+    }
+    cfg.sessionId = res.id;
+    document.getElementById("session-status").textContent = `${name} · starting`;
+    await applySessionSnapshot(res.snapshot);
+  }
+
+  async function stepSession(hotspot) {
+    if (!cfg.sessionId || sessionBusy) return;
+    sessionBusy = true;
+    try {
+      const res = await postJson("/api/session/step", { id: cfg.sessionId, hotspot });
+      if (res.ok) await applySessionSnapshot(res.snapshot);
+      else document.getElementById("session-status").textContent = res.error || "step failed";
+    } finally {
+      sessionBusy = false;
+    }
+  }
+
+  async function sessionBack() {
+    if (!cfg.sessionId) return;
+    const res = await postJson("/api/session/back", { id: cfg.sessionId });
+    if (res.ok) await applySessionSnapshot(res.snapshot);
+  }
+
+  async function resetSession() {
+    if (!cfg.sessionId) return;
+    const host = !!(document.getElementById("session-host") || {}).checked;
+    const res = await postJson("/api/session/reset", { id: cfg.sessionId, state: { isHost: host } });
+    if (res.ok) await applySessionSnapshot(res.snapshot);
+  }
+
+  async function exitSession() {
+    if (cfg.sessionId) await postJson("/api/session/end", { id: cfg.sessionId });
+    cfg.sessionId = null;
+    cfg.session = null;
+    cfg.sessionOverlay = null;
+    cfg.sessionText = {};
+    sessionHits = [];
+    hoveredSession = null;
+    document.getElementById("session-panel").classList.add("hidden");
+    document.getElementById("session-status").textContent = "no session";
+    render();
+  }
+
+  function renderSessionPanel() {
+    const panel = document.getElementById("session-panel");
+    if (!panel) return;
+    if (!cfg.session) {
+      panel.classList.add("hidden");
+      return;
+    }
+    panel.classList.remove("hidden");
+    const snap = cfg.session;
+    document.getElementById("session-crumb").textContent =
+      `${(snap.stack || []).join(" > ")}${snap.steps ? `  ·${snap.steps}` : ""}`;
+    document.getElementById("session-hint").textContent = snap.hint || "";
+    document.getElementById("session-state").textContent = JSON.stringify(snap.state, null, 1);
+    const tr = document.getElementById("session-transcript");
+    tr.textContent = (snap.transcript || []).length
+      ? snap.transcript.map((e) => `${e.event} @ ${e.node}\n  ${JSON.stringify(e.data)}`).join("\n")
+      : "no committed events";
+    document.getElementById("session-status").textContent =
+      `${snap.title || snap.session} · ${snap.nodeTitle} · ${snap.done ? "complete" : `step ${snap.steps || 0}`}`;
   }
 
   function drawScene() {
@@ -2343,6 +2651,7 @@
 
     if (cfg.screen === "scene") {
       drawScene();
+      drawSessionOverlay();
       if (cfg.grid) drawGrid43();
       if (cfg.bounds) drawBoundsOverlay();
       hoveredRegion = null;
@@ -2353,10 +2662,28 @@
           break;
         }
       }
+      hoveredSession = null;
+      if (cfg.session) {
+        for (let i = sessionHits.length - 1; i >= 0; i--) {
+          const r = sessionHits[i];
+          if (isHover(r.x, r.y, r.w, r.h)) {
+            hoveredSession = r;
+            break;
+          }
+        }
+      }
+      if (hoveredSession && hoveredSession.enabled) drawSessionHover();
       const infoEl = document.getElementById("hover-info");
-      infoEl.textContent = hoveredRegion
-        ? `${hoveredRegion.id} — x=${Math.round(hoveredRegion.x)}, y=${Math.round(hoveredRegion.y)}, w=${Math.round(hoveredRegion.w)}, h=${Math.round(hoveredRegion.h)}`
-        : "Hover a real .gfx node to inspect it; click to select.";
+      if (hoveredSession) {
+        infoEl.textContent = `${sessionLabel(hoveredSession.label)}${hoveredSession.enabled ? "" : " (disabled)"}`;
+      } else if (hoveredRegion) {
+        infoEl.textContent = `${hoveredRegion.id} — x=${Math.round(hoveredRegion.x)}, y=${Math.round(hoveredRegion.y)}, w=${Math.round(hoveredRegion.w)}, h=${Math.round(hoveredRegion.h)}`;
+      } else {
+        infoEl.textContent = cfg.session
+          ? "Click a highlighted control to step the simulation."
+          : "Hover a real .gfx node to inspect it; click to select.";
+      }
+      canvas.style.cursor = (cfg.session && hoveredSession && hoveredSession.enabled) ? "pointer" : "";
       return;
     }
 
@@ -2783,6 +3110,10 @@
   canvas.addEventListener("click", () => {
     if (lastDragMoved) { lastDragMoved = false; return; }
     if (cfg.screen === "scene") {
+      if (cfg.session && hoveredSession) {
+        if (hoveredSession.enabled) stepSession(hoveredSession.id);
+        return;
+      }
       if (hoveredRegion) selectSceneNode(hoveredRegion);
       else clearSelection();
       return;
@@ -2849,6 +3180,10 @@
   document.getElementById("btn-redo").onclick = redo;
   document.getElementById("btn-save-project").onclick = openProjectDialog;
   document.getElementById("btn-bake").onclick = openBakeDialog;
+  document.getElementById("btn-session-start").onclick = startSession;
+  document.getElementById("btn-session-exit").onclick = exitSession;
+  document.getElementById("btn-session-back").onclick = sessionBack;
+  document.getElementById("btn-session-reset").onclick = resetSession;
   document.getElementById("btn-menu").onclick = () => {
     const panel = document.getElementById("legacy-panel");
     panel.open = true;
@@ -3080,6 +3415,7 @@
     await loadThemeState();
     await loadSymbols();
     renderPresets();
+    await loadSessions();
     setScreen("scene");
     renderOutliner();
   })();

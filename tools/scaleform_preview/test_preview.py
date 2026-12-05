@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -411,6 +412,197 @@ class TestPreviewHttpServer(unittest.TestCase):
         status, _, data = self._get("/api/bindings?movie=codo&q=hud")
         bindings = json.loads(data)
         self.assertIn("bindings", bindings)
+
+
+    def _post_json(self, path: str, obj: dict) -> tuple[int, dict]:
+        url = f"http://127.0.0.1:{self.port}{path}"
+        req = urllib.request.Request(
+            url, data=json.dumps(obj).encode("utf-8"), method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read())
+
+    def test_api_sessions_and_graph(self) -> None:
+        if "codo" not in self.state.movies or "codoingame" not in self.state.movies:
+            self.skipTest("movies not loaded")
+        status, _, data = self._get("/api/sessions")
+        self.assertEqual(status, 200)
+        info = json.loads(data)
+        self.assertEqual(info["errors"], [])
+        names = [s["name"] for s in info["sessions"]]
+        self.assertIn("frontend_room_options", names)
+        self.assertIn("in_game_pause", names)
+        for row in info["sessions"]:
+            self.assertGreaterEqual(row["nodes"], 2)
+            status, _, data = self._get("/api/session?name=" + urllib.parse.quote(row["name"]))
+            self.assertEqual(status, 200)
+            defn = json.loads(data)
+            self.assertIn(defn["start"], defn["nodes"])
+            # every node's symbol must render a non-empty scene
+            for node in defn["nodes"].values():
+                status, _, data = self._get(
+                    "/api/scene?movie=" + urllib.parse.quote(defn["movie"])
+                    + "&symbol=" + urllib.parse.quote(node["symbol"]))
+                self.assertEqual(status, 200)
+                scene = json.loads(data)
+                self.assertGreater(scene["nodeCount"], 0, node["symbol"])
+
+    def _scene_paths(self, movie: str, symbol: str) -> set[str]:
+        status, _, data = self._get(
+            "/api/scene?movie=" + urllib.parse.quote(movie)
+            + "&symbol=" + urllib.parse.quote(symbol) + "&depth=12")
+        self.assertEqual(status, 200)
+        scene = json.loads(data)
+        paths = set()
+
+        def walk(frame_obj: dict, prefix: str, depth: int) -> None:
+            for pl in (frame_obj.get("frames") or [[]])[0]:
+                path = f"{prefix}.{pl['d']}" if prefix else str(pl["d"])
+                paths.add(path)
+                child = scene["nodes"].get(str(pl["c"]))
+                if child and child.get("type") == "sprite" and depth < 12:
+                    walk(child, path, depth + 1)
+
+        walk(scene["root"], "", 0)
+        return paths
+
+    def test_session_path_hotspots_exist(self) -> None:
+        _, _, data = self._get("/api/sessions")
+        for row in json.loads(data)["sessions"]:
+            _, _, raw = self._get("/api/session?name=" + urllib.parse.quote(row["name"]))
+            defn = json.loads(raw)
+            cache = {}
+            for node in defn["nodes"].values():
+                key = (defn["movie"], node["symbol"])
+                if key not in cache:
+                    cache[key] = self._scene_paths(*key)
+                for hotspot in node.get("hotspots") or []:
+                    self.assertIn(hotspot["path"], cache[key],
+                                  f"{row['name']}/{hotspot['id']}")
+                for binding in node.get("textBindings") or []:
+                    self.assertIn(binding["path"], cache[key],
+                                  f"{row['name']}/{binding['path']}")
+
+    def test_session_pause_walkthrough(self) -> None:
+        if "codoingame" not in self.state.movies:
+            self.skipTest("codoingame.gfx not loaded")
+        _, started = self._post_json("/api/session/start", {"name": "in_game_pause"})
+        sid = started["id"]
+        snap = started["snapshot"]
+        self.assertEqual(snap["movie"], "codoingame")
+        self.assertEqual(snap["symbol"], "fsg.pausemenu.fsgPauseMenuView")
+        ids = [w["id"] for w in snap["widgets"]]
+        self.assertEqual(ids, ["resume", "options", "video", "leave_game", "back_to_lobby"])
+        hotspots = {h["id"] for h in snap["hotspots"]}
+        self.assertEqual(hotspots, {"slider_sensitivity_x", "slider_sensitivity_y",
+                                    "slider_brightness", "record"})
+        self.assertEqual(snap["textOverrides"]["0.284.1.14.1"], "10")
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "slider_sensitivity_x"})
+        self.assertEqual(res["snapshot"]["state"]["mouseSensitivityX"], 12)
+        self.assertEqual(res["snapshot"]["textOverrides"]["0.284.1.14.1"], "12")
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "record"})
+        self.assertTrue(res["snapshot"]["state"]["recording"])
+        self.assertEqual(res["snapshot"]["transcript"][-1]["event"], "gamemoments_record")
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "options"})
+        snap = res["snapshot"]
+        self.assertEqual(snap["node"], "pause_options")
+        self.assertEqual(snap["symbol"], "fsg.pausemenu.fsgInGameOption")
+        self.assertEqual({h["id"] for h in snap["hotspots"]},
+                         {"opt_sensitivity_x", "opt_sensitivity_y", "opt_brightness"})
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "opt_sensitivity_x"})
+        self.assertEqual(res["snapshot"]["state"]["mouseSensitivityX"], 14)
+        self.assertEqual(res["snapshot"]["textOverrides"]["0.1.14.1"], "14")
+        _, res = self._post_json("/api/session/back", {"id": sid})
+        self.assertEqual(res["snapshot"]["node"], "pause")
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "video"})
+        snap = res["snapshot"]
+        self.assertEqual(snap["node"], "pause_video")
+        self.assertIn("video_brightness", {w["id"]: w for w in snap["widgets"]})
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "video_tab_advanced"})
+        self.assertIn("video_advanced_note", {w["id"]: w for w in res["snapshot"]["widgets"]})
+        self._post_json("/api/session/step", {"id": sid, "hotspot": "video_back"})
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "leave_game"})
+        self.assertEqual(res["snapshot"]["node"], "quit_confirm")
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "quit_no"})
+        self.assertEqual(res["snapshot"]["node"], "pause")
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "back_to_lobby"})
+        self.assertEqual(res["snapshot"]["node"], "lobby_confirm")
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "lobby_yes"})
+        snap = res["snapshot"]
+        self.assertTrue(snap["done"])
+        self.assertTrue(snap["state"]["leftGame"])
+        self.assertEqual(snap["widgets"], [])
+        self.assertEqual(snap["hotspots"], [])
+        self.assertEqual(snap["transcript"][-1]["event"], "back_to_lobby")
+        self._post_json("/api/session/end", {"id": sid})
+
+    def test_session_walkthrough_commits_options(self) -> None:
+        if "codo" not in self.state.movies:
+            self.skipTest("codo.gfx not loaded")
+        status, started = self._post_json(
+            "/api/session/start", {"name": "frontend_room_options", "state": {"isHost": True}})
+        self.assertEqual(status, 200)
+        sid = started["id"]
+        snap = started["snapshot"]
+        self.assertEqual(snap["node"], "lobby")
+        self.assertEqual([w["id"] for w in snap["widgets"]], ["open_room_options"])
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "open_room_options"})
+        snap = res["snapshot"]
+        self.assertEqual(snap["node"], "room_options")
+        rows = {w["id"]: w for w in snap["widgets"]}
+        self.assertEqual(rows["row_max_player"]["value"], 12)
+        self.assertTrue(rows["row_max_player"]["enabled"])
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "row_max_player"})
+        self.assertEqual(res["snapshot"]["state"]["options"]["maxPlayer"], 18)
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "tab_weapon_bans"})
+        snap = res["snapshot"]
+        self.assertEqual(snap["state"]["tab"], "weapon")
+        ids = {w["id"] for w in snap["widgets"]}
+        self.assertIn("weapon_ban_00", ids)
+        self.assertNotIn("row_max_player", ids)
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "weapon_ban_all"})
+        self.assertEqual(len(res["snapshot"]["state"]["weaponBans"]), 12)
+
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "close"})
+        snap = res["snapshot"]
+        self.assertEqual(snap["node"], "lobby")
+        self.assertEqual(snap["state"]["commits"], 1)
+        event = snap["transcript"][-1]
+        self.assertEqual(event["event"], "change_room_options")
+        self.assertEqual(event["data"]["options"]["maxPlayer"], 18)
+        self.assertEqual(len(event["data"]["weaponBans"]), 12)
+
+        status, ended = self._post_json("/api/session/end", {"id": sid})
+        self.assertEqual(status, 200)
+        self.assertTrue(ended["ok"])
+
+    def test_session_guest_rows_are_disabled(self) -> None:
+        if "codo" not in self.state.movies:
+            self.skipTest("codo.gfx not loaded")
+        _, started = self._post_json(
+            "/api/session/start", {"name": "frontend_room_options", "state": {"isHost": False}})
+        sid = started["id"]
+        _, res = self._post_json("/api/session/step", {"id": sid, "hotspot": "open_room_options"})
+        rows = {w["id"]: w for w in res["snapshot"]["widgets"]}
+        self.assertFalse(rows["row_max_player"]["enabled"])
+        self.assertEqual(rows["row_max_player"]["reason"], "host only")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post_json("/api/session/step", {"id": sid, "hotspot": "row_max_player"})
+        self.assertEqual(ctx.exception.code, 409)
+        ctx.exception.close()
+        self._post_json("/api/session/end", {"id": sid})
 
 
 class TestTgaDecoder(unittest.TestCase):

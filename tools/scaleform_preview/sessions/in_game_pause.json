@@ -1,0 +1,266 @@
+{
+  "name": "in_game_pause",
+  "title": "In-game pause",
+  "movie": "codoingame",
+  "start": "pause",
+  "description": "In-game pause -> Options (real slider component), Video (simulated panel), Leave Game / Back to Lobby confirmations. Real pause sliders and buttons are clicked through their .gfx paths.",
+  "provenance": [
+    "DoABC: codo.views:FsgPauseMenuView extends codo.views:FsgPauseMenuBaseView; onInit touches myFrame, PauseUtil.getPauseMapHidden, myOptions.setTitle, myWeaponUpgradePanel.",
+    "DoABC: FsgPauseMenuBaseView has private:confirmQuit, EVT_OPEN_QUIT_GAME_WARNING_POPUP / onOpenQuitGameWarningPopup, EVT_SET_PAUSEMENU_TO_CLOSE / onClosePauseMenu, EVT_PAUSE_MENU_OPENED.",
+    "DoABC: pause list labels/descriptions @SF_UI_OPTIONS(_DESC), @SF_UI_VIDEO(_DESC), @SF_UI_LEAVEGAME(_DESC), @SF_UI_BACKTOLOBBY(_DESC/_CONFIRM), @SF_UI_PAUSEMENU.",
+    "DoABC: FsgInGameOption exposes myMouseSensitivityX, myMouseSensitivityY, myBrightness, MOUSE_SENSITIVITY_STEP; labels @SF_UI_CONTROL_MOUSE_SENSITIVITY_X/Y, @SF_UI_BRIGHTNESS.",
+    "DoABC: quit popup STRING_QUIT_GAME_CONFIRM, QUIT_GAME_WARNING_DESCRIPTION, @SF_UI_YES, @SF_UI_NO, @SF_UI_CANCEL_POPUP; symbol fsg.popups.fsgQuitGameWarningPopupView.",
+    "gameLobbyView-style node paths: fsg.pausemenu.fsgPauseMenuView 0.284 myOptions (0.284.1 X, 0.284.16 Y, 0.284.32 brightness), 0.334 myQTBtn, 0.347 myComplainsBtn, 0.359 myRecordBtn.",
+    "INFERENCE: the pause list (Resume/Options/Video/Leave Game/Back to Lobby), the video settings page and the confirmation button row are built by AVM2 and have no character data in codoingame.gfx; their rects are a simulation layout and their option ranges are representative.",
+    "INFERENCE: the quit popup shell carries only the description/icon in the .gfx; Yes/No are the generic popup page buttons."
+  ],
+  "state": {
+    "recording": false,
+    "mouseSensitivityX": 10,
+    "mouseSensitivityY": 10,
+    "brightness": 1.0,
+    "fov": 80,
+    "videoTab": "basic",
+    "quitConfirmed": false,
+    "leftGame": false,
+    "commits": 0
+  },
+  "nodes": {
+    "pause": {
+      "title": "Pause",
+      "symbol": "fsg.pausemenu.fsgPauseMenuView",
+      "overlay": "none",
+      "hint": "Retail pause shell. The AS3 option list is simulated in myFrame; the sensitivity/brightness sliders and record button are real nodes.",
+      "textBindings": [
+        { "path": "0.284.1.14.1", "valueKey": "mouseSensitivityX" },
+        { "path": "0.284.16.14.1", "valueKey": "mouseSensitivityY" },
+        { "path": "0.284.32.14.1", "valueKey": "brightness" }
+      ],
+      "widgets": [
+        {
+          "id": "resume",
+          "kind": "button",
+          "rect": [0.205, 0.285, 0.225, 0.055],
+          "label": "Resume",
+          "provenance": "EVT_SET_PAUSEMENU_TO_CLOSE / onClosePauseMenu",
+          "actions": [ { "type": "back" } ]
+        },
+        {
+          "id": "options",
+          "kind": "button",
+          "rect": [0.205, 0.358, 0.225, 0.055],
+          "label": "@SF_UI_OPTIONS",
+          "actions": [ { "type": "goto", "node": "pause_options" } ]
+        },
+        {
+          "id": "video",
+          "kind": "button",
+          "rect": [0.205, 0.431, 0.225, 0.055],
+          "label": "@SF_UI_VIDEO",
+          "actions": [ { "type": "goto", "node": "pause_video" } ]
+        },
+        {
+          "id": "leave_game",
+          "kind": "button",
+          "rect": [0.205, 0.504, 0.225, 0.055],
+          "label": "@SF_UI_LEAVEGAME",
+          "actions": [ { "type": "goto", "node": "quit_confirm" } ]
+        },
+        {
+          "id": "back_to_lobby",
+          "kind": "button",
+          "rect": [0.205, 0.577, 0.225, 0.055],
+          "label": "@SF_UI_BACKTOLOBBY",
+          "actions": [ { "type": "goto", "node": "lobby_confirm" } ]
+        }
+      ],
+      "hotspots": [
+        {
+          "id": "slider_sensitivity_x",
+          "path": "0.284.1",
+          "label": "@SF_UI_CONTROL_MOUSE_SENSITIVITY_X",
+          "actions": [ { "type": "cycle", "key": "mouseSensitivityX", "values": [2, 4, 6, 8, 10, 12, 14, 16, 18, 20] } ]
+        },
+        {
+          "id": "slider_sensitivity_y",
+          "path": "0.284.16",
+          "label": "@SF_UI_CONTROL_MOUSE_SENSITIVITY_Y",
+          "actions": [ { "type": "cycle", "key": "mouseSensitivityY", "values": [2, 4, 6, 8, 10, 12, 14, 16, 18, 20] } ]
+        },
+        {
+          "id": "slider_brightness",
+          "path": "0.284.32",
+          "label": "@SF_UI_BRIGHTNESS",
+          "actions": [ { "type": "cycle", "key": "brightness", "values": [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] } ]
+        },
+        {
+          "id": "record",
+          "path": "0.359",
+          "label": "Record",
+          "provenance": "myRecordBtn + setRecordButtonStatus / GAMEMOMENTS_RECORD_*",
+          "actions": [
+            { "type": "toggle", "key": "recording" },
+            { "type": "commit", "event": "gamemoments_record", "from": ["recording"] }
+          ]
+        }
+      ]
+    },
+    "pause_options": {
+      "title": "Options",
+      "symbol": "fsg.pausemenu.fsgInGameOption",
+      "overlay": "none",
+      "hint": "Real FsgInGameOption component (three sliders). Click a slider row to step its value; Back is in the session panel.",
+      "textBindings": [
+        { "path": "0.1.14.1", "valueKey": "mouseSensitivityX" },
+        { "path": "0.16.14.1", "valueKey": "mouseSensitivityY" },
+        { "path": "0.32.14.1", "valueKey": "brightness" }
+      ],
+      "hotspots": [
+        {
+          "id": "opt_sensitivity_x",
+          "path": "0.1",
+          "label": "@SF_UI_CONTROL_MOUSE_SENSITIVITY_X",
+          "actions": [ { "type": "cycle", "key": "mouseSensitivityX", "values": [2, 4, 6, 8, 10, 12, 14, 16, 18, 20] } ]
+        },
+        {
+          "id": "opt_sensitivity_y",
+          "path": "0.16",
+          "label": "@SF_UI_CONTROL_MOUSE_SENSITIVITY_Y",
+          "actions": [ { "type": "cycle", "key": "mouseSensitivityY", "values": [2, 4, 6, 8, 10, 12, 14, 16, 18, 20] } ]
+        },
+        {
+          "id": "opt_brightness",
+          "path": "0.32",
+          "label": "@SF_UI_BRIGHTNESS",
+          "actions": [ { "type": "cycle", "key": "brightness", "values": [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] } ]
+        }
+      ]
+    },
+    "pause_video": {
+      "title": "Video",
+      "symbol": "fsg.pausemenu.fsgPauseMenuView",
+      "overlay": "panel",
+      "hint": "Video settings page is not exported as a symbol by codoingame.gfx; rows use the @SF_UI_VIDEO_* / @SF_UI_BRIGHTNESS / @SF_UI_VIDEO_FOV keys.",
+      "widgets": [
+        {
+          "id": "video_title",
+          "kind": "label",
+          "rect": [0.30, 0.30, 0.40, 0.06],
+          "label": "@SF_UI_VIDEO"
+        },
+        {
+          "id": "video_tab_basic",
+          "kind": "tab",
+          "rect": [0.30, 0.38, 0.16, 0.055],
+          "label": "@SF_UI_VIDEO_TAB_BASIC",
+          "activeWhen": { "key": "videoTab", "eq": "basic" },
+          "actions": [ { "type": "set", "key": "videoTab", "value": "basic" } ]
+        },
+        {
+          "id": "video_tab_advanced",
+          "kind": "tab",
+          "rect": [0.48, 0.38, 0.16, 0.055],
+          "label": "@SF_UI_VIDEO_TAB_ADVANCED",
+          "activeWhen": { "key": "videoTab", "eq": "advanced" },
+          "actions": [ { "type": "set", "key": "videoTab", "value": "advanced" } ]
+        },
+        {
+          "id": "video_brightness",
+          "kind": "row",
+          "rect": [0.30, 0.47, 0.36, 0.06],
+          "label": "@SF_UI_BRIGHTNESS",
+          "valueKey": "brightness",
+          "when": { "key": "videoTab", "eq": "basic" },
+          "actions": [ { "type": "cycle", "key": "brightness", "values": [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] } ]
+        },
+        {
+          "id": "video_fov",
+          "kind": "row",
+          "rect": [0.30, 0.55, 0.36, 0.06],
+          "label": "@SF_UI_VIDEO_FOV",
+          "valueKey": "fov",
+          "when": { "key": "videoTab", "eq": "basic" },
+          "actions": [ { "type": "cycle", "key": "fov", "values": [65, 70, 75, 80, 85, 90] } ]
+        },
+        {
+          "id": "video_advanced_note",
+          "kind": "label",
+          "rect": [0.30, 0.47, 0.36, 0.10],
+          "label": "advanced options not exported",
+          "when": { "key": "videoTab", "eq": "advanced" }
+        },
+        {
+          "id": "video_back",
+          "kind": "button",
+          "rect": [0.30, 0.66, 0.18, 0.06],
+          "label": "Back",
+          "actions": [ { "type": "back" } ]
+        }
+      ]
+    },
+    "quit_confirm": {
+      "title": "Leave game",
+      "symbol": "fsg.popups.fsgQuitGameWarningPopupView",
+      "overlay": "panel",
+      "hint": "Retail warning popup shell; Yes/No come from the generic popup page (EVT_OPEN_QUIT_GAME_WARNING_POPUP).",
+      "widgets": [
+        {
+          "id": "quit_message",
+          "kind": "label",
+          "rect": [0.30, 0.32, 0.40, 0.08],
+          "label": "@SF_UI_QUIT_GAME_CONFIRM"
+        },
+        {
+          "id": "quit_yes",
+          "kind": "button",
+          "rect": [0.30, 0.52, 0.17, 0.07],
+          "label": "@SF_UI_YES",
+          "actions": [
+            { "type": "set", "key": "quitConfirmed", "value": true },
+            { "type": "commit", "event": "quit_game", "from": ["quitConfirmed", "leftGame"] },
+            { "type": "exit" }
+          ]
+        },
+        {
+          "id": "quit_no",
+          "kind": "button",
+          "rect": [0.50, 0.52, 0.17, 0.07],
+          "label": "@SF_UI_NO",
+          "actions": [ { "type": "back" } ]
+        }
+      ]
+    },
+    "lobby_confirm": {
+      "title": "Back to lobby",
+      "symbol": "fsg.popups.fsgQuitGameWarningPopupView",
+      "overlay": "panel",
+      "hint": "Back-to-lobby confirmation reuses the warning popup shell (@SF_UI_BACKTOLOBBY_CONFIRM).",
+      "widgets": [
+        {
+          "id": "lobby_message",
+          "kind": "label",
+          "rect": [0.30, 0.32, 0.40, 0.08],
+          "label": "@SF_UI_BACKTOLOBBY_CONFIRM"
+        },
+        {
+          "id": "lobby_yes",
+          "kind": "button",
+          "rect": [0.30, 0.52, 0.17, 0.07],
+          "label": "@SF_UI_YES",
+          "actions": [
+            { "type": "set", "key": "leftGame", "value": true },
+            { "type": "commit", "event": "back_to_lobby", "from": ["quitConfirmed", "leftGame"] },
+            { "type": "exit" }
+          ]
+        },
+        {
+          "id": "lobby_no",
+          "kind": "button",
+          "rect": [0.50, 0.52, 0.17, 0.07],
+          "label": "@SF_UI_NO",
+          "actions": [ { "type": "back" } ]
+        }
+      ]
+    }
+  }
+}
