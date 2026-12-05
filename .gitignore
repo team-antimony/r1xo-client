@@ -69,3 +69,6 @@ steam_appid.txt
 
 # the private 3.19 bridge: its own repository (keybase), built when present, never exported
 /private/
+
+# wrangler local Pages state (site lives in the distribution repo)
+.wrangler/
