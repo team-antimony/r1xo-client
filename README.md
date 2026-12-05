@@ -3,7 +3,7 @@
 <img src="branding/r1xo/r1xo-logo.png" alt="r1xo" width="150" align="right">
 
 r1xo is a custom client for **Call of Duty: Online 3.19.26.22** (retail, build `1649370`). It launches the retail
-client, applies the r1xo mod, and replaces the shut-down Tencent services with a local backend so the game boots,
+client, patches the retail client at runtime, and replaces the shut-down Tencent services with a local backend so the game boots,
 logs in, keeps its menus, unlocks, chat and stats, and plays on private or LAN servers.
 
 > [!IMPORTANT]
@@ -19,7 +19,7 @@ menu buttons that still have no backend (supply drops, crafting, theater, esport
 
 ## How it works
 
-`r1xo.exe` prepares the retail client and starts the backend; `r1xo.dll` is the mod that runs inside the game;
+`r1xo.exe` prepares the retail client and starts the backend; `r1xo.dll` patches the retail client at runtime;
 `r1-iips.dll` provides administrator-free IIPS support; `r1-version.dll` loads the mod DLLs in-process; and
 `backend/` provides the local Demonware services and master. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

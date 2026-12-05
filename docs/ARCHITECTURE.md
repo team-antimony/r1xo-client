@@ -7,7 +7,7 @@ How the parts fit, for someone extending r1xo. For the command and hook referenc
 
 ```
 r1xo.exe  (launcher)   starts the backend, installs the guard DLLs, launches the game
-r1xo.dll  (mod)         runs inside the retail client: console, UI, rooms, joining
+r1xo.dll  (runtime patch) patches the retail client: console, UI, rooms, joining
 backend/    (local Demonware)  auth, lobby, store, rewards, friends, matchmaking, publisher files, server list master
 r1xo-server (separate repo)  the native dedicated server a match runs on (codoMP_319.exe)
 ```
