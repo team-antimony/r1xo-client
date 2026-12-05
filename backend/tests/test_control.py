@@ -158,6 +158,24 @@ class ControlTests(unittest.TestCase):
         self.assertEqual({c.args[0] for c in rcon.call_args_list}, {('127.0.0.1', 28970)})
         self.assertEqual({c.args[1] for c in rcon.call_args_list}, {'secret'})
 
+    def test_room_options_menu_maximum_reaches_the_server(self):
+        # The menu's largest odd bot count (17) and fill target (12) go out verbatim:
+        # 17 bots plus the host is 18 (sv_maxclients), and fill 12 with the host is
+        # 11 bots (botmax 11).
+        lobby_ns = fake_lobby(FakeHandler())
+        lobby_ns.private_lock = threading.Lock()
+        lobby_ns.private_record = {'server': ('127.0.0.1', 28970), 'password': 'secret', 'active': True}
+        self.start(lobby_ns)
+        with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            reply = self.ask({'op': 'room_options', 'cheats': 0, 'bots': 17, 'botfill': 12,
+                              'bot_difficulty': 'veteran', 'legacy': 0})[-1]
+        self.assertEqual(reply['state'], 'set')
+        commands = [c.args[2] for c in rcon.call_args_list]
+        self.assertEqual(commands, [
+            'set sv_cheats 0', 'set scr_codol_bots 17', 'set scr_codol_botfill 12',
+            'set sv_botDifficulty veteran', 'set bg_legacyTimings 0', 'set bg_legacyAnims 0',
+            'set bg_legacyDoubleTap 0'])
+
     def test_room_options_survive_a_backend_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'profiles319.room_options.json'
