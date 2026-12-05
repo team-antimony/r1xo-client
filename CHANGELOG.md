@@ -7,6 +7,12 @@ base version. The dated `YYYY.MM.DD` sections below are history from the previou
 
 ## Unreleased
 
+- Joining from inside a match (or with `cx_match`) now waits for the 3.19 zone loader to finish before
+  it disconnects and preloads. The client returns to the menu before the loader has rebuilt its zone
+  and asset tables, so a join started in that window paired the previous map's tables with the new
+  gamestate and ended at error 181 / "Waiting for other players". The join now waits up to 60 s for the
+  loader's pending flag (`0x239B11C`) to clear. (`src/client/component/match.c`)
+
 - Advanced Options: every row now keeps its value when the view is rebuilt. The r1_opt_* dvars were
   written from the console command's (game) thread while the Scaleform UI reads them on the render thread,
   so they kept reading back their defaults; reopening the view reset Cheats, bots and Legacy Weapon Feel

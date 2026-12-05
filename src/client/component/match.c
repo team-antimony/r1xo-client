@@ -113,6 +113,24 @@ static int slot_free(void) {
 
 static int in_lobby(void) { return connstate() == 0; }
 
+/* 3.19 zone loader: EA319_ZONE_PENDING is non-zero while a zone batch is
+ * outstanding (cx_zone status). The client returns to connstate 0 before the
+ * loader has rebuilt the zone/asset tables, so a join started then pairs the
+ * previous match's tables with the new gamestate: error 181 at a net-const
+ * weapon slot, then EXE_AWAITINGHOST ("Waiting for other players"). */
+#define VA319_ZONE_PENDING 0x239B11Cu
+static int loader_idle(void) {
+  if (!is_319())
+    return 1;
+  __try {
+    return *(volatile unsigned *)A(VA319_ZONE_PENDING) == 0;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return 1; /* unreadable: do not block every join */
+  }
+}
+
+static int join_ready(void) { return in_lobby() && loader_idle(); }
+
 /* disconnect from an active match and wait until back in the lobby (connstate
  * == 0); 0 = timed out */
 int match_leave_match(const char *who) {
@@ -444,10 +462,19 @@ static DWORD WINAPI join_thread(LPVOID param) {
   struct ctl_req *req = NULL;
   char json[512], state[32];
   g_job_id[0] = 0;
-  if (mode == 1 && !in_lobby() && !wait_for(in_lobby, 15000)) {
-    out("^1%s: step 'leave match' timed out: still connected after 15 s\n",
-        who);
-    goto done;
+  if (mode != 0) {
+    /* A connect/cx_match issued in a match must not start the new preload from
+     * inside the previous map's loader. The caller has already asked for a
+     * disconnect; wait until the lobby is back AND the zone loader is idle
+     * before creating the room or preloading. */
+    if (!in_lobby())
+      Cbuf_AddText("disconnect\n");
+    if (!wait_for(join_ready, 60000)) {
+      out("^1%s: step 'leave match' timed out: the previous map is still "
+          "loading after 60 s\n",
+          who);
+      goto done;
+    }
   }
   if (mode != 0) {
     match_state_dump(who);
