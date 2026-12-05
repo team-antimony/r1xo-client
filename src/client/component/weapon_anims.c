@@ -69,13 +69,12 @@ static volatile LONG g_substituted;
  * 0 for loaded assets. Bucket = DB hash (sub_49E170: seed = type, h = tolower(c) + 31h, '\' hashed as '/', mod
  * 0x13880) into 0x1BC9F20; entries of 7 dwords at 0x1FC4E28: [0] type, [2] header, byte +16 loaded, [5] next. */
 #define VA_DB_BUCKETS 0x1BC9F20u
-#define VA_DB_ENTRIES 0x1FC4E28u
 #define DB_HASH_SIZE  0x13880u
 
 static void *loaded_xanim(const char *name)
 {
     const unsigned *buckets = (const unsigned *)A(VA_DB_BUCKETS);
-    const unsigned *entries = (const unsigned *)A(VA_DB_ENTRIES);
+    const unsigned *entries = db_entries();
     unsigned h = ASSET_XANIM, i, guard;
     const char *c;
     for (c = name; *c; c++)
@@ -110,12 +109,15 @@ static int usable_clip(const unsigned char *parts)
  * pointer set, names turned into this client's script strings (SL_GetStringOfSize 0x5F73A0, as the zone loader
  * sub_485710 does). A clip with a back-referenced array or a delta part is refused rather than guessed. */
 #define VA_SL_GET_STRING_OF_SIZE 0x5F73A0u /* cdecl unsigned (const char *, int user, size_t size with NUL) */
+#define VA_SL_GET_STRING_OF_SIZE_319 0x74BD10u /* 3.19.26.22: the same function (byte-identical start) */
 #define MAX_BUNDLE_CLIPS 512
 #define XA_INLINE 0xFFFFFFFFu
 
 struct bundle_clip {
     char name[96];
     unsigned char *parts; /* runtime XAnimParts, 88 bytes */
+    char **names;         /* bone names then notify names, kept to claim them again (weapon_anims_bundle_refresh) */
+    unsigned nnames;
 };
 
 static struct bundle_clip g_bundle[MAX_BUNDLE_CLIPS];
@@ -134,7 +136,8 @@ static void *aligned_copy(const unsigned char *src, size_t n)
 
 static unsigned sl_string(const char *s)
 {
-    return ((unsigned(__cdecl *)(const char *, int, size_t))A(VA_SL_GET_STRING_OF_SIZE))(s, 4, strlen(s) + 1) & 0xFFFF;
+    unsigned va = g_engine && g_engine->build == BUILD_RETAIL_319 ? VA_SL_GET_STRING_OF_SIZE_319 : VA_SL_GET_STRING_OF_SIZE;
+    return ((unsigned(__cdecl *)(const char *, int, size_t))A(va))(s, 4, strlen(s) + 1) & 0xFFFF;
 }
 
 /* one clip: d/n = serialized bytes, names = bone names then notify names. NULL when it cannot be rebuilt. */
@@ -207,7 +210,7 @@ static unsigned char *build_clip(const char *name, const unsigned char *d, size_
     h[29] = 0; /* isDefault */
     return h;
 fail:
-    out("r1-mod: quick clip %s does not rebuild (at byte %u of %u)\n", name, (unsigned)pos, (unsigned)n);
+    out(BRAND_LOG_PREFIX "quick clip %s does not rebuild (at byte %u of %u)\n", name, (unsigned)pos, (unsigned)n);
     return NULL; /* allocations made so far are left: this only happens with a damaged bundle */
 }
 
@@ -234,7 +237,7 @@ static int load_bundle(const char *file)
     if (!f)
         return 0;
     if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "R1XA", 4) || fread(hdr, 1, 8, f) != 8 || rd32(hdr) != 1) {
-        out("r1-mod: %s is not an R1XA v1 bundle\n", path);
+        out(BRAND_LOG_PREFIX "%s is not an R1XA v1 bundle\n", path);
         fclose(f);
         return 0;
     }
@@ -264,19 +267,22 @@ static int load_bundle(const char *file)
             names[i][sl_len] = 0;
         }
         parts = i == nn ? build_clip(name, data, size, names, nn) : NULL;
-        while (i > 0)
-            free(names[--i]);
         free(data);
         data = NULL;
-        if (parts && usable_clip(parts)) {
+        if (parts && usable_clip(parts) && (g_bundle[g_bundle_n].names = (char **)malloc(sizeof(char *) * (nn ? nn : 1)))) {
             strcpy(g_bundle[g_bundle_n].name, name);
             g_bundle[g_bundle_n].parts = parts;
+            memcpy(g_bundle[g_bundle_n].names, names, sizeof(char *) * nn);
+            g_bundle[g_bundle_n].nnames = nn;
             g_bundle_n++;
+        } else {
+            while (i > 0)
+                free(names[--i]);
         }
     }
     free(data);
     fclose(f);
-    out("r1-mod: %d clip(s) built from %s\n", g_bundle_n - before, path);
+    out(BRAND_LOG_PREFIX "%d clip(s) built from %s\n", g_bundle_n - before, path);
     return g_bundle_n - before;
 }
 
@@ -292,6 +298,58 @@ static void *bundle_clip(const char *name)
         if (!_stricmp(g_bundle[i].name, name))
             return g_bundle[i].parts;
     return NULL;
+}
+
+/* A bundle clip's bone and notify names are script strings made when the bundle loads (in the menu). A map load hands
+ * the strings of user 4 over and frees the ones the new zones do not ask for again (the IW engines' SL_TransferSystem /
+ * SL_ShutdownSystem pair around a level load). Names only the MW2 clips use (sleeve bones, the third finger joints,
+ * gun tags the 3.19 models lack) can lose their id that way, and a later string can get it: the clip then drives
+ * whatever bone now has that name. Seen 2026-11-25 as the gun drawn at the top left of the screen on a double tap,
+ * on some joins only. Asking for every name again once the client is in a map puts each clip's ids right; a name
+ * still alive gets its own id back (one more reference), so this is safe to run on every map.
+ * Returns the number of ids that had changed. */
+int weapon_anims_bundle_refresh(int *names_checked)
+{
+    int c, changed = 0, checked = 0;
+    unsigned i;
+    for (c = 0; c < g_bundle_n; c++) {
+        unsigned char *h = g_bundle[c].parts;
+        unsigned bones = h[26], notifies = h[27];
+        unsigned short *ids = *(unsigned short **)(h + 48);
+        unsigned char *nt = *(unsigned char **)(h + 80);
+        if (g_bundle[c].nnames != bones + notifies)
+            continue;
+        for (i = 0; ids && i < bones; i++) {
+            unsigned short id = (unsigned short)sl_string(g_bundle[c].names[i]);
+            checked++;
+            if (ids[i] != id) {
+                ids[i] = id;
+                changed++;
+            }
+        }
+        for (i = 0; nt && i < notifies; i++) {
+            unsigned short id = (unsigned short)sl_string(g_bundle[c].names[bones + i]);
+            checked++;
+            if (*(unsigned short *)(nt + 8 * i) != id) {
+                *(unsigned short *)(nt + 8 * i) = id;
+                changed++;
+            }
+        }
+    }
+    if (names_checked)
+        *names_checked = checked;
+    return changed;
+}
+
+/* for legacy_anims.c (3.19): the same bundles and clips; the bundle's XAnimParts header is 3.19's too (88 bytes) */
+int weapon_anims_load_bundle(const char *file)
+{
+    return load_bundle(file);
+}
+
+void *weapon_anims_bundle_clip(const char *name)
+{
+    return bundle_clip(name);
 }
 
 static void *quick_clip(void *parts)
@@ -488,6 +546,80 @@ static void reload_report(void)
     out("cx_swapstyle reloads: %d view models, %d mixed reload stages, %d fixable\n", models, mixed, fixable);
 }
 
+/* ---- an attachment's clip set the zones lack plays the gun's own clips ----
+ * A gun with an attachment plays that attachment's set (viewmodel_<gun>_grip_idle for a vertical grip). Where no zone
+ * has it, the name resolves to the engine's empty placeholder: no frames, no bones, the arms stand in their bind pose
+ * and the stretched hands fill the screen (a grip on a gun that never had one, 2026-11-14). Such a slot takes the clip
+ * whose name lacks one of the middle words (viewmodel_<gun>_idle), when that one is loaded and has frames. */
+#define REPAIR_SLOTS 56
+#define MAX_REPAIRED 256
+static volatile LONG g_repaired;
+static const void *g_repaired_clips[MAX_REPAIRED];
+static volatile DWORD g_replay_at;
+static int g_replaying;
+static int readable(const void *p, size_t n);
+
+static int is_repaired(const void *parts)
+{
+    int i, n = g_repaired > MAX_REPAIRED ? MAX_REPAIRED : (int)g_repaired;
+    for (i = 0; parts && i < n; i++)
+        if (g_repaired_clips[i] == parts)
+            return 1;
+    return 0;
+}
+
+/* 1 when the idle (slot 1) was among the repaired */
+static int repair_set(unsigned char *anims)
+{
+    int slot, idle = 0;
+    for (slot = 1; slot < REPAIR_SLOTS; slot++) { /* slot 0 holds no clip */
+        void **entry = (void **)(anims + 8 + 8 * slot), *parts = *entry, *fixed = NULL;
+        const char *have, *p;
+        char name[160];
+        int marks[16], n = 0, k;
+        if (!parts)
+            continue;
+        if (!readable(parts, 0x58) || !readable(*(const char *const *)parts, 1))
+            break; /* not a clip (an XAnimParts starts with its name): past the set's clips */
+        __try {
+            have = clip_name(parts);
+            if (usable_clip((const unsigned char *)parts) || !have || strlen(have) >= sizeof name)
+                continue;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            break; /* past the set's clips */
+        }
+        for (p = have; *p && n < 16; p++)
+            if (*p == '_')
+                marks[n++] = (int)(p - have);
+        /* drop the word between marks[k] and marks[k + 1], the last-but-one word first; never the first or last */
+        for (k = n - 2; k >= 1 && !fixed; k--) {
+            memcpy(name, have, (size_t)marks[k]);
+            strcpy(name + marks[k], have + marks[k + 1]);
+            fixed = loaded_xanim(name);
+            if (fixed && !usable_clip((const unsigned char *)fixed))
+                fixed = NULL;
+        }
+        /* the placeholder is the engine's empty clip copied under the missing name: it takes the found clip's header
+         * (88 bytes, the name kept), so every set the game fills by that name later plays it too */
+        if (fixed && fixed != parts && _stricmp(have, "void")) {
+            __try {
+                memcpy((unsigned char *)parts + 4, (const unsigned char *)fixed + 4, 0x58 - 4);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                *entry = fixed;
+            }
+            {
+                LONG at = InterlockedIncrement(&g_repaired);
+                if (at <= MAX_REPAIRED)
+                    g_repaired_clips[at - 1] = parts;
+                if (at <= 32)
+                    out(BRAND_LOG_PREFIX "%s missing, plays %s\n", have, clip_name(fixed));
+            }
+            idle |= slot == 1;
+        }
+    }
+    return idle;
+}
+
 /* runs on the game thread before sub_556760 plays a slot */
 /* the view model and weapon the clip player was last called with (the local player's: only its view model has an
  * anim set), for cx_inspect */
@@ -501,6 +633,19 @@ static void __cdecl before_play(int view_model, int weapon, int slot)
     g_last_vm = view_model;
     g_last_weapon = weapon;
     g_inspecting = 0; /* the game (or cx_inspect itself, which sets it again after) plays another clip */
+    __try {
+        unsigned key = *(volatile unsigned *)A(VA_VM_TABLE_KEY);
+        uintptr_t info = (((volatile unsigned *)A(VA_VM_TABLE))[key] ^ VM_XOR) + 24u * (unsigned)view_model;
+        unsigned char **pp = *(unsigned char ***)(info + 4);
+        if (pp && *pp) {
+            repair_set(*pp);
+            /* an idle that was a placeholder: the arms keep the empty pose until a clip restarts them (a shot did);
+             * the frame hook plays the idle again, unblended, a moment later */
+            if (slot == 1 && !g_replaying && is_repaired(*(void **)(*pp + 8 + 8 * 1)))
+                g_replay_at = GetTickCount() + 300;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
     if (!g_style)
         return;
     if (g_fix) {
@@ -587,6 +732,39 @@ static int install_detour(void)
     return 1;
 }
 
+/* every placeholder clip of the asset database that a clip with one middle word less can stand for (repair_set, for
+ * the clips no anim set holds yet): a view model built while its idle was still the placeholder kept the empty pose
+ * until its first shot. Run on the game thread (a console command), after zones load. Returns how many. */
+int weapon_anims_repair_db(void)
+{
+    const unsigned *buckets = (const unsigned *)A(VA_DB_BUCKETS);
+    const unsigned *entries = db_entries();
+    unsigned b, i, guard;
+    int fixed = 0;
+    static unsigned char set[8 + 8 * REPAIR_SLOTS]; /* only slot 1 is ever filled */
+    for (b = 0; b < DB_HASH_SIZE; b++)
+        for (i = buckets[b], guard = 0; i && guard < 4096; i = entries[7 * i + 5], guard++) {
+            const unsigned *e = &entries[7 * i];
+            const unsigned char *parts = (const unsigned char *)e[2];
+            if (e[0] != ASSET_XANIM || !parts)
+                continue;
+            __try {
+                if (usable_clip(parts))
+                    continue;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                continue;
+            }
+            /* repair_set takes a set: a one-clip set in slot 1 */
+            *(const void **)(set + 8 + 8) = parts;
+            __try {
+                if (repair_set(set) || usable_clip(parts))
+                    fixed++;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+        }
+    return fixed;
+}
+
 /* timescale guard (50 ms): back in the lobby, style 0 and forget the anim sets of the last map */
 void weapon_anims_keep(void)
 {
@@ -629,18 +807,18 @@ static void __cdecl cmd_cx_swapstyle(void)
                                                 "Staged reloads keep one clip family: 1 on, 0 stock QA (set by the server)");
         if (!g_style || !install_detour()) {
             g_installed = -1;
-            out("r1-mod: weapon swap style not installed (dvar or clip player not recognised)\n");
+            out(BRAND_LOG_PREFIX "weapon swap style not installed (dvar or clip player not recognised)\n");
             return;
         }
         g_installed = 1;
         load_bundle("iw4_quick_xanims.bin");
         if (load_bundle("r1_xanims_319.bin")) {
             if (!install_dispatch_hook())
-                out("r1-mod: inspect off (view-weapon anim dispatcher not recognised)\n");
+                out(BRAND_LOG_PREFIX "inspect off (view-weapon anim dispatcher not recognised)\n");
             else if (!install_inspect_key())
-                out("r1-mod: inspect key not hooked (bind handler not recognised); use cx_inspect\n");
+                out(BRAND_LOG_PREFIX "inspect key not hooked (bind handler not recognised); use cx_inspect\n");
         }
-        out("r1-mod: weapon swap style ready (bg_weaponSwapStyle)\n");
+        out(BRAND_LOG_PREFIX "weapon swap style ready (bg_weaponSwapStyle)\n");
         return;
     }
     if (g_installed <= 0) {
@@ -680,13 +858,15 @@ static void __cdecl cmd_cx_swapstyle(void)
  * plays does nothing; aiming down the sights ends it at once (the game draws no clip for ADS, so without this the
  * inspect kept playing in the scope); any clip the game plays itself (fire, reload, sprint, switch) ends it too.
  * Predicted player state = cg (0x1A19510[*0x7817BA8] ^ 0xFBB2C97A): weapState[0] at +620 (weapAnim +620, state
- * +636), weapCommon.fWeaponPosFrac +844 (r1-server's QA netfield table, CODOL-QA-analysis NETFIELDS.md). */
+ * +636), weapCommon.fWeaponPosFrac +844 (the QA netfield table, tools\net\qa_netfields_aligned.json). */
 #define SLOT_INSPECT 50
 #define SLOT_IDLE 1
 #define VA_CG_TABLE 0x1A19510u
 #define VA_CG_KEY 0x7817BA8u
 #define CG_XOR 0xFBB2C97Au
 #define PS_WEAPON_STATE 636
+#define PS_WEAPON_STATE_1 664   /* weapState[1].weaponState: the second hand of a dual-wielded gun */
+#define PS_AKIMBO 864           /* 1 while dual wielding (sub_423B10) */
 #define PS_WEAPON_POS_FRAC 844
 
 static volatile DWORD g_inspect_until;  /* GetTickCount when it ends by itself */
@@ -695,24 +875,34 @@ static volatile DWORD g_inspect_until;  /* GetTickCount when it ends by itself *
  * base pointer (0x7817B80) that is set only while cgame draws a frame, and from a console command it was null
  * ("EXCEPTION at 0x5569E1, fault addr 0x979F0" = 952 * client + 618016 from base 0, 2026-11-11). So cx_inspect only
  * asks; the view-weapon anim dispatcher 0x557390 (cdecl, called each frame from 0x55C5F0) is detoured at its entry
- * and plays or stops the inspect there, and checks the ADS / weapon-state rules every frame. */
+ * and plays or stops the inspect there, and checks the ADS / weapon-state rules every frame.
+ *
+ * Akimbo: a dual-wielded gun is two view models, the right gun's (clips viewmodel_deserteagle_idle_r ...) and the
+ * left gun's (..._idle_l), each with its own anim set (seen live 2026-11-12, Desert Eagle Gold akimbo: vm 0 and
+ * vm 1). 3.19 inspects them with a clip per hand, viewmodel_<gun>_akimbo_inspect_r / _l; both are put in slot 50 of
+ * their own view model and played together. A hand without its clip (the G18 has only _r) keeps its idle. */
 #define VA_ANIM_DISPATCH 0x557390u
 static const unsigned char g_dispatch_prologue[6] = {0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x2C};
 static uintptr_t g_dispatch_resume;     /* VA_ANIM_DISPATCH + 6 */
+#define INSPECT_HANDS 2
 static struct {
     volatile LONG play, stop;
-    int vm, weapon, forced;
-    unsigned char *anims;
-    void *clip;
-    char name[160];
+    int weapon, forced, hands;
+    int vm[INSPECT_HANDS];
+    unsigned char *anims[INSPECT_HANDS];
+    void *clip[INSPECT_HANDS];
+    char name[INSPECT_HANDS][160];
 } g_req;
+static int g_inspect_vm[INSPECT_HANDS] = {-1, -1}, g_inspect_hands;
 
-/* 1 and the values when the predicted player state can be read */
+/* 1 and the values when the predicted player state can be read; state is the busier hand's when akimbo */
 static int weapon_ready(int *state, float *ads)
 {
     __try {
         uintptr_t cg = ((volatile unsigned *)A(VA_CG_TABLE))[*(volatile unsigned *)A(VA_CG_KEY)] ^ CG_XOR;
         *state = *(volatile int *)(cg + PS_WEAPON_STATE);
+        if (*(volatile int *)(cg + PS_AKIMBO) == 1 && *state == 0)
+            *state = *(volatile int *)(cg + PS_WEAPON_STATE_1);
         *ads = *(volatile float *)(cg + PS_WEAPON_POS_FRAC);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -743,24 +933,119 @@ static void play_slot(int view_model, int weapon, int slot, float blend)
     }
 }
 
-/* cx_inspect          inspect the held gun (MWR rules above); quiet when a rule says no
- * cx_inspect <clip>   play that clip in the inspect slot, rules ignored (testing)
+static unsigned char *vm_anims(int vm)
+{
+    __try {
+        unsigned key = *(volatile unsigned *)A(VA_VM_TABLE_KEY);
+        uintptr_t info = (((volatile unsigned *)A(VA_VM_TABLE))[key] ^ VM_XOR) + 24u * (unsigned)vm;
+        unsigned char **pp = *(unsigned char ***)(info + 4);
+        return pp ? *pp : NULL;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return NULL;
+    }
+}
+
+static const char *vm_idle(int vm)
+{
+    unsigned char *anims = vm >= 0 ? vm_anims(vm) : NULL;
+    __try {
+        return anims ? clip_name(*(void **)(anims + 8 + 8 * SLOT_IDLE)) : NULL;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return NULL;
+    }
+}
+
+/* The hand an idle clip belongs to: 'r' or 'l' for "..._idle_r", "..._idle_l", "..._R_idle", "..._l_idle" (QA's
+ * akimbo sets name it both ways), 0 for a one-handed "..._idle", -1 for no idle. base gets the name without the
+ * idle part. */
+static int idle_hand(const char *idle, char *base, size_t n)
+{
+    size_t len = idle ? strlen(idle) : 0;
+    int hand = 0;
+    if (len > 7 && !_strnicmp(idle + len - 7, "_idle_", 6) && strchr("lLrR", idle[len - 1])) {
+        hand = tolower((unsigned char)idle[len - 1]);
+        len -= 7;
+    } else if (len > 7 && !_stricmp(idle + len - 5, "_idle") && idle[len - 7] == '_' &&
+               strchr("lLrR", idle[len - 6])) {
+        hand = tolower((unsigned char)idle[len - 6]);
+        len -= 7;
+    } else if (len > 5 && !_stricmp(idle + len - 5, "_idle")) {
+        len -= 5;
+    } else {
+        return -1;
+    }
+    if (len >= n)
+        return -1;
+    memcpy(base, idle, len);
+    base[len] = 0;
+    return hand;
+}
+
+/* a loaded or bundled clip with frames and bones, else NULL */
+static void *usable_named_clip(const char *name)
+{
+    void *clip = bundle_clip(name);
+    if (!clip)
+        clip = loaded_xanim(name);
+    return clip && usable_clip((const unsigned char *)clip) ? clip : NULL;
+}
+
+/* The inspect clip for one view model's idle, NULL when the client has none. "viewmodel_cheytac_idle" ->
+ * viewmodel_cheytac_inspect; "viewmodel_deserteagle_idle_r" -> viewmodel_deserteagle_akimbo_inspect_r, else
+ * ..._inspect_r ("viewmodel_g18_akimbo_idle_r" -> viewmodel_g18_akimbo_inspect_r). */
+static void *inspect_clip_for(const char *idle, char *name, size_t n)
+{
+    char base[160];
+    int hand = idle_hand(idle, base, sizeof base);
+    void *clip;
+    if (hand < 0)
+        return NULL;
+    if (!hand) {
+        _snprintf(name, n, "%s_inspect", base);
+        name[n - 1] = 0;
+        return usable_named_clip(name);
+    }
+    if (!strstr(base, "akimbo")) {
+        _snprintf(name, n, "%s_akimbo_inspect_%c", base, hand);
+        name[n - 1] = 0;
+        if ((clip = usable_named_clip(name)))
+            return clip;
+    }
+    _snprintf(name, n, "%s_inspect_%c", base, hand);
+    name[n - 1] = 0;
+    if ((clip = usable_named_clip(name)))
+        return clip;
+    {
+        /* Akimbo guns 3.19 has no akimbo inspect for may borrow a close relative's (same hand rig, bones by
+         * name): the sport pistol the 1911's. Not the .44 Magnum: the Desert Eagle's clip moves a bone the
+         * revolver's cylinder hangs on, and the cylinder flew out of the frame (seen 2026-11-12). */
+        static const char *const borrow[][2] = {{"viewmodel_sportpistol", "viewmodel_fa1911ncm"}};
+        size_t i;
+        for (i = 0; i < sizeof borrow / sizeof borrow[0]; i++)
+            if (!_stricmp(base, borrow[i][0])) {
+                _snprintf(name, n, "%s_akimbo_inspect_%c", borrow[i][1], hand);
+                name[n - 1] = 0;
+                return usable_named_clip(name);
+            }
+    }
+    return NULL;
+}
+
+/* cx_inspect          inspect the held gun (MWR rules above), both guns when akimbo; quiet when a rule says no
+ * cx_inspect <clip>   play that clip in the inspect slot of the last view model, rules ignored (testing)
  * cx_inspect stop     end the inspect now
  * cx_inspect state    the weapon state and ADS fraction the rules read */
 static void __cdecl cmd_cx_inspect(void)
 {
     char name[160];
     const char *idle;
-    unsigned char *anims;
-    const unsigned char *parts;
-    void *clip;
-    size_t n;
-    int vm = g_last_vm, weapon = g_last_weapon, state = -1, forced = 0;
-    float ads = -1.0f, rate;
+    int vm = g_last_vm, weapon = g_last_weapon, state = -1, forced = 0, h, other = -1;
+    float ads = -1.0f;
     if (Cmd_Argc() >= 2 && !strcmp(Cmd_Argv(1), "state")) {
         weapon_ready(&state, &ads);
-        out("cx_inspect: weapon state %d, ADS %.2f, inspecting %d (%ld ms left)\n", state, ads, inspect_playing(),
-            inspect_playing() ? (long)(g_inspect_until - GetTickCount()) : 0L);
+        out("cx_inspect: weapon state %d, ADS %.2f, inspecting %d (%ld ms left), view models %d %d\n", state, ads,
+            inspect_playing(), inspect_playing() ? (long)(g_inspect_until - GetTickCount()) : 0L, g_inspect_vm[0],
+            g_inspect_vm[1]);
         return;
     }
     if (Cmd_Argc() >= 2 && !strcmp(Cmd_Argv(1), "stop")) {
@@ -781,85 +1066,212 @@ static void __cdecl cmd_cx_inspect(void)
         if (!weapon_ready(&state, &ads) || state != 0 || ads > 0.0f)
             return; /* not ready, or aimed */
     }
-    __try {
-        unsigned key = *(volatile unsigned *)A(VA_VM_TABLE_KEY);
-        uintptr_t info = (((volatile unsigned *)A(VA_VM_TABLE))[key] ^ VM_XOR) + 24u * (unsigned)vm;
-        anims = **(unsigned char ***)(info + 4);
-        idle = clip_name(*(void **)(anims + 8 + 8 * 1));
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        out("cx_inspect: no anim set for view model %d\n", vm);
-        return;
-    }
-    n = idle ? strlen(idle) : 0;
-    if (Cmd_Argc() >= 2) {
+    memset(g_req.clip, 0, sizeof g_req.clip);
+    g_req.hands = 0;
+    if (forced) {
         _snprintf(name, sizeof name - 1, "%s", Cmd_Argv(1));
         name[sizeof name - 1] = 0;
-    } else if (n > 5 && n + 4 < sizeof name && !strcmp(idle + n - 5, "_idle")) {
-        memcpy(name, idle, n - 5);
-        strcpy(name + n - 5, "_inspect");
-    } else {
-        out("cx_inspect: the held gun's idle clip (%s) does not name an inspect clip\n", idle ? idle : "none");
-        return;
-    }
-    clip = bundle_clip(name);
-    if (!clip)
-        clip = loaded_xanim(name);
-    if (!clip || !usable_clip((const unsigned char *)clip)) {
-        static char last_missing[160];
-        if (forced || strcmp(last_missing, name)) /* once per gun, not once per press */
+        if (!(g_req.clip[0] = usable_named_clip(name))) {
             out("cx_inspect: %s is not loaded (add it to r1_xanims_319.bin)\n", name);
-        strcpy(last_missing, name);
-        return;
+            return;
+        }
+        g_req.vm[0] = vm;
+        g_req.anims[0] = vm_anims(vm);
+        strcpy(g_req.name[0], name);
+        g_req.hands = g_req.anims[0] ? 1 : 0;
+    } else {
+        char base[160];
+        int hand;
+        /* the clip player's last view model and, for an akimbo gun, its partner (the other hand's set) */
+        idle = vm_idle(vm);
+        if (!idle) {
+            out("cx_inspect: no anim set for view model %d\n", vm);
+            return;
+        }
+        hand = idle_hand(idle, base, sizeof base);
+        if (hand > 0) {
+            int cand[2], c;
+            cand[0] = vm ^ 1;
+            cand[1] = vm + 1;
+            for (c = 0; c < 2 && other < 0; c++) {
+                char obase[160];
+                const char *oidle = cand[c] >= 0 && cand[c] != vm ? vm_idle(cand[c]) : NULL;
+                int ohand = oidle ? idle_hand(oidle, obase, sizeof obase) : -1;
+                if (ohand > 0 && ohand != hand && !_stricmp(obase, base))
+                    other = cand[c];
+            }
+        }
+        for (h = 0; h < INSPECT_HANDS; h++) {
+            int v = h ? other : vm;
+            void *clip;
+            if (v < 0 || !(idle = vm_idle(v)))
+                continue;
+            if (!(clip = inspect_clip_for(idle, name, sizeof name)))
+                continue;
+            g_req.vm[g_req.hands] = v;
+            g_req.anims[g_req.hands] = vm_anims(v);
+            g_req.clip[g_req.hands] = clip;
+            strcpy(g_req.name[g_req.hands], name);
+            if (g_req.anims[g_req.hands])
+                g_req.hands++;
+        }
+        if (!g_req.hands) {
+            static char last_missing[160];
+            idle = vm_idle(vm);
+            if (strcmp(last_missing, idle ? idle : "")) /* once per gun, not once per press */
+                out("cx_inspect: no inspect clip for %s (add it to r1_xanims_319.bin)\n", idle ? idle : "none");
+            _snprintf(last_missing, sizeof last_missing - 1, "%s", idle ? idle : "");
+            return;
+        }
     }
-    (void)parts;
-    (void)rate;
-    g_req.vm = vm;
     g_req.weapon = weapon;
     g_req.forced = forced;
-    g_req.anims = anims;
-    g_req.clip = clip;
-    strcpy(g_req.name, name);
     g_req.stop = 0;
     g_req.play = 1; /* played by the frame hook */
+}
+
+static void stop_inspect(void)
+{
+    int h;
+    g_inspecting = 0;
+    for (h = 0; h < g_inspect_hands; h++)
+        __try {
+            if (g_inspect_vm[h] >= 0)
+                play_slot(g_inspect_vm[h], g_last_weapon, SLOT_IDLE, 0.1f);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+}
+
+/* every view model's clip set, repaired once (repair_set) the first frame it is there: a spawned gun's idle starts
+ * before any clip goes through the clip player, and it stayed the placeholder until the first fire or reload */
+#define REPAIR_VMS 2048
+static const void *g_repair_pp[REPAIR_VMS], *g_repair_seen[REPAIR_VMS];
+static unsigned char g_repair_pp_ok[REPAIR_VMS];
+
+/* committed, readable memory: the table's unused entries hold leftovers that are not pointers, and each fault would
+ * be logged; a pointer is checked once, when it changes */
+static int readable(const void *p, size_t n)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    if ((uintptr_t)p < 0x10000u || !VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !mbi.Protect)
+        return 0;
+    return (uintptr_t)p + n <= (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+}
+
+static void repair_new_sets(void)
+{
+    uintptr_t base;
+    int vm;
+    __try {
+        base = ((volatile unsigned *)A(VA_VM_TABLE))[*(volatile unsigned *)A(VA_VM_TABLE_KEY)] ^ VM_XOR;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    if (!readable((const void *)base, 24u * REPAIR_VMS))
+        return;
+    for (vm = 0; vm < REPAIR_VMS; vm++) {
+        unsigned char **pp = *(unsigned char ***)(base + 24u * (unsigned)vm + 4), *anims;
+        if (pp != g_repair_pp[vm]) {
+            g_repair_pp[vm] = pp;
+            g_repair_pp_ok[vm] = (unsigned char)readable(pp, sizeof *pp);
+            g_repair_seen[vm] = NULL;
+        }
+        if (!g_repair_pp_ok[vm])
+            continue;
+        /* the memory behind a pointer seen readable can be freed while the pointer stays (a map change): the game
+         * died here on such a read (2026-11-14); a faulting slot is skipped until its pointer changes. Such a fault is
+         * expected (it came up during inspects in the 607-gun sweep) and is kept out of the crash log. */
+        g_fault_expected_tid = GetCurrentThreadId();
+        __try {
+            anims = *pp;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            anims = NULL;
+            g_repair_pp_ok[vm] = 0;
+        }
+        g_fault_expected_tid = 0;
+        if (!g_repair_pp_ok[vm])
+            continue;
+        if (anims == g_repair_seen[vm])
+            continue;
+        g_repair_seen[vm] = anims;
+        if (readable(anims, 8 + 8 * REPAIR_SLOTS))
+            __try {
+                repair_set(anims);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+    }
 }
 
 /* inside the cgame frame, before the view weapon's anims are dispatched */
 static void __cdecl on_dispatch(void)
 {
-    int state, ok;
+    int state, ok, h;
     float ads;
+    {
+        LONG before = g_repaired;
+        repair_new_sets();
+        if (g_repaired != before && !g_replay_at)
+            g_replay_at = GetTickCount() + 300;
+    }
+    /* a view model built on placeholder clips keeps their empty pose until a clip restarts it (a shot did): its raise
+     * is played again once the gun is idle (tried for 3 s) */
+    if (g_replay_at && (LONG)(GetTickCount() - g_replay_at) >= 0) {
+        static int tries;
+        int ready = weapon_ready(&state, &ads);
+        if (g_last_vm >= 0 && ready && state == 0 && !inspect_playing()) {
+            g_replay_at = 0;
+            tries = 0;
+            g_replaying = 1;
+            __try {
+                play_slot(g_last_vm, g_last_weapon, 16, 0.0f); /* the raise, which ends in the idle */
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+            g_replaying = 0;
+        } else if (++tries < 10) {
+            g_replay_at = GetTickCount() + 300;
+        } else {
+            g_replay_at = 0;
+            tries = 0;
+        }
+    }
     if (g_req.play) {
-        const unsigned char *parts = (const unsigned char *)g_req.clip;
-        float rate = *(const float *)(parts + 40); /* XAnimParts framerate */
+        DWORD longest = 0;
         g_req.play = 0;
         ok = weapon_ready(&state, &ads);
         if (!g_req.forced && (!ok || state != 0 || ads > 0.0f))
             return; /* the gun changed between the press and this frame */
-        __try {
-            *(void **)(g_req.anims + 8 + 8 * SLOT_INSPECT) = g_req.clip;
-            play_slot(g_req.vm, g_req.weapon, SLOT_INSPECT, 0.2f);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            out("cx_inspect: playing %s failed\n", g_req.name);
-            return;
+        g_inspect_hands = 0;
+        for (h = 0; h < g_req.hands; h++) {
+            const unsigned char *parts = (const unsigned char *)g_req.clip[h];
+            float rate = *(const float *)(parts + 40); /* XAnimParts framerate */
+            DWORD ms = rate > 1.0f ? (DWORD)(1000.0f * (float)(*(const unsigned short *)(parts + 14)) / rate) : 3000;
+            __try {
+                *(void **)(g_req.anims[h] + 8 + 8 * SLOT_INSPECT) = g_req.clip[h];
+                play_slot(g_req.vm[h], g_req.weapon, SLOT_INSPECT, 0.2f);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                out("cx_inspect: playing %s failed\n", g_req.name[h]);
+                continue;
+            }
+            g_inspect_vm[g_inspect_hands++] = g_req.vm[h];
+            if (ms > longest)
+                longest = ms;
+            if (g_req.forced || g_req.hands > 1)
+                out("cx_inspect: %s (%u frames) on view model %d, weapon %d\n", g_req.name[h],
+                    *(const unsigned short *)(parts + 14), g_req.vm[h], g_req.weapon);
         }
-        /* after the play: the clip player's detour clears g_inspecting for every clip, ours included */
-        g_inspect_until = GetTickCount() +
-            (DWORD)(rate > 1.0f ? 1000.0f * (float)(*(const unsigned short *)(parts + 14)) / rate : 3000.0f);
+        if (!g_inspect_hands)
+            return;
+        /* after the plays: the clip player's detour clears g_inspecting for every clip, ours included */
+        g_inspect_until = GetTickCount() + longest;
         g_inspecting = 1;
-        if (g_req.forced)
-            out("cx_inspect: %s (%u frames) on view model %d, weapon %d\n", g_req.name,
-                *(const unsigned short *)(parts + 14), g_req.vm, g_req.weapon);
         return;
     }
     if (!inspect_playing())
         return;
     if (g_req.stop || (weapon_ready(&state, &ads) && (ads > 0.0f || state != 0))) {
         g_req.stop = 0;
-        g_inspecting = 0;
-        __try {
-            play_slot(g_last_vm, g_last_weapon, SLOT_IDLE, 0.1f);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-        }
+        stop_inspect();
     }
 }
 
@@ -972,10 +1384,53 @@ static int install_inspect_key(void)
     return 1;
 }
 
+/* cx_action <name|index>   run one bind action as a key would (weapnext, weapprev, weapalt, toggleads, ...)
+ * Most of QA's key actions are not console commands: a key's binding is an index into the name table 0xCE1CC0
+ * (99 entries) that the handler 0x460870 (cdecl action, key; ecx = local client) switches on, so "weapnext" typed
+ * in the console does nothing. This calls the handler with the action, key 0, local client 0: the tests use it to
+ * switch weapons without a keyboard. "+" actions press their button and "-" ones release it. */
+#define VA_BIND_NAMES 0xCE1CC0u
+#define BIND_NAME_COUNT 99
+
+static void __cdecl cmd_cx_action(void)
+{
+    const char *want = Cmd_Argc() >= 2 ? Cmd_Argv(1) : "";
+    uintptr_t fn = A(VA_BIND_ACTION);
+    int action = -1, i;
+    if (*want >= '0' && *want <= '9') {
+        action = atoi(want);
+    } else {
+        __try {
+            for (i = 1; i < BIND_NAME_COUNT && action < 0; i++) {
+                const char *n = ((const char *const *)A(VA_BIND_NAMES))[i];
+                if (n && !_stricmp(n, want))
+                    action = i;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    if (action <= 0 || action >= BIND_NAME_COUNT) {
+        out("cx_action <name|index>: a key action (weapnext, weapprev, weapalt, toggleads, +reload, ...)\n");
+        return;
+    }
+    __try {
+        __asm {
+            xor ecx, ecx
+            push 0
+            push action
+            call fn
+            add esp, 8
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out("cx_action: action %d faulted\n", action);
+    }
+}
+
 void weapon_anims_register(void)
 {
     command_add("cx_swapstyle", cmd_cx_swapstyle);
     command_add("cx_inspect", cmd_cx_inspect);
+    command_add("cx_action", cmd_cx_action);
 }
 
 void weapon_anims_start(void)

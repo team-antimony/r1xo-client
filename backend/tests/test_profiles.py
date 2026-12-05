@@ -41,14 +41,67 @@ class ProfileTests(unittest.TestCase):
         self.assertIsNotNone(ProfileStore, 'local profile store is not implemented')
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / 'profiles.sqlite3'
-            first = ProfileStore(db).get_or_create('pwny')
-            second = ProfileStore(db).get_or_create('pwny')
+            first = ProfileStore(db).get_or_create('player')
+            second = ProfileStore(db).get_or_create('player')
             self.assertEqual(first, second)
-            self.assertEqual(first.name, 'pwny')
+            self.assertEqual(first.name, 'player')
             self.assertGreater(first.user_id, 0)
             self.assertLess(first.user_id, 1 << 63)
             self.assertEqual(first.auth_key, second.auth_key)
             self.assertEqual(len(first.auth_key), 24)
+
+    def test_account_keeps_identity_across_name_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ProfileStore(Path(directory) / 'profiles.sqlite3')
+            first = store.get_or_create('Alpha', 'a1b2c3')
+            renamed = store.get_or_create('Bravo', 'a1b2c3')
+            self.assertEqual(renamed.name, 'Bravo')
+            self.assertEqual((renamed.user_id, renamed.auth_key), (first.user_id, first.auth_key))
+            other = store.get_or_create('Bravo', 'ffff')
+            self.assertNotEqual(other.user_id, first.user_id)
+            for account in ('', 'has space', 'a:b', 'x' * 65):
+                with self.subTest(account=account), self.assertRaises(ValueError):
+                    store.get_or_create('Alpha', account)
+
+    def test_new_account_adopts_the_profile_of_its_name_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ProfileStore(Path(directory) / 'profiles.sqlite3')
+            legacy = store.get_or_create('Alpha')
+            adopted = store.get_or_create('Alpha', 'acc1')
+            self.assertEqual(adopted.user_id, legacy.user_id)
+            self.assertEqual(store.get_or_create('Charlie', 'acc1').user_id, legacy.user_id)
+            # the old name is free again and a second account does not inherit it
+            self.assertNotEqual(store.get_or_create('Alpha', 'acc2').user_id, legacy.user_id)
+            self.assertNotEqual(store.get_or_create('Alpha').user_id, legacy.user_id)
+
+    def test_adopt_name_picks_the_profile_a_new_account_takes_over(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ProfileStore(Path(directory) / 'profiles.sqlite3')
+            legacy = store.get_or_create('yuzu')
+            # renamed before the first launch: the launcher still names the old one
+            rainbow = store.get_or_create('^:yuzu', 'acc1', adopt_name='yuzu')
+            self.assertEqual((rainbow.name, rainbow.user_id), ('^:yuzu', legacy.user_id))
+            other = store.get_or_create('Dup', 'acc2')
+            # '' = a new launcher profile: nothing is adopted, not even its own name's profile
+            store.get_or_create('Echo')
+            fresh = store.get_or_create('Echo', 'acc3', adopt_name='')
+            self.assertNotEqual(fresh.user_id, store.get_or_create('Echo').user_id)
+            self.assertNotEqual(other.user_id, legacy.user_id)
+
+    def test_database_from_before_accounts_is_migrated(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / 'profiles.sqlite3'
+            with sqlite3.connect(db) as conn:
+                conn.execute('CREATE TABLE profiles (name TEXT PRIMARY KEY, user_id INTEGER UNIQUE NOT NULL, '
+                             'auth_key BLOB NOT NULL)')
+                conn.execute('INSERT INTO profiles VALUES (?, ?, ?)', ('yuzu', 4242, b'k' * 24))
+            conn.close()
+            store = ProfileStore(db)
+            self.assertEqual(store.get_or_create('yuzu').user_id, 4242)
+            self.assertEqual(store.get_or_create('NewName', 'deadbeef').user_id != 4242, True)
+            self.assertEqual(ProfileStore(db).get_or_create('yuzu', 'cafe').user_id, 4242)
+            self.assertEqual(store.get_or_create('Renamed', 'cafe').user_id, 4242)
 
 
 if __name__ == '__main__':

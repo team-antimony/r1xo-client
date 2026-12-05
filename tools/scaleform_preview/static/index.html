@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>r1-mod Scaleform Workbench</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong>Scaleform Workbench</strong>
+      <span id="gfx-meta" class="meta">loading...</span>
+    </div>
+    <div class="project-controls">
+      <label>Movie <select id="movie-select"><option value="codo">codo.gfx</option><option value="codoingame">codoingame.gfx</option></select></label>
+      <label>Variant <select id="variant-select"><option value="0">retail</option></select></label>
+      <select id="symbol-select" class="symbol-select" title="Symbol selector"></select>
+      <input id="symbol-search" type="text" placeholder="Search symbols…" />
+    </div>
+    <div class="top-actions">
+      <div id="mode-switch" class="seg" title="Inspect / Edit">
+        <button data-mode="inspect" class="active">Inspect</button>
+        <button data-mode="edit">Edit</button>
+      </div>
+      <button id="btn-undo" class="btn icon" title="Undo (Ctrl+Z)">↶</button>
+      <button id="btn-redo" class="btn icon" title="Redo (Ctrl+Y)">↷</button>
+      <button id="btn-fit" class="btn" title="Fit (F)">Fit</button>
+      <span id="zoom-label" class="meta">100%</span>
+      <button id="btn-save-project" class="btn">Save</button>
+      <button id="btn-bake" class="btn btn-amber">Bake</button>
+      <button id="btn-menu" class="btn icon" title="Theme / prototype">☰</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="dock left" id="dock-left">
+      <div class="dock-head">
+        <span>Explorer</span>
+        <button id="dock-left-collapse" class="btn icon" title="Collapse">«</button>
+      </div>
+      <div class="tabs" id="explorer-tabs">
+        <button data-tab="symbols" class="active">Symbols</button>
+        <button data-tab="outliner">Outliner</button>
+      </div>
+      <div class="tab-body" id="tab-symbols">
+        <div id="symbol-list" class="symbol-list"></div>
+      </div>
+      <div class="tab-body hidden" id="tab-outliner">
+        <input id="outliner-filter" type="text" placeholder="Filter nodes…" />
+        <div id="outliner" class="outliner"></div>
+      </div>
+      <div class="dock-foot">
+        <div class="dock-label">Simulations</div>
+        <select id="session-select" class="session-select"></select>
+        <div class="row session-start-row">
+          <label class="chk"><input type="checkbox" id="session-host" checked /> Host</label>
+          <button id="btn-session-start" class="btn">Start</button>
+          <button id="btn-session-exit" class="btn">Exit</button>
+        </div>
+        <div id="session-status" class="meta">no session</div>
+        <div class="dock-label">HUD presets</div>
+        <div id="preset-list" class="preset-list"></div>
+        <div class="row"><button id="btn-assets" class="btn">Textures…</button></div>
+        <div class="dock-label">View</div>
+        <label class="chk"><input type="checkbox" id="opt-grid" /> 43px grid</label>
+        <label class="chk"><input type="checkbox" id="opt-snap-px" checked /> Snap 1 px</label>
+        <label class="chk"><input type="checkbox" id="opt-snap-grid" /> Snap 43 grid</label>
+        <label class="chk"><input type="checkbox" id="opt-bounds" /> Bounds overlay</label>
+        <label class="chk"><input type="checkbox" id="opt-operator" checked /> Operator silhouette</label>
+      </div>
+    </aside>
+
+    <section class="stage-wrap">
+      <div class="stage-toolbar">
+        <span id="cursor-coords">Stage: 0, 0</span>
+        <span id="hover-info">Select a node to inspect it</span>
+        <span id="watch-status" class="pill">Watch: active</span>
+      </div>
+      <div class="canvas-holder" id="canvas-holder">
+        <canvas id="stage" width="1920" height="1080"></canvas>
+      </div>
+      <div class="bottom-bar">
+        <label class="chk"><input type="checkbox" id="scene-play" /> Animate</label>
+        <input id="scene-frame" type="range" min="0" max="240" step="1" value="0" />
+        <span id="val-scene-frame" class="mono">0</span>
+        <span id="bottom-status" class="mono">—</span>
+        <span id="deploy-status" class="mono muted">deploy: mods/&lt;mod&gt;/ui/…</span>
+      </div>
+    </section>
+
+    <aside class="dock right" id="dock-right">
+      <div class="dock-head">
+        <span>Inspector</span>
+        <button id="dock-right-collapse" class="btn icon" title="Collapse">»</button>
+      </div>
+      <section class="sec session-panel hidden" id="session-panel">
+        <h3>Session</h3>
+        <div id="session-crumb" class="mono session-crumb">—</div>
+        <div id="session-hint" class="meta"></div>
+        <div class="btn-row">
+          <button id="btn-session-back" class="btn">Back</button>
+          <button id="btn-session-reset" class="btn">Reset</button>
+        </div>
+        <pre id="session-state" class="scene-node"></pre>
+        <div id="session-transcript" class="mono session-transcript"></div>
+      </section>
+      <div id="inspector-empty" class="empty">Select a node on the canvas or in the outliner.</div>
+      <div id="inspector" class="inspector hidden">
+        <pre id="scene-node" class="scene-node"></pre>
+
+        <section class="sec">
+          <h3>Transform</h3>
+          <div class="grid2">
+            <label>ΔX <input type="number" id="ov-dx" value="0" step="1" /></label>
+            <label>ΔY <input type="number" id="ov-dy" value="0" step="1" /></label>
+            <label>Scale <input type="number" id="ov-scale" value="1" step="0.05" /></label>
+            <label>Alpha <input type="number" id="ov-alpha" value="1" step="0.05" min="0" max="1" /></label>
+          </div>
+        </section>
+
+        <section class="sec" id="sec-text">
+          <h3>Content</h3>
+          <label class="wide">Text <input type="text" id="ov-text" placeholder="text override" /></label>
+        </section>
+
+        <section class="sec">
+          <h3>Actions</h3>
+          <div class="btn-row">
+            <button id="btn-ov-hide" class="btn">Hide</button>
+            <button id="btn-ov-dup" class="btn">Duplicate</button>
+            <button id="btn-dup-remove" class="btn">Remove dup</button>
+            <button id="btn-ov-reset" class="btn">Reset</button>
+            <button id="btn-reset-all" class="btn">Reset all</button>
+            <button id="btn-ov-export" class="btn">Copy JSON</button>
+          </div>
+        </section>
+
+        <section class="sec" id="sec-dup">
+          <h3>Duplicate</h3>
+          <div class="grid2">
+            <label>ΔX <input type="number" id="dup-dx" value="24" step="1" /></label>
+            <label>ΔY <input type="number" id="dup-dy" value="24" step="1" /></label>
+            <label>Scale <input type="number" id="dup-scale" value="1" step="0.05" /></label>
+            <label>Alpha <input type="number" id="dup-alpha" value="1" step="0.05" min="0" max="1" /></label>
+          </div>
+        </section>
+
+        <section class="sec" id="sec-atlas">
+          <h3>Atlas</h3>
+          <div id="atlas-current" class="mono muted">—</div>
+          <div id="atlas-refs" class="atlas-refs"></div>
+          <div class="grid2">
+            <label>x1 <input type="number" id="atlas-x1" step="1" /></label>
+            <label>y1 <input type="number" id="atlas-y1" step="1" /></label>
+            <label>x2 <input type="number" id="atlas-x2" step="1" /></label>
+            <label>y2 <input type="number" id="atlas-y2" step="1" /></label>
+          </div>
+          <div class="row">
+            <input type="text" id="atlas-file" placeholder="external fileName (e.g. codoingame_IAF.tga)" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-atlas-swap" class="btn">Swap file…</button>
+            <button id="btn-atlas-apply" class="btn">Apply rect</button>
+            <button id="btn-atlas-clear" class="btn">Clear atlas override</button>
+          </div>
+        </section>
+      </div>
+      <div id="atlas-status" class="meta">Atlases: not scanned</div>
+      <div id="bindings-status" class="meta">Bindings: -</div>
+
+      <details class="legacy" id="legacy-panel">
+        <summary>Theme / prototype screens</summary>
+        <div class="panel">
+          <div class="row"><span>Screen</span>
+            <select id="screen-select">
+              <option value="scene">Real .gfx Scene</option>
+              <option value="home">Home (MW2019 Blade)</option>
+              <option value="servers">Play — Server Browser</option>
+              <option value="custom">Play — Custom Game</option>
+              <option value="armory">Armory — Create a Class</option>
+              <option value="options">Room — Advanced Options</option>
+              <option value="tooltip">Weapon Tooltip</option>
+              <option value="symbol">Raw .gfx Symbol Inspector</option>
+            </select>
+          </div>
+          <div class="row"><span>ui_theme</span>
+            <select id="theme-select"><option value="6" selected>6 Modern</option><option value="0">0 Stock</option></select>
+          </div>
+          <label class="chk"><input type="checkbox" id="opt-underlay" /> Real .gfx underlay on mock screens</label>
+          <div class="row"><span>Depth</span><input type="number" id="scene-depth" min="1" max="24" value="10" /></div>
+          <div class="btn-row">
+            <button id="btn-export" class="btn">Export AS3</button>
+            <button id="btn-apply-as3" class="btn">Apply to AS3</button>
+            <button id="btn-reload" class="btn">Reload .gfx</button>
+            <button id="btn-build" class="btn btn-amber">Build &amp; Deploy</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Theme palette</h3>
+          <div class="row"><span>Accent</span><input type="color" id="col-accent" value="#E8A838" /></div>
+          <div class="row"><span>Panel</span><input type="color" id="col-panel" value="#0E1217" /></div>
+          <div class="row"><span>Header</span><input type="color" id="col-header" value="#0B0E12" /></div>
+          <div class="row"><span>Border</span><input type="color" id="col-border" value="#2A323B" /></div>
+          <div class="row"><span>Text</span><input type="color" id="col-text" value="#F2F4F7" /></div>
+          <div class="row"><span>Muted</span><input type="color" id="col-muted" value="#8C95A3" /></div>
+        </div>
+        <div class="panel">
+          <h3>Layout &amp; type</h3>
+          <div class="slider-row"><span>Panel alpha <b id="val-alpha">0.88</b></span><input type="range" id="sl-alpha" min="0.2" max="1" step="0.02" value="0.88" /></div>
+          <div class="slider-row"><span>Header H <b id="val-headerH">68</b></span><input type="range" id="sl-headerH" min="48" max="96" step="2" value="68" /></div>
+          <div class="slider-row"><span>Footer H <b id="val-footerH">50</b></span><input type="range" id="sl-footerH" min="32" max="80" step="2" value="50" /></div>
+          <div class="slider-row"><span>Blade X <b id="val-bladeX">72</b></span><input type="range" id="sl-bladeX" min="24" max="240" step="4" value="72" /></div>
+          <div class="slider-row"><span>Blade Y <b id="val-bladeY">152</b></span><input type="range" id="sl-bladeY" min="96" max="320" step="4" value="152" /></div>
+          <div class="slider-row"><span>Blade W <b id="val-bladeW">416</b></span><input type="range" id="sl-bladeW" min="280" max="560" step="4" value="416" /></div>
+          <div class="slider-row"><span>Row H <b id="val-rowH">64</b></span><input type="range" id="sl-rowH" min="44" max="88" step="2" value="64" /></div>
+          <div class="slider-row"><span>Row gap <b id="val-rowGap">10</b></span><input type="range" id="sl-rowGap" min="4" max="24" step="1" value="10" /></div>
+          <div class="row"><span>Font</span>
+            <select id="sel-font">
+              <option value="GlobalGuide.FONT_FACE_MEDIUM">FONT_FACE_MEDIUM</option>
+              <option value="GlobalGuide.FONT_FACE_BOLD">FONT_FACE_BOLD</option>
+              <option value="GlobalGuide.FONT_FACE_NUMBERS">FONT_FACE_NUMBERS</option>
+              <option value="GlobalGuide.FONT_FACE_NUMBERS_BOLD">FONT_FACE_NUMBERS_BOLD</option>
+              <option value="Segoe UI">Segoe UI</option>
+              <option value="Bahnschrift">Bahnschrift</option>
+            </select>
+          </div>
+          <div class="slider-row"><span>Title <b id="val-titleSize">28</b></span><input type="range" id="sl-titleSize" min="18" max="44" step="1" value="28" /></div>
+          <div class="slider-row"><span>Row label <b id="val-rowLabelSize">18</b></span><input type="range" id="sl-rowLabelSize" min="12" max="28" step="1" value="18" /></div>
+          <div class="slider-row"><span>Subtext <b id="val-rowSubSize">12</b></span><input type="range" id="sl-rowSubSize" min="9" max="18" step="1" value="12" /></div>
+          <div class="slider-row"><span>Footer <b id="val-footerSize">13</b></span><input type="range" id="sl-footerSize" min="10" max="20" step="1" value="13" /></div>
+          <div class="slider-row"><span>Border W <b id="val-borderW">1</b></span><input type="range" id="sl-borderW" min="0" max="4" step="0.5" value="1" /></div>
+          <div class="slider-row"><span>Accent bar <b id="val-accentBarW">3</b></span><input type="range" id="sl-accentBarW" min="0" max="10" step="1" value="3" /></div>
+        </div>
+        <div class="panel">
+          <h3>Inspector / AS3 export</h3>
+          <textarea id="as3-out" rows="6" readonly placeholder="Export AS3 or select a symbol…"></textarea>
+          <pre id="build-log" class="build-log hidden"></pre>
+        </div>
+      </details>
+    </aside>
+  </main>
+
+  <div id="menu-drawer" class="drawer hidden"></div>
+
+  <aside id="atlas-drawer" class="drawer right hidden">
+    <div class="drawer-head">
+      <span>Atlas assets</span>
+      <button id="atlas-close" class="btn icon">×</button>
+    </div>
+    <input id="atlas-search" type="text" placeholder="Filter atlas files…" />
+    <div id="atlas-grid" class="asset-grid"></div>
+  </aside>
+
+  <dialog id="bake-dialog">
+    <form method="dialog" class="dialog-body">
+      <h2>Bake modified .gfx</h2>
+      <pre id="bake-summary" class="summary">Preparing…</pre>
+      <div class="btn-row end">
+        <button id="bake-cancel" class="btn" value="cancel">Cancel</button>
+        <button id="bake-confirm" class="btn btn-amber" value="default">Bake</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="project-dialog">
+    <form method="dialog" class="dialog-body">
+      <h2>Project layout</h2>
+      <div class="row"><span>Name</span><input id="project-name" type="text" placeholder="hud_spy_ported" /></div>
+      <div class="row"><button id="project-save" class="btn">Save</button><button id="project-close" class="btn">Close</button></div>
+      <select id="project-list" size="8"></select>
+      <div class="btn-row">
+        <button id="project-load" class="btn">Load</button>
+        <button id="project-delete" class="btn">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

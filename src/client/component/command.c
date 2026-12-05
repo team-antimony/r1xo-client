@@ -8,7 +8,7 @@
 
 /* 2026.11.11 shipped with 32, fewer than it registers: the last five (cx_swapstyle, cx_movement, cx_operator,
  * cx_yawspeed, cx_pitchspeed) were dropped, and with cx_swapstyle the swap style and reload fix never installed. */
-#define MAX_COMMANDS 96
+#define MAX_COMMANDS 160 /* 2026-11-26: 96 overflowed once the join / host / browser commands were added (devmap, host, cx_god ... dropped) */
 
 static struct { const char *name; command_fn fn; } g_defs[MAX_COMMANDS];
 static int g_count;
@@ -21,7 +21,7 @@ void command_add(const char *name, command_fn fn)
         g_defs[g_count].fn = fn;
         g_count++;
     } else {
-        out("r1-mod: too many commands, %s not registered\n", name);
+        out(BRAND_LOG_PREFIX "too many commands, %s not registered\n", name);
     }
 }
 

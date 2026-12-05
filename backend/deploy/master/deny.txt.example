@@ -1,0 +1,7 @@
+# r1xo master server IP/CIDR denylist
+# One IPv4 address or CIDR block per line. Lines starting with # are ignored.
+# Reload live with: systemctl reload r1xo-master  (or wait up to 5 seconds for mtime auto-reload).
+#
+# Examples:
+# 198.51.100.42
+# 203.0.113.0/24

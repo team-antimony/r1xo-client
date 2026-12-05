@@ -27,6 +27,9 @@ class HandshakeTests(unittest.TestCase):
             with self.subTest(initial=initial.hex()), self.assertRaises(ValueError):
                 make_server_header(initial, server_id=bytes(8), nonce=bytes(8))
         header = make_server_header(P, server_id=bytes(8), nonce=bytes(8))
+        # the 3.19.26.22 client's opening header (last version 220) is answered the same way
+        self.assertEqual(header, make_server_header(P[:12] + bytes.fromhex('dc000000') + P[16:],
+                                                    server_id=bytes(8), nonce=bytes(8)))
         player = Profile('Test', 1, bytes(range(24)))
         lookup = lambda token: {'profile': player, 'expires': 200, 'iv_seed': 0, 'title_id': 1002}
         valid = bytes.fromhex('95000000ab82') + client_body() + bytes.fromhex('c9e0d96c734499b1')
@@ -130,3 +133,26 @@ class HandshakeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FallbackTests(unittest.TestCase):
+    """Ember Forge's platform answers for unhandled (service, task) pairs (codol-platform.exe sub_1400010F0)."""
+
+    def test_table(self):
+        from local_auth.lobby import fallback_reply
+        self.assertEqual(fallback_reply(10, 20), ('error', 1000))
+        for pair in ((3, 46), (3, 48), (3, 53), (6, 5), (8, 2), (9, 14), (29, 10), (68, 3), (71, 18), (80, 232)):
+            with self.subTest(pair=pair):
+                self.assertEqual(fallback_reply(*pair), ('empty', 0))
+        for pair in ((3, 47), (71, 4), (71, 12), (80, 71), (10, 21), (102, 1)):
+            with self.subTest(pair=pair):
+                self.assertEqual(fallback_reply(*pair), (None, 0))
+
+    def test_reply_bytes_match_the_platform(self):
+        from local_auth.frames import build_task_reply
+        # sub_140E3C090: u64 txn, u32 0, u8 task, u32 0 (bdByteBuffer tags 10, 8, 3, 8)
+        _, body = build_task_reply(5, transaction_id=7)
+        self.assertEqual(body, bytes([10]) + (7).to_bytes(8, 'little') + bytes([8, 0, 0, 0, 0, 3, 5, 8, 0, 0, 0, 0]))
+        # sub_140E3C1F0: u64 txn, u32 1000
+        _, body = build_task_reply(20, transaction_id=7, error=1000)
+        self.assertEqual(body, bytes([10]) + (7).to_bytes(8, 'little') + bytes([8]) + (1000).to_bytes(4, 'little'))

@@ -12,5 +12,8 @@
 #include <stdlib.h>
 
 #include "version.h"
+#include "brand.h"
+#include "compat.h"
+#include "r1cfg.h"
 
 #endif

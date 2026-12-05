@@ -2,8 +2,8 @@
  *
  * Same purpose as engine_map.h, for the second build r1-mod recognises. The addresses are those of the
  * client's unpacked code; the exe has no relocations, so they are also the runtime addresses (A() adds 0).
- * r1-mod uses only the command and dvar rows so far (game.c); the rest is reference for porting the other
- * components. This build names nothing in its messages (Com_Error takes numeric ids such as "897"), so the
+ * r1-mod uses the command and dvar rows (game.c) and the renderer and window rows (render.c, for the version
+ * banner and the overlay console); the rest is reference for porting the other components. This build names nothing in its messages (Com_Error takes numeric ids such as "897"), so the
  * map was made from structure: the command executor, the dvar registrars and their callers.
  *
  * Deliberately not here, as in engine_map.h: the Demonware transport, the file layer and the WinMain
@@ -76,5 +76,62 @@
 #define EA319_CL_CONNECT_TO_HOST    0x470360u
 #define EA319_CL_PARSE_GAMESTATE    0x473180u
 #define EA319_CL_CHECK_FOR_RESEND   0x5C05F0u
+#define EA319_HWND                  0x81AA758u /* main window: set by the window procedure 0x780860 on WM_CREATE,
+                                                  cleared on WM_DESTROY; compared with GetForegroundWindow 0x77AD80 */
+#define EA319_KEYCATCHERS           0x76446A8u /* int; bit 0 KEYCATCH_CONSOLE, 0x10/0x40 tested in CL_MouseMove 0x5B1490 */
+#define EA319_CONNSTATE             0x76446B0u /* keycatchers + 8 as in QA; 0 lobby, 1..8 connecting/loading, 9 primed, 10 in a match */
+
+/* --- renderer (Direct3D 9; Direct3DCreate9Ex when d3d9.dll has it, 0xBE6370) --- */
+#define EA319_DX_D3D                0x11C0E88u /* IDirect3D9(Ex) * */
+#define EA319_DX_DEVICE             0x11C0E8Cu /* IDirect3DDevice9(Ex) * (dx.device) */
+#define EA319_ENDFRAME_FN           0xBE07F0u  /* the frame's end: ... call 0xC1AE70, EndScene (vtable +0xA8) */
+#define EA319_ENDFRAME_SITE         0xBE08D5u  /* call EA319_ENDFRAME, right before EndScene (QA 0xA98795) */
+#define EA319_ENDFRAME              0xC1AE70u  /* cdecl (void *), result unused (QA 0xAD3DA0) */
+#define EA319_FRAME_SITE            0x47550Cu  /* end of the client's 2D pass 0x4754C0, main thread (QA 0x47010F) */
+#define EA319_FRAME_MARKER          0xBEC880u  /* queues render command 0x4001F (QA 0xAA7300) */
+#define EA319_DRAW_TEXT             0xBEB720u  /* R_AddCmdDrawText, cdecl, QA 0xAA61A0's arguments */
+#define EA319_DEV_FONT              0x1C1F6C8u /* font handle of "fonts/smallDevFont" (0x4547E3) */
+#define EA319_SCRPLACE              0x1C2B1A0u /* ScreenPlacement, as QA 0x1A32500 (read by the FPS graph 0x474922) */
+#define EA319_COLOR_WHITE           0xDA3288u  /* float[4] 1,1,1,1 */
+
+/* --- onboarding (UiCppOnboarding: first login, character, experience, controls, tutorial map) --- */
+#define EA319_ONBOARD_STEP          0x73DD30u  /* char __stdcall (step *, const char **next_event): one step's "needed?" test */
+#define EA319_ONBOARD_STEP_SITE1    0x73DCF7u  /* the two calls of EA319_ONBOARD_STEP in the step loop 0x73DCE0 */
+#define EA319_ONBOARD_STEP_SITE2    0x73DD09u
+#define EA319_IS_ONBOARD_COMPLETE   0x6B02A0u  /* cdecl char(void): flag onboard_complete or unlock un_mp_tutorial (QA 0x5C36F0) */
+#define EA319_CHAR_SELECTED         0x6BBD50u  /* cdecl char(void): flag onboard_character_selected */
+#define EA319_SET_NOTIFY_FLAG       0x6B01D0u  /* usercall eax = flag name; sets uiNotificationFlags row, only in profile state 0 or 2 */
+
+/* --- client game pointer (predicted playerState is at the start of cg) --- */
+#define EA319_CLIENT_TABLE    0x1C1D188u /* unsigned[8]: encoded cg pointers, indexed by EA319_CLIENT_SLOT */
+#define EA319_CLIENT_SLOT     0x82C3B58u /* unsigned: index into EA319_CLIENT_TABLE; valid 0..7 */
+#define EA319_CLIENT_XOR      0xFBB2C97Au /* cg = EA319_CLIENT_TABLE[slot] ^ EA319_CLIENT_XOR */
+
+/* --- accepted snapshot and playerState (cx_snap reads these; base = client + EA319_SNAP_BASE) --- */
+#define EA319_SNAP_BASE       12    /* the accepted snapshot starts here inside the client object */
+#define EA319_SNAP_PS_SIZE    0x1B8 /* 440 bytes: the accepted playerState */
+#define EA319_SNAP_HEADER_OFF 15228 /* 3807 * 4, counted from the snapshot base */
+#define EA319_SNAP_HEADER_DW  16    /* u32 words in the snapshot header */
+
+/* --- zone and resource loading state (cx_zone status) --- */
+#define EA319_ZONE_PENDING    0x239B11Cu /* u32: pending zone count, cleared before the batch loads */
+#define EA319_ZONE_LOADED     0x1E2ACF4u /* u32: tracked zone slots (includes in-flight) */
+#define EA319_ZONE_LIMIT      214        /* enqueue rejects past this */
+#define EA319_RES_QUEUE_A     0x1CD7F04u /* u32: resource work queue A count */
+#define EA319_RES_QUEUE_B     0x1CD9F0Cu /* u32: resource work queue B count */
+#define EA319_RES_QUEUE_LIMIT 2048       /* enqueue rejects past this, per queue */
+#define EA319_ZONE_EVENT_DONE 0x7886E60u /* u32 handle: resource queue done event */
+#define EA319_ZONE_EVENT_GATE 0x7886FB8u /* u32 handle: resource queue gate event */
+
+/* --- Direct3D 9 device state (cx_dx) --- */
+#define EA319_DX_LOST         0x11C0EE8u /* u8: device-lost flag */
+#define EA319_DX_EXTENDED     0x11C0E84u /* u8: extended-device byte */
+#define EA319_DX_PRESENTCLK   0x10BA280u /* u32: present clock */
+#define EA319_DX_GPUDONE      0x10BA304u /* u32: GPU completed */
+#define EA319_DX_GPUSUBMIT    0x10BA364u /* u32: GPU submitted */
+#define EA319_DX_ALLOCFAIL    0x10BA360u /* u8: allocation-failure byte */
+#define EA319_ARENA_LOW       0x8167ED4u /* u32: Scaleform arena low cursor */
+#define EA319_ARENA_UPPER     0x8168E78u /* u32: Scaleform arena upper frontier */
+#define EA319_SF_SEGMENTS     0xE68F30u  /* u32: Scaleform segment count; capacity 64 */
 
 #endif

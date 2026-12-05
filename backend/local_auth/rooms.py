@@ -57,14 +57,21 @@ def common_addr(ip, port, slots=6, nat_type=1):
     return bytes(address) + bytes([nat_type])
 
 
-def build_startgame_record(ip, port, session_id, security_key):
+# bdCommonAddr slot count per client build: QA 3.3.3.3 reads 6 (37 bytes); the 3.19.26.22 client reads 10 local
+# slots plus the public one (sub_B750B0) and takes the host only from a 67-byte address (sub_B95C50; anything else
+# ends its StartGame with "1102 2 <n>").
+QA_ADDR_SLOTS = 6
+RETAIL_319_ADDR_SLOTS = 11
+
+
+def build_startgame_record(ip, port, session_id, security_key, *, slots=QA_ADDR_SLOTS):
     """dwRoomMessageStartGame pointing the client at ip:port."""
     if len(session_id) != 8 or len(security_key) != 16:
         raise ValueError('StartGame needs an 8-byte session id and a 16-byte security key')
     writer = BitWriter()
     writer.bits(0, 1)
     writer.bits(STARTGAME_TYPE_ID, 8)
-    writer.blob(common_addr(ip, port))
+    writer.blob(common_addr(ip, port, slots=slots))
     writer.blob(session_id)
     writer.blob(security_key)
     return writer.out()

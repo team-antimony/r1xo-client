@@ -43,10 +43,10 @@ the client reads: `images\*.iwi`, `models\*` stream models, `sound\*`, `.cfg` fi
 fastfiles (rawfiles, string tables, weapon definitions) do not go through it, and the client has no `mod.ff`.
 
 **Steps.**
-1. Hook both calls of `sub_627D30` (0x62815F, 0x62821A): after the engine's paths, add `<mods_dir>\<mod>` through the
+1. Hook both calls of `sub_627D30` (0x62815F, 0x62821A): after the engine's paths, add `<mod_dir>\<mod>` through the
    engine's own `sub_627430`, so it has the highest priority. Do not use `fs_game` itself: IW4 also writes the
    player's config into the `fs_game` folder, and QA keeps its encrypted `players\config_mp.cfg` there.
-2. The mod is chosen by `client_mod=` in `r1-mod.ini` (next start) or `cx_clientmod <name>|off` (in the lobby:
+2. The mod is chosen by `mod_client=` in `r1xo.ini` (next start) or `cx_clientmod <name>|off` (in the lobby:
    `FS_Restart`, then `vid_restart`). The same folder can carry a GSC mod for `cx_mod`, so one `mods\<name>`
    holds a whole mod.
 3. Scaleform UI files: look in `mods\<mod>\ui\` before `<dll dir>\ui\`.
@@ -54,7 +54,7 @@ fastfiles (rawfiles, string tables, weapon definitions) do not go through it, an
    disconnects, loads it and rejoins; a missing folder is reported. Verified with a test mod.
 5. Later, needs zone tooling: a mod fastfile (QA-format zone writer) for rawfiles, tables and weapon definitions.
 
-**Done 2026-11-10 (steps 1-3).** `component/fsmod.c`; `client_mod=` and `cx_clientmod`. `exec` cannot be the test
+**Done 2026-11-10 (steps 1-3).** `component/fsmod.c`; `mod_client=` and `cx_clientmod`. `exec` cannot be the test
 (QA's `exec` reads rawfiles only), so the check opens files through the game's own `FS_FOpenFileRead`: `cx_fsfind`
 served a mod-only image and an overriding `$black.iwi` from the mod, `$white.iwi` still from `main`, and
 `cx_clientmod off` / `<name>` rebuilt the paths both ways in the lobby (`FS_Restart`, then `vid_restart`).
@@ -106,8 +106,7 @@ backwards instead was considered and dropped: it needs per-frame XAnim time cont
 
 **Done 2026-11-10, second pass: the real clips.** The 1.1.1.13 zones have the quick clips (checked with an offline
 probe: `viewmodel_cheytac_putaway_quick` 25 frames, `pullout_quick` 20) and they animate the same bones as QA's clips.
-r1-server's `tools\codol_xanim_export.c` writes them to `iw4_quick_xanims.bin` (`tools\data\make_quick_xanims.ps1`,
-42 clips) and the client rebuilds them at start. In a match with style 1 the Intervention's quick drop played the IW4
+r1-server's `tools\codol_xanim_export.c` writes them to `iw4_quick_xanims.bin` (42 clips) and the client rebuilds them at start. In a match with style 1 the Intervention's quick drop played the IW4
 clip and the user confirmed it looks right.
 
 Fixed the same day: the server sent its match variables only to spawned players (from `ClientEndFrame`), so after a
@@ -277,7 +276,7 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
   killcam, where it stayed 0 before.
 - *Playercard.* `setCardDisplaySlot( attacker, 7 )` is the server command `L <client> <slot>`; the QA client's case
   76 copies that client's card into slot 7, which its `HUD_PlayerCardView` state 3 (in a killcam, `sub_5D3E70`) shows.
-  r1-server's QA layer dropped `L` (`QA reliable drop -> yulia: L 1 7`); it passes now.
+  r1-server's QA layer dropped `L` (`QA reliable drop -> player: L 1 7`); it passes now.
 - *Colour.* The round end sets the grey `mpOutro` vision for everyone and the final killcam resets it per player with
   `N "<map>" 0`. QA's cases 78..82 are its five per-player vision slots `N O P Q R`, and only `P` passed, so the final
   killcam was black and white. All five pass now.
@@ -294,7 +293,7 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
   the name path differs. Find the overhead-name function and its team reference.
 - Smoothness: confirmed smooth by the player at their frame rate with `sv_fps 60` (2026-11-10). QA's `CL_AdjustTimeDelta` (0x4FA5B0) keeps the client clock 16 ms behind the
   newest snapshot, so at `sv_fps 20` (50 ms spacing) it extrapolates most of each interval and a replayed view steps;
-  the archive is recorded at `sv_fps` too. `run_native.ps1` defaults to `sv_fps 60`; measure the killcam view with
+  the archive is recorded at `sv_fps` too. `run_native.ps1` defaults to `sv_fps 30` (was 60; 18 players cost ~17 ms a frame to snapshot, over the 60 Hz budget); measure the killcam view with
   `cx_frametime` at each cap and, if it still steps, widen the client's interpolation delay as a match variable.
 - Grenade and explosive killcams (`killCamEntity` is sent now; not yet seen in a match), the look-at entity (137) and
   `killCamClientNum` (138).
@@ -311,10 +310,10 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
    - r1-server sends every chat line as a game message with the sender's name (`codol_qaChatMode` 1).
    - r1-mod replaces the room's two send functions (`component/chat.c`; `dwRoomImp` vftable slots 16 and 17): in a
      match the text goes to the game server as the engine's own `say "<text>"` / `say_team "<text>"`; outside a
-     match the lobby channel gets it as before. `chat_to_server=0` in `r1-mod.ini` turns it off; `cx_chat` reports,
+     match the lobby channel gets it as before. `chat_to_server=0` in `r1xo.ini` turns it off; `cx_chat` reports,
      `cx_chat test <text>` sends a line through the same function.
-   Verified live: `cx_chat test` arrived as `clientCommand: yulia : say "hello from the chat box path"` and was
-   broadcast as `yulia: hello from the chat box path`; a line typed in the in-game team chat box arrived as
+   Verified live: `cx_chat test` arrived as `clientCommand: player : say "hello from the chat box path"` and was
+   broadcast as `player: hello from the chat box path`; a line typed in the in-game team chat box arrived as
    `say_team "hi"`. Left: draw received chat in the QA chat box itself (it shows in the game message feed and in
    r1-mod's console).
 3. **XUID generation for playerdata.** *State 2026-11-10:* a player already has a persistent id. The local backend
@@ -328,7 +327,7 @@ watching a killcam, the killer's card was missing, and the final killcam stayed 
    `ufo <slot>` toggle it for one player without cheats for everyone, and `endgame` ends the match through the
    scripts' `forceEnd` (`_r1_admin.gsc`); `devmap <map>` was already there. r1-mod: `cx_devmap <map> [gametype]`,
    `cx_god`, `cx_noclip`, `cx_ufo` (yourself by default) and `cx_endgame` send them with the rcon password of
-   `r1-mod.ini`. Checked over rcon: each toggle answers `GAME_..._ON/OFF` for the slot, a missing or bad slot prints
+   `r1xo.ini`. Checked over rcon: each toggle answers `GAME_..._ON/OFF` for the slot, a missing or bad slot prints
    the usage, and `endgame` on a test server logged `r1 admin: endgame requested` and put players in the
    intermission. The r1-mod commands build; not yet used in a match.
 5. **IW4M-Admin compatibility** (https://github.com/RaidMax/IW4M-Admin). *Done and run live 2026-11-10* with

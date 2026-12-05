@@ -1,0 +1,361 @@
+{
+  "name": "frontend_room_options",
+  "title": "Frontend room options",
+  "movie": "codo",
+  "start": "lobby",
+  "description": "Lobby -> CreateRoomOptionsView popup. Simulates the AS3-built Match options list and the Weapon/Item ban tabs on top of the retail .gfx shell.",
+  "provenance": [
+    "DoABC: codo.views:CreateRoomOptionsView has POPUP_WIDTH, MIN_CONTENT_HEIGHT, TAB_CUSTOM_OPTIONS, TAB_WEAPON_BANS, TAB_ITEM_BANS, COMBO_BOX_LINK, ADVANCED_OPTION_TAB_LINKAGE.",
+    "DoABC: CreateRoomOptionsView header @SF_UI_ADVANCED_OPTIONS, tab label @SF_UI_GAME_OPTION_TAB_MATCH, buttons @SF_UI_WEAPON_BANS / @SF_UI_ITEM_BANS, @SF_UI_BAN_ALL / @SF_UI_UNBAN_ALL / @SF_UI_ITEM_BAN_COUNT.",
+    "DoABC: codo.component.lobby:LobbyAdvancedOptions exposes _primaryOptions, myAdvancedBtn, onAdvancedOptionsClicked, myComboBox0..2, singleOptionMode.",
+    "DoABC: codo.controllers:LobbyController exposes GET_ROOM_OPTIONS_ROW_INFO, SET_ROOM_OPTION_VALUE, LIST_SUPPORTED_OPTIONS, CHANGE_ROOM_OPTIONS and row keys modeTimeLimit..gameSpectateType.",
+    "gameLobbyView nodes: 0.79 myMapInfoPanel, 0.79.149 myAdvancedOptions, 0.79.137 myRestrictedItemsButton, 0.79.158 myMapSelectionButton.",
+    "INFERENCE: widget rects are normalized to the symbol content bounds. The tab bar, option rows and ban grids are created by AVM2 at runtime and have no character data in the .gfx, so their geometry and labels are a simulation layout, not parsed retail placement.",
+    "INFERENCE: option values/cycles and ban-cell names are representative; display strings come from localization keys and are resolved by the game, not by the workbench."
+  ],
+  "state": {
+    "isHost": true,
+    "tab": "match",
+    "options": {
+      "maxPlayer": 12,
+      "playerRespawnDelay": 5,
+      "healthRegen": "normal",
+      "killCam": true,
+      "spectating": "free",
+      "autoBalance": true,
+      "classRestriction": false,
+      "waveRespawnDelay": 5
+    },
+    "weaponBans": [],
+    "itemBans": [],
+    "commits": 0
+  },
+  "nodes": {
+    "lobby": {
+      "title": "Lobby",
+      "symbol": "gameLobbyView",
+      "overlay": "none",
+      "hint": "Retail gameLobbyView. myAdvancedOptions opens CreateRoomOptionsView (LobbyAdvancedOptions.myAdvancedBtn).",
+      "widgets": [
+        {
+          "id": "open_room_options",
+          "kind": "button",
+          "rect": [0.1426, 0.2881, 0.1193, 0.0238],
+          "label": "Advanced Options",
+          "provenance": "gameLobbyView 0.79.149 myAdvancedOptions; LobbyAdvancedOptions.onAdvancedOptionsClicked",
+          "actions": [
+            { "type": "goto", "node": "room_options" }
+          ]
+        }
+      ]
+    },
+    "room_options": {
+      "title": "Room options",
+      "symbol": "createRoomOptionsView",
+      "overlay": "panel",
+      "hint": "Real popup shell; tab bar, match rows and ban grids are simulated because AVM2 builds them at runtime.",
+      "widgets": [
+        {
+          "id": "tab_match",
+          "kind": "tab",
+          "rect": [0.02, 0.02, 0.30, 0.095],
+          "label": "@SF_UI_GAME_OPTION_TAB_MATCH",
+          "activeWhen": { "key": "tab", "eq": "match" },
+          "actions": [ { "type": "set", "key": "tab", "value": "match" } ]
+        },
+        {
+          "id": "tab_weapon_bans",
+          "kind": "tab",
+          "rect": [0.345, 0.02, 0.30, 0.095],
+          "label": "@SF_UI_WEAPON_BANS",
+          "activeWhen": { "key": "tab", "eq": "weapon" },
+          "actions": [ { "type": "set", "key": "tab", "value": "weapon" } ]
+        },
+        {
+          "id": "tab_item_bans",
+          "kind": "tab",
+          "rect": [0.67, 0.02, 0.30, 0.095],
+          "label": "@SF_UI_ITEM_BANS",
+          "activeWhen": { "key": "tab", "eq": "item" },
+          "actions": [ { "type": "set", "key": "tab", "value": "item" } ]
+        },
+        {
+          "id": "close",
+          "kind": "button",
+          "rect": [0.955, 0.01, 0.038, 0.07],
+          "label": "X",
+          "provenance": "CreateRoomOptionsView.myCloseButton / onCancelBtnClick",
+          "actions": [
+            { "type": "commit", "event": "change_room_options", "from": ["options", "weaponBans", "itemBans"] },
+            { "type": "back" }
+          ]
+        },
+
+        {
+          "id": "row_max_player",
+          "kind": "row",
+          "rect": [0.02, 0.160, 0.70, 0.078],
+          "label": "@SF_UI_GAME_OPTION_MAX_PLAYER",
+          "valueKey": "options.maxPlayer",
+          "when": { "key": "tab", "eq": "match" },
+          "enabledWhen": { "key": "isHost", "eq": true },
+          "disabledReason": "host only",
+          "actions": [ { "type": "cycle", "key": "options.maxPlayer", "values": [6, 12, 18] } ]
+        },
+        {
+          "id": "row_respawn_delay",
+          "kind": "row",
+          "rect": [0.02, 0.253, 0.70, 0.078],
+          "label": "@SF_UI_GAME_OPTION_RESPAWN_DELAY",
+          "valueKey": "options.playerRespawnDelay",
+          "when": { "key": "tab", "eq": "match" },
+          "enabledWhen": { "key": "isHost", "eq": true },
+          "disabledReason": "host only",
+          "actions": [ { "type": "cycle", "key": "options.playerRespawnDelay", "values": [3, 5, 10] } ]
+        },
+        {
+          "id": "row_health_regen",
+          "kind": "row",
+          "rect": [0.02, 0.346, 0.70, 0.078],
+          "label": "@SF_UI_GAME_OPTION_HEALTH_REGEN",
+          "valueKey": "options.healthRegen",
+          "when": { "key": "tab", "eq": "match" },
+          "enabledWhen": { "key": "isHost", "eq": true },
+          "disabledReason": "host only",
+          "actions": [ { "type": "cycle", "key": "options.healthRegen", "values": ["none", "slow", "normal", "fast"] } ]
+        },
+        {
+          "id": "row_kill_cam",
+          "kind": "row",
+          "rect": [0.02, 0.439, 0.70, 0.078],
+          "label": "@SF_UI_GAME_OPTION_KILL_CAM",
+          "valueKey": "options.killCam",
+          "when": { "key": "tab", "eq": "match" },
+          "enabledWhen": { "key": "isHost", "eq": true },
+          "disabledReason": "host only",
+          "actions": [ { "type": "toggle", "key": "options.killCam" } ]
+        },
+        {
+          "id": "row_spectating",
+          "kind": "row",
+          "rect": [0.02, 0.532, 0.70, 0.078],
+          "label": "@SF_UI_GAME_OPTION_SPECTATING",
+          "valueKey": "options.spectating",
+          "when": { "key": "tab", "eq": "match" },
+          "enabledWhen": { "key": "isHost", "eq": true },
+          "disabledReason": "host only",
+          "actions": [ { "type": "cycle", "key": "options.spectating", "values": ["free", "team", "off"] } ]
+        },
+        {
+          "id": "row_auto_balance",
+          "kind": "row",
+          "rect": [0.02, 0.625, 0.70, 0.078],
+          "label": "@SF_UI_GAME_OPTION_AUTO_BALANCE",
+          "valueKey": "options.autoBalance",
+          "when": { "key": "tab", "eq": "match" },
+          "enabledWhen": { "key": "isHost", "eq": true },
+          "disabledReason": "host only",
+          "actions": [ { "type": "toggle", "key": "options.autoBalance" } ]
+        },
+        {
+          "id": "row_class_restriction",
+          "kind": "row",
+          "rect": [0.02, 0.718, 0.70, 0.078],
+          "label": "@SF_UI_GAME_OPTION_CLASS_RESTRICTION",
+          "valueKey": "options.classRestriction",
+          "when": { "key": "tab", "eq": "match" },
+          "enabledWhen": { "key": "isHost", "eq": true },
+          "disabledReason": "host only",
+          "actions": [ { "type": "toggle", "key": "options.classRestriction" } ]
+        },
+        {
+          "id": "row_wave_respawn_delay",
+          "kind": "row",
+          "rect": [0.02, 0.811, 0.70, 0.078],
+          "label": "@SF_UI_GAME_OPTION_WAVE_RESPAWN_DELAY",
+          "valueKey": "options.waveRespawnDelay",
+          "when": { "key": "tab", "eq": "match" },
+          "enabledWhen": { "key": "isHost", "eq": true },
+          "disabledReason": "host only",
+          "actions": [ { "type": "cycle", "key": "options.waveRespawnDelay", "values": [3, 5, 10] } ]
+        },
+
+        {
+          "id": "weapon_ban_00", "kind": "cell", "rect": [0.02, 0.160, 0.145, 0.14], "label": "W01",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w0" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w0" } ]
+        },
+        {
+          "id": "weapon_ban_01", "kind": "cell", "rect": [0.175, 0.160, 0.145, 0.14], "label": "W02",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w1" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w1" } ]
+        },
+        {
+          "id": "weapon_ban_02", "kind": "cell", "rect": [0.330, 0.160, 0.145, 0.14], "label": "W03",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w2" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w2" } ]
+        },
+        {
+          "id": "weapon_ban_03", "kind": "cell", "rect": [0.485, 0.160, 0.145, 0.14], "label": "W04",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w3" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w3" } ]
+        },
+        {
+          "id": "weapon_ban_04", "kind": "cell", "rect": [0.02, 0.320, 0.145, 0.14], "label": "W05",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w4" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w4" } ]
+        },
+        {
+          "id": "weapon_ban_05", "kind": "cell", "rect": [0.175, 0.320, 0.145, 0.14], "label": "W06",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w5" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w5" } ]
+        },
+        {
+          "id": "weapon_ban_06", "kind": "cell", "rect": [0.330, 0.320, 0.145, 0.14], "label": "W07",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w6" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w6" } ]
+        },
+        {
+          "id": "weapon_ban_07", "kind": "cell", "rect": [0.485, 0.320, 0.145, 0.14], "label": "W08",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w7" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w7" } ]
+        },
+        {
+          "id": "weapon_ban_08", "kind": "cell", "rect": [0.02, 0.480, 0.145, 0.14], "label": "W09",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w8" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w8" } ]
+        },
+        {
+          "id": "weapon_ban_09", "kind": "cell", "rect": [0.175, 0.480, 0.145, 0.14], "label": "W10",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w9" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w9" } ]
+        },
+        {
+          "id": "weapon_ban_10", "kind": "cell", "rect": [0.330, 0.480, 0.145, 0.14], "label": "W11",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w10" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w10" } ]
+        },
+        {
+          "id": "weapon_ban_11", "kind": "cell", "rect": [0.485, 0.480, 0.145, 0.14], "label": "W12",
+          "when": { "key": "tab", "eq": "weapon" },
+          "activeWhen": { "key": "weaponBans", "contains": "w11" },
+          "actions": [ { "type": "toggleItem", "key": "weaponBans", "item": "w11" } ]
+        },
+        {
+          "id": "weapon_ban_all", "kind": "button", "rect": [0.02, 0.90, 0.17, 0.075], "label": "@SF_UI_BAN_ALL",
+          "when": { "key": "tab", "eq": "weapon" },
+          "actions": [ { "type": "banAll", "key": "weaponBans", "items": ["w0","w1","w2","w3","w4","w5","w6","w7","w8","w9","w10","w11"] } ]
+        },
+        {
+          "id": "weapon_unban_all", "kind": "button", "rect": [0.20, 0.90, 0.17, 0.075], "label": "@SF_UI_UNBAN_ALL",
+          "when": { "key": "tab", "eq": "weapon" },
+          "actions": [ { "type": "unbanAll", "key": "weaponBans" } ]
+        },
+        {
+          "id": "weapon_ban_count", "kind": "label", "rect": [0.40, 0.90, 0.25, 0.075], "label": "@SF_UI_ITEM_BAN_COUNT",
+          "countKey": "weaponBans",
+          "when": { "key": "tab", "eq": "weapon" }
+        },
+
+        {
+          "id": "item_ban_00", "kind": "cell", "rect": [0.02, 0.160, 0.145, 0.14], "label": "I01",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i0" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i0" } ]
+        },
+        {
+          "id": "item_ban_01", "kind": "cell", "rect": [0.175, 0.160, 0.145, 0.14], "label": "I02",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i1" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i1" } ]
+        },
+        {
+          "id": "item_ban_02", "kind": "cell", "rect": [0.330, 0.160, 0.145, 0.14], "label": "I03",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i2" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i2" } ]
+        },
+        {
+          "id": "item_ban_03", "kind": "cell", "rect": [0.485, 0.160, 0.145, 0.14], "label": "I04",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i3" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i3" } ]
+        },
+        {
+          "id": "item_ban_04", "kind": "cell", "rect": [0.02, 0.320, 0.145, 0.14], "label": "I05",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i4" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i4" } ]
+        },
+        {
+          "id": "item_ban_05", "kind": "cell", "rect": [0.175, 0.320, 0.145, 0.14], "label": "I06",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i5" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i5" } ]
+        },
+        {
+          "id": "item_ban_06", "kind": "cell", "rect": [0.330, 0.320, 0.145, 0.14], "label": "I07",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i6" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i6" } ]
+        },
+        {
+          "id": "item_ban_07", "kind": "cell", "rect": [0.485, 0.320, 0.145, 0.14], "label": "I08",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i7" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i7" } ]
+        },
+        {
+          "id": "item_ban_08", "kind": "cell", "rect": [0.02, 0.480, 0.145, 0.14], "label": "I09",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i8" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i8" } ]
+        },
+        {
+          "id": "item_ban_09", "kind": "cell", "rect": [0.175, 0.480, 0.145, 0.14], "label": "I10",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i9" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i9" } ]
+        },
+        {
+          "id": "item_ban_10", "kind": "cell", "rect": [0.330, 0.480, 0.145, 0.14], "label": "I11",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i10" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i10" } ]
+        },
+        {
+          "id": "item_ban_11", "kind": "cell", "rect": [0.485, 0.480, 0.145, 0.14], "label": "I12",
+          "when": { "key": "tab", "eq": "item" },
+          "activeWhen": { "key": "itemBans", "contains": "i11" },
+          "actions": [ { "type": "toggleItem", "key": "itemBans", "item": "i11" } ]
+        },
+        {
+          "id": "item_ban_all", "kind": "button", "rect": [0.02, 0.90, 0.17, 0.075], "label": "@SF_UI_BAN_ALL",
+          "when": { "key": "tab", "eq": "item" },
+          "actions": [ { "type": "banAll", "key": "itemBans", "items": ["i0","i1","i2","i3","i4","i5","i6","i7","i8","i9","i10","i11"] } ]
+        },
+        {
+          "id": "item_unban_all", "kind": "button", "rect": [0.20, 0.90, 0.17, 0.075], "label": "@SF_UI_UNBAN_ALL",
+          "when": { "key": "tab", "eq": "item" },
+          "actions": [ { "type": "unbanAll", "key": "itemBans" } ]
+        },
+        {
+          "id": "item_ban_count", "kind": "label", "rect": [0.40, 0.90, 0.25, 0.075], "label": "@SF_UI_ITEM_BAN_COUNT",
+          "countKey": "itemBans",
+          "when": { "key": "tab", "eq": "item" }
+        }
+      ]
+    }
+  }
+}

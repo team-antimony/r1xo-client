@@ -26,7 +26,7 @@ The client DLL reads `qa_playerdata.bin` and, from next to the DLL, `iw4_quick_x
 | `qa_weapon_times.tsv` | WeaponDef timings | `dumptimes.py` |
 | `qa_gun_bases.tsv` | composed gun bases | `qaguns.py` |
 | `qa_replicated_dvars.tsv` | replicated dvars (configstrings 24+ / 344+) | `repldvars.py --tsv` (join a match first) |
-| `iw4_quick_xanims.bin` | IW4's quick drop/raise clips from your 1.1.1.13 zones (42 clips), for `bg_weaponSwapStyle 1`; also copied next to the DLL, which reads it | `make_quick_xanims.ps1` (builds r1-server's `codol_xanim_export`) |
+| `iw4_quick_xanims.bin` | IW4's quick drop/raise clips from your 1.1.1.13 zones (42 clips), for `bg_weaponSwapStyle 1`; also copied next to the DLL, which reads it | r1-server's `codol_xanim_export` (not part of r1-mod) |
 | `qa_cs_types.bin` | the client's configstring type map (7058 bytes), which r1-server needs to build a gamestate | `dump_qa_cs_types.py` (join a match first) |
 | `qa_gametypes.tsv` | `mp/coGameTypesTable.csv` rows | a scratch script (not kept); `dump_stringtable.py mp/coGameTypesTable.csv` dumps the same rows as CSV |
 | `qa_parts.tsv` | weapon-part id -> name | `dump_qa_parts.py` (loadout screen loaded) |

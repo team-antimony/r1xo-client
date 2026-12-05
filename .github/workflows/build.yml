@@ -1,5 +1,5 @@
-# Build r1-mod.dll and r1-mod.exe (Release and Debug), run the backend tests, and package the Release build with
-# the backend. A tag v* (e.g. v2026.11.05) also makes a DRAFT release with the zip; a maintainer publishes it.
+# Build r1xo.dll and r1xo.exe (Release and Debug), run the backend tests, and package the Release build with
+# the backend. A tag v* (e.g. v1.0.0) also makes a DRAFT release with the zip; a maintainer publishes it.
 name: Build
 
 on:
@@ -11,8 +11,26 @@ permissions:
   contents: read
 
 jobs:
+  guidelines:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Commit and changelog guidelines
+        shell: bash
+        run: |
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          case "$BASE" in ''|0000000000000000000000000000000000000000) BASE="HEAD~1" ;; esac
+          if ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then BASE="HEAD~1"; fi
+          python3 tools/check_commit_style.py --range "$BASE..HEAD"
+
   build:
     runs-on: windows-2022
+    env:
+      # a vX.Y.Z tag is a release build (src/common/version.h drops the -dev/-ptb suffix)
+      R1_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
     strategy:
       matrix:
         configuration: [Release, Debug]
@@ -29,13 +47,17 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: r1-mod-${{ matrix.configuration }}
+          name: r1xo-${{ matrix.configuration }}
           path: |
-            build/bin/Win32/${{ matrix.configuration }}/r1-mod.dll
-            build/bin/Win32/${{ matrix.configuration }}/r1-mod.exe
+            build/bin/Win32/${{ matrix.configuration }}/r1xo.dll
+            build/bin/Win32/${{ matrix.configuration }}/r1xo.exe
 
       - uses: astral-sh/setup-uv@v3
         if: matrix.configuration == 'Release'
+
+      - name: Compatibility number
+        if: matrix.configuration == 'Release'
+        run: python tools/check_compat.py
 
       - name: Backend tests
         if: matrix.configuration == 'Release'
@@ -46,21 +68,32 @@ jobs:
         if: matrix.configuration == 'Release'
         shell: pwsh
         run: |
-          $out = 'dist/r1-mod'
-          New-Item -ItemType Directory -Force $out, "$out/tools" | Out-Null
-          Copy-Item build/bin/Win32/Release/r1-mod.dll, build/bin/Win32/Release/r1-mod.exe $out
+          $out = 'dist/r1xo'
+          $sym = 'dist/symbols'
+          New-Item -ItemType Directory -Force $out, "$out/tools", "$out/mods", $sym | Out-Null
+          Copy-Item build/bin/Win32/Release/r1xo.dll, build/bin/Win32/Release/r1xo.exe,
+                    build/bin/Win32/Release/r1-iips.dll, build/bin/Win32/Release/r1-version.dll $out
           Copy-Item README.md, LICENSE, NOTICE.md, CHANGELOG.md $out
+          Copy-Item -Recurse mods/r1dbg "$out/mods/r1dbg"
           Copy-Item -Recurse backend "$out/backend"
           Copy-Item -Recurse tools/data "$out/tools/data"
           Get-ChildItem $out -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
           Remove-Item -Recurse -Force "$out/backend/tests"
-          Compress-Archive -Path "$out/*" -DestinationPath dist/r1-mod.zip
+          Compress-Archive -Path "$out/*" -DestinationPath dist/r1xo.zip
+          foreach ($pdb in 'r1xo.pdb', 'r1-iips.pdb') {
+            if (Test-Path "build/bin/Win32/Release/$pdb") { Copy-Item "build/bin/Win32/Release/$pdb" $sym }
+          }
+          if (Get-ChildItem $sym -File) { Compress-Archive -Path "$sym/*" -DestinationPath dist/r1xo-symbols.zip }
+          $sums = foreach ($f in Get-ChildItem dist -File -Filter *.zip) {
+            '{0}  {1}' -f (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $f.Name
+          }
+          Set-Content dist/SHA256SUMS.txt -Value $sums -Encoding ASCII
 
       - uses: actions/upload-artifact@v4
         if: matrix.configuration == 'Release'
         with:
-          name: r1-mod-package
-          path: dist/r1-mod.zip
+          name: r1xo-package
+          path: dist/*
 
   release:
     needs: build
@@ -71,9 +104,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: r1-mod-package
+          name: r1xo-package
 
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          files: r1-mod.zip
+          generate_release_notes: true
+          files: |
+            r1xo.zip
+            r1xo-symbols.zip
+            SHA256SUMS.txt

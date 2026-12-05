@@ -3,7 +3,7 @@
 param([string]$Map = 'mp_crash_tropical', [string]$GameType = 'dm', [int]$Bots = 0, [switch]$BuildServer)
 $root = Split-Path (Split-Path $PSScriptRoot)
 $b = "$root\build\bin\Win32\Release"
-$game = (Select-String -Path "$b\r1-mod.ini" -Pattern '^game_dir=(.+)$' -ErrorAction SilentlyContinue | Select -First 1).Matches.Groups[1].Value
+$game = (Select-String -Path "$b\r1xo.ini" -Pattern '^game_dir=(.+)$' -ErrorAction SilentlyContinue | Select -First 1).Matches.Groups[1].Value
 
 # 1. client (only the 3.3.3.3 QA one; a 2.6.9.7 client has the same process name)
 Get-Process codoMP* -ErrorAction SilentlyContinue | Where-Object { $game -and $_.Path -like "$game\*" } | Stop-Process -Force
@@ -22,7 +22,7 @@ if ($BuildServer) { $serverArgs.Build = $true }
 
 # 4. launcher: starts the backend (nothing listens on 443 now), then the client
 Remove-Item "$b\r1-mod.log", "$b\r1-mod_in.txt" -ErrorAction SilentlyContinue
-$p = Start-Process "$b\r1-mod.exe" -ArgumentList '--no-wait','--skip-intro' -WorkingDirectory $b -WindowStyle Hidden `
+$p = Start-Process "$b\r1xo.exe" -ArgumentList '--no-wait','--skip-intro' -WorkingDirectory $b -WindowStyle Hidden `
     -RedirectStandardOutput "$b\launch.out" -RedirectStandardError "$b\launch.err" -PassThru
 $p.WaitForExit(120000) | Out-Null
 Get-Content "$b\launch.out"

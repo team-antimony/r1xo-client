@@ -34,6 +34,21 @@
 #define SD_RANKVERSION  4887
 #define SD_FLAGS_NEW    8291
 #define SD_FLAGS_COUNT  2048
+
+/* 3.19.26.22 keeps the same secure buffer (32,764 bytes, mp/playersecuredata.def) at profile object 0xE54BC48 + 70112
+ * (sub_512120 / sub_5120D0 with secure = 1), but its def has other offsets. They are found at run time: a marker is
+ * written through the engine's own property setter and the buffer diffed (probe_offsets_319, on the game thread).
+ * The wallet is the currency table 0xC8E4078: 11 entries of 32 bytes, {byte id, int balance, ...}; id 1 = COD points
+ * (codPoint), 2 = coins (moneyPoint). */
+#define EA319_PROFILE_OBJ   0xE54BC48u
+#define SD319_OFFSET        70112
+#define EA319_WALLET        0xC8E4078u
+#define WALLET_ENTRIES      11
+#define EA319_PROP_SET      0x50F120u /* usercall eax = path element count; (path, value text, buffer{ptr,size}, 0, secure) */
+static int o_rank = SD_RANK, o_experience = SD_EXPERIENCE, o_prestige = SD_PRESTIGE, o_rankversion = SD_RANKVERSION;
+static int o_flags_new = SD_FLAGS_NEW;
+static int g_is319;
+static volatile LONG g_offsets_ready_319, g_profile_ready_319;
 #define VA_ITEM_OWNED_TAIL 0x695C32u
 static const unsigned char g_tail_orig[9] = {0x83, 0xC9, 0xFF, 0x66, 0xC7, 0x40, 0x04, 0x01, 0x00};
 
@@ -62,6 +77,7 @@ static volatile LONG g_stats_on;
 static int g_level = 70, g_prestige = 0, g_flag_level = 100, g_experience = 0;
 static int g_weapon_xp = 121230; /* top of coWeaponPrimaryRankTable (level 30); above the secondary table's top */
 static int g_rank_version = -1, g_max_level = 70, g_max_prestige = 3;
+static int g_cp = -1, g_coins = -1; /* wallet balances (3.19); -1 leaves the balance alone */
 static short g_flag_index[SD_FLAGS_COUNT];
 static int g_flag_count = -1;
 static CRITICAL_SECTION g_lock;
@@ -77,7 +93,8 @@ static int g_all_flag_n;
 
 static unsigned char *sd_buf(void)
 {
-    return (unsigned char *)A(VA_PD_OBJECT) + SD_OFFSET;
+    return g_is319 ? (unsigned char *)A(EA319_PROFILE_OBJ) + SD319_OFFSET
+                   : (unsigned char *)A(VA_PD_OBJECT) + SD_OFFSET;
 }
 
 static int sd_read(const unsigned char *b, int off, int size)
@@ -229,7 +246,7 @@ static void stats_load_tables(void)
     }
     g_flag_count = n;
     g_tables_ready = 1;
-    out("r1-mod: stats tables: max level %d, prestige %d, rank version %d, %d gate flags\n", g_max_level,
+    out(BRAND_LOG_PREFIX "stats tables: max level %d, prestige %d, rank version %d, %d gate flags\n", g_max_level,
         g_max_prestige, g_rank_version, g_flag_count);
 }
 
@@ -244,7 +261,7 @@ static void resolve_overrides(void)
             continue; /* resolved, or reported as unknown (-2) */
         o->index = o->kind == OV_FLAG ? flag_lookup(o->key) : item_lookup(o->key);
         if (o->index < 0) {
-            out("r1-mod: stats: unknown %s '%s', override ignored\n", o->kind == OV_FLAG ? "flag" : "weapon",
+            out(BRAND_LOG_PREFIX "stats: unknown %s '%s', override ignored\n", o->kind == OV_FLAG ? "flag" : "weapon",
                 o->key);
             o->index = -2; /* reported once */
         }
@@ -260,6 +277,114 @@ static struct override *ov_find(int kind, const char *key, int index)
     return NULL;
 }
 
+/* ---- 3.19: wallet and field offsets ---- */
+static int wallet_put(int id, int value)
+{
+    unsigned char *e = (unsigned char *)A(EA319_WALLET), *free_entry = NULL;
+    int i;
+    if (value < 0)
+        return 0;
+    for (i = 0; i < WALLET_ENTRIES; i++, e += 32) {
+        if (e[0] == (unsigned char)id) {
+            if (*(int *)(e + 4) == value)
+                return 0;
+            *(int *)(e + 4) = value;
+            return 1;
+        }
+        if (!free_entry && e[0] == 0)
+            free_entry = e;
+    }
+    if (!free_entry)
+        return 0;
+    memset(free_entry, 0, 32);
+    free_entry[0] = (unsigned char)id;
+    *(int *)(free_entry + 4) = value;
+    return 1;
+}
+
+/* the engine's property setter, as sub_5118A0 calls it: eax = path elements, then path, value text, buffer
+ * {pointer, size}, 0, secure */
+static void prop_set_319(const char *const *path, int count, int value)
+{
+    struct { void *p; int size; } buf;
+    char text[32];
+    void *fn = (void *)A(EA319_PROP_SET);
+    _snprintf(text, sizeof text - 1, "%d", value);
+    text[sizeof text - 1] = 0;
+    buf.p = sd_buf();
+    buf.size = SD_SIZE;
+    __asm {
+        push 1
+        push 0
+        lea ecx, buf
+        push ecx
+        lea edx, text
+        push edx
+        push path
+        mov eax, count
+        call fn
+        add esp, 14h
+    }
+}
+
+/* the offset a property lives at: write a marker through the engine, see which bytes changed, put them back. The
+ * marker is small (1, else 2 when the field already holds 1) so no range check in the engine's setter can object. */
+static int probe_one_319(const char *name, const char *index, int *offset)
+{
+    unsigned char *b = sd_buf(), *copy = (unsigned char *)malloc(SD_SIZE);
+    const char *path[2];
+    int i, first = -1, marker;
+    if (!copy)
+        return 0;
+    memcpy(copy, b, SD_SIZE);
+    path[0] = name;
+    path[1] = index;
+    for (marker = 1; marker <= 2 && first < 0; marker++) {
+        prop_set_319(path, index ? 2 : 1, marker);
+        for (i = 0; i < SD_SIZE; i++)
+            if (b[i] != copy[i]) {
+                first = i;
+                break;
+            }
+        memcpy(b, copy, SD_SIZE);
+    }
+    free(copy);
+    if (first < 0)
+        return 0;
+    *offset = first;
+    return 1;
+}
+
+/* game thread (cx_stats319probe) */
+static void __cdecl cmd_probe_319(void)
+{
+    int ok = 1, f1 = 0, f2 = 0;
+    __try {
+        ok &= probe_one_319("rank", NULL, &o_rank);
+        ok &= probe_one_319("experience", NULL, &o_experience);
+        ok &= probe_one_319("prestige", NULL, &o_prestige);
+        ok &= probe_one_319("rankVersion", NULL, &o_rankversion);
+        ok &= probe_one_319("unlockFlagsNew", "1", &f1);
+        ok &= probe_one_319("unlockFlagsNew", "2", &f2);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out(BRAND_LOG_PREFIX "stats offset probe faulted\n");
+        ok = 0;
+    }
+    if (ok && f2 - f1 == 2)
+        o_flags_new = f1 - 2;
+    else
+        ok = 0;
+    if (ok) {
+        InterlockedExchange(&g_offsets_ready_319, 1);
+        out(BRAND_LOG_PREFIX "3.19 secure fields: rank +%d, experience +%d, prestige +%d, rankVersion +%d, unlockFlagsNew +%d\n",
+            o_rank, o_experience, o_prestige, o_rankversion, o_flags_new);
+    } else {
+        InterlockedExchange(&g_offsets_ready_319, -1);
+        out(BRAND_LOG_PREFIX "3.19 secure field offsets not found (rank %d, flags %d / %d); the stats overlay stays off\n",
+            o_rank, f1, f2);
+    }
+}
+
 /* one pass: write every wanted value, restore the rest. Returns values changed, -1 if the buffer is unreadable. */
 static int stats_apply(void)
 {
@@ -270,23 +395,27 @@ static int stats_apply(void)
     __try {
         unsigned char *b = sd_buf();
         if (g_stats_on) {
-            changed += sd_put(b, SD_RANK, 4, g_level);
+            changed += sd_put(b, o_rank, 4, g_level);
             if (g_experience >= 0)
-                changed += sd_put(b, SD_EXPERIENCE, 4, g_experience);
-            changed += sd_put(b, SD_PRESTIGE, 4, g_prestige);
+                changed += sd_put(b, o_experience, 4, g_experience);
+            changed += sd_put(b, o_prestige, 4, g_prestige);
             if (g_rank_version >= 0)
-                changed += sd_put(b, SD_RANKVERSION, 4, g_rank_version);
+                changed += sd_put(b, o_rankversion, 4, g_rank_version);
             for (i = 0; g_flag_level > 0 && i < g_flag_count; i++) {
-                int off = SD_FLAGS_NEW + 2 * g_flag_index[i];
+                int off = o_flags_new + 2 * g_flag_index[i];
                 struct saved *s = saved_find(off);
                 int base = s ? s->orig : sd_read(b, off, 2);
                 if (base < g_flag_level) /* raise only: a flag already higher keeps its value */
                     changed += sd_put(b, off, 2, g_flag_level);
             }
+            if (g_is319) {
+                changed += wallet_put(1, g_cp);
+                changed += wallet_put(2, g_coins);
+            }
             for (i = 0; i < g_ov_n; i++) {
                 const struct override *o = &g_ov[i];
                 if (o->kind == OV_FLAG && o->index > 0)
-                    changed += sd_put(b, SD_FLAGS_NEW + 2 * o->index, 2, o->value);
+                    changed += sd_put(b, o_flags_new + 2 * o->index, 2, o->value);
                 else if (o->kind == OV_RAW)
                     changed += sd_put(b, o->index, o->size, o->value);
             }
@@ -377,6 +506,10 @@ static int stats_set(const char *key, int v)
         g_weapon_xp = v < 0 ? 0 : v;
     else if (!strcmp(key, "xp"))
         g_experience = v < -1 ? -1 : v;
+    else if (!strcmp(key, "cp"))
+        g_cp = v < -1 ? -1 : v;
+    else if (!strcmp(key, "coins"))
+        g_coins = v < -1 ? -1 : v;
     else if (!strcmp(key, "enabled"))
         g_stats_on = v != 0;
     else
@@ -456,8 +589,8 @@ static void stats_write_config(void)
     if (!f)
         return;
     EnterCriticalSection(&g_lock);
-    fprintf(f, "enabled %d\nlevel %d\nprestige %d\nxp %d\nflags %d\nweaponxp %d\n", (int)g_stats_on, g_level,
-            g_prestige, g_experience, g_flag_level, g_weapon_xp);
+    fprintf(f, "enabled %d\nlevel %d\nprestige %d\nxp %d\nflags %d\nweaponxp %d\ncp %d\ncoins %d\n",
+            (int)g_stats_on, g_level, g_prestige, g_experience, g_flag_level, g_weapon_xp, g_cp, g_coins);
     for (i = 0; i < g_ov_n; i++) {
         const struct override *o = &g_ov[i];
         if (o->kind == OV_FLAG)
@@ -475,32 +608,54 @@ void stats_startup(void)
 {
     char noun[MAX_PATH];
     InitializeCriticalSection(&g_lock);
+    g_is319 = g_engine && g_engine->build == BUILD_RETAIL_319;
     _snprintf(noun, sizeof noun, "%sr1-mod_nostats.txt", g_dir);
     if (GetFileAttributesA(noun) == INVALID_FILE_ATTRIBUTES) {
         g_stats_on = 1;
         stats_read_config();
-        if (g_stats_on && !set_weapon_xp_patch(1))
-            out("r1-mod: item info tail not recognised, weapon levels not raised\n");
+        if (g_stats_on && !g_is319 && !set_weapon_xp_patch(1))
+            out(BRAND_LOG_PREFIX "item info tail not recognised, weapon levels not raised\n");
     }
+}
+
+void stats_profile_ready_319(void)
+{
+    InterlockedExchange(&g_profile_ready_319, 1);
 }
 
 DWORD WINAPI stats_thread(LPVOID unused)
 {
     int i, first = 1;
     (void)unused;
-    for (i = 0; i < 480 && dw_live_state() != 2; i++)
-        Sleep(250);
-    Sleep(2000);
+    /* The lobby header asks for the level once, when it is built (Scaleform GetPlayerLevel -> 0x590720, the secure
+     * "rank"), right after the profile arrives. Waiting 2 s after Demonware came up and then applying every 2 s let
+     * it read the profile's own rank first: the header showed level 1 "Recruit" while everything else had 70
+     * (2026-11-11). So the overlay goes in as soon as the profile is there, and is checked every 100 ms for the
+     * first 20 s, when the profile can still be replaced by a download, then every 2 s. */
+    if (g_is319) {
+        /* the profile is writable once the onboarding step machine has run (onboarding.c); the offsets are probed
+         * on the game thread */
+        for (i = 0; i < 2400 && !g_profile_ready_319; i++)
+            Sleep(50);
+        Cbuf_AddText("cx_stats319probe\n");
+        for (i = 0; i < 400 && !g_offsets_ready_319; i++)
+            Sleep(50);
+        if (g_offsets_ready_319 <= 0)
+            return 0;
+    } else {
+        for (i = 0; i < 2400 && dw_live_state() != 2; i++)
+            Sleep(50);
+    }
     stats_load_tables();
     stats_read_config(); /* again, now that the table limits are known */
-    for (;;) {
+    for (i = 0;; i++) {
         int n = stats_apply();
         if (n > 0 && g_stats_on)
-            out("r1-mod: stats %s (level %d, prestige %d, flags >= %d, %d overrides, %d values)\n",
+            out(BRAND_LOG_PREFIX "stats %s (level %d, prestige %d, flags >= %d, %d overrides, %d values)\n",
                 first ? "applied" : "re-applied", g_level, g_prestige, g_flag_level, g_ov_n, n);
         if (n >= 0)
             first = 0;
-        Sleep(2000);
+        Sleep(i < 200 ? 100 : 2000);
     }
 }
 
@@ -544,7 +699,7 @@ static void find_flags(const char *text)
         _strlwr(name);
         if (idx <= 0 || idx >= SD_FLAGS_COUNT || !strstr(name, lower))
             continue;
-        show_value(table_cell(t, r, 0), SD_FLAGS_NEW + 2 * idx, 2);
+        show_value(table_cell(t, r, 0), o_flags_new + 2 * idx, 2);
         shown++;
     }
     out("%d flag(s)%s\n", shown, shown == 200 ? " (first 200)" : "");
@@ -601,7 +756,7 @@ static void __cdecl cmd_cx_stats(void)
             if (idx < 0)
                 out("cx_stats: unknown flag '%s'\n", Cmd_Argv(3));
             else
-                show_value(Cmd_Argv(3), SD_FLAGS_NEW + 2 * idx, 2);
+                show_value(Cmd_Argv(3), o_flags_new + 2 * idx, 2);
         } else if (argc >= 5 && !strcmp(Cmd_Argv(2), "raw")) {
             int off = atoi(Cmd_Argv(3)), size = atoi(Cmd_Argv(4));
             if (off < 0 || (size != 1 && size != 2 && size != 4) || off + size > SD_SIZE)
@@ -610,9 +765,9 @@ static void __cdecl cmd_cx_stats(void)
                 show_value(Cmd_Argv(3), off, size);
         } else {
             print_status();
-            show_value("rank", SD_RANK, 4);
-            show_value("experience", SD_EXPERIENCE, 4);
-            show_value("prestige", SD_PRESTIGE, 4);
+            show_value("rank", o_rank, 4);
+            show_value("experience", o_experience, 4);
+            show_value("prestige", o_prestige, 4);
         }
         return;
     }
@@ -684,6 +839,9 @@ void stats_get_view(struct stats_view *v)
     v->overrides = g_ov_n;
     v->replaced = g_saved_n;
     v->tables = (int)g_tables_ready;
+    v->cp = g_cp;
+    v->coins = g_coins;
+    v->has_wallet = g_is319;
 }
 
 /* unlock flags whose name contains text (case-insensitive), up to max: live value, the profile's own value when
@@ -697,7 +855,7 @@ int stats_find_flags(const char *text, struct stats_flag_row *rows, int max)
     _strlwr(lower);
     for (i = 0; i < g_all_flag_n && n < max; i++) {
         struct saved *sv;
-        int off = SD_FLAGS_NEW + 2 * g_all_flags[i].index, j;
+        int off = o_flags_new + 2 * g_all_flags[i].index, j;
         strcpy(name, g_all_flags[i].name);
         _strlwr(name);
         if (lower[0] && !strstr(name, lower))
@@ -722,5 +880,7 @@ int stats_find_flags(const char *text, struct stats_flag_row *rows, int max)
 
 void stats_register(void)
 {
+    if (g_is319)
+        command_add("cx_stats319probe", cmd_probe_319);
     command_add("cx_stats", cmd_cx_stats);
 }

@@ -1,0 +1,12 @@
+/* Embedded application icon + branding assets + fallback copies of the optional launcher skin BMPs.
+ * Loose files beside the exe take precedence when present. */
+
+1 ICON "../../branding/r1xo/r1xo-icon.ico"
+
+R1XO_SPLASH_BMP      RCDATA "../../branding/r1xo/splash.bmp"
+R1XO_LOGO_BMP        RCDATA "../../branding/r1xo/logo.bmp"
+
+SKIN_ANON_AVATAR     RCDATA "../../assets/launcher/anon/avatar.bmp"
+SKIN_ANON_CHAR_SIT   RCDATA "../../assets/launcher/anon/char_sit.bmp"
+SKIN_ANON_CHAR_BUST  RCDATA "../../assets/launcher/anon/char_bust.bmp"
+SKIN_ANON_CHAR_POINT RCDATA "../../assets/launcher/anon/char_point.bmp"

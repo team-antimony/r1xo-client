@@ -1,0 +1,27 @@
+{
+  "name": "mw2019",
+  "title": "MW2019-inspired frontend theme",
+  "values": {
+    "theme": 6,
+    "accent": "#E8A838",
+    "panel": "#0E1217",
+    "panelHover": "#1A222C",
+    "header": "#0B0E12",
+    "border": "#2A323B",
+    "text": "#F2F4F7",
+    "muted": "#8C95A3",
+    "alpha": 0.86,
+    "headerH": 68,
+    "footerH": 50,
+    "bladeX": 86,
+    "bladeY": 129,
+    "bladeW": 480,
+    "rowH": 72,
+    "rowGap": 14,
+    "titleSize": 32,
+    "rowLabelSize": 20,
+    "rowSubSize": 12,
+    "footerSize": 13
+  },
+  "notes": "Blade sits on the 43px grid: x=86 (2 cells), y=129 (3 cells), row stride 86px (rowH 72 + gap 14) = 2 cells. Rows widened to 480 for longer localized labels and larger title/label type."
+}

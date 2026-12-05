@@ -24,7 +24,9 @@ DWORD WINAPI timescale_guard(LPVOID unused)
         turn_speed_keep();
         movement_keep();
         weapon_anims_keep();
+        localize_keep();
         fsmod_keep();
+        wintitle_keep();
         volatile float *p = (volatile float *)A(VA_TIMESCALE);
         unsigned dvar = *(volatile unsigned *)A(VA_TIMESCALE_DVAR);
         float v = *p;
@@ -35,9 +37,26 @@ DWORD WINAPI timescale_guard(LPVOID unused)
             float f = *dv;
             if (!(f >= 0.05f && f <= 4.0f)) {
                 *dv = 1.0f;
-                out("r1-mod: timescale dvar 1867 was %g, reset to 1\n", (double)f);
+                out(BRAND_LOG_PREFIX "timescale dvar 1867 was %g, reset to 1\n", (double)f);
             }
         }
+        Sleep(50);
+    }
+}
+
+/* 3.19.26.22: the QA time scale addresses do not apply; only the kept frame rate cap and turn speeds, the
+ * movement dvars' lobby reset and the English text's re-apply run here, every 50 ms */
+DWORD WINAPI keep_thread_319(LPVOID unused)
+{
+    (void)unused;
+    for (;;) {
+        fps_keep();
+        turn_speed_keep();
+        movement_keep();
+        legacy_anims_keep();
+        localize_keep();
+        fsmod_keep();
+        wintitle_keep();
         Sleep(50);
     }
 }

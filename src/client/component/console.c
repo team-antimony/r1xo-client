@@ -3,6 +3,7 @@
  * (stdin), from r1-mod_in.txt next to the DLL (only lines appended while the game runs) and from the overlay. */
 #include "std_include.h"
 #include <intrin.h>
+#include <limits.h>
 #include "game/game.h"
 #include "utils/hook.h"
 #include "utils/memory.h"
@@ -10,50 +11,310 @@
 #include "component/overlay.h"
 
 static FILE *g_log;
-static CRITICAL_SECTION g_out;
+/* set once console_open_log has opened r1-mod.log and started the writer. Lines from before that (DllMain-time
+ * installers such as fsmod_install_319's usermaps scan) wait in the queue: the queue's lock is an SRWLOCK, which needs no
+ * initialisation, so out() is safe at any time. */
+static volatile LONG g_out_ready;
+
+/* ---- the log queue ----
+ * out() formats the line, hands it to the overlay console (memory only) and copies it into a byte ring; it never
+ * touches a file or the console window. The writer thread takes what is queued every LOG_TICK_MS and writes it to
+ * r1-mod.log and the console window, one fflush per batch. Writing in the caller used to cost every thread that logs a
+ * file flush plus a console write (milliseconds when conhost is busy), on the game thread too.
+ * When the ring is full a line is dropped and counted (cx_logstats); the writer notes how many when it catches up.
+ * log_flush() writes everything queued on the calling thread at once: Com_Error, Sys_Error, __invoke_watson and the
+ * crash filter call it, so a crash still leaves the last lines in the file. */
+#define LOGQ_SIZE (1u << 20) /* bytes, a power of two */
+#define LOG_TICK_MS 100
+static char g_q[LOGQ_SIZE];
+static unsigned g_q_head, g_q_tail; /* byte counters; used = head - tail */
+static SRWLOCK g_q_lock = SRWLOCK_INIT;
+static CRITICAL_SECTION g_io; /* one writer at a time (writer thread or log_flush); never taken by out() */
+static volatile LONG g_io_ready, g_writer_paused;
+static char g_io_buf[64 * 1024];
+
+/* cx_logstats */
+static volatile LONG g_log_lines, g_log_written, g_log_dropped, g_log_drop_noted;
+static volatile LONGLONG g_log_max_ticks, g_write_max_ticks;
+
+static void note_max(volatile LONGLONG *slot, LONGLONG ticks)
+{
+    LONGLONG prev = *slot;
+    while (ticks > prev) {
+        LONGLONG seen = InterlockedCompareExchange64(slot, ticks, prev);
+        if (seen == prev)
+            break;
+        prev = seen;
+    }
+}
+
+static double ticks_ms(LONGLONG t)
+{
+    static LONGLONG f;
+    if (!f) {
+        LARGE_INTEGER q;
+        QueryPerformanceFrequency(&q);
+        f = q.QuadPart;
+    }
+    return (double)t * 1000.0 / (double)f;
+}
+
+static void enqueue(const char *s, size_t n)
+{
+    unsigned head, off, first;
+    AcquireSRWLockExclusive(&g_q_lock);
+    if (n > LOGQ_SIZE - (g_q_head - g_q_tail)) {
+        ReleaseSRWLockExclusive(&g_q_lock);
+        InterlockedIncrement(&g_log_dropped);
+        return;
+    }
+    head = g_q_head;
+    off = head & (LOGQ_SIZE - 1);
+    first = (unsigned)n < LOGQ_SIZE - off ? (unsigned)n : LOGQ_SIZE - off;
+    memcpy(g_q + off, s, first);
+    memcpy(g_q, s + first, n - first);
+    g_q_head = head + (unsigned)n;
+    ReleaseSRWLockExclusive(&g_q_lock);
+    InterlockedIncrement(&g_log_lines);
+}
+
+/* everything queued to r1-mod.log and the console window; the caller holds g_io */
+static void drain_locked(int nonblock)
+{
+    int wrote = 0;
+    LONG dropped;
+    for (;;) {
+        unsigned tail, used, off, n, first, i;
+        LARGE_INTEGER t0, t1;
+        if (nonblock) {
+            if (!TryAcquireSRWLockExclusive(&g_q_lock))
+                break;
+        } else {
+            AcquireSRWLockExclusive(&g_q_lock);
+        }
+        tail = g_q_tail;
+        used = g_q_head - tail;
+        n = used < sizeof g_io_buf ? used : (unsigned)sizeof g_io_buf;
+        off = tail & (LOGQ_SIZE - 1);
+        first = n < LOGQ_SIZE - off ? n : LOGQ_SIZE - off;
+        memcpy(g_io_buf, g_q + off, first);
+        memcpy(g_io_buf + first, g_q, n - first);
+        g_q_tail = tail + n;
+        ReleaseSRWLockExclusive(&g_q_lock);
+        if (!n)
+            break;
+        QueryPerformanceCounter(&t0);
+        if (g_log)
+            fwrite(g_io_buf, 1, n, g_log);
+        fwrite(g_io_buf, 1, n, stdout);
+        QueryPerformanceCounter(&t1);
+        note_max(&g_write_max_ticks, t1.QuadPart - t0.QuadPart);
+        for (i = 0; i < n; i++)
+            if (g_io_buf[i] == '\n')
+                InterlockedIncrement(&g_log_written);
+        wrote = 1;
+    }
+    dropped = g_log_dropped;
+    if (dropped != g_log_drop_noted) {
+        char note[96];
+        int len = _snprintf(note, sizeof note - 1, BRAND_LOG_PREFIX "%ld log line(s) dropped (the log queue was full)\n",
+                            (long)(dropped - g_log_drop_noted));
+        g_log_drop_noted = dropped;
+        if (len > 0) {
+            if (g_log)
+                fwrite(note, 1, (size_t)len, g_log);
+            fwrite(note, 1, (size_t)len, stdout);
+            wrote = 1;
+        }
+    }
+    if (wrote) {
+        LARGE_INTEGER t0, t1;
+        QueryPerformanceCounter(&t0);
+        if (g_log)
+            fflush(g_log);
+        fflush(stdout);
+        QueryPerformanceCounter(&t1);
+        note_max(&g_write_max_ticks, t1.QuadPart - t0.QuadPart);
+    }
+}
+
+/* Writes what is queued now, on this thread. Waits at most ~1 s for the writer thread: a crash while the writer is
+ * stuck (a console in selection mode) must not hang the crash path. */
+void log_flush(void)
+{
+    int i;
+    if (!g_io_ready)
+        return;
+    for (i = 0; i < 1000; i++) {
+        if (TryEnterCriticalSection(&g_io)) {
+            drain_locked(0);
+            LeaveCriticalSection(&g_io);
+            return;
+        }
+        Sleep(1);
+    }
+}
+
+static DWORD WINAPI log_writer_thread(LPVOID unused)
+{
+    (void)unused;
+    for (;;) {
+        Sleep(LOG_TICK_MS);
+        if (g_writer_paused)
+            continue;
+        EnterCriticalSection(&g_io);
+        drain_locked(0);
+        LeaveCriticalSection(&g_io);
+    }
+}
+
+static void log_at_exit(void)
+{
+    if (!g_io_ready)
+        return;
+    /* Non-blocking: ExitProcess kills worker threads before DLL_PROCESS_DETACH atexit runs */
+    if (TryEnterCriticalSection(&g_io)) {
+        drain_locked(1);
+        LeaveCriticalSection(&g_io);
+    }
+}
 
 void out(const char *fmt, ...)
 {
     char buf[2048];
     va_list ap;
+    int n;
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
     va_start(ap, fmt);
-    _vsnprintf(buf, sizeof buf - 1, fmt, ap);
+    n = _vsnprintf(buf, sizeof buf - 1, fmt, ap);
     va_end(ap);
     buf[sizeof buf - 1] = 0;
-    EnterCriticalSection(&g_out);
-    if (g_log) {
-        fputs(buf, g_log);
-        fflush(g_log);
+    if (n < 0 || n > (int)sizeof buf - 1)
+        n = (int)strlen(buf);
+    if (g_out_ready)
+        overlay_print(buf);
+    enqueue(buf, (size_t)n);
+    QueryPerformanceCounter(&t1);
+    note_max(&g_log_max_ticks, t1.QuadPart - t0.QuadPart);
+}
+
+static void __cdecl cmd_cx_logflush(void)
+{
+    log_flush();
+    out("cx_logflush: done\n");
+    log_flush();
+}
+
+/* cx_logstats [reset]: lines given to out(), the longest a caller spent in out(), the longest single file/console write
+ * of the writer, lines waiting, lines dropped */
+static void __cdecl cmd_cx_logstats(void)
+{
+    LONG lines = g_log_lines, written = g_log_written;
+    out("cx_logstats: %ld lines, caller longest %.3f ms, write longest %.3f ms, queued %ld, dropped %ld "
+        "(written %ld, writer every %d ms%s)\n",
+        (long)lines, ticks_ms(g_log_max_ticks), ticks_ms(g_write_max_ticks), (long)(lines > written ? lines - written : 0),
+        (long)g_log_dropped, (long)written, LOG_TICK_MS, g_writer_paused ? ", PAUSED" : "");
+    if (Cmd_Argc() >= 2 && !_stricmp(Cmd_Argv(1), "reset")) {
+        InterlockedExchange64(&g_log_max_ticks, 0);
+        InterlockedExchange64(&g_write_max_ticks, 0);
     }
-    LeaveCriticalSection(&g_out);
-    overlay_print(buf);
-    /* outside g_out: a console paused in selection mode ("Select r1-mod") blocks every write,
-     * which used to hold g_out and stall every thread that logs, timescale_guard included */
-    fputs(buf, stdout);
-    fflush(stdout);
+}
+
+/* cx_logtest <lines> [error]: <lines> numbered lines; with "error" the writer thread is paused first and Com_Error
+ * (ERR_DROP) follows, whose hook flushes the log and then ends the process at once (TerminateProcess): r1-mod.log must
+ * still end with every numbered line. A test of the error-path flush for the benchmark scripts. */
+static volatile LONG g_logtest_kill;
+
+int log_error_test_armed(void)
+{
+    return g_logtest_kill != 0;
+}
+
+static void __cdecl cmd_cx_logtest(void)
+{
+    int n = Cmd_Argc() >= 2 ? atoi(Cmd_Argv(1)) : 100, i, err = Cmd_Argc() >= 3 && !_stricmp(Cmd_Argv(2), "error");
+    if (n < 1)
+        n = 1;
+    if (n > 100000)
+        n = 100000;
+    if (err) {
+        if (g_engine->build != BUILD_RETAIL_319) {
+            out("cx_logtest error: 3.19 only (the Com_Error hook)\n");
+            return;
+        }
+        log_flush();
+        InterlockedExchange(&g_writer_paused, 1);
+    }
+    for (i = 1; i <= n; i++)
+        out("cx_logtest line %d/%d\n", i, n);
+    if (err) {
+        out("cx_logtest: calling Com_Error; the process ends right after its log flush\n");
+        InterlockedExchange(&g_logtest_kill, 1);
+        ((void(__cdecl *)(int, const char *, ...))A(EA319_COM_ERROR))(2, "cx_logtest");
+    }
+}
+
+void r1_home_dir(char *out, size_t size)
+{
+    char *slash;
+    DWORD n = GetEnvironmentVariableA("R1MOD_HOME", out, (DWORD)size);
+    if (n > 0 && n < size - 1) {
+        if (out[n - 1] != '\\')
+            strcat(out, "\\");
+        return;
+    }
+    GetModuleFileNameA(g_self, out, (DWORD)size);
+    slash = strrchr(out, '\\');
+    if (slash)
+        slash[1] = 0;
 }
 
 /* g_dir, r1-mod.log and the output lock; first thing main_thread does */
 void console_open_log(void)
 {
-    char path[MAX_PATH];
-    GetModuleFileNameA(g_self, g_dir, sizeof g_dir);
-    {
-        char *slash = strrchr(g_dir, '\\');
-        if (slash)
-            slash[1] = 0;
-    }
+    char path[MAX_PATH], oldpath[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    HANDLE th;
+    r1_home_dir(g_dir, sizeof g_dir);
+    r1cfg_migrate();
     _snprintf(path, sizeof path, "%sr1-mod.log", g_dir);
+    path[sizeof path - 1] = 0;
+    if (GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) {
+        ULONGLONG sz = ((ULONGLONG)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
+        if (sz >= 16ull * 1024ull * 1024ull) {
+            _snprintf(oldpath, sizeof oldpath, "%sr1-mod.log.old", g_dir);
+            oldpath[sizeof oldpath - 1] = 0;
+            MoveFileExA(path, oldpath, MOVEFILE_REPLACE_EXISTING);
+        }
+    }
     g_log = fopen(path, "ab");
-    InitializeCriticalSection(&g_out);
+    InitializeCriticalSection(&g_io);
+    InterlockedExchange(&g_io_ready, 1);
+    InterlockedExchange(&g_out_ready, 1);
+    atexit(log_at_exit);
+    th = CreateThread(NULL, 0, log_writer_thread, NULL, 0, NULL);
+    if (th)
+        CloseHandle(th);
 }
 
 void console_open_window(void)
 {
+    char ini[MAX_PATH], env[8] = "";
     AllocConsole();
-    SetConsoleTitleA("r1-mod " R1_VERSION);
+    /* background=1 (automated tests) or R1MOD_BACKGROUND=1: the window is not shown; r1-mod.log has the same text */
+    r1cfg_ini_path(ini, sizeof ini);
+    ini[sizeof ini - 1] = 0;
+    GetEnvironmentVariableA("R1MOD_BACKGROUND", env, sizeof env);
+    if (r1cfg_int(ini, "background", 0) || env[0] == '1')
+        ShowWindow(GetConsoleWindow(), SW_HIDE);
+    SetConsoleTitleA(BRAND_NAME " " R1_VERSION_LONG);
+    if (g_io_ready)
+        EnterCriticalSection(&g_io);
     freopen("CONOUT$", "w", stdout);
     freopen("CONIN$", "r", stdin);
+    if (g_io_ready)
+        LeaveCriticalSection(&g_io);
     {
         /* no QuickEdit: a stray click put the console in selection mode, which blocks output */
         HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
@@ -63,28 +324,119 @@ void console_open_window(void)
     }
 }
 
-/* name and "value (type)" of a dvar; 0 if it cannot be read */
-static int format_dvar(unsigned char *d, char *nm, size_t nn, char *val, size_t vn)
+/* ---- a dvar's type, value, default and accepted values ----
+ * Layout (both builds, IW4's): name +0x00, type +0x08, current +0x0C, reset +0x2C (16 bytes each), domain +0x3C:
+ * int min/max and float min/max at +0x3C/+0x40, an enum's option count at +0x3C and its option names at +0x40
+ * (Dvar_RegisterEnum 3.19 0x770CB0 passes them in that order). Types: 0 bool, 1 float, 2-4 vec2-vec4, 5 int,
+ * 6 enum, 7 string, 8 color (4 bytes RGBA). */
+static const char *const g_dvar_types[] = {"bool", "float", "vec2", "vec3", "vec4", "int", "enum", "string", "color"};
+
+static const char *enum_option(const unsigned char *d, int index, char *buf, size_t size)
 {
-    char sv[256];
+    int count = *(const int *)(d + 0x3C);
+    const char *const *names = *(const char *const *const *)(d + 0x40);
+    if (index < 0 || index >= count || count > 4096 || !names || !safe_str(names[index], buf, size))
+        return NULL;
+    return buf;
+}
+
+/* one value of type `type` stored at v (current or reset) */
+static void format_value(const unsigned char *d, unsigned char type, const unsigned char *v, char *out_text, size_t n)
+{
+    char sv[160];
+    const float *f = (const float *)v;
+    switch (type) {
+    case 0: _snprintf(out_text, n, "%u", v[0]); break;
+    case 1: _snprintf(out_text, n, "%g", f[0]); break;
+    case 2: _snprintf(out_text, n, "%g %g", f[0], f[1]); break;
+    case 3: _snprintf(out_text, n, "%g %g %g", f[0], f[1], f[2]); break;
+    case 4: _snprintf(out_text, n, "%g %g %g %g", f[0], f[1], f[2], f[3]); break;
+    case 5: _snprintf(out_text, n, "%d", *(const int *)v); break;
+    case 6:
+        if (enum_option(d, *(const int *)v, sv, sizeof sv))
+            _snprintf(out_text, n, "%s", sv);
+        else
+            _snprintf(out_text, n, "#%d", *(const int *)v);
+        break;
+    case 7:
+        if (safe_str(*(const void *const *)v, sv, sizeof sv))
+            _snprintf(out_text, n, "\"%s\"", sv);
+        else
+            _snprintf(out_text, n, "<unreadable>");
+        break;
+    case 8:
+        _snprintf(out_text, n, "%.3g %.3g %.3g %.3g", v[0] / 255.0, v[1] / 255.0, v[2] / 255.0, v[3] / 255.0);
+        break;
+    default: _snprintf(out_text, n, "0x%08x", *(const unsigned *)v); break;
+    }
+    out_text[n - 1] = 0;
+}
+
+static int unbounded(float x)
+{
+    return x <= -1e37f || x >= 1e37f;
+}
+
+static void format_domain(const unsigned char *d, unsigned char type, char *out_text, size_t n)
+{
+    size_t len = 0;
+    int i, count;
+    float fmin = *(const float *)(d + 0x3C), fmax = *(const float *)(d + 0x40);
+    int imin = *(const int *)(d + 0x3C), imax = *(const int *)(d + 0x40);
+    out_text[0] = 0;
+    switch (type) {
+    case 0: _snprintf(out_text, n, "0 / 1"); break;
+    case 1: case 2: case 3: case 4:
+        if (unbounded(fmin) && unbounded(fmax))
+            _snprintf(out_text, n, type == 1 ? "any number" : "any numbers");
+        else if (unbounded(fmax))
+            _snprintf(out_text, n, "%g or more%s", fmin, type == 1 ? "" : " each");
+        else if (unbounded(fmin))
+            _snprintf(out_text, n, "up to %g%s", fmax, type == 1 ? "" : " each");
+        else
+            _snprintf(out_text, n, "%g .. %g%s", fmin, fmax, type == 1 ? "" : " each");
+        break;
+    case 5:
+        if (imin == INT_MIN && imax == INT_MAX)
+            _snprintf(out_text, n, "any whole number");
+        else if (imax == INT_MAX)
+            _snprintf(out_text, n, "%d or more", imin);
+        else
+            _snprintf(out_text, n, "%d .. %d", imin, imax);
+        break;
+    case 6:
+        count = *(const int *)(d + 0x3C);
+        for (i = 0; i < count && i < 64 && len + 4 < n; i++) {
+            char opt[64];
+            if (!enum_option(d, i, opt, sizeof opt))
+                break;
+            len += _snprintf(out_text + len, n - len, "%s%s", i ? " | " : "", opt);
+        }
+        if (i < count && len + 6 < n)
+            _snprintf(out_text + len, n - len, " | ...");
+        break;
+    case 7: _snprintf(out_text, n, "text"); break;
+    case 8: _snprintf(out_text, n, "r g b a (0..1)"); break;
+    default: break;
+    }
+    out_text[n - 1] = 0;
+}
+
+/* the whole description; 0 if the dvar cannot be read */
+static int describe_dvar(unsigned char *d, char *nm, size_t nn, struct r1_dvar *o)
+{
     __try {
         unsigned char type = d[8];
         if (!safe_str(*(const void **)d, nm, nn))
             return 0;
-        switch (type) {
-        case 0: _snprintf(val, vn, "%u (bool)", d[12]); break;
-        case 1: _snprintf(val, vn, "%g (float)", *(float *)(d + 12)); break;
-        case 5: _snprintf(val, vn, "%d (int)", *(int *)(d + 12)); break;
-        case 6: _snprintf(val, vn, "%d (enum)", *(int *)(d + 12)); break;
-        case 7:
-            if (safe_str(*(const void **)(d + 12), sv, sizeof sv))
-                _snprintf(val, vn, "\"%s\" (string)", sv);
-            else
-                _snprintf(val, vn, "<unreadable string>");
-            break;
-        default: _snprintf(val, vn, "0x%08x (type %u)", *(unsigned *)(d + 12), type); break;
-        }
-        val[vn - 1] = 0;
+        memset(o, 0, sizeof *o);
+        o->type = type;
+        _snprintf(o->type_name, sizeof o->type_name - 1, "%s",
+                  type < sizeof g_dvar_types / sizeof g_dvar_types[0] ? g_dvar_types[type] : "?");
+        format_value(d, type, d + 0x0C, o->value, sizeof o->value);
+        format_value(d, type, d + 0x2C, o->reset, sizeof o->reset);
+        format_domain(d, type, o->domain, sizeof o->domain);
+        o->is_default = !strcmp(o->value, o->reset);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
@@ -94,15 +446,18 @@ static int format_dvar(unsigned char *d, char *nm, size_t nn, char *val, size_t 
 static void print_dvar(const char *name)
 {
     unsigned char *d = Dvar_FindVar(name);
-    char nm[128], val[320];
+    char nm[128];
+    struct r1_dvar o;
     if (!d) {
         out("dvar '%s' not found\n", name);
         return;
     }
-    if (format_dvar(d, nm, sizeof nm, val, sizeof val))
-        out("%s = %s\n", nm, val);
-    else
+    if (!describe_dvar(d, nm, sizeof nm, &o)) {
         out("dvar '%s': access fault\n", name);
+        return;
+    }
+    out("%s = %s  (%s; accepts %s; default %s)\n", nm, o.value, o.type_name, o.domain[0] ? o.domain : "?",
+        o.is_default ? "unchanged" : o.reset);
 }
 
 static void list_commands(const char *filter)
@@ -122,7 +477,7 @@ static void list_commands(const char *filter)
 
 static void __cdecl cmd_r1mod(void)
 {
-    out("r1-mod: %s, module base 0x%08x, delta 0x%x\n", g_engine->label, (unsigned)(A(IDA_BASE)),
+    out(BRAND_LOG_PREFIX "%s, module base 0x%08x, delta 0x%x\n", engine_build_label(),(unsigned)(A(IDA_BASE)),
         (unsigned)g_delta);
 }
 
@@ -139,6 +494,9 @@ void console_register(void)
 {
     command_add("r1mod", cmd_r1mod);
     command_add("cx_dvar", cmd_cx_dvar);
+    command_add("cx_logflush", cmd_cx_logflush);
+    command_add("cx_logstats", cmd_cx_logstats);
+    command_add("cx_logtest", cmd_cx_logtest);
 }
 
 static void trim(char *s)
@@ -159,12 +517,15 @@ void console_run_line(char *line, int echo)
     } else if (!strncmp(line, "cmdlist", 7)) {
         list_commands(line[7] == ' ' ? line + 8 : NULL);
     } else if (!strcmp(line, "help")) {
-        out("r1-mod console: 'dvar <name>', 'cmdlist [filter]', anything else goes to the game command buffer\n");
+        out(BRAND_NAME " console: 'dvar <name>', 'cmdlist [filter]', anything else goes to the game command buffer\n");
         if (g_engine->build == BUILD_QA_3333)
             out("in game: ` opens the console (Shift+` taller, Tab completes), F6 or cx_browser the server browser\n");
         else
-            out("on %s only this window and r1-mod_in.txt take lines; '<dvar> <value>' sets a dvar\n",
-                g_engine->label);
+            out("on %s: ` opens the in-game console (Shift+` taller, Tab completes); this window and r1-mod_in.txt\n"
+                "take lines too; '<dvar> <value>' sets a dvar\n",
+                engine_build_label());
+    } else if (binds_console_line(line)) {
+        /* bind / unbind / unbindall: binds.c keeps them across restarts */
     } else {
         /* the engine buffers text until a newline; without one, queued lines run together */
         char text[1100];
@@ -176,15 +537,78 @@ void console_run_line(char *line, int echo)
     }
 }
 
+/* ---- lines to run ----
+ * Lines from the console window, r1-mod_in.txt and the overlay console go into a queue that the game thread empties,
+ * one line per frame (console_frame, from the frame hook): the game's command buffer is then only fed from its own
+ * thread, in order, and two commands sent together (disconnect + cx_match, cx_shot after a key) never land in the same
+ * frame. While no frame has run for a second (start-up, a map load) a line runs at once on the thread that read it,
+ * as before. */
+#define LINEQ_SLOTS 256
+#define LINEQ_LEN 1024
+static struct { char text[LINEQ_LEN]; int echo; } g_lineq[LINEQ_SLOTS];
+static volatile unsigned g_lineq_head, g_lineq_tail;
+static SRWLOCK g_lineq_lock = SRWLOCK_INIT;
+static volatile LONG g_lineq_dropped;
+static volatile DWORD g_last_frame_tick;
+
+void console_queue_line(const char *line, int echo)
+{
+    DWORD last = g_last_frame_tick;
+    if (!last || GetTickCount() - last > 1000) {
+        char tmp[LINEQ_LEN];
+        strncpy(tmp, line, sizeof tmp - 1);
+        tmp[sizeof tmp - 1] = 0;
+        console_run_line(tmp, echo);
+        return;
+    }
+    AcquireSRWLockExclusive(&g_lineq_lock);
+    if (g_lineq_head - g_lineq_tail >= LINEQ_SLOTS) {
+        ReleaseSRWLockExclusive(&g_lineq_lock);
+        InterlockedIncrement(&g_lineq_dropped);
+        return;
+    }
+    strncpy(g_lineq[g_lineq_head % LINEQ_SLOTS].text, line, LINEQ_LEN - 1);
+    g_lineq[g_lineq_head % LINEQ_SLOTS].text[LINEQ_LEN - 1] = 0;
+    g_lineq[g_lineq_head % LINEQ_SLOTS].echo = echo;
+    g_lineq_head++;
+    ReleaseSRWLockExclusive(&g_lineq_lock);
+}
+
+/* game thread, every frame: the oldest queued line */
+void console_frame(void)
+{
+    char tmp[LINEQ_LEN];
+    int echo, have = 0;
+    LONG dropped;
+    g_last_frame_tick = GetTickCount() | 1;
+    if (g_lineq_tail != g_lineq_head) {
+        AcquireSRWLockExclusive(&g_lineq_lock);
+        if (g_lineq_tail != g_lineq_head) {
+            memcpy(tmp, g_lineq[g_lineq_tail % LINEQ_SLOTS].text, sizeof tmp);
+            echo = g_lineq[g_lineq_tail % LINEQ_SLOTS].echo;
+            g_lineq_tail++;
+            have = 1;
+        }
+        ReleaseSRWLockExclusive(&g_lineq_lock);
+        if (have)
+            console_run_line(tmp, echo);
+    }
+    dropped = g_lineq_dropped;
+    if (dropped && InterlockedCompareExchange(&g_lineq_dropped, 0, dropped) == dropped)
+        out(BRAND_LOG_PREFIX "%ld console line(s) dropped (more than %d waiting)\n", (long)dropped, LINEQ_SLOTS);
+}
+
 DWORD WINAPI console_input_thread(LPVOID unused)
 {
     char line[1024];
     (void)unused;
     while (fgets(line, sizeof line, stdin))
-        console_run_line(line, 1);
+        console_queue_line(line, 1);
     return 0;
 }
 
+/* r1-mod_in.txt: every whole line appended since the last look (every 200 ms), in order. A line still being written
+ * (no newline yet) waits for the next look instead of running in two halves. */
 DWORD WINAPI console_file_thread(LPVOID unused)
 {
     char path[MAX_PATH];
@@ -210,18 +634,24 @@ DWORD WINAPI console_file_thread(LPVOID unused)
                 offset = 0;
             if (size > offset) {
                 char *buf = (char *)malloc(size - offset + 1);
-                fseek(f, offset, SEEK_SET);
-                size = (long)fread(buf, 1, size - offset, f);
-                buf[size] = 0;
-                offset += size;
-                {
-                    char *p = strtok(buf, "\n");
-                    while (p) {
-                        console_run_line(p, 1);
-                        p = strtok(NULL, "\n");
+                if (buf) {
+                    char *p, *end;
+                    fseek(f, offset, SEEK_SET);
+                    size = (long)fread(buf, 1, size - offset, f);
+                    buf[size] = 0;
+                    end = strrchr(buf, '\n');
+                    if (end) {
+                        end[1] = 0;
+                        offset += (long)(end + 1 - buf);
+                        for (p = buf; *p;) {
+                            char *nl = strchr(p, '\n');
+                            *nl = 0;
+                            console_queue_line(p, 1);
+                            p = nl + 1;
+                        }
                     }
+                    free(buf);
                 }
-                free(buf);
             }
             fclose(f);
         }
@@ -230,6 +660,11 @@ DWORD WINAPI console_file_thread(LPVOID unused)
 }
 
 /* ---- interface for the overlay (overlay.h) ---- */
+const char *r1_build(void)
+{
+    return engine_build_label();
+}
+
 uintptr_t r1_addr(unsigned ida_va)
 {
     return A(ida_va);
@@ -246,12 +681,10 @@ void r1_log(const char *fmt, ...)
     out("%s", buf);
 }
 
+/* the overlay console's lines (render thread): run on the game thread like the others */
 void r1_exec(const char *line)
 {
-    char tmp[1024];
-    strncpy(tmp, line, sizeof tmp - 1);
-    tmp[sizeof tmp - 1] = 0;
-    console_run_line(tmp, 0);
+    console_queue_line(line, 0);
 }
 
 const char *r1_dir(void)
@@ -259,12 +692,28 @@ const char *r1_dir(void)
     return g_dir;
 }
 
-int r1_complete(const char *prefix, int max, void (*cb)(const char *, const char *, void *), void *ctx)
+/* a command's argument forms and description, from docs/CLIENT.md (command_usage.h, tools/gen_command_usage.py) */
+#include "component/command_usage.h"
+
+int r1_command_usage(const char *name, const char **args, const char **desc)
+{
+    size_t i;
+    for (i = 0; i < sizeof g_command_usage / sizeof g_command_usage[0]; i++)
+        if (!_stricmp(g_command_usage[i].name, name)) {
+            *args = g_command_usage[i].args;
+            *desc = g_command_usage[i].desc;
+            return 1;
+        }
+    return 0;
+}
+
+int r1_complete(const char *prefix, int max, void (*cb)(const char *, const struct r1_dvar *, void *), void *ctx)
 {
     size_t n = strlen(prefix);
     int found = 0, count = 0, b;
     unsigned *node = *(unsigned **)A(g_engine->cmd_head);
-    char nm[128], val[320];
+    char nm[128];
+    struct r1_dvar o;
     while (node && count++ < 4096 && found < max) {
         if (safe_str((const void *)node[1], nm, sizeof nm) && !_strnicmp(nm, prefix, n)) {
             cb(nm, NULL, ctx);
@@ -275,8 +724,8 @@ int r1_complete(const char *prefix, int max, void (*cb)(const char *, const char
     for (b = 0; b < 1024 && found < max; b++) {
         unsigned char *d = ((unsigned char **)A(g_engine->dvar_hash))[b];
         for (count = 0; d && count < 256 && found < max; count++) {
-            if (format_dvar(d, nm, sizeof nm, val, sizeof val) && !_strnicmp(nm, prefix, n)) {
-                cb(nm, val, ctx);
+            if (describe_dvar(d, nm, sizeof nm, &o) && !_strnicmp(nm, prefix, n)) {
+                cb(nm, &o, ctx);
                 found++;
             }
             if (!safe_ptr(d + 0x48, (void **)&d))
@@ -321,7 +770,7 @@ static char __cdecl gamemsg_hook(int local, int window, const char *text, int a4
                 for (i = 0; i < n && strlen(chain) < sizeof chain - 12; i++)
                     _snprintf(chain + strlen(chain), sizeof chain - strlen(chain) - 1, " %x",
                               (unsigned)((uintptr_t)frames[i] - g_delta));
-                out("r1-mod: game message repeated %u times (window %d, called from ida 0x%08x; stack%s): %s",
+                out(BRAND_LOG_PREFIX "game message repeated %u times (window %d, called from ida 0x%08x; stack%s): %s",
                     g_last_repeats, window, (unsigned)((uintptr_t)_ReturnAddress() - 5 - g_delta), chain, buf);
             }
         } else {

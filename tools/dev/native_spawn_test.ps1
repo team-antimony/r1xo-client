@@ -3,7 +3,7 @@
 param([int]$Seconds = 40, [string]$Class = 'custom1', [string]$Name = '')
 $root = Split-Path (Split-Path $PSScriptRoot)
 $b = "$root\build\bin\Win32\Release"
-$game = (Select-String -Path "$b\r1-mod.ini" -Pattern '^game_dir=(.+)$' -ErrorAction SilentlyContinue | Select -First 1).Matches.Groups[1].Value
+$game = (Select-String -Path "$b\r1xo.ini" -Pattern '^game_dir=(.+)$' -ErrorAction SilentlyContinue | Select -First 1).Matches.Groups[1].Value
 if ($Name) { $env:R1MOD_NAME = $Name }
 & "$PSScriptRoot\native_test.ps1" -Seconds $Seconds | Select -First 3
 $r = py -3 "$root\tools\net\rcon.py" "sv_serverid" | Out-String

@@ -52,15 +52,35 @@ int engine_detect(void);
 
 /* module state, set by main.c */
 extern uintptr_t g_delta;      /* runtime base - IDA_BASE */
-extern HMODULE g_self;         /* r1-mod.dll */
-extern char g_dir[MAX_PATH];   /* folder of r1-mod.dll, ends with a backslash */
+extern HMODULE g_self;         /* r1xo.dll */
+extern char g_dir[MAX_PATH];   /* folder of r1xo.dll, ends with a backslash */
+/* the thread id, set around a read that may fault and is caught by its own __except: the crash log skips a fault on
+ * that thread while it is set (0 = none) */
+extern volatile DWORD g_fault_expected_tid;
 
 #define A(va) ((uintptr_t)(va) + g_delta)
+
+/* the asset database's entry table (28-byte entries: type, -, header, -, zone byte, hash next, override), read from
+ * the game's own lea esi, [esi*4 + table] at 0x4A0F14: the table may be moved to a larger one before the game runs,
+ * and then that instruction holds the new address */
+#define VA_DB_ENTRIES_LEA 0x4A0F14u
+#define VA_DB_ENTRIES     0x1FC4E28u
+static __inline const unsigned *db_entries(void)
+{
+    const unsigned char *p = (const unsigned char *)A(VA_DB_ENTRIES_LEA);
+    if (p[0] == 0x8D && p[1] == 0x34 && p[2] == 0xB5)
+        return (const unsigned *)(uintptr_t)*(const unsigned *)(p + 3);
+    return (const unsigned *)A(VA_DB_ENTRIES);
+}
 
 void Cbuf_AddText(const char *text);
 int Cmd_Argc(void);
 const char *Cmd_Argv(int i);
 unsigned char *Dvar_FindVar(const char *name);
+/* 3.19: Dvar_SetString (0x771240, esi = dvar), the engine's own setter, which the dvar flags do not refuse like
+ * the console `set` path does. No-op on QA, whose setter is not mapped. */
+void Dvar_SetString(unsigned char *dvar, const char *value);
+const char *engine_build_label(void); /* "3.19.26.22 build 1649370": label plus the build from the exe's version resource */
 
 /* "name" dvar value, "" when not registered or unreadable */
 const char *name_dvar_value(void);

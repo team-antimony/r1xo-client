@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <title>R1XO - Dedicated Server Icon</title>
+  <rect x="0" y="0" width="400" height="400" rx="44" fill="#222226"/>
+  <rect x="16" y="16" width="368" height="368" rx="32" fill="none" stroke="#f59e0b" stroke-width="20"/>
+  
+  <g transform="translate(200 198) scale(0.84)"
+     font-family="Arial Black" font-weight="900" font-size="186" text-anchor="middle">
+    <!-- Top row: R + 1 (flush baseline y=-16) -->
+    <text x="-76" y="-16" fill="#ffffff">R</text>
+    <text x="72" y="-16" fill="#f59e0b">1</text>
+    <!-- Bottom row: X + O (flush baseline y=148) -->
+    <text x="-76" y="148" fill="#ffffff">X</text>
+    <text x="76" y="148" fill="#ffffff">O</text>
+  </g>
+
+</svg>

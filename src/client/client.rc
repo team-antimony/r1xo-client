@@ -1,0 +1,3 @@
+/* Embedded r1xo icon resource used to patch the game and console windows in-memory. */
+
+1 ICON "../../branding/r1xo/r1xo-icon.ico"
