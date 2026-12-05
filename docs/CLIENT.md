@@ -925,7 +925,8 @@ with the frontend (N loads so far)` reports it.
 `{"v":1,"client_id":"<id>"}` is answered with READY, and after that `SET_ACTIVITY` frames set what friends see. No
 Discord SDK is used.
 
-- `r1xo.ini`: `discord=1`, `discord_app_id=<Application ID>`, and `discord_image=<asset key>` (default `logo`).
+- `r1xo.ini`: `discord=1`, `discord_app_id=<Application ID>`, `discord_image=<asset key>` (default
+  `logo`), and `discord_invite=1` (default) for the party/Join button.
 - The Application ID comes from a Discord application at discord.com/developers/applications. Its name is what
   appears after "Playing". Images go under Rich Presence > Art Assets, named by the asset key.
 - Shown in the menus: "In the menus". While loading or in a match: "`<mode>` on `<map>`", from `g_gametype`
@@ -937,6 +938,12 @@ Discord SDK is used.
 - It checks every 5 s and sends only on a change; Discord allows 5 updates per 20 s. It reconnects when Discord
   restarts and clears the status on `cx_discord 0`.
 - A wrong ID is answered with `{"code":4000,"message":"Invalid Client ID"}`, which `cx_discord` shows.
+- Invites: while a `cx_match`/`connect` target exists, the activity carries
+  `party{id,size:[1,18]}` and `secrets.join = "r1xo:<host>:<port>"`. A friend's Join/Risk It sends
+  `ACTIVITY_JOIN` back on the same pipe; the secret is validated as exactly `r1xo:<host>:<port>`
+  and passed to `match_join()` (the normal join/preload path). `ACTIVITY_JOIN_REQUEST` is accepted
+  with `SEND_ACTIVITY_JOIN_INVITE`. Discord does not launch the game; it must already be running.
+  No SDK is linked, and the secret never bypasses join validation or carries a password.
 
 ### 3.19: Steam friends, presence and invites (`steam=auto`)
 

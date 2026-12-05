@@ -29,13 +29,67 @@
 static HANDLE g_pipe = INVALID_HANDLE_VALUE;
 static volatile LONG g_want;
 static char g_app_id[32], g_image[300] = "logo"; /* an asset key, or an https:// image URL (up to 256 chars for Discord) */
-static char g_sent[512];  /* the activity JSON last sent, to send only changes */
-static char g_state[200] = "off";
+static char g_sent[2048];  /* the activity JSON last sent, to send only changes */
+static char g_state[240] = "off";
+static int g_invite = 1;   /* discord_invite: party + join secret in the activity */
 static HANDLE g_wake;
 static int g_nonce;
 static time_t g_menu_since, g_match_since;
 static int g_last_conn = -1;
 #define CONNSTATE_ACTIVE 10 /* in a match, as hudinfo.c / thirdperson.c */
+
+/* the string body of "key":"..." in one Discord frame (no escapes beyond \\ and \") */
+static int json_string(const char *json, const char *key, char *out, size_t n)
+{
+    char pattern[64];
+    const char *s;
+    size_t i = 0;
+    _snprintf(pattern, sizeof pattern - 1, "\"%s\":\"", key);
+    pattern[sizeof pattern - 1] = 0;
+    if (!(s = strstr(json, pattern)))
+        return 0;
+    s += strlen(pattern);
+    while (*s && *s != '"' && i + 1 < n) {
+        if (*s == '\\' && s[1])
+            s++;
+        out[i++] = *s++;
+    }
+    out[i] = 0;
+    return i > 0;
+}
+
+/* "r1xo:<host>:<port>" -> ip/port; 0 on anything unexpected */
+static int parse_join_secret(const char *secret, char *ip, size_t ipn, unsigned short *port)
+{
+    const char *s, *colon;
+    int p;
+    size_t hostn;
+    if (!secret || strncmp(secret, "r1xo:", 5) != 0)
+        return 0;
+    s = secret + 5;
+    colon = strrchr(s, ':');
+    if (!colon)
+        return 0;
+    hostn = (size_t)(colon - s);
+    if (hostn == 0 || hostn >= ipn || hostn > 48)
+        return 0;
+    if (strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_") < hostn)
+        return 0;
+    p = atoi(colon + 1);
+    if (p <= 0 || p > 65535)
+        return 0;
+    memcpy(ip, s, hostn);
+    ip[hostn] = 0;
+    *port = (unsigned short)p;
+    return 1;
+}
+
+/* ACTIVITY_JOIN_REQUEST carries {"user":{"id":"..."}}; the id lives inside the user object */
+static int json_user_id(const char *json, char *out, size_t n)
+{
+    const char *user = strstr(json, "\"user\"");
+    return user && json_string(user, "id", out, n);
+}
 
 static void set_state(const char *fmt, ...)
 {
@@ -106,8 +160,39 @@ static int drain(void)
             return 0;
         if (op == OP_PING && !write_frame(OP_PONG, buf))
             return 0;
-        if (op == OP_FRAME && strstr(buf, "\"evt\":\"ERROR\""))
+        if (op != OP_FRAME)
+            continue;
+        if (strstr(buf, "\"evt\":\"ERROR\"")) {
             set_state("Discord rejected the activity: %.160s", buf);
+            continue;
+        }
+        if (strstr(buf, "\"evt\":\"ACTIVITY_JOIN\"")) {
+            char secret[128], ip[64];
+            unsigned short port;
+            if (json_string(buf, "secret", secret, sizeof secret) &&
+                parse_join_secret(secret, ip, sizeof ip, &port)) {
+                out("discord: join secret accepted for %s:%u\n", ip, port);
+                match_join(ip, port, NULL, NULL, NULL);
+            } else {
+                out("^1discord: refused a join secret that is not r1xo:<host>:<port>\n");
+            }
+            continue;
+        }
+        if (strstr(buf, "\"evt\":\"ACTIVITY_JOIN_REQUEST\"")) {
+            /* a friend asked to join: send them the invite; the game only acts
+             * on the ACTIVITY_JOIN that comes back with a validated secret */
+            char uid[48], json[256];
+            if (json_user_id(buf, uid, sizeof uid) && g_pipe != INVALID_HANDLE_VALUE) {
+                _snprintf(json, sizeof json,
+                          "{\"cmd\":\"SEND_ACTIVITY_JOIN_INVITE\",\"args\":{\"user_id\":\"%s\"},"
+                          "\"nonce\":\"%d\"}", uid, ++g_nonce);
+                json[sizeof json - 1] = 0;
+                if (!write_frame(OP_FRAME, json))
+                    return 0;
+                out("discord: accepted a join request from %s\n", uid);
+            }
+            continue;
+        }
     }
     return 0;
 }
@@ -231,14 +316,32 @@ static void build_activity(char *out_json, size_t size)
         _snprintf(state, sizeof state, "%s%s", conn > 0 && conn < CONNSTATE_ACTIVE ? "Loading - " : "", ver);
         state[sizeof state - 1] = 0;
         _snprintf(out_json, size, "{\"details\":\"%s\",\"state\":\"%s\",\"timestamps\":{\"start\":%lld},"
-                  "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"" BRAND_NAME " %s | %s\"}}",
+                  "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"" BRAND_NAME " %s | %s\"}",
                   details, state, (long long)since, image, R1_VERSION_LONG, details);
+    }
+    {
+        /* joinable while a cx_match/connect target exists: Discord's Join
+         * button sends ACTIVITY_JOIN back with this secret, which drain()
+         * validates before match_join(). Party id is the same target. */
+        char ip[64], secret[128];
+        unsigned short port;
+        size_t used = strlen(out_json);
+        if (g_invite && match_current_target(ip, sizeof ip, &port)) {
+            _snprintf(secret, sizeof secret - 1, "r1xo:%s:%u", ip, port);
+            secret[sizeof secret - 1] = 0;
+            _snprintf(out_json + used, size - used,
+                      ",\"party\":{\"id\":\"%s\",\"size\":[1,18]},\"secrets\":{\"join\":\"%s\"},"
+                      "\"instance\":true}", secret, secret);
+        } else {
+            _snprintf(out_json + used, size - used, "}");
+        }
+        out_json[size - 1] = 0;
     }
 }
 
 static int send_activity(const char *activity)
 {
-    char json[1536];
+    char json[2048];
     _snprintf(json, sizeof json, "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%lu,\"activity\":%s},\"nonce\":\"%d\"}",
               GetCurrentProcessId(), activity ? activity : "null", ++g_nonce);
     return write_frame(OP_FRAME, json);
@@ -250,7 +353,7 @@ static DWORD WINAPI discord_thread(LPVOID unused)
     (void)unused;
     for (;;) {
         if (g_want && g_app_id[0]) {
-            char activity[1024];
+            char activity[2048];
             if (g_pipe == INVALID_HANDLE_VALUE && !connect_discord()) {
                 if (!logged_wait && g_want)
                     out("discord: Discord is not running; trying again every 30 s\n");
@@ -304,6 +407,7 @@ void discord_start(void)
     r1cfg_ini_path(ini, sizeof ini);
     r1cfg_get(ini, "discord_app_id", "", g_app_id, sizeof g_app_id);
     r1cfg_get(ini, "discord_image", "logo", g_image, sizeof g_image);
+    g_invite = r1cfg_int(ini, "discord_invite", 1) != 0;
     InterlockedExchange(&g_want, r1cfg_int(ini, "discord", 0) != 0);
     g_menu_since = time(NULL);
     g_wake = CreateEventA(NULL, FALSE, FALSE, NULL);

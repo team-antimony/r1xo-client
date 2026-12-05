@@ -22,6 +22,12 @@ previous scheme.
   `steam:` log line. (`backend/local_auth/steam/`, `src/client/component/steam_bridge.c`,
   `src/launcher/main.c`, `docs/STEAM.md`)
 
+- Discord invites and richer status over the existing local IPC path (no SDK): while a
+  `cx_match`/`connect` target exists the activity carries `party` and a `secrets.join =
+  "r1xo:<host>:<port>"`, and `ACTIVITY_JOIN`/`ACTIVITY_JOIN_REQUEST` from Discord are validated
+  and routed through `match_join()`. `discord_invite=0` turns it off.
+  (`src/client/component/discord.c`, `match.c`, `docs/CLIENT.md`)
+
 - First unified `r1xo-client` / `r1xo-server` release, published as **v0.1.0 (beta 1)**; both
   repositories carry the same `v0.1.0` tag.
 
