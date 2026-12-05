@@ -16,4 +16,6 @@ above), a changelog bullet for anything a player or host can observe, and engine
 bodies or `docs/`. The mechanical rules are
 enforced by `tools/check_commit_style.py` from a `commit-msg` hook and in CI; fix the message instead of bypassing.
 
-Code style and ABI rules are in [AGENTS.md](AGENTS.md).
+Code style and ABI rules are in [AGENTS.md](AGENTS.md); branch, staging, tag and revert rules are in
+[AGENTS.md §9](AGENTS.md#9-commits-changelogs--documentation) and the workspace guide's `§6` (Git & Version
+Control Conventions).
