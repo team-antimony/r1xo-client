@@ -213,6 +213,50 @@ class HandlerTests(unittest.TestCase):
         self.assertIn('set bg_legacyAnims 1', commands)
         self.assertIn('set bg_legacyDoubleTap 1', commands)
 
+    def test_mmstart_follows_a_map_change_after_the_search(self):
+        # Ready on mp_highrise/cha put the server there; the room then switched to mp_raid/dm
+        # while the client loaded mp_raid (live 2026-12-04): the start must move the server too
+        self.call(21, 1, ADVERTISE)                             # cha on mp_highrise
+        self.search()
+        self.handler.room_choice = ('mp_raid', 'dm')
+        with mock.patch.object(mm, 'prepare_server', return_value='restarted') as prepared, \
+                mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            self.call(6, 14, ds_args(1, MMSTART))
+        self.assertEqual(prepared.call_args.args[2:], ('mp_raid', 'dm'))
+        self.assertEqual(self.handler.prepared, ('mp_raid', 'dm'))
+        commands = [c.args[2] for c in rcon.call_args_list]
+        self.assertFalse(any(c.startswith('map ') for c in commands), commands)
+        self.assertEqual(commands[0], 'scr_dm_timelimit 20')
+
+    def test_mmstart_follows_a_map_change_on_the_rooms_own_server(self):
+        class OwnServer:
+            addr = ('127.0.0.1', 28971)
+            password = 'cpw'
+
+            def __init__(self):
+                self.ensured = None
+
+            def owns(self, addr):
+                return tuple(addr) == self.addr
+
+            def ensure(self, map_name, mode, cheats=False):
+                self.ensured = (map_name, mode, cheats)
+                return self.addr, self.password, 'started'
+
+        custom = OwnServer()
+        self.handler.server.game_server = None
+        self.handler.server.custom_games = custom
+        self.call(21, 1, ADVERTISE)
+        self.search()                                           # the room's server on mp_highrise/cha
+        self.handler.room_choice = ('mp_raid', 'dm')
+        with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            self.call(6, 14, ds_args(1, MMSTART))
+        self.assertEqual(custom.ensured, ('mp_raid', 'dm', False))
+        self.assertEqual(self.handler.prepared, ('mp_raid', 'dm'))
+        commands = [c.args[2] for c in rcon.call_args_list]
+        self.assertFalse(any(c.startswith('map ') for c in commands), commands)
+        self.assertEqual({c.args[0] for c in rcon.call_args_list}, {custom.addr})
+
     def test_devmap_room_keeps_the_devmap_map(self):
         # the client's devmap: its room names the room's default map and no mode; the server keeps mp_nuked / war
         import tempfile, pathlib

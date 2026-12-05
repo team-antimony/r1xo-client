@@ -7,6 +7,39 @@ base version. The dated `YYYY.MM.DD` sections below are history from the previou
 
 ## Unreleased
 
+- A class gun whose composed weapon slot the server and the client number one apart no longer aborts
+  CG_Init with error 181. The composed-name registration site (`0x59B596`) now keeps the definition the
+  name resolved to on the expected slot, so the gun renders from its real definition instead of hitting
+  Com_Error(181) or a NULL weapon index. (`src/client/component/checksum.c`)
+
+- Joining from inside a match (or with `cx_match`) now waits for the 3.19 zone loader to finish before
+  it disconnects and preloads. The client returns to the menu before the loader has rebuilt its zone
+  and asset tables, so a join started in that window paired the previous map's tables with the new
+  gamestate and ended at error 181 / "Waiting for other players". The join now waits up to 60 s for the
+  loader's pending flag (`0x239B11C`) to clear. (`src/client/component/match.c`)
+
+- Advanced Options: every row now keeps its value when the view is rebuilt. The r1_opt_* dvars were
+  written from the console command's (game) thread while the Scaleform UI reads them on the render thread,
+  so they kept reading back their defaults; reopening the view reset Cheats, bots and Legacy Weapon Feel
+  and the next Apply sent the reset values (the server then started with `bg_legacyTimings 0` and the
+  MW2 double-tap switch-back never reached it). `cx_room_opts` now stores the last options and
+  `scaleform_frame_319` publishes them from the render thread, the same way the server-browser dvars are
+  written. (`src/client/component/scaleform.c`)
+
+- Lobby: changing the map (or mode) in the room after pressing Ready now moves the room's owned server to
+  the new one before its StartGame. The search had already loaded the old map while the client starts
+  loading the room's current map, so Ready on `mp_killhouse_sh` followed by `mp_raid` loaded raid on the
+  client and killhouse on the server. The start now re-prepares the on-demand or owned server and leaves a
+  `map` command out when it already runs it; a Zombies server and a devmap room keep their own map as
+  before. (`backend/local_auth/lobby.py`, `backend/tests/test_matchmaking319.py`)
+
+- Inventory: the `SCALEFORM_MEMORY_EXCEEDED` crash ("Scaleform memory segments exceeded") that could end
+  the session while browsing gear such as gloves. The enlarged zone reservation (default 512 MB) moved the
+  frontend arena, but Scaleform's custom SysAlloc still bounded every allocation to the stock 256 MB pool
+  when mapping it back to its 4 MB segment, so every free was rejected and segments accumulated until the
+  64-segment cap. Its Free, GetFootprint and Clear paths now use the enlarged pool size.
+  (`src/client/component/menu_scene.c`)
+
 - Backend: the default marketplace seed no longer owns catalogue rows the game has no WeaponDef
   for — `spbcgunship_mp`, `l86gunship_mp`, `minigungunship_mp`, `mortar_pro_mp`, `dogs_pro_mp` and
   `emo_UNUSED1/2` (3,982 granted, was 3,989). Seed policy version 2 prunes those ids from an

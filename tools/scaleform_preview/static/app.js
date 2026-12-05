@@ -2009,14 +2009,14 @@
     { movie: "codo", symbol: "loadoutView", label: "Create a class" },
     { movie: "codo", symbol: "persistentView", label: "Shell" },
     { movie: "codo", symbol: "marketplaceView", label: "Store" },
-    { movie: "codo", symbol: "careerTabsView", label: "Career" },
+    { movie: "codo", symbol: "careerBattleExperienceView", label: "Career" },
     { movie: "codo", symbol: "fsgOptionsView", label: "Options" },
     { movie: "codo", symbol: "chatView", label: "Chat" },
     { movie: "codoingame", symbol: "hudSpy", label: "HUD Spy" },
     { movie: "codoingame", symbol: "hudDMZ", label: "HUD DMZ" },
     { movie: "codoingame", symbol: "hudZombieArena", label: "HUD ZA" },
     { movie: "codoingame", symbol: "fsg.pausemenu.fsgPauseMenuView", label: "Pause" },
-    { movie: "codoingame", symbol: "fsgHudScoreboardView", label: "Scoreboard" },
+    { movie: "codoingame", symbol: "hudAARScoreboardView", label: "Scoreboard" },
     { movie: "codoingame", symbol: "hudServerMessageView", label: "HUD msg" },
   ];
 

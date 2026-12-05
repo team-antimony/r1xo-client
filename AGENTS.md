@@ -76,5 +76,6 @@ Its core goals are to extend Call of Duty: Online and its underlying engine for 
 ### 9. Commits, Changelogs & Documentation
 
 - **Follow the shared guide**: [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) defines the commit subject/body format, `CHANGELOG.md` sections, and which document an explanation belongs in (player, server host, modder, developer).
+- **Branch, stage and tag discipline**: [`../../AGENTS.md`](../../AGENTS.md) §6 is authoritative. Work on one `feat|fix|refactor|docs|test|chore/<slug>` branch cut from `dev/r1xo-client`; never commit to `main`, never `git add -A`/`-u` (the worktree carries unrelated changes), never rewrite pushed history, and revert with `git revert <sha>`. Releases come from `release/<version>` with annotated tags `vX.Y.Z`; pre-release (`-dev.N`/`-ptb.N`) builds are untagged.
 - **Message checks**: `tools/check_commit_style.py` runs from the installed `commit-msg` hook and in CI. Fix the message or changelog when it blocks; never `--no-verify` / `no_verify=True`.
 - **Audience split**: user-visible behaviour gets a `CHANGELOG.md` bullet; addresses, RVAs and root-cause reasoning go in the commit body or `docs/ARCHITECTURE.md`, never the site or README.

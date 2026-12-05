@@ -590,11 +590,42 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             private = self._private_override()
             rcon_password = rcon_password_for(self.server, match, private) if match else self.server.rcon_password
             start = mm.parse_mmstart(text)
-            if private and private[0] == match and private[2]:
+            devmap = bool(private and private[0] == match and private[2])
+            if devmap:
                 # the devmap room's start names the room's default map: the server stays on the devmap's
                 start = dict(start, map=private[2][0], gametype=private[2][1])
             custom = custom_games(self.server)
             prepared = getattr(self, 'prepared', None)
+            choice = getattr(self, 'room_choice', None)
+            private_server = bool(private and tuple(private[0]) == tuple(match))
+            if choice and prepared and tuple(choice) != tuple(prepared) and not devmap and not private_server:
+                # The room changed its map / mode after the search had already put the owned server on the
+                # old one (Ready on mp_killhouse_sh, then mp_raid in the room settings). The client loads the
+                # room's current map, so move the server there before its StartGame; otherwise it loads
+                # mp_raid while the server loads mp_killhouse_sh (live 2026-12-04).
+                map_name, mode = choice
+                if mode in mm.UNSUPPORTED_MODES:
+                    event('match_start_refused', player=player.name, host='%s:%d' % match if match else None,
+                          gametype=mode, map=map_name)
+                    return (), []
+                try:
+                    if custom and match and custom.owns(match):
+                        room_opts = getattr(self.server, 'custom_room_options', None) or {}
+                        (ip, port), rcon_password, state = custom.ensure(map_name, mode,
+                                                                        cheats=bool(room_opts.get('cheats')))
+                        match = (ip, port)
+                    else:
+                        state = mm.prepare_server(match, rcon_password, map_name, mode, map_command='map')
+                    if state in ('timeout', 'failed'):
+                        raise RuntimeError('the server could not load %s (%s)' % (map_name, state))
+                except RuntimeError as exc:
+                    event('match_start_room_choice_failed', player=player.name, map=map_name, mode=mode,
+                          reason=str(exc))
+                    return (), []
+                prepared = self.prepared = (map_name, mode)
+                start = dict(start, map=map_name, gametype=mode)  # the server now runs the room's current one
+                event('match_start_followed_room_choice', player=player.name, map=map_name, mode=mode,
+                      host='%s:%d' % match)
             if custom and match and custom.owns(match) and prepared:
                 # the room's own server was started on the map the search answered with, which the client
                 # preloaded; a room made without the menu names its default map here (mp_crash_tropical)
