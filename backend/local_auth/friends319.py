@@ -25,6 +25,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
+import unicodedata
 
 from .frames import w_blob, w_str, w_u8, w_u32, w_u64
 from .store319 import read_values
@@ -45,6 +46,18 @@ def clean_name(name):
     """Ember Forge refuses names that are empty, over 45 bytes or contain control characters."""
     text = ''.join(c for c in str(name) if ord(c) >= 0x20 and not 0x7F <= ord(c) <= 0xA0)
     return text.encode('utf-8')[:45].decode('utf-8', 'ignore') or 'player'
+
+
+def steam_name(name, steam_id):
+    """A Steam persona as the 3.19 UI font can draw it.
+
+    The client's friend rows use the game font, which has no CJK/emoji glyphs (they
+    render as boxes). Fold to printable ASCII and, when nothing is left, use a
+    stable fallback from the SteamID64 so the row is still identifiable.
+    """
+    folded = unicodedata.normalize('NFKD', str(name or '')).encode('ascii', 'ignore').decode('ascii')
+    folded = ''.join(c for c in folded if 0x20 <= ord(c) < 0x7F).strip()
+    return folded[:45] or 'Steam %s' % str(steam_id)[-4:]
 
 
 def friend_record(user_id, name, online):
@@ -235,7 +248,7 @@ class Friends319:
             names = self._names(conn, ids)
             records = [friend_record(f, names.get(f, 'player'), self.is_online(f)) for f in ids]
             extra = self._steam_friends(ids)
-            records.extend(friend_record(int(f['steam_id']), clean_name(f.get('name') or 'player'),
+            records.extend(friend_record(int(f['steam_id']), steam_name(f.get('name'), f['steam_id']),
                                          bool(f.get('online'))) for f in extra)
             return tuple(records), 0, [], {'friends': len(records), 'steam': len(extra)}
         if service == 9 and task in (14, 33, 12, 32):      # incoming / outgoing proposals
