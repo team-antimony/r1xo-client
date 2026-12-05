@@ -77,6 +77,10 @@ class Friends319:
         self.lock = threading.Lock()
         self.is_online = is_online or (lambda user_id: False)
         self.presence = {}                    # user id -> (status, data), from 68/3
+        # Optional Steam bridge (server.py sets these when the adapter is on):
+        # steam_friends() -> [{'steam_id', 'name', 'online'}], steam_invite(id, blob) -> bool.
+        self.steam_friends = None
+        self.steam_invite = None
         self._conn = None
         conn = sqlite3.connect(self.path, check_same_thread=False)
         try:
@@ -156,6 +160,23 @@ class Friends319:
                             'SELECT low_id FROM friendships WHERE high_id = ?', (user_id, user_id)).fetchall()
         return sorted(r[0] for r in rows)
 
+    def _steam_snapshot(self):
+        if self.steam_friends is None:
+            return []
+        try:
+            return list(self.steam_friends() or [])
+        except Exception:
+            return []
+
+    def _steam_friends(self, known_ids):
+        known = set(known_ids)
+        return [f for f in self._steam_snapshot()
+                if isinstance(f, dict) and f.get('steam_id') and int(f['steam_id']) not in known]
+
+    def _is_steam_friend(self, user_id):
+        return any(int(f['steam_id']) == user_id for f in self._steam_snapshot()
+                   if isinstance(f, dict) and f.get('steam_id'))
+
     def _notice(self, conn, recipient, sender, kind, now):
         conn.execute('INSERT INTO notices (recipient, sender, kind, created) VALUES (?, ?, ?, ?)',
                      (recipient, sender, kind, now))
@@ -212,8 +233,11 @@ class Friends319:
             limit = values[0] if values else MAX_FRIENDS
             ids = self._friends(conn, me)[:max(0, min(limit, MAX_FRIENDS))]
             names = self._names(conn, ids)
-            records = tuple(friend_record(f, names.get(f, 'player'), self.is_online(f)) for f in ids)
-            return records, 0, [], {'friends': len(records)}
+            records = [friend_record(f, names.get(f, 'player'), self.is_online(f)) for f in ids]
+            extra = self._steam_friends(ids)
+            records.extend(friend_record(int(f['steam_id']), clean_name(f.get('name') or 'player'),
+                                         bool(f.get('online'))) for f in extra)
+            return tuple(records), 0, [], {'friends': len(records), 'steam': len(extra)}
         if service == 9 and task in (14, 33, 12, 32):      # incoming / outgoing proposals
             incoming = task in (14, 33)
             col, other = ('recipient', 'requester') if incoming else ('requester', 'recipient')
@@ -291,6 +315,11 @@ class Friends319:
         if service == 6 and task == 14:                    # instant message (party invites): relay
             target = (u64s or [0])[0]
             blob = next((v for v in values if isinstance(v, bytes)), b'')
+            if target and self._is_steam_friend(target):
+                # a Steam friend is not on this Demonware backend: send Steam's own lobby invite
+                if self.steam_invite is not None:
+                    self.steam_invite(target, blob)
+                return (), 0, [], {'steam_invite': target}
             payload = w_u64(me) + w_str(clean_name(my_name)) + w_blob(blob[:4096])
             return (), 0, ([(target, PUSH_INSTANT_MESSAGE, payload)] if target else []), {'target': target}
         if service == 12 and task == 10:                   # user ids by (Base64) name

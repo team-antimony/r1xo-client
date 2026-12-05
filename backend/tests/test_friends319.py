@@ -96,6 +96,20 @@ class FriendsTests(unittest.TestCase):
         self.assertEqual(pushes, [(CARL, PUSH_INSTANT_MESSAGE, w_u64(ALICE) + w_str('alice') +
                                    w_blob(b'mminvite 1 2 3 x 0 0 0'))])
 
+    def test_steam_friends_merge_and_invite(self):
+        steam_id = 76561198000000001
+        self.f.steam_friends = lambda: [{'steam_id': steam_id, 'name': 'SteamBuddy', 'online': True}]
+        sent = []
+        self.f.steam_invite = lambda uid, blob: sent.append((uid, blob))
+        records, err, pushes, note = self.call(ALICE, 9, 5, w_u32(100))
+        self.assertEqual(err, 0)
+        self.assertIn(w_u64(steam_id), records[0])
+        self.assertIn(w_str('SteamBuddy'), records[0])
+        self.assertEqual((note['friends'], note['steam']), (1, 1))
+        records, err, pushes, note = self.call(ALICE, 6, 14, w_u64(steam_id) + w_blob(b'mminvite 1 2 3'))
+        self.assertEqual((err, pushes), (0, []))
+        self.assertEqual(sent, [(steam_id, b'mminvite 1 2 3')])
+
     def test_real_samples_parse(self):
         # 68/3 and 9/5 as the live 3.19 client sent them (ef_spec_inputs.txt)
         sample = bytes.fromhex('10000a22e1beb336ed1b3810000301130810000000000000000000000061436c69656e740000')

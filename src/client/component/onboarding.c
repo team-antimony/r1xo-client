@@ -86,6 +86,8 @@ static void set_flag319(const char *name)
 
 static char __stdcall onboard_step_hook319(int step, unsigned *next_event)
 {
+    /* the engine only asks this once Demonware is live and the profile is fetched */
+    steam_bridge_login_seen();
     if (!g_done319 && skip_enabled()) {
         char (__cdecl *complete)(void) = (char(__cdecl *)(void))A(EA319_IS_ONBOARD_COMPLETE);
         char (__cdecl *selected)(void) = (char(__cdecl *)(void))A(EA319_CHAR_SELECTED);

@@ -109,6 +109,28 @@ An accepted invite becomes a normal backend join: `control.run_join()` fetches t
 pushes the StartGame over the client's existing lobby connection. LAN/relay invites and direct
 connect are unchanged.
 
+## The TCLS login gate (friends UI)
+
+The 3.19 client draws its Friends panel (Game Friends / Tencent QQ, friend invite) only while its
+TCLS login state is on. The Scaleform builtin `AS_IsTCLSLogOn` returns `dword_331C5C0 == 1`
+(0x331C5C0 in the retail image); the retail TCLS launcher is gone, so r1xo never set it and the
+panel stayed hidden.
+
+When the launcher decided Steam is on, `src/client/component/steam_bridge.c` keeps that one gate
+on (`steam_tcls=1`, the default). This is a bridge, not a TCLS emulation: no shared memory,
+`--tcls-*` arguments or Tencent service is created. The social data comes from the backend:
+
+- the friends store (`friends319.py`) answers the client's friend list, and merges the Steam
+  adapter's cached friend snapshot (SteamID64 as the user id, persona as the name, persona state as
+  online) beside the local players;
+- a party invite (service 6 task 14) addressed to a Steam friend id calls
+  `InviteUserToLobby` on the Steam worker instead of being relayed locally; the friend then
+  accepts through `GameLobbyJoinRequested`, which uses the validated `connect` line;
+- `steam_tcls=0` restores the hidden panel and leaves the game exactly as before.
+
+Steam friend rows are read-only and refreshed on the worker every 10 s; no Steam call runs on the
+lobby/game thread. Local friends, LAN/relay invites and the Demonware protocol are unchanged.
+
 ## Configuration
 
 ```ini
@@ -121,6 +143,8 @@ steam=auto
 steam_sdk_dir=
 ; the licensed app id; 480 = Spacewar, development only. Empty = adapter off.
 steam_app_id=
+; 1 = keep the 3.19 Friends panel (TCLS login gate) unlocked while Steam is on; 0 = hidden
+steam_tcls=1
 ```
 
 The launcher decides once, before spawning the backend, exports `R1MOD_STEAM` (`0`/`1`),

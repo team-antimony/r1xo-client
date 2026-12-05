@@ -16,6 +16,8 @@ FLAT_EXPORTS = [
     'SteamAPI_ManualDispatch_GetNextCallback', 'SteamAPI_ManualDispatch_FreeLastCallback',
     'SteamAPI_SteamUser_v023', 'SteamAPI_SteamFriends_v018', 'SteamAPI_SteamMatchmaking_v009',
     'SteamAPI_ISteamUser_GetSteamID', 'SteamAPI_ISteamFriends_GetPersonaName',
+    'SteamAPI_ISteamFriends_GetFriendCount', 'SteamAPI_ISteamFriends_GetFriendByIndex',
+    'SteamAPI_ISteamFriends_GetFriendPersonaName', 'SteamAPI_ISteamFriends_GetFriendPersonaState',
     'SteamAPI_ISteamFriends_SetRichPresence', 'SteamAPI_ISteamFriends_ClearRichPresence',
     'SteamAPI_ISteamMatchmaking_CreateLobby', 'SteamAPI_ISteamMatchmaking_LeaveLobby',
     'SteamAPI_ISteamMatchmaking_SetLobbyData', 'SteamAPI_ISteamMatchmaking_GetLobbyData',
@@ -42,6 +44,16 @@ class Export:
 
     def __call__(self, *args):
         return self.result
+
+
+class SequenceExport:
+    def __init__(self, results):
+        self.results = list(results)
+        self.restype = None
+        self.argtypes = None
+
+    def __call__(self, *args):
+        return self.results.pop(0) if self.results else 0
 
 
 class Library:
@@ -100,6 +112,18 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(api.steam_user(), 1)
         self.assertEqual(api.steam_friends(), 1)
         self.assertEqual(api.pipe(), 1)
+
+    def test_friend_list_shape(self):
+        lib = Library(FLAT_EXPORTS)
+        lib.exports['SteamAPI_ISteamFriends_GetFriendCount'] = Export(2)
+        lib.exports['SteamAPI_ISteamFriends_GetFriendByIndex'] = SequenceExport([111, 222])
+        lib.exports['SteamAPI_ISteamFriends_GetFriendPersonaName'] = SequenceExport([b'Alice', b'Bob'])
+        lib.exports['SteamAPI_ISteamFriends_GetFriendPersonaState'] = SequenceExport([1, 0])
+        api = SteamApi(lib)
+        self.assertEqual(api.friend_list(), [
+            {'steam_id': 111, 'name': 'Alice', 'online': True},
+            {'steam_id': 222, 'name': 'Bob', 'online': False},
+        ])
 
     def test_callback_structs_match_the_header_layout(self):
         # steam_api_flat.h: HSteamUser(int), int, uint8*, int; LobbyCreated: EResult + pad + CSteamID;

@@ -370,6 +370,12 @@ def main():
                                 channel=os.environ.get('R1MOD_CHANNEL') or 'unknown',
                                 connect_line=connect_line, account_id=player.user_id, game_lobby=lobby,
                                 workdir=Path.cwd(), event=event)
+            # friends319 asks the worker for its cached Steam list and sends Steam invites there;
+            # no SDK call runs on the lobby thread.
+            from .lobby import friends_319
+            store = friends_319()
+            store.steam_friends = steam.friend_list
+            store.steam_invite = steam.invite_friend
         elif args.steam != '0':
             event('steam', message='steam: unavailable: this backend has no lobby')
         record = write_pid_record(root / 'state', args.port)

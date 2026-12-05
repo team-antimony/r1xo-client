@@ -25,6 +25,10 @@ GAME_LOBBY_JOIN_REQUESTED_CALLBACK = 333
 LOBBY_DATA_UPDATE_CALLBACK = 505
 PERSONA_STATE_CHANGE_CALLBACK = 304
 
+# EFriendFlags / EPersonaState
+FRIEND_FLAG_IMMEDIATE = 4
+PERSONA_STATE_OFFLINE = 0
+
 # ELobbyType
 LOBBY_TYPE_FRIENDS_ONLY = 1
 # EResult
@@ -191,6 +195,14 @@ class SteamApi:
                                    [ctypes.c_void_p])
         self._get_persona_name = _bind(lib, 'SteamAPI_ISteamFriends_GetPersonaName',
                                        ctypes.c_char_p, [ctypes.c_void_p])
+        self._get_friend_count = _bind(lib, 'SteamAPI_ISteamFriends_GetFriendCount', ctypes.c_int32,
+                                       [ctypes.c_void_p, ctypes.c_int32])
+        self._get_friend_by_index = _bind(lib, 'SteamAPI_ISteamFriends_GetFriendByIndex',
+                                          ctypes.c_uint64, [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32])
+        self._get_friend_persona_name = _bind(lib, 'SteamAPI_ISteamFriends_GetFriendPersonaName',
+                                              ctypes.c_char_p, [ctypes.c_void_p, ctypes.c_uint64])
+        self._get_friend_persona_state = _bind(lib, 'SteamAPI_ISteamFriends_GetFriendPersonaState',
+                                               ctypes.c_int32, [ctypes.c_void_p, ctypes.c_uint64])
         self._set_presence = _bind(lib, 'SteamAPI_ISteamFriends_SetRichPresence', ctypes.c_bool,
                                    [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p])
         self._clear_presence = _bind(lib, 'SteamAPI_ISteamFriends_ClearRichPresence', None,
@@ -263,6 +275,23 @@ class SteamApi:
         finally:
             self._free_callback(self.pipe())
 
+    # -- friends -----------------------------------------------------------
+    def friend_list(self, limit=200):
+        """Immediate Steam friends as [{'steam_id', 'name', 'online'}]; no game-launch filtering."""
+        friends = self.steam_friends()
+        count = int(self._get_friend_count(friends, FRIEND_FLAG_IMMEDIATE))
+        rows = []
+        for index in range(max(0, min(count, int(limit)))):
+            steam_id = int(self._get_friend_by_index(friends, index, FRIEND_FLAG_IMMEDIATE))
+            if not steam_id:
+                continue
+            name = self._get_friend_persona_name(friends, steam_id)
+            state = int(self._get_friend_persona_state(friends, steam_id))
+            rows.append({'steam_id': steam_id,
+                         'name': name.decode('utf-8', 'replace') if name else 'player',
+                         'online': state != PERSONA_STATE_OFFLINE})
+        return rows
+
     # -- identity / presence ----------------------------------------------
     def set_presence(self, key, value):
         return bool(self._set_presence(self.steam_friends(), key.encode('utf-8'),
@@ -332,6 +361,8 @@ def validate_sdk_json(api, path):
         'SteamAPI_ManualDispatch_Init', 'SteamAPI_ManualDispatch_RunFrame',
         'SteamAPI_ManualDispatch_GetNextCallback', 'SteamAPI_ManualDispatch_FreeLastCallback',
         'SteamAPI_ISteamUser_GetSteamID', 'SteamAPI_ISteamFriends_GetPersonaName',
+        'SteamAPI_ISteamFriends_GetFriendCount', 'SteamAPI_ISteamFriends_GetFriendByIndex',
+        'SteamAPI_ISteamFriends_GetFriendPersonaName', 'SteamAPI_ISteamFriends_GetFriendPersonaState',
         'SteamAPI_ISteamFriends_SetRichPresence', 'SteamAPI_ISteamFriends_ClearRichPresence',
         'SteamAPI_ISteamMatchmaking_CreateLobby', 'SteamAPI_ISteamMatchmaking_LeaveLobby',
         'SteamAPI_ISteamMatchmaking_SetLobbyData', 'SteamAPI_ISteamMatchmaking_GetLobbyData',

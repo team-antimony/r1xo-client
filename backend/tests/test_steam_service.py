@@ -85,6 +85,9 @@ class FakeApi:
     def lobby_members(self, lobby_id):
         return [STEAM_ID, self.owner]
 
+    def friend_list(self):
+        return [{'steam_id': FRIEND, 'name': 'Friend', 'online': True}]
+
     def shutdown(self):
         self.shutdown_called = True
 
@@ -152,6 +155,11 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(api.data[(LOBBY, 'connect')], 'connect 1.2.3.4:28960')
         self.assertEqual(api.presence, {'r1xo': BUILD, 'r1xo_channel': CHANNEL,
                                          'connect': 'connect 1.2.3.4:28960'})
+        deadline = time.monotonic() + 2
+        while not service.friend_list() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(service.friend_list(), [{'steam_id': FRIEND, 'name': 'Friend', 'online': True}])
+        self.assertEqual(service.status()['friends'], 1)
         self.assertEqual(Path(self.tmp.name, 'steam_appid.txt').read_text(encoding='ascii'), '480\n')
         self.assertTrue(service.stop())
         self.assertEqual(api.leaves, [LOBBY])

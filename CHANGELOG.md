@@ -14,9 +14,13 @@ previous scheme.
   publishes the `r1xo` build, an out-of-protocol `r1xo_channel` (`release`/`beta`/`dev`) and a
   `connect` join line as change-only rich presence, keeps one friends-only lobby, and routes a
   validated `GameLobbyJoinRequested` through the existing
-  control/join path. No Valve binary ships, `r1xo.dll` and the game never load Steam, and no SDK,
-  app-id file, profile or credential is committed; without Steam the behaviour is unchanged apart
-  from one `steam:` log line. (`backend/local_auth/steam/`, `src/launcher/main.c`, `docs/STEAM.md`)
+  control/join path. With `steam_tcls=1` (default) `steam_bridge.c` keeps the client's TCLS login
+  gate on so the Friends panel is drawn without a Tencent session; the backend merges Steam
+  friends into the friend list and turns an invite to a Steam friend into `InviteUserToLobby`.
+  No Valve binary ships, `r1xo.dll` and the game never load Steam, and no SDK, app-id file,
+  profile or credential is committed; without Steam the behaviour is unchanged apart from one
+  `steam:` log line. (`backend/local_auth/steam/`, `src/client/component/steam_bridge.c`,
+  `src/launcher/main.c`, `docs/STEAM.md`)
 
 - First unified `r1xo-client` / `r1xo-server` release, published as **v0.1.0 (beta 1)**; both
   repositories carry the same `v0.1.0` tag.

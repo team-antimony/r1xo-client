@@ -947,9 +947,14 @@ library, and LAN/relay invites and direct connect are unchanged. See [STEAM.md](
 design and limits.
 
 - `r1xo.ini`: `steam=auto|0|1` (default `auto`), `steam_sdk_dir=` (folder with `steam_api64.dll`,
-  or the DLL path), `steam_app_id=` (the licensed app id; `480` is Spacewar, development only).
-  No app id means the adapter stays off; an absent SDK or a Steam client that is not running only
-  produces a log line.
+  or the DLL path), `steam_app_id=` (the licensed app id; `480` is Spacewar, development only),
+  and `steam_tcls=1` (keep the 3.19 Friends panel unlocked while Steam is on; `0` leaves it
+  hidden). No app id means the adapter stays off; an absent SDK or a Steam client that is not
+  running only produces a log line.
+- The Friends panel itself is gated on the client's TCLS login flag; `src/client/component/
+  steam_bridge.c` keeps that one flag on (`dword_331C5C0`) without creating a TCLS session. The
+  backend friends store then lists local friends plus the Steam adapter's cached friend snapshot,
+  and a party invite to a Steam friend becomes `InviteUserToLobby`. No Tencent service is called.
 - The launcher decides once before starting the backend, exports `R1MOD_STEAM`,
   `R1MOD_STEAM_APPID`, `R1MOD_STEAM_SDK_DIR` and `R1MOD_VERSION`, and logs one `steam:` line.
 - Presence: `r1xo` = the build string, `r1xo_channel` = `release`/`beta`/`dev`, and `connect` =

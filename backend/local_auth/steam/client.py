@@ -71,6 +71,10 @@ class SteamService:
         self._appid_created = False
         self._dropped = 0
         self._presence_dirty = False
+        self._friends = []
+        self._friends_lock = threading.Lock()
+        self._friends_next = 0.0
+        self._friends_error = None
 
     # -- public surface ----------------------------------------------------
     def start(self):
@@ -102,6 +106,15 @@ class SteamService:
         """Queue a join-line change (presence + lobby data); -> False when off/full."""
         return self._enqueue(('connect', line))
 
+    def friend_list(self):
+        """The last Steam friend snapshot (worker-refreshed, no SDK call on this thread)."""
+        with self._friends_lock:
+            return [dict(row) for row in self._friends]
+
+    def invite_friend(self, friend_id, payload=None):
+        """Queue InviteUserToLobby for a Steam friend id (an mminvite blob is not needed)."""
+        return self.invite(int(friend_id))
+
     def stop(self, timeout=5.0):
         self._stop.set()
         self._enqueue(('stop',))
@@ -122,6 +135,7 @@ class SteamService:
                 'identity': dict(self.identity) if self.identity else None,
                 'lobby': str(self.lobby.lobby_id) if self.lobby and self.lobby.lobby_id else None,
                 'connect': self._current_connect(),
+                'friends': len(self._friends),
                 'dropped': self._dropped,
             }
 
@@ -225,7 +239,22 @@ class SteamService:
             if self._presence_dirty:
                 self._presence_dirty = False
                 self._presence.apply(api)
+            if time.monotonic() >= self._friends_next:
+                self._refresh_friends(api)
+                self._friends_next = time.monotonic() + 10.0
             self._stop.wait(self.frame_seconds)
+
+    def _refresh_friends(self, api):
+        try:
+            rows = api.friend_list()
+        except Exception as exc:                  # a friend query must not stop the adapter
+            if self._friends_error != repr(exc):
+                self._friends_error = repr(exc)
+                self.event('steam_friends_error', reason=str(exc))
+            return
+        self._friends_error = None
+        with self._friends_lock:
+            self._friends = rows
 
     def _callback(self, api, callback_id, payload):
         if callback_id == LOBBY_CREATED_CALLBACK and self.lobby is not None:

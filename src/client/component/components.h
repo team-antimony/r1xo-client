@@ -190,6 +190,14 @@ void menu_scene_frame(
  * presence over its local IPC pipe */
 void discord_start(void); /* reads the ini, starts the Discord thread */
 void discord_register(void);
+/* steam_bridge.c (3.19): with Steam enabled, keeps the TCLS login gate on so the
+ * Friends panel and invite UI are drawn; social data comes from friends319 and
+ * the Steam adapter (steam_tcls=0 turns it off). */
+void steam_bridge_start(void);
+/* onboarding.c's 319 hook reports that Demonware is live and the profile is in;
+ * this is when the TCLS gate may be turned on (not before: the client would
+ * take its TCLS auth path and the backend does not answer that). */
+void steam_bridge_login_seen(void);
 
 /* fsmod.c: client mods, <mods_dir>\<client_mod> on top of the file system's
  * search paths (DllMain) */
