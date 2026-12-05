@@ -22,6 +22,7 @@ if str(TOOL_DIR) not in sys.path:
 import gfx_parser
 import gfx_patch
 import iwi_decoder
+import mcp_server
 import preview_server
 import tga_decoder
 
@@ -588,6 +589,25 @@ class TestPreviewHttpServer(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(ended["ok"])
 
+    def test_mcp_measure_live(self) -> None:
+        if "codoingame" not in self.state.movies:
+            self.skipTest("codoingame.gfx not loaded")
+        srv = mcp_server.Server(f"http://127.0.0.1:{self.port}")
+        base = srv.call_tool("measure", {
+            "movie": "codoingame", "symbol": "fsg.pausemenu.fsgPauseMenuView"})
+        path = "0.284.1"
+        self.assertIn(path, base["rects"])
+        moved = srv.call_tool("measure", {
+            "movie": "codoingame", "symbol": "fsg.pausemenu.fsgPauseMenuView",
+            "overrides": {path: {"dx": 10, "dy": -5}},
+        })
+        before, after = base["rects"][path]["rect"], moved["rects"][path]["rect"]
+        matrix = base["rects"][path]["matrix"]
+        expect_x = matrix[0] * 10 + matrix[2] * -5
+        expect_y = matrix[1] * 10 + matrix[3] * -5
+        self.assertAlmostEqual(after[0] - before[0], expect_x, places=2)
+        self.assertAlmostEqual(after[1] - before[1], expect_y, places=2)
+
     def test_session_guest_rows_are_disabled(self) -> None:
         if "codo" not in self.state.movies:
             self.skipTest("codo.gfx not loaded")
@@ -603,6 +623,84 @@ class TestPreviewHttpServer(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 409)
         ctx.exception.close()
         self._post_json("/api/session/end", {"id": sid})
+
+
+class TestMeasure(unittest.TestCase):
+    SCENE = {
+        "movie": "codo", "variant": 0, "symbol": "test",
+        "root": {"frames": [[{"d": 0, "c": 1, "n": "box", "m": [1, 0, 0, 1, 10, 20]}]], "labels": {}},
+        "nodes": {
+            "1": {"id": 1, "type": "shape", "bounds": [0, 0, 100, 50]},
+        },
+    }
+
+    def test_override_shift_scale_and_hide(self) -> None:
+        base = mcp_server.measure_scene(self.SCENE)
+        self.assertEqual(base["rects"]["0"]["rect"], [10, 20, 110, 70])
+        moved = mcp_server.measure_scene(self.SCENE, {"0": {"dx": 5, "dy": -5, "scale": 2}})
+        self.assertEqual(moved["rects"]["0"]["rect"], [15, 15, 215, 115])
+        hidden = mcp_server.measure_scene(self.SCENE, {"0": {"hidden": True}})
+        self.assertEqual(hidden["rects"], {})
+
+    def test_path_filter_and_matrix_toggle(self) -> None:
+        filtered = mcp_server.measure_scene(self.SCENE, paths=["0"], include_matrices=False)
+        self.assertIn("0", filtered["rects"])
+        self.assertNotIn("matrix", filtered["rects"]["0"])
+        self.assertEqual(mcp_server.measure_scene(self.SCENE, paths=["9*"])["rects"], {})
+
+    def test_child_paths_follow_parent_matrix(self) -> None:
+        scene = {
+            "root": {"frames": [[{"d": 0, "c": 1, "m": [1, 0, 0, 1, 100, 0]}]]},
+            "nodes": {
+                "1": {"id": 1, "type": "sprite", "localBounds": [0, 0, 50, 50],
+                      "frames": [[{"d": 5, "c": 2, "m": [1, 0, 0, 1, 10, 0]}]]},
+                "2": {"id": 2, "type": "shape", "bounds": [0, 0, 10, 10]},
+            },
+        }
+        rects = mcp_server.measure_scene(scene)["rects"]
+        self.assertEqual(rects["0.5"]["rect"], [110, 0, 120, 10])
+
+
+class _FakeClient:
+    def __init__(self, scene):
+        self.scene = scene
+
+    def get(self, path, params=None):
+        return self.scene if path == "/api/scene" else {}
+
+    def post(self, path, body=None):
+        return {"ok": True}
+
+    def delete(self, path):
+        return {"ok": True}
+
+
+class TestMCPProtocol(unittest.TestCase):
+    def setUp(self) -> None:
+        self.srv = mcp_server.Server("http://test", client=_FakeClient(TestMeasure.SCENE))
+
+    def test_initialize_and_tools(self) -> None:
+        init = self.srv.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(init["result"]["protocolVersion"], mcp_server.PROTOCOL_VERSION)
+        tools = self.srv.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
+        names = {tool["name"] for tool in tools}
+        self.assertIn("measure", names)
+        self.assertIn("screenshot", names)
+        self.assertIn("save_layout", names)
+
+    def test_tools_call_measure_and_error(self) -> None:
+        response = self.srv.handle({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "measure", "arguments": {"movie": "codo", "symbol": "test"}},
+        })
+        payload = json.loads(response["result"]["content"][0]["text"])
+        self.assertEqual(payload["rects"]["0"]["rect"], [10, 20, 110, 70])
+        bad = self.srv.handle({
+            "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": {"name": "no_such_tool"},
+        })
+        self.assertTrue(bad["result"]["isError"])
+        self.assertIsNone(self.srv.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
 
 
 class TestTgaDecoder(unittest.TestCase):

@@ -3416,7 +3416,27 @@
     await loadSymbols();
     renderPresets();
     await loadSessions();
-    setScreen("scene");
+    const params = new URLSearchParams(window.location.search);
+    const movieParam = params.get("movie");
+    const symbolParam = params.get("symbol");
+    const layoutParam = params.get("layout");
+    if (movieParam) {
+      document.getElementById("movie-select").value = movieParam;
+      await loadInfo();
+      await loadSymbols();
+      renderPresets();
+    }
+    if (params.get("variant")) {
+      document.getElementById("variant-select").value = params.get("variant");
+    }
+    if (symbolParam) cfg.sceneSymbol = symbolParam;
+    if (layoutParam) {
+      cfg.screen = "scene";
+      document.getElementById("screen-select").value = "scene";
+      await loadProjectByName(layoutParam);
+    } else {
+      setScreen("scene");
+    }
     renderOutliner();
   })();
   setInterval(pollWatch, 1200);

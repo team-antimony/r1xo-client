@@ -86,7 +86,7 @@ Actions are declarative: `goto`, `back`, `exit`, `set`, `toggle`, `cycle`, `togg
 1. Start the workbench, pick a session in **Simulations**, choose Host/Guest, and press **Start**.
 2. Click the highlighted controls on the canvas: real `.gfx` nodes get a dashed outline, simulated AS3 controls are drawn as panels/rows.
 3. The right dock shows the stack, state, and committed events; **Back**/**Reset** replay a branch without reloading the client.
-4. `node --check static/app.js` and `python -m unittest tools.scaleform_preview.test_preview` cover both graphs, every node's symbol rendering, every hotspot/text-binding path, and full walkthroughs including quit confirmation (35 tests).
+4. `node --check static/app.js` and `python -m unittest tools.scaleform_preview.test_preview` cover both graphs, every node's symbol rendering, every hotspot/text-binding path, and full walkthroughs including quit confirmation and MCP measurement (41 tests).
 
 Unknown AS3-built geometry is intentionally not guessed: rects are a simulation layout marked `INFERENCE` in the session's `provenance`, while real node paths and localization keys are evidence-backed.
 
@@ -106,6 +106,31 @@ python tools/scaleform_preview/preview_server.py `
 - `--images-dir`: Optional directory (repeatable) containing loose `.iwi`, `.png`, or `.tga` files matching `DefineExternalImage2` filenames (e.g. `codo_I66.iwi` / `codo_I66.png`). `$R1_UI_IMAGES` is also read (`;`-separated on Windows).
 
 `R1_GAME_DIR` sets the game installation used for auto-discovery (default `D:\CODOL_v3.19.26.22`). `R1_PRIVATE_UI319` points at the private patched-AS3/build folder; its `out/scaleform/default/*.gfx` builds appear as **modified** variants next to the **retail** ones.
+
+## MCP server (theme automation)
+
+`mcp_server.py` exposes the workbench over stdio JSON-RPC so an agent can move
+elements, verify the result numerically, and capture a screenshot without
+touching the browser UI. Start the previewer first, then mount it:
+
+```powershell
+o2ctl mcp mount scaleform --cwd D:\r1xo-dev\src\r1xo-client\tools\scaleform_preview -- python mcp_server.py --base-url http://127.0.0.1:8765
+```
+
+| Tool | Use |
+|---|---|
+| `measure` | World rects for every display-list path after `overrides` (`dx/dy/scale/hidden/duplicate`), in symbol-local units |
+| `get_scene`, `list_symbols`, `preview_info` | Inspect the loaded movies and one symbol's scene graph |
+| `save_layout`, `get_layout`, `list_layouts`, `delete_layout` | Persist the exact overrides a theme edit applies |
+| `bake` | Dry-run or write a modified `.gfx` (same override math as `measure`) |
+| `screenshot` | Save a layout (`save_layout`) then capture `/?layout=<name>` headlessly with Edge/Chrome; returns path, bytes and SHA-256 |
+| `theme_state`, `apply_theme`, `build` | Read/write the patched-AS3 palette/layout and run the private toolchain |
+| `list_sessions`, `start_session`, `step_session`, `session_back`, `session_reset`, `session_state`, `end_session` | Drive the menu simulations from a script |
+
+The workbench also accepts `?layout=<name>`, `?movie=<key>`, `?variant=<n>` and
+`?symbol=<name>` so a headless capture reproduces a saved project exactly.
+`measure` and `bake` share `gfx_patch.apply_override`, so a position assertion
+describes what the baked movie will do, not a separate preview-only model.
 
 ## HUD ports and modifications
 
