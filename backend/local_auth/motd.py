@@ -383,17 +383,25 @@ def build_broadcast(text, *, now=None, priority=1, seconds=BROADCAST_SECONDS):
     return data[:2047]
 
 
-# The red notice at the top centre of the 3.19 screen. It used to repeat the version, which the client's own
-# bottom-left banner already shows (r1_drawVersion); now it is a bilingual beta notice.
-BROADCAST_TEXT = (
-    'PUBLIC TESTING BRANCH - work in progress: expect bugs, crashes and resets. Please report any problems. | '
-    '公开测试版 - 开发测试中：可能出现错误、崩溃或数据重置，如有问题请及时反馈。'
+# The red notice at the top centre of the 3.19 screen. It names the release because the client's bottom-left
+# banner only shows the build; release and channel come from version.h/CHANNEL so the notice cannot go stale.
+BROADCAST_TEMPLATE = (
+    'r1xo {release} PUBLIC {channel_upper} - work in progress: expect bugs, crashes and resets. '
+    'Please report any problems. | '
+    'r1xo {release} 公开测试版 {channel} - 开发测试中：可能出现错误、崩溃或数据重置，如有问题请及时反馈。'
 )
 
 
-def debug_broadcast(*, now=None, version=None):
-    """broadcast.info for the 3.19 client: the beta notice (version is accepted and unused)."""
-    return build_broadcast(BROADCAST_TEXT, now=now)
+def broadcast_text(release=None, channel=CHANNEL):
+    """The broadcast.info text for this release."""
+    return BROADCAST_TEMPLATE.format(release=release or release_version(), channel=channel,
+                                     channel_upper=channel.upper())
+
+
+def debug_broadcast(*, now=None, version=None, text=None):
+    """broadcast.info for the 3.19 client: the beta notice (version is accepted and unused). `text` overrides
+    the local notice; a remote config feeds that parameter when it lands."""
+    return build_broadcast(text or broadcast_text(), now=now)
 
 
 def debug_motd(*, player, client_version, game_server, now=None, query=query_server_info, version=None,

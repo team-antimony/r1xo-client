@@ -28,6 +28,11 @@ previous scheme.
 - Builds now carry a release / beta / dev channel (`R1_BUILD_CHANNEL`, `r1xo_channel` in Steam rich
   presence and lobby data) while the connect `r1_version` and `r1_compat` stay unchanged.
 
+- The red broadcast notice names the release (`r1xo 0.2.0 PUBLIC BETA 2`, bilingual) instead of the
+  generic public-testing-branch text; release and channel come from `version.h`/`CHANNEL`, and
+  `debug_broadcast(text=...)` is the seam for a future remote-updatable notice.
+  (`backend/local_auth/motd.py`)
+
 ## 0.1.0 - 2026-12-05
 
 - First unified `r1xo-client` / `r1xo-server` version, tagged **v0.1.0 (beta 1)**; both
