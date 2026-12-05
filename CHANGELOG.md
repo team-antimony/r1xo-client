@@ -7,6 +7,11 @@ base version. The dated `YYYY.MM.DD` sections below are history from the previou
 
 ## Unreleased
 
+- A class gun whose composed weapon slot the server and the client number one apart no longer aborts
+  CG_Init with error 181. The composed-name registration site (`0x59B596`) now keeps the definition the
+  name resolved to on the expected slot, so the gun renders from its real definition instead of hitting
+  Com_Error(181) or a NULL weapon index. (`src/client/component/checksum.c`)
+
 - Joining from inside a match (or with `cx_match`) now waits for the 3.19 zone loader to finish before
   it disconnects and preloads. The client returns to the menu before the loader has rebuilt its zone
   and asset tables, so a join started in that window paired the previous map's tables with the new

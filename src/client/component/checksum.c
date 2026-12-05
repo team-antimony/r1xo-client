@@ -1734,10 +1734,79 @@ void scorebar_frame_319(int connstate)
     }
 }
 
+/* CG_Init's second weapon pass (0x454b53 pushes 0) registers every composed
+ * name through s_181_s_d_d. The server and the client can number a composed
+ * gun one slot apart; s_181_s_d_d then jumps to Com_Error(181), which aborts
+ * the gamestate, and skipping that check leaves the playerstate's weapon index
+ * pointing at a NULL definition (crash at 0x4534be, eax=weapon slot, ecx=0).
+ * Keep the registration result instead: on a mismatch, copy the definition
+ * the name resolved to onto the expected slot and return. The gun renders
+ * from its real definition instead of aborting or crashing. */
+#define EA319_COMPOSED_MISMATCH 0x59B596u   /* jnz loc_59B676 after cmp eax, edi */
+#define EA319_COMPOSED_NORMAL 0x59B59Cu     /* after the original jnz */
+#define EA319_COMPOSED_RESUME 0x59B688u
+#define EA319_WEAPON_DEFS 0x1988B50u
+static int patch_composed_mismatch_319(void)
+{
+    unsigned char *site = (unsigned char *)A(EA319_COMPOSED_MISMATCH);
+    unsigned char *cave;
+    unsigned char code[6];
+    DWORD old;
+    size_t n = 0;
+    if (site[0] != 0x0F || site[1] != 0x85)
+        return 0;
+    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave)
+        return 0;
+    cave[n++] = 0x39; /* cmp eax, edi */
+    cave[n++] = 0xF8;
+    cave[n++] = 0x75; /* jne remap (+5, past the normal-path jmp) */
+    cave[n++] = 0x05;
+    cave[n++] = 0xE9; /* jmp s_181 normal path */
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_COMPOSED_NORMAL) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    cave[n++] = 0xBA; /* mov edx, offset dword_1988B50 */
+    *(unsigned *)(cave + n) = (unsigned)(uintptr_t)A(EA319_WEAPON_DEFS);
+    n += 4;
+    cave[n++] = 0x8B; /* mov ecx, [edx+eax*4] */
+    cave[n++] = 0x0C;
+    cave[n++] = 0x82;
+    cave[n++] = 0x85; /* test ecx, ecx */
+    cave[n++] = 0xC9;
+    cave[n++] = 0x75; /* jne copy (+3, past the default-weapon load) */
+    cave[n++] = 0x03;
+    cave[n++] = 0x8B; /* mov ecx, [edx+4] (defaultweapon_mp) */
+    cave[n++] = 0x4A;
+    cave[n++] = 0x04;
+    cave[n++] = 0x89; /* mov [edx+edi*4], ecx */
+    cave[n++] = 0x0C;
+    cave[n++] = 0xBA;
+    cave[n++] = 0xE9; /* jmp s_181 return */
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_COMPOSED_RESUME) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), cave, n);
+    code[0] = 0xE9; /* jmp cave; an equal index falls through to 0x59b59c */
+    *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
+    code[5] = 0x90;
+    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(cave, 0, MEM_RELEASE);
+        return 0;
+    }
+    memcpy(site, code, sizeof code);
+    VirtualProtect(site, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, sizeof code);
+    return 1;
+}
+
 void checksum_install_319(void)
 {
     void *orig = NULL;
     int a, b;
+    if (!patch_composed_mismatch_319())
+        out(BRAND_LOG_PREFIX "3.19 composed weapon mismatch site not recognised; a bad class gun can still abort CG_Init\n");
+    else
+        out(BRAND_LOG_PREFIX "3.19 composed weapon mismatch repaired; a class gun uses its resolved definition instead of error 181\n");
     if (!install_hudname_guard())
         out(BRAND_LOG_PREFIX "3.19 HUD weapon-name site not recognised; an unregistered weapon can still crash the HUD\n");
     if (!install_scorebar_guard())
