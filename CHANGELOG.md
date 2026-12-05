@@ -7,7 +7,7 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
-## 0.1.0 - 2026-12-05
+## 0.2.0 - 2026-12-05
 
 - Optional Steam adapter (`steam=auto` in `r1xo.ini`): when a 64-bit Steamworks SDK and an app id
   are configured, the backend reads SteamID64/persona (mapped read-only to the local profile id),
@@ -22,7 +22,15 @@ previous scheme.
   `steam:` log line. (`backend/local_auth/steam/`, `src/client/component/steam_bridge.c`,
   `src/launcher/main.c`, `docs/STEAM.md`)
 
-- First unified `r1xo-client` / `r1xo-server` release, published as **v0.1.0 (beta 1)**; both
+- The website moved to the distribution repository `team-antimony/r1xo` and is deployed from there
+  to Cloudflare Pages (`r1xo.imaginary.network`); `site/` no longer exists in this repository.
+
+- Builds now carry a release / beta / dev channel (`R1_BUILD_CHANNEL`, `r1xo_channel` in Steam rich
+  presence and lobby data) while the connect `r1_version` and `r1_compat` stay unchanged.
+
+## 0.1.0 - 2026-12-05
+
+- First unified `r1xo-client` / `r1xo-server` version, tagged **v0.1.0 (beta 1)**; both
   repositories carry the same `v0.1.0` tag.
 
 - Launcher: the window keeps one fixed width in both themes, so the anon skin now draws its avatar and
