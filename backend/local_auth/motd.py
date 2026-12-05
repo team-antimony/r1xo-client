@@ -86,8 +86,8 @@ ON_DEMAND = 'on demand'
 # Note: r1xo.ini [r1xo] is the schema-1 registry; old r1-mod.ini / [r1-mod] / [launcher] names stay readable
 # for one release. Data file names (r1-mod_binds.txt, r1_english.txt, r1_draw*) are unchanged.
 PRODUCT = 'r1xo'
-CHANNEL = 'Beta 1'
-DEFAULT_RELEASE = '0.1.0'
+CHANNEL = 'Beta 2'
+DEFAULT_RELEASE = '0.2.0'
 
 
 def debug_rows(*, player, client_version, game_server, version, server_info, now):
