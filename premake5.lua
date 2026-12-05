@@ -41,8 +41,10 @@ workspace "r1-mod"
 		local tag = os.outputof('git -C "' .. root .. '" describe --exact-match --tags HEAD 2>nul') or ""
 		tag = tag:gsub("%s+$", "")
 		local explicit = os.getenv("R1_RELEASE")
-		local release = not dirty and ((explicit ~= nil and explicit ~= "" and explicit ~= "0") or
-		                               tag:match("^v%d+%.%d+%.%d+$") ~= nil)
+		local explicitRelease = explicit ~= nil and explicit ~= "" and explicit ~= "0"
+		-- An explicit release build is authoritative even when unrelated files are
+		-- dirty; CI and local release packaging set it. A bare clean tag is the other path.
+		local release = explicitRelease or (not dirty and tag:match("^v%d+%.%d+%.%d+$") ~= nil)
 		local channel = branch:match("ptb") and "ptb" or "dev"
 		local numfile = root .. "/build/build_num.txt"
 		local n = tonumber((io.readfile(numfile) or ""):match("%d+")) or 0

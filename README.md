@@ -14,7 +14,7 @@ stats, and plays on private or LAN servers.
 > The 3.3.3.3 QA client once supported by this project is **legacy**: `r1xo.dll` still detects an unpacked QA
 > install when injected manually, but the launcher, backend flows and supported feature set target 3.19.26.22.
 
-**Status: 1.0.0, public testing branch.** Versions are SemVer 2.0.0 (`1.0.0`, pre-releases `1.0.0-dev.<build>`);
+**Status: 0.1.0 (beta 1).** Versions are SemVer 2.0.0 (`0.1.0`, pre-releases `0.1.0-dev.<build>`);
 see [CHANGELOG.md](CHANGELOG.md).
 The lobby, rooms and match start, store, daily challenges, friends, chat, unlocks, stats and FastDL work. The
 menu buttons that still have no backend (supply drops, crafting, theater, esports) are hidden by default

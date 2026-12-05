@@ -69,8 +69,10 @@ jobs:
         shell: pwsh
         run: |
           $out = 'dist/r1xo'
-          New-Item -ItemType Directory -Force $out, "$out/tools", "$out/mods" | Out-Null
-          Copy-Item build/bin/Win32/Release/r1xo.dll, build/bin/Win32/Release/r1xo.exe $out
+          $sym = 'dist/symbols'
+          New-Item -ItemType Directory -Force $out, "$out/tools", "$out/mods", $sym | Out-Null
+          Copy-Item build/bin/Win32/Release/r1xo.dll, build/bin/Win32/Release/r1xo.exe,
+                    build/bin/Win32/Release/r1-iips.dll, build/bin/Win32/Release/r1-version.dll $out
           Copy-Item README.md, LICENSE, NOTICE.md, CHANGELOG.md $out
           Copy-Item -Recurse mods/r1dbg "$out/mods/r1dbg"
           Copy-Item -Recurse backend "$out/backend"
@@ -78,12 +80,20 @@ jobs:
           Get-ChildItem $out -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
           Remove-Item -Recurse -Force "$out/backend/tests"
           Compress-Archive -Path "$out/*" -DestinationPath dist/r1xo.zip
+          foreach ($pdb in 'r1xo.pdb', 'r1-iips.pdb') {
+            if (Test-Path "build/bin/Win32/Release/$pdb") { Copy-Item "build/bin/Win32/Release/$pdb" $sym }
+          }
+          if (Get-ChildItem $sym -File) { Compress-Archive -Path "$sym/*" -DestinationPath dist/r1xo-symbols.zip }
+          $sums = foreach ($f in Get-ChildItem dist -File -Filter *.zip) {
+            '{0}  {1}' -f (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $f.Name
+          }
+          Set-Content dist/SHA256SUMS.txt -Value $sums -Encoding ASCII
 
       - uses: actions/upload-artifact@v4
         if: matrix.configuration == 'Release'
         with:
           name: r1xo-package
-          path: dist/r1xo.zip
+          path: dist/*
 
   release:
     needs: build
@@ -99,4 +109,8 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          files: r1xo.zip
+          generate_release_notes: true
+          files: |
+            r1xo.zip
+            r1xo-symbols.zip
+            SHA256SUMS.txt

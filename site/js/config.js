@@ -11,8 +11,8 @@ const DEFAULTS = {
   brand: "r1xo",
   brandUpper: "R1XO",
   gameTitle: "Call of Duty: Online",
-  version: "2026.12.02",
-  channel: "PTB",
+  version: "0.1.0",
+  channel: "Beta 1",
   compat: 1,
   targetBuilds: [
     { id: "319", label: "3.19.26.22", tag: "Retail", gamename: "CoDOL319" },

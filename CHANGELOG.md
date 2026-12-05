@@ -1,11 +1,16 @@
 # Changelog
 
-Versions are SemVer 2.0.0: `MAJOR.MINOR.PATCH`, tagged `v1.2.3`. MAJOR rises when saved data/config or the mod
-API breaks, MINOR for a feature, PATCH for a fix. Builds between releases carry the channel and premake's build
-counter (`1.2.0-dev.39`, `1.2.0-ptb.39`) and the git commit as build metadata; `src/common/version.h` holds the
-base version. The dated `YYYY.MM.DD` sections below are history from the previous scheme.
+Versions are SemVer 2.0.0: `MAJOR.MINOR.PATCH`, tagged `vX.Y.Z` in both repositories. MAJOR rises when saved
+data/config or the mod API breaks, MINOR for a feature, PATCH for a fix. Beta releases keep the normal tag and
+carry "(beta N)" in the release title and notes; they are not GitHub pre-releases. Builds between releases carry
+the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the git commit as build metadata;
+`src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
+previous scheme.
 
-## Unreleased
+## 0.1.0 - 2026-12-05
+
+- First unified `r1xo-client` / `r1xo-server` release, published as **v0.1.0 (beta 1)**; both
+  repositories carry the same `v0.1.0` tag.
 
 - Launcher: the window keeps one fixed width in both themes, so the anon skin now draws its avatar and
   bust inside the same frame (character art stays a low-opacity backdrop and the white panel stays
@@ -92,8 +97,8 @@ base version. The dated `YYYY.MM.DD` sections below are history from the previou
   `r_displayRefresh`. (`src/launcher/gui.c`, `src/launcher/main.c`, `src/launcher/launcher.rc`, `assets/launcher/`,
   `tools/assets/`, `build.bat`, `README.md`, `docs/CLIENT.md`)
 - Version numbering is now SemVer 2.0.0 (`src/common/version.h`): the version line, console title, launcher,
-  Discord status, crash dumps and the `r1_version` connect userinfo show `1.0.0`, a dev build
-  `1.0.0-dev.<build>+<commit>` (public testing branch: `-ptb.<build>`), and a release tag is `v1.0.0`. The
+  Discord status, crash dumps and the `r1_version` connect userinfo show `0.1.0`, a dev build
+  `0.1.0-dev.<build>+<commit>` (public testing branch: `-ptb.<build>`), and a release tag is `v0.1.0`. The
   separate build counter is folded into the version instead of printed next to it. (`src/common/version.h`,
   `premake5.lua`, `tools/check_commit_style.py`)
 

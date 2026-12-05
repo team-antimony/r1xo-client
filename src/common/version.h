@@ -3,7 +3,7 @@
  * SemVer 2.0.0: MAJOR.MINOR.PATCH. Bump MAJOR when saved data/config or the
  * mod API breaks, MINOR for a feature, PATCH for a fix. A build that is not a
  * release appends the channel and premake5.lua's per-build counter:
- * "1.2.0-dev.39" between releases, "1.2.0-ptb.39" on the public testing branch;
+ * "0.1.0-dev.39" between releases, "0.1.0-ptb.39" on the public testing branch;
  * R1_VERSION_LONG adds the git commit as build metadata ("+f1fd4ea-dirty").
  * A release build defines R1_RELEASE and carries neither suffix. See
  * CHANGELOG.md.
@@ -21,8 +21,8 @@
 #endif
 
 /* The base version: the release these builds lead to. */
-#define R1_VERSION_MAJOR 1
-#define R1_VERSION_MINOR 0
+#define R1_VERSION_MAJOR 0
+#define R1_VERSION_MINOR 1
 #define R1_VERSION_PATCH 0
 
 #define R1_VERSION_STR_(x) #x

@@ -86,8 +86,8 @@ ON_DEMAND = 'on demand'
 # Note: r1xo.ini [r1xo] is the schema-1 registry; old r1-mod.ini / [r1-mod] / [launcher] names stay readable
 # for one release. Data file names (r1-mod_binds.txt, r1_english.txt, r1_draw*) are unchanged.
 PRODUCT = 'r1xo'
-CHANNEL = 'Public Testing Branch'
-DEFAULT_RELEASE = '1.0.0'
+CHANNEL = 'Beta 1'
+DEFAULT_RELEASE = '0.1.0'
 
 
 def debug_rows(*, player, client_version, game_server, version, server_info, now):
@@ -182,7 +182,7 @@ PAGE_TEXT = {
     'tips': 'Quick Help',
 }
 
-# Release notes: first public testing branch release, describing what is in it rather than a history.
+# Release notes: first beta release, describing what is in it rather than a history.
 NEWS = (
     {'title': '{product} {release} — {channel_lower}', 'when': '', 'new': True,
      'body': 'First {channel_lower} build of {product} for CoD Online {game}: local Demonware backend with playlists, '
@@ -384,7 +384,7 @@ def build_broadcast(text, *, now=None, priority=1, seconds=BROADCAST_SECONDS):
 
 
 # The red notice at the top centre of the 3.19 screen. It used to repeat the version, which the client's own
-# bottom-left banner already shows (r1_drawVersion); now it is a bilingual public testing branch notice.
+# bottom-left banner already shows (r1_drawVersion); now it is a bilingual beta notice.
 BROADCAST_TEXT = (
     'PUBLIC TESTING BRANCH - work in progress: expect bugs, crashes and resets. Please report any problems. | '
     '公开测试版 - 开发测试中：可能出现错误、崩溃或数据重置，如有问题请及时反馈。'
@@ -392,7 +392,7 @@ BROADCAST_TEXT = (
 
 
 def debug_broadcast(*, now=None, version=None):
-    """broadcast.info for the 3.19 client: the public testing branch notice (version is accepted and unused)."""
+    """broadcast.info for the 3.19 client: the beta notice (version is accepted and unused)."""
     return build_broadcast(BROADCAST_TEXT, now=now)
 
 

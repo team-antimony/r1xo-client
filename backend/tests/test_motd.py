@@ -94,9 +94,9 @@ class WebNoticeTests(unittest.TestCase):
             self.assertIn(text_, page)
         self.assertIn('imagePath', web)
         # versions on the page come from the data, not from the template
-        self.assertIn('"title": "r1xo 1.0.0 — public testing branch"', page)
-        self.assertIn('"Release", "r1xo 1.0.0 (public testing branch)"', page)
-        self.assertIn('"channel": "Public Testing Branch"', page)
+        self.assertIn('"title": "r1xo 0.1.0 — beta 1"', page)
+        self.assertIn('"Release", "r1xo 0.1.0 (beta 1)"', page)
+        self.assertIn('"channel": "Beta 1"', page)
         self.assertIn('"game": "3.19.26.22"', page)
         self.assertNotIn('{release}', page)
         self.assertNotIn('Welcome to r1-mod', page)
