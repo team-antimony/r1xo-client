@@ -325,6 +325,31 @@ static int status_value(const char *reply, const char *key, char *out,
   return 1;
 }
 
+/* the last join target (cx_match / connect / the browser), for Discord's
+ * presence join secret; 1 = ip/port filled, 0 = no target yet. Any thread. */
+int match_current_target(char *ip, size_t ipn, unsigned short *port) {
+  char target[64];
+  char *space;
+  int p;
+  if (!ip || ipn < 2 || !port)
+    return 0;
+  EnterCriticalSection(&g_match_cs);
+  memcpy(target, g_match_target, sizeof target);
+  LeaveCriticalSection(&g_match_cs);
+  target[sizeof target - 1] = 0;
+  space = strchr(target, ' ');
+  if (!space || space == target)
+    return 0;
+  p = atoi(space + 1);
+  if (p <= 0 || p > 65535)
+    return 0;
+  *space = 0;
+  _snprintf(ip, ipn - 1, "%s", target);
+  ip[ipn - 1] = 0;
+  *port = (unsigned short)p;
+  return 1;
+}
+
 static void target_split(char *ip, size_t ipn, unsigned short *port) {
   const char *space;
   EnterCriticalSection(&g_match_cs);

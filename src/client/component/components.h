@@ -333,6 +333,9 @@ void match_join(const char *ip, unsigned short port, const char *password,
 void match_join_direct(const char *ip, unsigned short port,
                        const char *password, const char *map,
                        const char *mode); /* bypasses FastDL preflight */
+int match_current_target(char *ip, size_t ipn,
+                         unsigned short *port); /* last cx_match/connect target;
+                                                  any thread, 0 = none */
 
 /* fastdl.c: HTTP FastDL downloader & join preflight (3.19) */
 void fastdl_register(void);
