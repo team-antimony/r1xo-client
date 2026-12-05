@@ -254,6 +254,17 @@ static unsigned char *g_dv_opt_botfill;
 static unsigned char *g_dv_opt_botdiff;
 static unsigned char *g_dv_opt_legacy;
 
+/* The room options the last cx_room_opts set, published to the r1_opt_* dvars
+ * from the render thread (the thread that reads them for the UI), not from the
+ * console command's own thread: a dvar written from the game thread kept
+ * reading back its default, so the Advanced Options view reset every row on
+ * the next open and sent the reset values (legacy weapon feel was lost; live
+ * 2026-12-04). */
+static char g_opt_cheats[8] = "0", g_opt_bots[8] = "0", g_opt_botfill[8] = "0",
+            g_opt_botdiff[16] = "regular", g_opt_legacy[8] = "0";
+static volatile LONG g_opt_seq; /* bumped by cx_room_opts, the game thread */
+static LONG g_opt_synced;       /* the seq the render thread last wrote */
+
 typedef unsigned char *(__cdecl *reg_bool_fn)(const char *name, char val,
                                               unsigned flags, const char *desc);
 typedef unsigned char *(__cdecl *reg_str_fn)(const char *name, const char *val,
@@ -314,6 +325,22 @@ static void init_dvars_319(void) {
                             "Custom room legacy MW2 weapon feel (0|1)");
 }
 
+/* the r1_opt_* dvars the Advanced Options view reads back; runs on the render thread */
+static void sync_room_options_319(void) {
+  LONG seq;
+  if (!g_dv_opt_legacy)
+    return;
+  seq = g_opt_seq;
+  if (seq == g_opt_synced)
+    return;
+  g_opt_synced = seq;
+  set_str_dvar_319(g_dv_opt_cheats, g_opt_cheats);
+  set_str_dvar_319(g_dv_opt_bots, g_opt_bots);
+  set_str_dvar_319(g_dv_opt_botfill, g_opt_botfill);
+  set_str_dvar_319(g_dv_opt_botdiff, g_opt_botdiff);
+  set_str_dvar_319(g_dv_opt_legacy, g_opt_legacy);
+}
+
 static void sync_browser_319(void) {
   static struct r1_browser_server rows[128];
   char status[160], b_status[160], meta[256];
@@ -370,6 +397,7 @@ void scaleform_frame_319(void) {
     return;
   if (!g_dvars_inited)
     init_dvars_319();
+  sync_room_options_319();
   sync_browser_319();
 }
 
@@ -412,7 +440,7 @@ static void __cdecl cmd_cx_sf_join(void) {
 static void __cdecl cmd_cx_room_opts(void) {
   int cheats, bots, botfill, legacy;
   const char *diff;
-  char buf[16], json[256];
+  char json[256];
   struct ctl_req *req;
   if (Cmd_Argc() < 5) {
     out("usage: cx_room_opts <cheats 0|1> <bots 0..18> <botfill 0..18> "
@@ -435,17 +463,14 @@ static void __cdecl cmd_cx_room_opts(void) {
       strcmp(diff, "hardened") && strcmp(diff, "veteran"))
     diff = "regular";
   legacy = Cmd_Argc() >= 6 && atoi(Cmd_Argv(5)) ? 1 : 0;
-  if (g_is_319) {
-    _snprintf(buf, sizeof buf, "%d", cheats);
-    set_str_dvar_319(g_dv_opt_cheats, buf);
-    _snprintf(buf, sizeof buf, "%d", bots);
-    set_str_dvar_319(g_dv_opt_bots, buf);
-    _snprintf(buf, sizeof buf, "%d", botfill);
-    set_str_dvar_319(g_dv_opt_botfill, buf);
-    set_str_dvar_319(g_dv_opt_botdiff, diff);
-    _snprintf(buf, sizeof buf, "%d", legacy);
-    set_str_dvar_319(g_dv_opt_legacy, buf);
-  }
+  /* the UI reads the dvars back when it rebuilds the view, so keep every row it
+   * last sent; sync_room_options_319 publishes them from the render thread */
+  _snprintf(g_opt_cheats, sizeof g_opt_cheats, "%d", cheats);
+  _snprintf(g_opt_bots, sizeof g_opt_bots, "%d", bots);
+  _snprintf(g_opt_botfill, sizeof g_opt_botfill, "%d", botfill);
+  _snprintf(g_opt_botdiff, sizeof g_opt_botdiff, "%s", diff);
+  _snprintf(g_opt_legacy, sizeof g_opt_legacy, "%d", legacy);
+  InterlockedIncrement(&g_opt_seq);
   _snprintf(json, sizeof json,
             "{\"op\":\"room_options\",\"cheats\":%d,\"bots\":%d,\"botfill\":%d,"
             "\"bot_difficulty\":\"%s\",\"legacy\":%d}\n",

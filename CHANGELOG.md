@@ -7,6 +7,14 @@ base version. The dated `YYYY.MM.DD` sections below are history from the previou
 
 ## Unreleased
 
+- Advanced Options: every row now keeps its value when the view is rebuilt. The r1_opt_* dvars were
+  written from the console command's (game) thread while the Scaleform UI reads them on the render thread,
+  so they kept reading back their defaults; reopening the view reset Cheats, bots and Legacy Weapon Feel
+  and the next Apply sent the reset values (the server then started with `bg_legacyTimings 0` and the
+  MW2 double-tap switch-back never reached it). `cx_room_opts` now stores the last options and
+  `scaleform_frame_319` publishes them from the render thread, the same way the server-browser dvars are
+  written. (`src/client/component/scaleform.c`)
+
 - Lobby: changing the map (or mode) in the room after pressing Ready now moves the room's owned server to
   the new one before its StartGame. The search had already loaded the old map while the client starts
   loading the room's current map, so Ready on `mp_killhouse_sh` followed by `mp_raid` loaded raid on the
