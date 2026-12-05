@@ -1,7 +1,7 @@
-/* Launcher profiles. r1-mod.ini is the active profile (r1xo.dll reads it and cx_ commands save into it, so it has
+/* Launcher profiles. r1xo.ini is the active profile (r1xo.dll reads it and cx_ commands save into it, so it has
  * to stay the live file); every profile is also kept whole as profiles\<name>.ini next to the exe. Switching saves
- * r1-mod.ini over the active profile's copy, then copies the chosen profile over r1-mod.ini. [launcher] profile=
- * in r1-mod.ini names the active profile ("default" when unset, as on an install from before profiles).
+ * r1xo.ini over the active profile's copy, then copies the chosen profile over r1xo.ini. launcher_profile=
+ * in r1xo.ini names the active profile ("default" when unset, as on an install from before profiles).
  * Nothing is swapped while a client runs: the game would keep saving into the wrong profile. */
 #include "launcher.h"
 
@@ -19,7 +19,7 @@ static void profile_path(const char *name, char *out, size_t n)
 
 void profile_active(char *out, size_t n)
 {
-    GetPrivateProfileStringA(LAUNCHER_SECTION, "profile", DEFAULT_PROFILE, out, (DWORD)n, g_ini);
+    r1cfg_get(g_ini, "profile", DEFAULT_PROFILE, out, (DWORD)n);
     if (!profile_valid_name(out))
         _snprintf(out, n, "%s", DEFAULT_PROFILE);
 }
@@ -124,14 +124,14 @@ int profile_switch(const char *name)
             return 0;
         }
         say("profiles: switched to \"%s\"\n", name);
-        WritePrivateProfileStringA(LAUNCHER_SECTION, "profile", name, g_ini);
+        r1cfg_set(g_ini, "profile", name);
         account_ensure(1); /* a profile from before accounts keeps its name's progress */
     } else {
         say("profiles: new profile \"%s\", copied from \"%s\"\n", name, active);
-        WritePrivateProfileStringA(LAUNCHER_SECTION, "profile", name, g_ini);
+        r1cfg_set(g_ini, "profile", name);
         /* a new profile is a new player with its own account key, not the copied one's */
-        WritePrivateProfileStringA(LAUNCHER_SECTION, "account", NULL, g_ini);
-        WritePrivateProfileStringA(LAUNCHER_SECTION, "account_from", NULL, g_ini);
+        r1cfg_set(g_ini, "account", NULL);
+        r1cfg_set(g_ini, "account_from", NULL);
         account_ensure(0);
     }
     return profile_save();
@@ -156,7 +156,7 @@ int profile_rename(const char *new_name)
         return 0;
     profile_path(active, from, sizeof from);
     DeleteFileA(from);
-    WritePrivateProfileStringA(LAUNCHER_SECTION, "profile", new_name, g_ini);
+    r1cfg_set(g_ini, "profile", new_name);
     say("profiles: renamed \"%s\" to \"%s\"\n", active, new_name);
     return profile_save();
 }

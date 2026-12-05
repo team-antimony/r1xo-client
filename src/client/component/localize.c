@@ -11,7 +11,7 @@
  * thread each time the connection state changes; a string already showing the
  * file's text is left alone.
  *
- * localization=<file>;<file>;<folder> in r1-mod.ini (the launcher's "Text
+ * localization=<file>;<file>;<folder> in r1xo.ini (the launcher's "Text
  * files" field, default custom_localization.txt, read when it is there) names
  * more files in the same form, read in that order after the English one; an
  * empty value reads none; a folder gives every *.txt in it by name. A path is
@@ -19,7 +19,7 @@
  * more than one file the last file wins, so a small file of fixes or another
  * language can sit over r1_english.txt (or be used without it).
  *
- * english=0 in r1-mod.ini (the launcher's "Custom text" box) leaves the game's
+ * english=0 in r1xo.ini (the launcher's "Custom text" box) leaves the game's
  * own text; cx_loc on / off switch at any time and save the choice. It covers
  * every file. cx_loc            whether it is on, how many strings the files
  * have and how many are in use cx_loc files [<list>|none]  the files read and
@@ -46,7 +46,7 @@
 #define LOC_FILE "r1_english.txt"
 #define LOC_FILE_319 "r1_english_319.txt"
 #define LOC_CUSTOM_DEFAULT                                                     \
-  "custom_localization.txt" /* localization= when r1-mod.ini has no such key   \
+  "custom_localization.txt" /* localization= when r1xo.ini has no such key   \
                              */
 #define VA_CONNSTATE 0x1A2E7ECu
 #define ASSET_LOCALIZE 27
@@ -103,7 +103,7 @@ static int cmp_entry(const void *a, const void *b) {
 static struct loc_entry *g_loc;
 static int g_loc_n, g_loc_cap, g_loc_applied, g_loc_skipped, g_on = 1;
 static char g_loc_path[MAX_PATH]; /* scratch for open_file */
-static char g_custom[2048]; /* localization= in r1-mod.ini: more files over the
+static char g_custom[2048]; /* localization= in r1xo.ini: more files over the
                                English one */
 static struct {
   char path[MAX_PATH];
@@ -329,7 +329,7 @@ static int loc_load(void) {
     f = open_file(LOC_FILE);
   if (f)
     read_file(f, g_loc_path);
-  /* localization=a.txt;b.txt;folder in r1-mod.ini, read in that order over the
+  /* localization=a.txt;b.txt;folder in r1xo.ini, read in that order over the
    * English file */
   strcpy(list, g_custom);
   for (tok = list; tok && *tok; tok = next) {
@@ -404,16 +404,16 @@ static int loc_apply(void) {
 
 static void save_on(int on) {
   char ini[MAX_PATH];
-  _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+  r1cfg_ini_path(ini, sizeof ini);
   ini[sizeof ini - 1] = 0;
-  WritePrivateProfileStringA("r1-mod", "english", on ? "1" : "0", ini);
+  r1cfg_set(ini, "english", on ? "1" : "0");
 }
 
 static void save_playlist_on(int on) {
   char ini[MAX_PATH];
-  _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+  r1cfg_ini_path(ini, sizeof ini);
   ini[sizeof ini - 1] = 0;
-  WritePrivateProfileStringA("r1-mod", "playlist_english", on ? "1" : "0", ini);
+  r1cfg_set(ini, "playlist_english", on ? "1" : "0");
 }
 
 /* one whitespace-separated word of a line, without its CR/LF */
@@ -733,9 +733,9 @@ static void __cdecl cmd_cx_loc(void) {
         g_custom[0] = 0;
       else if (!strcmp(g_custom, "default"))
         strcpy(g_custom, LOC_CUSTOM_DEFAULT);
-      _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+      r1cfg_ini_path(ini, sizeof ini);
       ini[sizeof ini - 1] = 0;
-      WritePrivateProfileStringA("r1-mod", "localization", g_custom, ini);
+      r1cfg_set(ini, "localization", g_custom);
       AcquireSRWLockExclusive(&g_lock);
       loc_load();
       loc_apply();
@@ -838,13 +838,12 @@ void localize_keep(void) {
 
 void localize_register(void) {
   char ini[MAX_PATH];
-  _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+  r1cfg_ini_path(ini, sizeof ini);
   ini[sizeof ini - 1] = 0;
-  g_on = GetPrivateProfileIntA("r1-mod", "english", 1, ini) != 0;
+  g_on = r1cfg_int(ini, "english", 1) != 0;
   g_playlist_on =
-      GetPrivateProfileIntA("r1-mod", "playlist_english", g_on, ini) != 0;
-  GetPrivateProfileStringA("r1-mod", "localization", LOC_CUSTOM_DEFAULT,
-                           g_custom, sizeof g_custom, ini);
+      r1cfg_int(ini, "playlist_english", g_on) != 0;
+  r1cfg_get(ini, "localization", LOC_CUSTOM_DEFAULT, g_custom, sizeof g_custom);
   command_add("cx_loc", cmd_cx_loc);
   if (loc_load())
     out(BRAND_LOG_PREFIX "%d custom strings from %s%s\n", g_loc_n,

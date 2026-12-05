@@ -54,7 +54,7 @@ table inet filter {
    ```c
    #define R1_DEFAULT_MASTER "master.yourdomain.tld:20810"
    ```
-   and rebuild `r1-mod` (users can still override via `[r1-mod] master=` in `r1-mod.ini`).
+   and rebuild `r1-mod` (users can still override via `[r1xo] master=` in `r1xo.ini`).
 4. Point dedicated servers via `+set sv_master1 master.yourdomain.tld:20810` or `start-server.ps1 -BindIp 0.0.0.0 -Master master.yourdomain.tld:20810`.
 
 ## 4. Day-to-Day Operations

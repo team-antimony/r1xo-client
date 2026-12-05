@@ -11,8 +11,8 @@
  *
  * The two vftable slots are replaced. In a match (connection state 10) the text goes to the game server as the
  * engine's own  say "<text>"  /  say_team "<text>"  reliable command, which r1-server broadcasts under the
- * player's name; outside a match the original send runs, so the room and lobby are unchanged. [r1-mod]
- * chat_to_server=0 in r1-mod.ini leaves the game as it was. */
+ * player's name; outside a match the original send runs, so the room and lobby are unchanged. [r1xo]
+ * chat_to_server=0 in r1xo.ini leaves the game as it was. */
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
@@ -134,7 +134,7 @@ static void __cdecl cmd_cx_chat(void)
     else if (g_installed < 0)
         out("chat: not installed (the room's chat functions were not recognised)\n");
     else
-        out("chat: off (chat_to_server=0 in r1-mod.ini): the game sends chat to the lobby channel\n");
+        out("chat: off (chat_to_server=0 in r1xo.ini): the game sends chat to the lobby channel\n");
 }
 
 /* ---- 3.19: the same choice, one branch ----
@@ -173,8 +173,8 @@ static void __cdecl cmd_cx_chat_319(void)
             out("cx_chat: 3.19's chat branch at 0x%x was not recognised\n", EA319_CHAT_BRANCH);
             return;
         }
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-        WritePrivateProfileStringA("r1-mod", "chat_to_server", on ? "1" : "0", ini);
+        r1cfg_ini_path(ini, sizeof ini);
+        r1cfg_set(ini, "chat_to_server", on ? "1" : "0");
     }
     out("chat in a match: %s\n", p[0] == 0xEB ? "to the game server (say / say_team), cx_chat 0 for the room"
                                               : "through the lobby room (the game's own), cx_chat 1 for the server");
@@ -335,9 +335,9 @@ static void __cdecl cmd_cx_chatbox_319(void)
     if (Cmd_Argc() >= 2) {
         char ini[MAX_PATH];
         g_iw_chat = atoi(Cmd_Argv(1)) == 0;
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        r1cfg_ini_path(ini, sizeof ini);
         ini[sizeof ini - 1] = 0;
-        WritePrivateProfileStringA("r1-mod", "chat_box", g_iw_chat ? "0" : "1", ini);
+        r1cfg_set(ini, "chat_box", g_iw_chat ? "0" : "1");
     }
     out("chat input in a match: %s\n", g_iw_chat ? "the IW message line (cx_chatbox 1 for the Scaleform chat box)"
                                                 : "the Scaleform chat box (cx_chatbox 0 for the IW message line)");
@@ -351,10 +351,10 @@ static void __cdecl cmd_cx_chatsize_319(void)
         char ini[MAX_PATH], text[16];
         int v = atoi(Cmd_Argv(1));
         g_line_size = v < 6 ? 6 : v > 24 ? 24 : v;
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        r1cfg_ini_path(ini, sizeof ini);
         ini[sizeof ini - 1] = 0;
         _snprintf(text, sizeof text, "%d", g_line_size);
-        WritePrivateProfileStringA("r1-mod", "chat_line_size", text, ini);
+        r1cfg_set(ini, "chat_line_size", text);
     }
     out("chat line size %d (6-24, default %d; cx_chatsize <n>)\n", g_line_size, CHAT_LINE_SIZE_DEFAULT);
 }
@@ -364,8 +364,8 @@ static void chat_register_319(const char *ini)
     command_add("cx_chat", cmd_cx_chat_319);
     command_add("cx_chatbox", cmd_cx_chatbox_319);
     command_add("cx_chatsize", cmd_cx_chatsize_319);
-    g_iw_chat = !GetPrivateProfileIntA("r1-mod", "chat_box", 0, ini);
-    g_line_size = GetPrivateProfileIntA("r1-mod", "chat_line_size", CHAT_LINE_SIZE_DEFAULT, ini);
+    g_iw_chat = !r1cfg_int(ini, "chat_box", 0);
+    g_line_size = r1cfg_int(ini, "chat_line_size", CHAT_LINE_SIZE_DEFAULT);
     if (g_line_size < 6 || g_line_size > 24)
         g_line_size = CHAT_LINE_SIZE_DEFAULT;
     __try {
@@ -376,7 +376,7 @@ static void chat_register_319(const char *ini)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         out(BRAND_LOG_PREFIX "3.19 chatmode hook failed\n");
     }
-    if (!GetPrivateProfileIntA("r1-mod", "chat_to_server", 1, ini))
+    if (!r1cfg_int(ini, "chat_to_server", 1))
         return;
     if (set_branch_319(1))
         out(BRAND_LOG_PREFIX "chat in a match goes to the game server (cx_chat)\n");
@@ -387,14 +387,14 @@ static void chat_register_319(const char *ini)
 void chat_register(void)
 {
     char ini[MAX_PATH];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[sizeof ini - 1] = 0;
     if (g_engine && g_engine->build == BUILD_RETAIL_319) {
         chat_register_319(ini);
         return;
     }
     command_add("cx_chat", cmd_cx_chat);
-    if (!GetPrivateProfileIntA("r1-mod", "chat_to_server", 1, ini))
+    if (!r1cfg_int(ini, "chat_to_server", 1))
         return;
     __try {
         if (set_slot(SLOT_SEND_ROOM, room_send_hook, VA_SEND_ROOM, &g_orig_room) &&

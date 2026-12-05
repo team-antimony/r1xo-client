@@ -1,13 +1,13 @@
 <#
     Copies a finished build into a folder a launcher runs from (build.bat deploy).
 
-    Not needed for the usual setup: r1xo.exe runs from build\bin\Win32\Release\ with game_dir_319 pointing at the
+    Not needed for the usual setup: r1xo.exe runs from build\bin\Win32\Release\ with game_dir pointing at the
     install, and installs r1-version.dll as <game>\version.dll and <game>\IIPS\version.dll at launch. Use this only
     for a launcher that lives in another folder.
-    This copies r1xo.dll, r1xo.exe, r1-iips.dll, r1-version.dll and the launcher skins folder. r1-mod.ini, the log and the data files r1-mod writes
+    This copies r1xo.dll, r1xo.exe, r1-iips.dll, r1-version.dll and the launcher skins folder. r1xo.ini, the log and the data files r1-mod writes
     next to the DLL stay as they are.
 
-    Target: -Target, else game_dir_319 in build\bin\Win32\Release\r1-mod.ini.
+    Target: -Target, else game_dir in build\bin\Win32\Release\r1xo.ini.
     Each file that changes is backed up first as <name>.bak-deploy-<yyyyMMdd-HHmmss>; the newest 2 of those are
     kept per file. When a game holds the DLL (it is running), nothing is copied and the script fails.
 #>
@@ -22,9 +22,9 @@ $bin = Join-Path $repo "build\bin\Win32\$Config"
 $files = 'r1xo.dll', 'r1xo.exe', 'r1-iips.dll', 'r1-version.dll'
 
 if (-not $Target) {
-    $ini = Join-Path $bin 'r1-mod.ini'
+    $ini = Join-Path $bin 'r1xo.ini'
     if (Test-Path $ini) {
-        $line = Select-String -Path $ini -Pattern '^\s*game_dir_319\s*=\s*(.+?)\s*$' | Select-Object -First 1
+        $line = Select-String -Path $ini -Pattern '^\s*game_dir\s*=\s*(.+?)\s*$' | Select-Object -First 1
         if ($line) { $Target = $line.Matches[0].Groups[1].Value }
         # a relative path in the ini is relative to the ini's folder
         if ($Target -and -not [IO.Path]::IsPathRooted($Target)) {
@@ -32,7 +32,7 @@ if (-not $Target) {
         }
     }
 }
-if (-not $Target) { Fail "no target: pass a folder (build.bat deploy <folder>) or set game_dir_319 in $bin\r1-mod.ini" }
+if (-not $Target) { Fail "no target: pass a folder (build.bat deploy <folder>) or set game_dir in $bin\r1xo.ini" }
 if (-not (Test-Path $Target -PathType Container)) { Fail "target folder not found: $Target" }
 
 foreach ($f in $files) {

@@ -10,13 +10,11 @@ root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 src = os.path.join(root, "build", "launcher_assets")
 dst = os.path.join(root, "assets", "launcher", "anon")
 man = json.load(open(os.path.join(src, "manifest.json")))
-# (output name, derpibooru id or None, user file, max size px). char_* = shown beside the panel, avatar = title bar
+# (output name, derpibooru id or None, user file, max size px). char_* = backdrop figures, avatar = title bar
 PICK = [
     ("char_sit", None, "user/sitting.png", 420),
     ("char_bust", "3198014", None, 420),
     ("char_point", "3782362", None, 420),
-    ("char_shrug", "3792470", None, 420),
-    ("char_stand", "2840011", None, 420),
     ("avatar", None, "user/braids.png", 96),
 ]
 os.makedirs(dst, exist_ok=True)

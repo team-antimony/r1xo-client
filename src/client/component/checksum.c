@@ -401,8 +401,8 @@ static void __cdecl cmd_cx_csaccept(void)
     char ini[MAX_PATH];
     if (Cmd_Argc() >= 2) {
         InterlockedExchange(&g_cs_accept, atoi(Cmd_Argv(1)) != 0);
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-        WritePrivateProfileStringA("r1-mod", "cs_accept_netconst", g_cs_accept ? "1" : "0", ini);
+        r1cfg_ini_path(ini, sizeof ini);
+        r1cfg_set(ini, "cs_accept_netconst", g_cs_accept ? "1" : "0");
         cs319_runtime_check(g_cs_accept);
     }
     out("cx_csaccept: %s (%ld slot(s) kept so far)\n",
@@ -1821,8 +1821,8 @@ void checksum_install_319(void)
     g_cs_store_path = A(EA319_CS_STORE_PATH);
     {
         char ini[MAX_PATH];
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-        g_cs_accept = GetPrivateProfileIntA("r1-mod", "cs_accept_netconst", 1, ini) != 0;
+        r1cfg_ini_path(ini, sizeof ini);
+        g_cs_accept = r1cfg_int(ini, "cs_accept_netconst", 1) != 0;
     }
     {
         const unsigned char *sp = (const unsigned char *)g_cs_store_path; /* push edi; mov edi, eax */

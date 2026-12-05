@@ -19,7 +19,7 @@ game's own files — you supply a clean 3.19.26.22 install (see the README).
 
 ## Start-up and join, at a glance
 
-1. The launcher writes `r1-mod.ini`, points the game's Demonware config at the local backend, starts the backend,
+1. The launcher writes `r1xo.ini`, points the game's Demonware config at the local backend, starts the backend,
    installs the `version.dll` proxy (which loads `r1xo.dll` in-process before the packer's entry point runs)
    and launches the client.
 2. `r1xo.dll` applies the offline profile (playerdata, unlock, stats overlay), skips onboarding, and draws the

@@ -633,7 +633,7 @@ static void __cdecl cmd_cx_bindforget(void)
 
 /* 3.19: T and Y open chat as in MW2 (chatmodepublic / chatmodeteam, which chat.c turns into the IW message line).
  * The game's own action for chatmodepublic (91) does nothing in its key handler (0x5B3720 default case), so these are
- * r1-mod bindings. Set once (chat_keys_default=1 in r1-mod.ini afterwards), only on keys with no r1-mod binding, so
+ * r1-mod bindings. Set once (chat_keys_default=1 in r1xo.ini afterwards), only on keys with no r1-mod binding, so
  * cx_unbind t / bind t ... stay the player's choice. */
 static void default_chat_keys_319(void)
 {
@@ -641,9 +641,9 @@ static void default_chat_keys_319(void)
     int changed = 0;
     if (!is319())
         return;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[sizeof ini - 1] = 0;
-    if (GetPrivateProfileIntA("r1-mod", "chat_keys_default", 0, ini))
+    if (r1cfg_int(ini, "chat_keys_default", 0))
         return;
     if (!g_bind['T']) {
         set_bind('T', "chatmodepublic");
@@ -657,7 +657,7 @@ static void default_chat_keys_319(void)
         save();
         out(BRAND_LOG_PREFIX "T = chatmodepublic, Y = chatmodeteam (cx_unbind t / y to undo)\n");
     }
-    WritePrivateProfileStringA("r1-mod", "chat_keys_default", "1", ini);
+    r1cfg_set(ini, "chat_keys_default", "1");
 }
 
 void binds_register(void)

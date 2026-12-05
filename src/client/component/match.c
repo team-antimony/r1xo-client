@@ -14,7 +14,7 @@
  * once that is done it tells the backend to start and the backend pushes the
  * StartGame. Every state is printed to the console. When the control port does
  * not answer (an older backend) the join falls back to
- * <backend_dir>\startgame.trigger ([r1-mod] backend_dir in r1-mod.ini, else
+ * <backend_dir>\startgame.trigger ([r1xo] backend_dir in r1xo.ini, else
  * R1MOD_BACKEND_DIR) and says so. Class edits in the room are written straight
  * to playerdata and reach the server with the stats the client sends when it
  * connects. Pressing the room's own start button alone in the room also starts
@@ -179,8 +179,8 @@ int match_room_create(const char *who) {
 static void trigger_path(char *path, size_t n) {
   char ini[MAX_PATH], dir[MAX_PATH];
   size_t len;
-  _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-  GetPrivateProfileStringA("r1-mod", "backend_dir", "", dir, sizeof dir, ini);
+  r1cfg_ini_path(ini, sizeof ini);
+  r1cfg_get(ini, "backend_dir", "", dir, sizeof dir);
   if (!dir[0] && !GetEnvironmentVariableA("R1MOD_BACKEND_DIR", dir, sizeof dir))
     dir[0] = 0;
   cfgpath_resolve(g_dir, dir, sizeof dir);
@@ -197,7 +197,7 @@ static int plain_token(const char *s) {
 }
 
 /* target from ip, port and password: default 127.0.0.1 and DEFAULT_JOIN_PORT.
- * Without a password, [r1-mod] join_password in r1-mod.ini. map / mode: what
+ * Without a password, [r1xo] join_password in r1xo.ini. map / mode: what
  * the browser already knows the server runs (NULL = ask the server). */
 static void set_target_values(const char *ip_in, const char *port_in,
                               const char *password, const char *map,
@@ -215,9 +215,8 @@ static void set_target_values(const char *ip_in, const char *port_in,
   if (password && *password) {
     _snprintf(g_match_password, sizeof g_match_password - 1, "%s", password);
   } else {
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "join_password", "", g_match_password,
-                             sizeof g_match_password, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "join_password", "", g_match_password, sizeof g_match_password);
   }
   g_match_password[sizeof g_match_password - 1] = 0;
   _snprintf(g_match_target, sizeof g_match_target - 1, "%s %s", ip, port);

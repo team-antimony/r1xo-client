@@ -1,5 +1,5 @@
 /* ---- control channel to the local backend (backend/local_auth/control.py) ----
- * One TCP connection to 127.0.0.1:<[r1-mod] backend_port, default 20812> per request: the client sends one JSON line
+ * One TCP connection to 127.0.0.1:<[r1xo] backend_port, default 20812> per request: the client sends one JSON line
  * ({"op":"join",...}), the backend answers with one line per state ({"id":"j3","state":"matchkey_ok"}) until the job
  * ends. A reader thread prints every state to the console (out(): overlay console and r1-mod.log) and wakes whoever
  * waits on the request. When the port does not answer, callers fall back to the older files (startgame.trigger,
@@ -27,8 +27,8 @@ int backend_ctl_port(void)
 {
     char ini[MAX_PATH];
     int port;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    port = (int)GetPrivateProfileIntA("r1-mod", "backend_port", CTL_DEFAULT_PORT, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    port = (int)r1cfg_int(ini, "backend_port", CTL_DEFAULT_PORT);
     return port > 1024 && port < 65536 ? port : CTL_DEFAULT_PORT;
 }
 

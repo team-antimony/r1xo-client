@@ -3,7 +3,7 @@
  * at dvar "965" (cl_yawspeed; pointer at 0x1A27114) and "966" (cl_pitchspeed; 0x1A2724C) degrees per second,
  * both registered by sub_4691C0 as archived floats, default 140; +speed multiplies them by "967" (1.5), and a
  * positive cap the game sets (cl +0x3618 yaw, +0x3614 pitch) still limits them. cx_yawspeed and cx_pitchspeed
- * set and keep them; [r1-mod] yaw_speed= / pitch_speed= in r1-mod.ini apply them at start (unset: the game's
+ * set and keep them; [r1xo] yaw_speed= / pitch_speed= in r1xo.ini apply them at start (unset: the game's
  * own value is left alone). The same on 3.19.26.22, whose dvar pointers are VA319_*. */
 #include "std_include.h"
 #include "game/game.h"
@@ -57,15 +57,15 @@ void turn_speed_load_config(void)
 {
     char ini[MAX_PATH];
     int i;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     for (i = 0; i < 2; i++) {
         char text[32];
-        GetPrivateProfileStringA("r1-mod", g_turn[i].key, "", text, sizeof text, ini);
+        r1cfg_get(ini, g_turn[i].key, "", text, sizeof text);
         if (text[0]) {
             float value = (float)atof(text);
             if (value >= 0.0f && value <= TURN_SPEED_LIMIT) {
                 g_turn[i].value = value;
-                out(BRAND_LOG_PREFIX "%s %g from r1-mod.ini\n", g_turn[i].what, (double)value);
+                out(BRAND_LOG_PREFIX "%s %g from r1xo.ini\n", g_turn[i].what, (double)value);
             }
         }
     }
@@ -77,12 +77,12 @@ static void turn_command(int i)
     char ini[MAX_PATH], text[32];
     unsigned char *d;
     float value;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     if (Cmd_Argc() >= 2) {
         const char *arg = Cmd_Argv(1);
         if (!_stricmp(arg, "off")) {
             g_turn[i].value = -1.0f;
-            WritePrivateProfileStringA("r1-mod", g_turn[i].key, NULL, ini);
+            r1cfg_set(ini, g_turn[i].key, NULL);
         } else {
             value = (float)atof(arg);
             if (!(value >= 0.0f))
@@ -92,7 +92,7 @@ static void turn_command(int i)
             g_turn[i].value = value;
             apply_turn(i);
             _snprintf(text, sizeof text, "%g", (double)value);
-            WritePrivateProfileStringA("r1-mod", g_turn[i].key, text, ini);
+            r1cfg_set(ini, g_turn[i].key, text);
         }
     }
     d = *(unsigned char **)A(turn_va(i));
@@ -107,7 +107,7 @@ static void turn_command(int i)
         return;
     }
     out("%s %g degrees per second (dvar %s, default 140)%s\n", g_turn[i].what, (double)value, g_turn[i].dvar,
-        g_turn[i].value >= 0.0f ? ", kept by " BRAND_NAME " and saved to r1-mod.ini" : ", the game's own setting");
+        g_turn[i].value >= 0.0f ? ", kept by " BRAND_NAME " and saved to r1xo.ini" : ", the game's own setting");
 }
 
 static void __cdecl cmd_cx_yawspeed(void)

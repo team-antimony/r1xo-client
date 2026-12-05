@@ -87,7 +87,7 @@ project "client"
 	kind "SharedLib"
 	language "C++"
 	targetname((_OPTIONS["dll-prefix"] or "") .. "r1xo")
-	files { "src/client/**.c", "src/client/**.cpp", "src/client/**.h", "src/client/**.rc", "src/common/**.h" }
+	files { "src/client/**.c", "src/client/**.cpp", "src/client/**.h", "src/client/**.rc", "src/common/**.h", "src/common/*.c" }
 	includedirs { "src/client", "src/common", "deps/imgui", "build" }
 	links { "imgui", "ws2_32", "user32", "version", "winhttp", "bcrypt" }
 	-- private\ is a separate repository (git-ignored, never exported); built in when it is there
@@ -115,9 +115,9 @@ project "launcher"
 	kind "ConsoleApp"
 	language "C"
 	targetname "r1xo"
-	files { "src/launcher/**.c", "src/launcher/**.h", "src/launcher/**.rc", "src/common/**.h" }
+	files { "src/launcher/**.c", "src/launcher/**.h", "src/launcher/**.rc", "src/common/**.h", "src/common/*.c" }
 	includedirs { "src/common", "build" }
-	links { "ws2_32" }
+	links { "ws2_32", "version", "comctl32" }
 	-- the DLL and the exe share a target name and folder; keep their debug databases apart
 	symbolspath "%{cfg.targetdir}/r1xo-launcher.pdb"
 	postbuildcommands {

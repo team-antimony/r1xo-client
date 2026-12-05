@@ -19,14 +19,14 @@ void out(const char *fmt, ...);
 void log_flush(void); /* r1-mod.log and the console window up to date now, on
                          this thread (error and crash paths) */
 void ini_save(const char *key,
-              const char *value); /* [r1-mod] key=value in r1-mod.ini, written
+              const char *value); /* [r1xo] key=value in r1xo.ini, written
                                      by a thread once it settled (500 ms) */
 void ini_save_flush(void);        /* write every waiting key now */
 int log_error_test_armed(
     void); /* cx_logtest <n> error is under way: the Com_Error hook ends the
               process after its flush */
 void console_open_log(void);
-/* the folder r1-mod.ini, r1-mod.log, the data files and r1_english*.txt live
+/* the folder r1xo.ini, r1-mod.log, the data files and r1_english*.txt live
  * in, with a trailing backslash: the launcher's folder (R1MOD_HOME, set when it
  * injects a staged copy of the DLL), else the DLL's own. Callable from DllMain,
  * before console_open_log sets g_dir. */
@@ -44,7 +44,7 @@ DWORD WINAPI console_input_thread(LPVOID unused);
 DWORD WINAPI console_file_thread(LPVOID unused);
 
 /* hudinfo.c: r1_drawFps / r1_drawNet / r1_drawSpeed / r1_drawCamera text in a
- * corner (cx_drawfps, cx_drawping, cx_camera, cx_hudinfo; saved in r1-mod.ini)
+ * corner (cx_drawfps, cx_drawping, cx_camera, cx_hudinfo; saved in r1xo.ini)
  */
 void hudinfo_draw(uintptr_t draw_text, int font, const float *sc, int connstate,
                   int banner_lines); /* main thread, every frame */
@@ -104,7 +104,7 @@ void zone_register(void);
 /* snapshot319.c: cx_snap, the accepted snapshot and playerState (3.19) */
 void snapshot319_register(void);
 /* cgaz.c: r1_drawCgaz strafe HUD and speed meter under the crosshair
- * (cx_cgaz; 3.19 only; saved in r1-mod.ini) */
+ * (cx_cgaz; 3.19 only; saved in r1xo.ini) */
 void cgaz_draw(uintptr_t draw_text, int font, const float *sc,
                int connstate); /* main thread, every frame */
 void cgaz_register(void);
@@ -122,17 +122,17 @@ void binds_register(void);
 int binds_console_line(
     const char *line); /* 1 = a bind/unbind/unbindall line, handled and saved */
 /* rawmouse.c: cx_rawinput, the mouse's raw counts for the game's mouse move
- * (raw_input in r1-mod.ini) */
+ * (raw_input in r1xo.ini) */
 void rawmouse_register(void);
 /* gamepad.c (3.19): XInput controller, cx_gpad / cx_gpadbind / cx_gpadset
- * ([gamepad] in r1-mod.ini) */
+ * ([gamepad] in r1xo.ini) */
 void gamepad_register(void);
 void pumpstats_register_319(void); /* 3.19: cx_pumpstats */
 int pumpstats_enabled(void);
 void gamepad_frame(void); /* main thread, every frame */
 
 /* crashdump.c: minidumps of crashes and recovery to the menu (crash_dumps /
- * crash_recovery in r1-mod.ini) */
+ * crash_recovery in r1xo.ini) */
 void crashdump_install(void); /* once the build is known */
 void crashdump_register(
     void); /* cx_crashtest; the packed 3.19 exe's filter import */
@@ -152,7 +152,7 @@ void render_register(void);
 /* name.c: player name */
 void name_register(void);
 DWORD WINAPI name_thread_319(
-    LPVOID unused); /* 3.19: applies r1-mod.ini name= to dw_username */
+    LPVOID unused); /* 3.19: applies r1xo.ini name= to dw_username */
 DWORD WINAPI name_thread(LPVOID unused);
 
 /* direct_connect.c: connect <ip>[:port] over plain UDP */
@@ -177,7 +177,7 @@ void scaleform_frame_319(void);
  * (0x4DAE7D) */
 int fxguard_install_319(void); /* call sites hooked (18 when recognised) */
 
-/* menu_scene.c (3.19): r1-mod.ini menu_scene=<map> puts that map's world behind
+/* menu_scene.c (3.19): r1xo.ini menu_scene=<map> puts that map's world behind
  * the frontend (DllMain) */
 int menu_scene_install_319(void); /* call sites hooked (3 when recognised, 0
                                      when menu_scene is unset) */
@@ -186,7 +186,7 @@ void menu_scene_register(void);
 void menu_scene_frame(
     void); /* main thread, each frame: the map's ambient effects in the menu */
 
-/* discord.c (3.19): r1-mod.ini discord=1 + discord_app_id=, Discord rich
+/* discord.c (3.19): r1xo.ini discord=1 + discord_app_id=, Discord rich
  * presence over its local IPC pipe */
 void discord_start(void); /* reads the ini, starts the Discord thread */
 void discord_register(void);
@@ -219,7 +219,7 @@ void fsmod_rescan_usermaps(void); /* re-index usermaps_dir after FastDL */
  * runtime-unpack path, where Com_Init runs long before engine_detect() can
  * succeed). */
 int intro_install(int force_319);
-/* cef.c (3.19): disable_cef=1 in r1-mod.ini stubs embedded CEF 3.2623 init,
+/* cef.c (3.19): disable_cef=1 in r1xo.ini stubs embedded CEF 3.2623 init,
  * popups, and unguarded callers */
 int cef_install_319(void);
 void cef_report(int patched);
@@ -284,7 +284,7 @@ void card319_register(void);            /* card319.c: cx_card */
 /* backend_ctl.c: control channel to the local backend (joins, devmap starts;
  * backend/local_auth/control.py) */
 struct ctl_req;
-int backend_ctl_port(void); /* [r1-mod] backend_port, default 20812 */
+int backend_ctl_port(void); /* [r1xo] backend_port, default 20812 */
 void ctl_json_str(char *out, size_t n,
                   const char *in); /* escape a value for a JSON string */
 struct ctl_req *
@@ -302,7 +302,7 @@ void backend_ctl_register(void);
 void entlog_frame(void);
 void entlog_register(void);
 
-/* multi_instance.c: multi_instance=1 in r1-mod.ini renames 3.19's
+/* multi_instance.c: multi_instance=1 in r1xo.ini renames 3.19's
  * single-instance mutex (a second test client) */
 int multi_instance_install_319(void);
 
@@ -377,7 +377,7 @@ void rcon_expect_room(
 void chat_register(void); /* chat.c: the chat box and message mode send say to
                              the game server in a match */
 /* emoji.c (3.19): ":heart:" in a chat line becomes the game's own inline icon
- * (cx_emoji; chat_emoji in r1-mod.ini) */
+ * (cx_emoji; chat_emoji in r1xo.ini) */
 void emoji_register(void);
 int chat_line_open_319(void); /* chat.c: 1 while the 3.19 IW chat line takes the
                                  keyboard (rawmouse.c holds the view) */

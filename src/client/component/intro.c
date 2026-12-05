@@ -5,7 +5,7 @@
  * `jnz` of each test is made a `jmp` to the `autocinematic none` branch. Patched from DllMain, before Com_Init runs.
  * 3.19 has the same two tests: the start-up one at 0x4FD7DE (-> 0x4FD806, sub_4FC330 queues `autocinematic none`)
  * and the renderer one at 0x5C0060 (-> 0x5C008E).
- * The launcher sets R1MOD_SKIP_INTRO=1 for the game with skip_intro=1 in r1-mod.ini or --skip-intro. */
+ * The launcher sets R1MOD_SKIP_INTRO=1 for the game with skip_intro=1 in r1xo.ini or --skip-intro. */
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"

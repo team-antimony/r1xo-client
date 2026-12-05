@@ -1,5 +1,5 @@
-/* Paths in r1-mod.ini may be relative; they are relative to the folder
- * r1-mod.ini is in, never to the current directory (the game, the launcher and
+/* Paths in r1xo.ini may be relative; they are relative to the folder
+ * r1xo.ini is in, never to the current directory (the game, the launcher and
  * the backend each run from a different one). */
 #pragma once
 /* a translation unit may include this before std_include.h, which then pulls

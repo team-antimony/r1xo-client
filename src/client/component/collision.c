@@ -17,7 +17,7 @@
  * render thread runs gets the n-th snapshot, exactly the frame's own camera. A drop or a missed frame is caught by
  * the sequence number stored in each snapshot (the newest one is taken).
  *
- * Dvars (registered by `cx_collision install`, queued at start; saved in r1-mod.ini):
+ * Dvars (registered by `cx_collision install`, queued at start; saved in r1xo.ini):
  *   r1_drawCollision       0 off, 1 faces and edges, 2 edges only, 3 faces only
  *   r1_drawCollisionFilter words: a brush is drawn when a face material name contains one, or its contents have the
  *                          kind a word names: player missile shot vehicle item water sky nosight solid.
@@ -115,7 +115,7 @@ static int g_installed, g_frames;
 
 static void ini_path(char *ini)
 {
-    _snprintf(ini, MAX_PATH, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[MAX_PATH - 1] = 0;
 }
 
@@ -1169,22 +1169,23 @@ void collision_register(void)
     int i;
     ini_path(ini);
     for (i = 0; i < I_COUNT; i++) {
-        int v = GetPrivateProfileIntA("r1-mod", g_ints[i].ini, g_ints[i].def, ini);
+        int v = r1cfg_int(ini, g_ints[i].ini, g_ints[i].def);
         g_ival[i] = g_isaved[i] = v < 0 ? 0 : v > g_ints[i].max ? g_ints[i].max : v;
     }
     for (i = 0; i < F_COUNT; i++) {
-        GetPrivateProfileStringA("r1-mod", g_floats[i].ini, "", text, sizeof text, ini);
+        r1cfg_get(ini, g_floats[i].ini, "", text, sizeof text);
         g_fval[i] = text[0] ? (float)atof(text) : g_floats[i].def;
         if (g_fval[i] < g_floats[i].min || g_fval[i] > g_floats[i].max)
             g_fval[i] = g_floats[i].def;
         g_fsaved[i] = g_fval[i];
     }
-    if (GetPrivateProfileStringA("r1-mod", FILTER_INI, "\x01", text, sizeof text, ini) && text[0] != 1) {
+    r1cfg_get(ini, FILTER_INI, "\x01", text, sizeof text);
+    if (text[0] != 1) {
         strncpy(g_filter, text, sizeof g_filter - 1); /* the profile API strips the quotes */
         g_filter[sizeof g_filter - 1] = 0;
         strcpy(g_filter_saved, g_filter);
     }
-    GetPrivateProfileStringA("r1-mod", INDEX_INI, "", text, sizeof text, ini);
+    r1cfg_get(ini, INDEX_INI, "", text, sizeof text);
     strncpy(g_index, text, sizeof g_index - 1); /* the profile API strips the quotes */
     g_index[sizeof g_index - 1] = 0;
     strcpy(g_index_saved, g_index);

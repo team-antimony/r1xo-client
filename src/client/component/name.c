@@ -2,7 +2,7 @@
  * The `name` dvar defaults to dw_username (sub_4691C0). With no Demonware account name, dw_username keeps
  * "unknown_user" and sub_6CA5B0 replaces it with the first 9 characters of the Windows user name plus "Client"
  * (GetUserNameA in sub_643770), which is where "aClient" came from. The launcher passes +set dw_username; this
- * thread also sets the name dvar from r1-mod.ini ([r1-mod] name=, default player) once the lobby is up, through
+ * thread also sets the name dvar from r1xo.ini ([r1xo] name=, default player) once the lobby is up, through
  * cx_name so it runs on the game thread. */
 #include "std_include.h"
 #include "game/game.h"
@@ -123,8 +123,8 @@ void name_register(void)
 static void config_name(char *name, size_t n)
 {
     char ini[MAX_PATH];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "name", "player", name, (DWORD)n, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "name", "player", name, (DWORD)n);
 }
 
 DWORD WINAPI name_thread(LPVOID unused)
@@ -148,7 +148,7 @@ DWORD WINAPI name_thread(LPVOID unused)
     return 0;
 }
 
-/* 3.19: apply [r1-mod] name= a few seconds after start-up and again once the lobby is up, since the engine writes
+/* 3.19: apply [r1xo] name= a few seconds after start-up and again once the lobby is up, since the engine writes
  * <user>Client into dw_username during its own start-up and the login can replace it */
 DWORD WINAPI name_thread_319(LPVOID unused)
 {

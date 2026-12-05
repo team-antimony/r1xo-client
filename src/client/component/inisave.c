@@ -1,5 +1,5 @@
-/* ---- r1-mod.ini saves, off the game thread ----
- * WritePrivateProfileString rewrites the whole r1-mod.ini each call. Settings that follow a dvar (r1_draw*, cgaz,
+/* ---- r1xo.ini saves, off the game thread ----
+ * WritePrivateProfileString rewrites the whole r1xo.ini each call. Settings that follow a dvar (r1_draw*, cgaz,
  * collision, third person, the menu scene camera) were saved on the game thread on every change, so dragging a DevGui
  * slider wrote the file once a frame. ini_save() only notes the value; a thread writes a key once its value has been
  * unchanged for INI_SETTLE_MS, and whatever is still waiting is written when the process exits normally. */
@@ -21,7 +21,7 @@ static volatile LONG g_ini_started;
 
 static void ini_file(char *path)
 {
-    _snprintf(path, MAX_PATH, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(path, sizeof path);
     path[MAX_PATH - 1] = 0;
 }
 
@@ -48,7 +48,7 @@ static void ini_write_settled(int force, int nonblock)
         }
         ReleaseSRWLockExclusive(&g_ini_lock);
         if (go)
-            WritePrivateProfileStringA("r1-mod", key, rm ? NULL : value, path);
+            r1cfg_set(path, key, rm ? NULL : value);
     }
 }
 
@@ -77,7 +77,7 @@ static void ini_start(void)
     }
 }
 
-/* [r1-mod] key = value in r1-mod.ini, written once the value has settled; value NULL deletes the key */
+/* [r1xo] key = value in r1xo.ini, written once the value has settled; value NULL deletes the key */
 void ini_save(const char *key, const char *value)
 {
     int i, slot = -1, full = 0;
@@ -108,6 +108,6 @@ void ini_save(const char *key, const char *value)
         /* more different keys than slots at once: write this one now, as before */
         char path[MAX_PATH];
         ini_file(path);
-        WritePrivateProfileStringA("r1-mod", key, value, path);
+        r1cfg_set(path, key, value);
     }
 }

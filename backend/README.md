@@ -4,7 +4,7 @@ The local Demonware backend for the CoD Online 3.3.3.3 QA client: HTTPS auth on 
 `127.0.0.1:3074`, STUN on `127.0.0.1:8000`, rooms and the StartGame push, publisher files, and a server list master
 on `127.0.0.1:20810`. It is loopback-only and stands in for Tencent's services; it is not an account service.
 
-The r1-mod launcher starts it (`backend_cmd` in `r1-mod.ini`) when nothing listens on 443 yet.
+The r1-mod launcher starts it (`backend_cmd` in `r1xo.ini`) when nothing listens on 443 yet.
 
 ## Set up once
 

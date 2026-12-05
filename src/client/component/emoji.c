@@ -20,7 +20,7 @@
  * quad takes the colour of the text around it (^7 is white).
  *
  * cx_emoji            list the names (and which ones resolve now)
- * cx_emoji 0|1        switch the replacement off / on; saved as chat_emoji in r1-mod.ini */
+ * cx_emoji 0|1        switch the replacement off / on; saved as chat_emoji in r1xo.ini */
 #include "std_include.h"
 #include "game/game.h"
 #include "utils/hook.h"
@@ -189,9 +189,9 @@ static void __cdecl cmd_cx_emoji(void)
     if (Cmd_Argc() >= 2) {
         char ini[MAX_PATH];
         g_on = atoi(Cmd_Argv(1)) != 0;
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        r1cfg_ini_path(ini, sizeof ini);
         ini[sizeof ini - 1] = 0;
-        WritePrivateProfileStringA("r1-mod", "chat_emoji", g_on ? "1" : "0", ini);
+        r1cfg_set(ini, "chat_emoji", g_on ? "1" : "0");
     }
     for (k = 0; k < TABLE_N; k++) {
         int ok = material_of(&g_table[k]) != 0;
@@ -207,9 +207,9 @@ void emoji_register(void)
     char ini[MAX_PATH];
     if (!g_engine || g_engine->build != BUILD_RETAIL_319)
         return;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[sizeof ini - 1] = 0;
-    g_on = GetPrivateProfileIntA("r1-mod", "chat_emoji", 1, ini) != 0;
+    g_on = r1cfg_int(ini, "chat_emoji", 1) != 0;
     command_add("cx_emoji", cmd_cx_emoji);
     __try {
         g_hooked = patch_call(EA319_CHAT_ADD_SITE, EA319_CHAT_ADD, (void *)emoji_chat_add, (void **)&g_orig_add);

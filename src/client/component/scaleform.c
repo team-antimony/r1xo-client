@@ -16,7 +16,7 @@
  * MemoryFile does not own its buffer.
  *
  * 3.19 extras:
- *   - ui_debug_tools=1 in r1-mod.ini swaps IsDevelopmentBuild::Call (vtable
+ *   - ui_debug_tools=1 in r1xo.ini swaps IsDevelopmentBuild::Call (vtable
  * 0xDC80AC slot 1 = 0x5CB460) to IsShipBuild::Call (0x5CC9A0, returns true) and
  * registers ui_enable_debug_tools=1, unlocking codo.gfx's built-in F9
  * ScaleformDebugger and F10 43px design grid.
@@ -191,10 +191,10 @@ static void maybe_patch_debug_tools_319(void) {
   DWORD old;
   if (g_debug_tools_patched)
     return;
-  _snprintf(ini, sizeof ini, "%sr1-mod.ini", ui_home());
+  r1cfg_ini_path(ini, sizeof ini);
   ini[sizeof ini - 1] = 0;
   g_debug_tools_ini =
-      GetPrivateProfileIntA("r1-mod", "ui_debug_tools", 0, ini) != 0;
+      r1cfg_int(ini, "ui_debug_tools", 0) != 0;
   if (!g_debug_tools_ini)
     return;
   slot = (unsigned *)A(VA319_DEV_BUILD_SLOT);

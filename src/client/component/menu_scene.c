@@ -7,7 +7,7 @@
  *    and the alloc handler (table 0xE5C280) returns it, so a map zone loaded after ui_mp overwrites them in place.
  *    The viewer's lookup of "maps/mp/mp_ui_viewer.d3dbsp" then finds the other map's render world and lights.
  *  - col_map_mp (15) and map_ents (19) have pools of 2, so the viewer keeps its own clipmap and entity string.
- * r1-mod.ini [r1-mod] menu_scene=<map> appends that map's zone to the ui_mp load list (sub_4FCD50, after
+ * r1xo.ini [r1xo] menu_scene=<map> appends that map's zone to the ui_mp load list (sub_4FCD50, after
  * localized_ui_mp, same alloc flags, so it is unloaded and reloaded with the frontend), and rewrites the viewer's
  * entity string when CM_LoadMap (sub_662D90) fetches the clipmap: the script_origins form a few "stations" a
  * thousand or more units apart, and each station is moved rigidly so that its camera stands on one spot of the new
@@ -16,7 +16,7 @@
  * Installed from DllMain (memory patches only): the ui_mp list is built during start-up.
  *
  * The same ui_mp list also gets common_gametype_mp (with its patch_ / localized_ zones, as the match loader
- * sub_49E540 names them), whether or not menu_scene is set; lobby_gametype_zone=0 in r1-mod.ini leaves it out. The
+ * sub_49E540 names them), whether or not menu_scene is set; lobby_gametype_zone=0 in r1xo.ini leaves it out. The
  * client numbers weapons itself, in net-const order: 1135 from common_mp, 88 more from common_gametype_mp, then
  * composed guns ("*a ...") from the next index (sub_42F3E0 -> sub_42F1E0). A match started from a room preloads the
  * gametype zone (sub_49E600), so composed guns start at 1224, and codoMP_319 numbers them that way. A join from the
@@ -632,25 +632,22 @@ static void *__cdecl clipmap_lookup_hook(int type, const char *name)
 static void read_config(void)
 {
     char ini[MAX_PATH], spot[96];
-    r1_home_dir(ini, sizeof ini);
-    if (strlen(ini) + sizeof "r1-mod.ini" > sizeof ini)
-        return;
-    strcat(ini, "r1-mod.ini");
-    GetPrivateProfileStringA("r1-mod", "menu_scene", "", g_map, sizeof g_map, ini);
-    GetPrivateProfileStringA("r1-mod", "menu_scene_pos", "", g_pos, sizeof g_pos, ini);
-    g_use_vision = GetPrivateProfileIntA("r1-mod", "menu_scene_vision", 1, ini) != 0;
-    g_use_fx = GetPrivateProfileIntA("r1-mod", "menu_scene_fx", 1, ini) != 0;
-    g_fx_max = GetPrivateProfileIntA("r1-mod", "menu_scene_fx_max", 64, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "menu_scene", "", g_map, sizeof g_map);
+    r1cfg_get(ini, "menu_scene_pos", "", g_pos, sizeof g_pos);
+    g_use_vision = r1cfg_int(ini, "menu_scene_vision", 1) != 0;
+    g_use_fx = r1cfg_int(ini, "menu_scene_fx", 1) != 0;
+    g_fx_max = r1cfg_int(ini, "menu_scene_fx_max", 64);
     if (g_fx_max < 0 || g_fx_max > 512) /* MAX_FX */
         g_fx_max = 64;
-    g_use_dof = GetPrivateProfileIntA("r1-mod", "menu_scene_dof", 0, ini) != 0;
-    g_pool_mb = (unsigned)GetPrivateProfileIntA("r1-mod", "menu_scene_pool_mb", 512, ini);
-    g_trace = GetPrivateProfileIntA("r1-mod", "menu_scene_trace", 0, ini) != 0;
+    g_use_dof = r1cfg_int(ini, "menu_scene_dof", 0) != 0;
+    g_pool_mb = (unsigned)r1cfg_int(ini, "menu_scene_pool_mb", 512);
+    g_trace = r1cfg_int(ini, "menu_scene_trace", 0) != 0;
     {
         char camz[128];
-        GetPrivateProfileStringA("r1-mod", "menu_scene_camz", "0", camz, sizeof camz, ini);
+        r1cfg_get(ini, "menu_scene_camz", "0", camz, sizeof camz);
         g_camz = (float)atof(camz);
-        GetPrivateProfileStringA("r1-mod", "menu_scene_lobby_dist", "150", camz, sizeof camz, ini);
+        r1cfg_get(ini, "menu_scene_lobby_dist", "150", camz, sizeof camz);
         g_lobby_dist = (float)atof(camz);
         {
             int gi;
@@ -658,20 +655,20 @@ static void read_config(void)
             for (gi = 0; gi < GROUP_COUNT; gi++) {
                 struct scene_group *g = &g_groups[gi];
                 _snprintf(key, sizeof key, "menu_scene_%s_pos", g->name);
-                GetPrivateProfileStringA("r1-mod", key, "", camz, sizeof camz, ini);
+                r1cfg_get(ini, key, "", camz, sizeof camz);
                 g->has_pos = sscanf(camz, "%f %f %f %f", &g->pos[0], &g->pos[1], &g->pos[2], &g->pos[3]) == 4;
                 _snprintf(key, sizeof key, "menu_scene_%s_cam", g->name);
-                GetPrivateProfileStringA("r1-mod", key, "", camz, sizeof camz, ini);
+                r1cfg_get(ini, key, "", camz, sizeof camz);
                 g->has_cam = sscanf(camz, "%f %f %f %f %f", &g->cam[0], &g->cam[1], &g->cam[2], &g->cam[3], &g->cam[4]) == 5;
             }
         }
-        GetPrivateProfileStringA("r1-mod", "menu_scene_brightness", "", camz, sizeof camz, ini);
+        r1cfg_get(ini, "menu_scene_brightness", "", camz, sizeof camz);
         g_vis_bright = camz[0] ? (float)atof(camz) : -100.0f;
-        GetPrivateProfileStringA("r1-mod", "menu_scene_contrast", "", camz, sizeof camz, ini);
+        r1cfg_get(ini, "menu_scene_contrast", "", camz, sizeof camz);
         g_vis_contrast = camz[0] ? (float)atof(camz) : -100.0f;
-        GetPrivateProfileStringA("r1-mod", "menu_scene_fov", "65", camz, sizeof camz, ini);
+        r1cfg_get(ini, "menu_scene_fov", "65", camz, sizeof camz);
         g_cam_fov = (float)atof(camz);
-        GetPrivateProfileStringA("r1-mod", "menu_scene_cam_modes", "1", camz, sizeof camz, ini);
+        r1cfg_get(ini, "menu_scene_cam_modes", "1", camz, sizeof camz);
         {
             char *tok, *ctx = NULL;
             g_cam_modes = 0;
@@ -679,11 +676,11 @@ static void read_config(void)
                 if (atoi(tok) >= 0 && atoi(tok) < 32)
                     g_cam_modes |= 1u << atoi(tok);
         }
-        GetPrivateProfileStringA("r1-mod", "menu_scene_cam", "", camz, sizeof camz, ini);
+        r1cfg_get(ini, "menu_scene_cam", "", camz, sizeof camz);
         g_cam_valid = sscanf(camz, "%f %f %f %f %f", &g_cam[0], &g_cam[1], &g_cam[2], &g_cam[3], &g_cam[4]) == 5;
     }
-    g_gametype_zone = GetPrivateProfileIntA("r1-mod", "lobby_gametype_zone", 1, ini) != 0;
-    GetPrivateProfileStringA("r1-mod", "menu_scene_spot", "", spot, sizeof spot, ini);
+    g_gametype_zone = r1cfg_int(ini, "lobby_gametype_zone", 1) != 0;
+    r1cfg_get(ini, "menu_scene_spot", "", spot, sizeof spot);
     if (spot[0]) {
         char cls[64];
         int index = 0;
@@ -878,7 +875,7 @@ static void cmd_cx_menuscene(void)
     const char *filter = Cmd_Argc() > 1 ? Cmd_Argv(1) : NULL, *str;
     int shown = 0;
     if (!g_map[0]) {
-        out("menu_scene is not set in r1-mod.ini\n");
+        out("menu_scene is not set in r1xo.ini\n");
         return;
     }
     str = target_ents();
@@ -906,7 +903,7 @@ static void cmd_cx_menuscene(void)
         if (shown++ < 200)
             out("%-32s %3d  %8.1f %8.1f %8.1f  yaw %6.1f\n", cls, index, e.origin[0], e.origin[1], e.origin[2], e.yaw);
     }
-    out("%d found; menu_scene_spot=<classname> <index> in r1-mod.ini picks one (restart the client)\n", shown);
+    out("%d found; menu_scene_spot=<classname> <index> in r1xo.ini picks one (restart the client)\n", shown);
 }
 
 /* ---- picking the spot in game ----
@@ -1080,7 +1077,7 @@ static void cmd_nudge(void)
     spot_changed();
 }
 
-/* cx_menuscene_save: menu_scene (the cx_menuscene_here map, if any) and menu_scene_pos into r1-mod.ini */
+/* cx_menuscene_save: menu_scene (the cx_menuscene_here map, if any) and menu_scene_pos into r1xo.ini */
 /* cx_menuscene_camz [units]: the cameras' height offset (negative = lower), characters stay on the floor */
 static void cmd_camz(void)
 {
@@ -1094,7 +1091,7 @@ static void cmd_camz(void)
     text[sizeof text - 1] = 0;
     {
         char ini[MAX_PATH];
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        r1cfg_ini_path(ini, sizeof ini);
         ini_save("menu_scene_camz", text);
     }
     spot_changed();
@@ -1112,7 +1109,7 @@ static void cmd_lobbydist(void)
     g_lobby_dist = (float)atof(Cmd_Argv(1));
     _snprintf(text, sizeof text - 1, "%g", g_lobby_dist);
     text[sizeof text - 1] = 0;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini_save("menu_scene_lobby_dist", text);
     spot_changed();
 }
@@ -1134,7 +1131,7 @@ static void save_group(struct scene_group *g)
     } else {
         memcpy(g->cam, g_cam, sizeof g->cam);
         g->has_pos = g->has_cam = 1;
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        r1cfg_ini_path(ini, sizeof ini);
         _snprintf(key, sizeof key, "menu_scene_%s_pos", g->name);
         ini_save(key, g_pos);
         _snprintf(key, sizeof key, "menu_scene_%s_cam", g->name);
@@ -1190,7 +1187,7 @@ static void cmd_save(void)
             return;
         }
     }
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini_save("menu_scene", g_save_map[0] ? g_save_map : g_map);
     ini_save("menu_scene_pos", g_pos);
     if (g_cam_valid) {

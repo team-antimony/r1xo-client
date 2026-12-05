@@ -51,8 +51,8 @@ created, and no `CREATE_SUSPENDED` hold is used.
   browser (F6).
 - **Join and host**: server browser lists servers from a master; `cx_match <ip> [port] [password]` joins any
   compatible server; `cx_rcon` for admin commands. Custom game rooms start a `codoMP_319` on the room's map and
-  mode (`game_server_319=auto`, stopped when empty) or use a dedicated server you run; Zombies rooms use
-  `zm_game_server_319`.
+  mode (`game_server=auto`, stopped when empty) or use a dedicated server you run; Zombies rooms use
+  `game_zm_server`.
 - **Offline profile**: first-run onboarding is skipped, items and levels are unlocked, the stats overlay shows
   level, prestige, unlocks, COD points and coins.
 - **Chat and text**: the in-match message line sends `say` / `say_team` to the server instead of the dead room
@@ -63,7 +63,7 @@ created, and no `CREATE_SUSPENDED` hold is used.
   (`cx_cs`, `cx_ncs319`), menu scene and gametype-zone replacements, Discord rich presence, controller support
   with DualSense/DualShock USB/Bluetooth, and cheats-gated debug views (strafe HUD, collision, path trail, DevGui).
 - **GSC mods** on the dedicated server (`cx_mod r1dbg`, `cx_mod add azza`); release builds ship `mods/r1dbg`.
-- **CEF off** (`disable_cef=1` in `r1-mod.ini`): skips the client's embedded Chromium for a leaner process.
+- **CEF off** (`client_disable_cef=1` in `r1xo.ini`): skips the client's embedded Chromium for a leaner process.
 
 Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); how the parts fit is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -94,17 +94,17 @@ Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); 
    copy pki\*.pem ..\build\pki319\pki\
    ```
 
-   `build\pki319\pki\server.pem` is what the launcher's default `backend_cmd_319` expects. (Point
-   `backend_cmd_319` at another certificate with `--certificate <path>`; the launcher finds `ca.pem` next to it and
+   `build\pki319\pki\server.pem` is what the launcher's default `backend_cmd` expects. (Point
+   `backend_cmd` at another certificate with `--certificate <path>`; the launcher finds `ca.pem` next to it and
    appends it to the game's `cacert.pem` on first launch.)
 
-3. **First run**: start `build\bin\Win32\Release\r1xo.exe`. It writes `r1-mod.ini` next to the exe and stops.
-   Set `game_dir_319` to your clean 3.19 install folder and run it again.
+3. **First run**: start `build\bin\Win32\Release\r1xo.exe`. It writes `r1xo.ini` next to the exe and stops.
+   Set `game_dir` to your clean 3.19 install folder and run it again.
 
    ```
-   [r1-mod]
-   name=YourName
-   game_dir_319=C:\Games\codol
+   [r1xo]
+   player_name=YourName
+   game_dir=C:\Games\codol
    ```
 
 The launcher starts the backend itself (`backend\`, ports 8443 / 3075 / 3074 / 8000, profile database
@@ -114,22 +114,22 @@ disk.
 
 ## Configuration
 
-`r1-mod.ini` lives next to `r1xo.exe` and is always the active profile (also kept as `profiles\<name>.ini`).
+`r1xo.ini` lives next to `r1xo.exe` and is always the active profile (also kept as `profiles\<name>.ini`).
 The defaults written on first run document each key; the ones that change behaviour most:
 
 | Key | |
 | --- | --- |
-| `game_dir_319` / `game_exe_319` | the 3.19 install and its executable (default `codoMP_client_shipRetail.exe`) |
-| `backend_dir` / `backend_cmd_319` / `start_backend` | where the backend is and how it is started; `0` = start it yourself |
-| `game_server_319` | `auto` = start a `codoMP_319` per room; `ip:port` = your dedicated server; `none` = no game server |
-| `custom_game_port` / `custom_game_idle` | on-demand server port and idle shutdown (seconds) |
-| `zm_game_server_319` | `ip:port` of a server set up for Zombies rooms |
-| `master` | server-list master (default `master.imaginary.network:20810`) |
-| `skip_intro`, `extra_args_319`, `english`, `ui_theme`, `ui_hide_unsupported` | launch flags and menu/UI options |
+| `game_dir` / `game_exe` | the 3.19 install and its executable (default `codoMP_client_shipRetail.exe`) |
+| `backend_dir` / `backend_cmd` / `backend_start` | where the backend is and how it is started; `0` = start it yourself |
+| `game_server` | `auto` = start a `codoMP_319` per room; `ip:port` = your dedicated server; `none` = no game server |
+| `game_custom_port` / `game_custom_idle` | on-demand server port and idle shutdown (seconds) |
+| `game_zm_server` | `ip:port` of a server set up for Zombies rooms |
+| `net_master` | server-list master (default `master.imaginary.network:20810`) |
+| `game_skip_intro`, `game_args`, `text_english`, `ui_theme`, `ui_hide_unsupported` | launch flags and menu/UI options |
 | `video_resolution` / `video_window_mode` / `video_refresh` | launch-time video: `WxH`, `fullscreen`/`borderless`/`windowed`, and Hz (empty = the game's own settings) |
 
-The same file holds the mod's own settings (`max_fps`, `chat_to_server`, `disable_cef`, `gamepad`, ...), written
-by the `cx_` commands and by the launcher's "Edit r1-mod.ini" button.
+The same `[r1xo]` section (schema 1) holds the mod's own settings (`client_max_fps`, `chat_to_server`, `client_disable_cef`, `input_gamepad`, ...), written
+by the `cx_` commands and by the launcher's "Edit r1xo.ini" button.
 
 ## Servers
 
@@ -138,10 +138,10 @@ not included here and is not public yet. A server needs your own game files plus
 (generated from your own client, see [data/README.md](data/README.md)).
 
 - **Join**: server browser (F6), `cx_match <ip> [port] [password]`, or `cx_rcon` for admin commands. Servers you
-  host locally are found through the backend's master (`master=` in `r1-mod.ini`).
+  host locally are found through the backend's master (`net_master=` in `r1xo.ini`).
 - **Host a list**: start the backend with `--master-bind 0.0.0.0` (it is loopback-only by default) and point the
-  servers' `master` at it. The master only lists a server after it answers a challenge from the same address.
-- **Want a room instead**: leave `game_server_319=auto`, create a room in game and press Ready; the backend starts
+  servers' `net_master` at it. The master only lists a server after it answers a challenge from the same address.
+- **Want a room instead**: leave `game_server=auto`, create a room in game and press Ready; the backend starts
   `codoMP_319` on the room's map and mode, and removes it when idle.
 
 ## Layout

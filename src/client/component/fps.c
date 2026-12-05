@@ -2,8 +2,8 @@
  * The frame limiter (0x59D840) reads dvar "1848" (com_maxfps; pointer at 0x2E8CFE8, registered 0x59BA80 as an int,
  * default 85, range 0..100, 0 = no cap; value at +0x0C, latched +0x1C, range +0x3C/+0x40). While connecting
  * (connection state neither 0 nor 10) it holds the cap at 30 or below. cx_fps raises the range to FPS_LIMIT
- * and keeps the chosen value, rewriting the dvar when something else changes it; [r1-mod] max_fps= in
- * r1-mod.ini applies it at start (unset: the game's own value is left alone).
+ * and keeps the chosen value, rewriting the dvar when something else changes it; [r1xo] max_fps= in
+ * r1xo.ini applies it at start (unset: the game's own value is left alone).
  *
  * 3.19.26.22: the dvar keeps its real name, com_maxfps (pointer 0x7658770, registered 0x4FC400: int, default 200,
  * range 0..200, same layout). The limiter 0x4FE220 has the same 30 fps hold while connecting and no other cap; it
@@ -72,7 +72,7 @@ static void apply_fps(int fps)
  * an input waits up to 33 ms for the next packet and reaches the server in a lump of commands. Measured 2026-11-27
  * on a 30 fps codoMP_319 with a 280 fps client: 29 packets/s and a server ping of 16 ms at 30, 90 packets/s and
  * 6 ms at 100, the server's packet handling time halved, no client cost.
- * r1-mod keeps it at [r1-mod] max_packets= in r1-mod.ini (unset: PACKETS_DEFAULT; 0: the game's own value);
+ * r1-mod keeps it at [r1xo] max_packets= in r1xo.ini (unset: PACKETS_DEFAULT; 0: the game's own value);
  * cx_packets [n|off] shows or sets it. The dvar is only written while it holds the game's own 15..100 range, so a
  * wrong address on some other build changes nothing. */
 #define VA_MAXPACKETS_DVAR 0x1A2E7CCu
@@ -123,7 +123,7 @@ static void __cdecl cmd_cx_packets(void)
 {
     char ini[MAX_PATH], text[16];
     unsigned char *d;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     if (Cmd_Argc() >= 2) {
         const char *arg = Cmd_Argv(1);
         int packets = !_stricmp(arg, "off") ? 0 : clamp_packets(atoi(arg));
@@ -131,7 +131,7 @@ static void __cdecl cmd_cx_packets(void)
         if (packets)
             apply_packets(packets);
         _snprintf(text, sizeof text, "%d", packets);
-        WritePrivateProfileStringA("r1-mod", "max_packets", text, ini);
+        r1cfg_set(ini, "max_packets", text);
     }
     d = packets_dvar();
     if (d)
@@ -154,16 +154,16 @@ void fps_load_config(void)
 {
     char ini[MAX_PATH];
     int packets;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    g_fps = GetPrivateProfileIntA("r1-mod", "max_fps", -1, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    g_fps = r1cfg_int(ini, "max_fps", -1);
     if (g_fps > FPS_LIMIT)
         g_fps = FPS_LIMIT;
     if (g_fps >= 0)
-        out(BRAND_LOG_PREFIX "max fps %ld from r1-mod.ini\n", (long)g_fps);
-    packets = GetPrivateProfileIntA("r1-mod", "max_packets", PACKETS_DEFAULT, ini);
+        out(BRAND_LOG_PREFIX "max fps %ld from r1xo.ini\n", (long)g_fps);
+    packets = r1cfg_int(ini, "max_packets", PACKETS_DEFAULT);
     g_packets = packets <= 0 ? 0 : clamp_packets(packets);
     if (g_packets)
-        out(BRAND_LOG_PREFIX "packet rate %ld a second (max_packets in r1-mod.ini, 0 = the game's 30)\n", (long)g_packets);
+        out(BRAND_LOG_PREFIX "packet rate %ld a second (max_packets in r1xo.ini, 0 = the game's 30)\n", (long)g_packets);
 }
 
 /* cx_fps [n|off]   show or set the frame rate cap (0 = none, up to FPS_LIMIT); off hands it back to the game */
@@ -171,12 +171,12 @@ static void __cdecl cmd_cx_fps(void)
 {
     char ini[MAX_PATH], text[16];
     int value, max;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     if (Cmd_Argc() >= 2) {
         const char *arg = Cmd_Argv(1);
         if (!_stricmp(arg, "off")) {
             g_fps = -1;
-            WritePrivateProfileStringA("r1-mod", "max_fps", NULL, ini);
+            r1cfg_set(ini, "max_fps", NULL);
         } else {
             int fps = atoi(arg);
             if (fps < 0)
@@ -186,12 +186,12 @@ static void __cdecl cmd_cx_fps(void)
             g_fps = fps;
             apply_fps(fps);
             _snprintf(text, sizeof text, "%d", fps);
-            WritePrivateProfileStringA("r1-mod", "max_fps", text, ini);
+            r1cfg_set(ini, "max_fps", text);
         }
     }
     if (read_fps(&value, &max)) {
         out("max fps %d%s (dvar %s, range 0..%d)%s\n", value, value == 0 ? " (no cap)" : "", maxfps_name(), max,
-            g_fps >= 0 ? ", kept by " BRAND_NAME " and saved to r1-mod.ini" : ", the game's own setting");
+            g_fps >= 0 ? ", kept by " BRAND_NAME " and saved to r1xo.ini" : ", the game's own setting");
         if (value > 0 && 1000 / (1000 / value) != value)
             out("the game waits whole milliseconds per frame, so %d runs as %d fps (exact caps: 1000/n, e.g. 250, "
                 "333, 500)\n", value, 1000 / (1000 / value));

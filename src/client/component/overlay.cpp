@@ -13,7 +13,7 @@
  *  - Console (` or ~, Shift+` for a taller one): r1-mod output and the game message windows
  *    (chat, obituaries, server prints); commands go through the r1-mod line runner. Tab completes
  *    engine commands and dvars, Up/Down walk the history.
- *  - Server browser (F6, or cx_browser): asks the master in r1-mod.ini ([r1-mod] master=, default
+ *  - Server browser (F6, or cx_browser): asks the master in r1xo.ini ([r1xo] master=, default
  *    the backend's 127.0.0.1:20810) for the server list, asks each server for getinfo, and joins
  *    through cx_match (the lobby's StartGame path).
  *
@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cmath>
 #include "brand.h"
+#include "r1cfg.h"
 
 #include "component/overlay.h"
 #include "imgui.h"
@@ -1783,7 +1784,7 @@ static void devgui_collision_tab(void)
         index[0] = 0;
         devgui_exec("r1_drawCollisionIndex \"\"");
     }
-    /* sliders are sent when let go: each change is saved in r1-mod.ini */
+    /* sliders are sent when let go: each change is saved in r1xo.ini */
     static float dist, alpha;
     static int max, drag = -1;
     if (drag != 0) dist = c.dist;
@@ -2853,12 +2854,12 @@ extern "C" void overlay_start(const struct overlay_engine *e)
 {
     char ini[MAX_PATH];
     g_eng = *e;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", r1_dir());
-    g_console_key = GetPrivateProfileIntA("r1-mod", "console_key", VK_OEM_3, ini);
-    g_browser_key = GetPrivateProfileIntA("r1-mod", "browser_key", VK_F6, ini);
-    g_stats_key = GetPrivateProfileIntA("r1-mod", "stats_key", VK_F7, ini);
-    g_devgui_key = GetPrivateProfileIntA("r1-mod", "devgui_key", VK_F8, ini);
-    GetPrivateProfileStringA("r1-mod", "master", R1_DEFAULT_MASTER, g_master, sizeof g_master, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    g_console_key = r1cfg_int(ini, "console_key", VK_OEM_3);
+    g_browser_key = r1cfg_int(ini, "browser_key", VK_F6);
+    g_stats_key = r1cfg_int(ini, "stats_key", VK_F7);
+    g_devgui_key = r1cfg_int(ini, "devgui_key", VK_F8);
+    r1cfg_get(ini, "master", R1_DEFAULT_MASTER, g_master, sizeof g_master);
     load_history();
     if (g_eng.console_only)
         r1_log("overlay: console key 0x%02X (console only on this build)\n", g_console_key);

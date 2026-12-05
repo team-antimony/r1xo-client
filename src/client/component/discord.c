@@ -3,7 +3,7 @@
  * 1 frame, 2 close, 3 ping, 4 pong), a payload length and JSON. After the handshake {"v":1,"client_id":"<app id>"}
  * Discord answers with a READY dispatch, and SET_ACTIVITY frames set what friends see under "Playing <app name>".
  * The app name and the images come from a Discord application (discord.com/developers/applications): its
- * Application ID goes in r1-mod.ini as discord_app_id=, images uploaded under Rich Presence > Art Assets are named
+ * Application ID goes in r1xo.ini as discord_app_id=, images uploaded under Rich Presence > Art Assets are named
  * by discord_image= (default "logo"). No Discord SDK is shipped or loaded.
  *
  * What it shows: in the menus "In the menus"; loading or in a match "<mode> on <map>" (g_gametype and mapname
@@ -13,7 +13,7 @@
  * It checks every
  * 5 s and sends only on a change (Discord allows 5 updates per 20 s), and reconnects when Discord restarts.
  *
- * r1-mod.ini [r1-mod] discord=1 turns it on; cx_discord [0|1] toggles it in game, cx_discord alone shows the state. */
+ * r1xo.ini [r1xo] discord=1 turns it on; cx_discord [0|1] toggles it in game, cx_discord alone shows the state. */
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
@@ -287,7 +287,7 @@ static void cmd_cx_discord(void)
 {
     if (Cmd_Argc() > 1) {
         if (!g_app_id[0]) {
-            out("discord: set discord_app_id= in r1-mod.ini first (your Discord application's ID), then restart\n");
+            out("discord: set discord_app_id= in r1xo.ini first (your Discord application's ID), then restart\n");
             return;
         }
         InterlockedExchange(&g_want, atoi(Cmd_Argv(1)) != 0);
@@ -301,15 +301,15 @@ static void cmd_cx_discord(void)
 void discord_start(void)
 {
     char ini[MAX_PATH];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "discord_app_id", "", g_app_id, sizeof g_app_id, ini);
-    GetPrivateProfileStringA("r1-mod", "discord_image", "logo", g_image, sizeof g_image, ini);
-    InterlockedExchange(&g_want, GetPrivateProfileIntA("r1-mod", "discord", 0, ini) != 0);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "discord_app_id", "", g_app_id, sizeof g_app_id);
+    r1cfg_get(ini, "discord_image", "logo", g_image, sizeof g_image);
+    InterlockedExchange(&g_want, r1cfg_int(ini, "discord", 0) != 0);
     g_menu_since = time(NULL);
     g_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     CreateThread(NULL, 0, discord_thread, NULL, 0, NULL);
     if (g_want && !g_app_id[0])
-        out("discord: discord=1 but no discord_app_id= in r1-mod.ini; rich presence stays off\n");
+        out("discord: discord=1 but no discord_app_id= in r1xo.ini; rich presence stays off\n");
     else if (g_want)
         out("discord: rich presence on (app %s)\n", g_app_id);
 }

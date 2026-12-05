@@ -29,7 +29,7 @@
  * 2 Xbox, 3 PlayStation). The overlay's DevGui has a Controller tab: a drawn pad with the live state, every setting
  * and every binding (cx_gpadset / cx_gpadbind underneath).
  *
- * r1-mod.ini: [r1-mod] gamepad=0|1 (default 1); [gamepad] settings and button actions (cx_gpadset, cx_gpadbind). */
+ * r1xo.ini: [r1xo] gamepad=0|1 (default 1); [gamepad] settings and button actions (cx_gpadset, cx_gpadbind). */
 #include "std_include.h"
 #include "game/game.h"
 #include "utils/hook.h"
@@ -1060,7 +1060,7 @@ int gamepad_action_names(const char **names, int max)
 
 static void ini_path(char *ini)
 {
-    _snprintf(ini, MAX_PATH, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[MAX_PATH - 1] = 0;
 }
 
@@ -1069,21 +1069,24 @@ static void load_config(void)
     char ini[MAX_PATH], buf[64];
     int i;
     ini_path(ini);
-    g_on = GetPrivateProfileIntA("r1-mod", "gamepad", 1, ini) != 0;
+    g_on = r1cfg_int(ini, "gamepad", 1) != 0;
     for (i = 0; i < SET_COUNT; i++) {
         float v;
-        GetPrivateProfileStringA("gamepad", g_set[i].name, "", buf, sizeof buf, ini);
+        char ikey[64];
+        _snprintf(ikey, sizeof ikey, "input_%s", g_set[i].name);
+        ikey[sizeof ikey - 1] = 0;
+        r1cfg_get(ini, ikey, "", buf, sizeof buf);
         v = buf[0] ? (float)atof(buf) : g_set[i].def;
         g_set[i].value = v < g_set[i].lo ? g_set[i].lo : v > g_set[i].hi ? g_set[i].hi : v;
     }
     for (i = 0; i < B_COUNT; i++) {
         char key[32];
         int a;
-        _snprintf(key, sizeof key, "bind_%s", g_btn[i].name);
-        GetPrivateProfileStringA("gamepad", key, g_btn[i].def, buf, sizeof buf, ini);
+        _snprintf(key, sizeof key, "input_bind_%s", g_btn[i].name);
+        r1cfg_get(ini, key, g_btn[i].def, buf, sizeof buf);
         a = action_from(buf);
         if (a == -2) {
-            out(BRAND_LOG_PREFIX "r1-mod.ini [gamepad] %s=%s is not an action; %s used\n", key, buf, g_btn[i].def);
+            out(BRAND_LOG_PREFIX "r1xo.ini [r1xo] %s=%s is not an action; %s used\n", key, buf, g_btn[i].def);
             a = action_from(g_btn[i].def);
         }
         g_bind[i] = a < -1 ? 0 : a;
@@ -1146,7 +1149,7 @@ static void __cdecl cmd_cx_gpad(void)
     if (Cmd_Argc() >= 2) {
         InterlockedExchange(&g_on, atoi(Cmd_Argv(1)) != 0);
         ini_path(ini);
-        WritePrivateProfileStringA("r1-mod", "gamepad", g_on ? "1" : "0", ini);
+        r1cfg_set(ini, "gamepad", g_on ? "1" : "0");
         if (g_on) {
             gamepad_hid_start();
             if (g_scan_wake)
@@ -1208,8 +1211,8 @@ static void __cdecl cmd_cx_gpadbind(void)
             release_button(i);
         g_bind[i] = a;
         ini_path(ini);
-        _snprintf(key, sizeof key, "bind_%s", g_btn[i].name);
-        WritePrivateProfileStringA("gamepad", key, action_name(a), ini);
+        _snprintf(key, sizeof key, "input_bind_%s", g_btn[i].name);
+        r1cfg_set(ini, key, action_name(a));
         out("  %s %s\n", g_btn[i].name, action_name(a));
     }
 }
@@ -1237,7 +1240,12 @@ static void __cdecl cmd_cx_gpadset(void)
             g_set[i].value = 0.95f - g_set[i == S_DEADZONE ? S_DEADZONE_OUTER : S_DEADZONE].value;
         ini_path(ini);
         _snprintf(buf, sizeof buf, "%g", g_set[i].value);
-        WritePrivateProfileStringA("gamepad", g_set[i].name, buf, ini);
+        {
+            char key[64];
+            _snprintf(key, sizeof key, "input_%s", g_set[i].name);
+            key[sizeof key - 1] = 0;
+            r1cfg_set(ini, key, buf);
+        }
     }
     out("  %s %g  (%s)\n", g_set[i].name, g_set[i].value, g_set[i].help);
 }

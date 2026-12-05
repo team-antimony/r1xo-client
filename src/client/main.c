@@ -613,10 +613,10 @@ static DWORD run_retail_319(void) {
   char ini[MAX_PATH];
   wait_for_commands(&count);
   AddVectoredExceptionHandler(1, crash_logger);
-  /* r1-mod.ini overlay319=0: no frame hooks (to tell a fault of theirs from one
+  /* r1xo.ini client_overlay=0: no frame hooks (to tell a fault of theirs from one
    * of the game's) */
-  _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-  hooks = GetPrivateProfileIntA("r1-mod", "overlay319", 1, ini) != 0;
+  r1cfg_ini_path(ini, sizeof ini);
+  hooks = r1cfg_int(ini, "overlay319", 1) != 0;
   if (hooks) {
     render_start_overlay();
     frame = render_install_frame_hook();
@@ -679,7 +679,7 @@ static DWORD run_retail_319(void) {
   turn_speed_register();
   fps_register();
   textcolor_register();
-  localize_register(); /* r1_english(_319).txt; english= in r1-mod.ini, cx_loc
+  localize_register(); /* r1_english(_319).txt; text_english= in r1xo.ini, cx_loc
                           on / off */
   crashdump_register();
   hudinfo_register();

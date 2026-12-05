@@ -2,7 +2,7 @@
  * 3.19 build 1649370 makes the mutex "Global\{{5BD75B76-601A-4b20-80C8-D2317C94BB30}}" in a static initializer
  * (0xC95040, string at 0xDDBA14 in .rdata) before WinMain, which keeps GetLastError in dword_E1F80C0; WinMain
  * (0x77EE40) sees 183 (ERROR_ALREADY_EXISTS), brings the first client's window to the front and exits. With
- * multi_instance=1 in r1-mod.ini this client renames its mutex (one hex digit from the process id), so it starts
+ * multi_instance=1 in r1xo.ini this client renames its mutex (one hex digit from the process id), so it starts
  * beside the first. It must run in DllMain: the launcher injects into the suspended process, before the CRT
  * initializers. Off by default. The second client needs its own backend (dwauth.ini ports) and launcher folder. */
 #include "std_include.h"
@@ -21,9 +21,9 @@ int multi_instance_install_319(void)
     n = GetEnvironmentVariableA("R1MOD_HOME", home, sizeof home);
     if (!n || n >= sizeof home)
         return 0; /* only under the launcher (a test setup) */
-    _snprintf(ini, sizeof ini - 1, "%s%sr1-mod.ini", home, home[n - 1] == '\\' ? "" : "\\");
+    _snprintf(ini, sizeof ini - 1, "%s%sr1xo.ini", home, home[n - 1] == '\\' ? "" : "\\");
     ini[sizeof ini - 1] = 0;
-    if (!GetPrivateProfileIntA("r1-mod", "multi_instance", 0, ini))
+    if (!r1cfg_int(ini, "multi_instance", 0))
         return 0;
     if (memcmp(name, "Global\\{{5BD75B76-", 18) != 0)
         return -1; /* another build: leave it */

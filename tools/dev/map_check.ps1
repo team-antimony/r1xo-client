@@ -6,10 +6,10 @@ param([string[]]$Maps = @(), [string]$GameType = 'war', [int]$Bots = 4, [int]$Po
 # built, script and other errors, path-node errors, hitches, whether bots moved, CPU and memory. Writes
 # build\map_check.tsv and build\map_check\<map>.log (each map's qconsole.log).
 #   tools\dev\map_check.ps1 -Native <r1-server checkout> -C1Install <1.1.1.13 install> [-Maps mp_seatown,mp_rust_long]
-# Without -Maps it takes every mp_*.ff of the QA game folder (game_dir in r1-mod.ini) except *_const, *_load (loading
+# Without -Maps it takes every mp_*.ff of the QA game folder (game_dir in r1xo.ini) except *_const, *_load (loading
 # screens) and mp_playlists.
 $root = Split-Path (Split-Path $PSScriptRoot)
-$ini = "$root\build\bin\Win32\Release\r1-mod.ini"
+$ini = "$root\build\bin\Win32\Release\r1xo.ini"
 function IniValue([string]$key) {
     if (-not (Test-Path $ini)) { return '' }
     $m = Select-String -Path $ini -Pattern "^$key=(.+)$" | Select-Object -First 1

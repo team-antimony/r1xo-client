@@ -1,13 +1,13 @@
 /* r1-mod launcher - starts the CoD Online 3.19.26.22 client with everything it needs to reach the lobby.
  *
- * 1. Reads r1-mod.ini next to the exe (written with defaults on first run).
+ * 1. Reads r1xo.ini next to the exe (written with defaults on first run).
  * 2. Makes sure the game folder's dwauth.ini / stun.ini / iips.ini / cacert.pem point at the local backend
  *    (originals kept as .orig).
  * 3. Starts the local Demonware backend (backend_dir, by default the repository's backend\ folder found above the
  *    exe; local_auth.server) and waits for its auth (8443) and lobby (3075) ports. A backend of ours that is already
  *    running is stopped first, so every launch runs the current backend code; if anything else holds the auth
  *    port the launch stops (check_running_backend).
- * 4. Starts the 3.19 client with -q plus extra_args_319. With skip_intro=1 in r1-mod.ini or --skip-intro (--intro
+ * 4. Starts the 3.19 client with -q plus game_args. With game_skip_intro=1 in r1xo.ini or --skip-intro (--intro
  *    overrides the ini) the game gets R1MOD_SKIP_INTRO=1 in its environment, and r1xo.dll skips the start-up
  *    logo videos.
  * 5. Injects r1-iips.dll (adminless IIPS support) and r1xo.dll before the game's own code runs: the entry point
@@ -56,7 +56,7 @@ void say(const char *fmt, ...)
 
 void cfg(const char *key, const char *def, char *out, DWORD n)
 {
-    GetPrivateProfileStringA(SECTION, key, def, out, n, g_ini);
+    r1cfg_get(g_ini, key, def, out, n);
 }
 
 int wine_version(char *out, size_t n)
@@ -73,21 +73,22 @@ int wine_version(char *out, size_t n)
 void write_default_ini(void)
 {
     static const char text[] =
-        "; " BRAND_NAME " launcher settings (CoD Online 3.19.26.22, build 1649370)\r\n"
-        "[r1-mod]\r\n"
+        "; " BRAND_NAME " settings (CoD Online 3.19.26.22) - schema 1\r\n"
+        "[r1xo]\r\n"
+        "schema=1\r\n"
         "; paths below may be relative: they are relative to this file's folder\r\n"
         "; player name (dw_username and the name dvar; dw_username keeps 15 characters)\r\n"
-        "name=player\r\n"
+        "player_name=player\r\n"
         "; your clean retail 3.19.26.22 install folder; it becomes the working dir so Base.dll/zones/cacert resolve\r\n"
-        "game_dir_319=\r\n"
-        "; the retail 3.19 client executable inside game_dir_319 (or an absolute path)\r\n"
-        "; game_exe_319=codoMP_client_shipRetail.exe\r\n"
+        "game_dir=\r\n"
+        "; the retail 3.19 client executable inside game_dir (or an absolute path)\r\n"
+        "; game_exe=codoMP_client_shipRetail.exe\r\n"
         "; 1 = skip the publisher and CoD Online logo videos at start-up (--skip-intro / --intro override it)\r\n"
-        "skip_intro=1\r\n"
+        "game_skip_intro=1\r\n"
         "; extra 3.19 client arguments, e.g. +set r_displayMode windowed\r\n"
-        "extra_args_319=\r\n"
+        "game_args=\r\n"
         "; video settings applied at launch (the launcher adds +set r_mode / r_displayMode / r_displayRefresh after\r\n"
-        "; extra_args_319, so they win); empty keeps the value the game's own settings have\r\n"
+        "; game_args, so they win); empty keeps the value the game's own settings have\r\n"
         "; WxH, e.g. 1920x1080 (+set r_mode)\r\n"
         "video_resolution=\r\n"
         "; fullscreen | borderless | windowed (+set r_displayMode; borderless is the engine's windowed fullscreen (no border))\r\n"
@@ -95,28 +96,29 @@ void write_default_ini(void)
         "; monitor refresh in Hz, e.g. 144 (+set r_displayRefresh)\r\n"
         "video_refresh=\r\n"
         "; where a custom game room's start sends you. auto = a server of your own started for each match (the\r\n"
-        "; private_server launcher, port custom_game_port) and stopped when nobody is on it, like an IW4x private\r\n"
+        "; net_private_server launcher, port game_custom_port) and stopped when nobody is on it, like an IW4x private\r\n"
         "; match; ip:port = a dedicated server you run yourself (e.g. 127.0.0.1:28962); none = only startgame.trigger\r\n"
-        "game_server_319=auto\r\n"
-        "; game_server_319=auto: the custom game server's UDP port, and how long it stays up with nobody on it (s)\r\n"
-        "custom_game_port=28971\r\n"
-        "custom_game_idle=300\r\n"
-        "; where a Zombies room (gametype zm) goes instead (ip:port of a codoMP_319 set up for zm); empty = game_server_319\r\n"
-        "zm_game_server_319=\r\n"
+        "game_server=auto\r\n"
+        "; game_server=auto: the custom game server's UDP port, and how long it stays up with nobody on it (s)\r\n"
+        "game_custom_port=28971\r\n"
+        "game_custom_idle=300\r\n"
+        "; where a Zombies room (gametype zm) goes instead (ip:port of a codoMP_319 set up for zm); empty = game_server\r\n"
+        "game_zm_server=\r\n"
         "; local Demonware backend (empty: the repository's backend\\ folder); {name} is replaced by the player name\r\n"
         "backend_dir=\r\n"
         "; the backend for the 3.19 client (auth 8443, lobby 3075, discovery 3074, STUN 8000); empty = the default\r\n"
-        "backend_cmd_319=\r\n"
-        "; 0 = never start the backend (start it yourself)\r\n"
-        "start_backend=1\r\n"
+        "backend_cmd=\r\n"
+        "; 1 = start the bundled backend; 0 = use an external backend you run yourself\r\n"
+        "backend_start=1\r\n"
         "; 1 = your own r1_english.txt (next to r1xo.dll or in the client mod) replaces the game's Chinese text;\r\n"
         "; 0 = the game's own text. " BRAND_NAME " ships no game text. In game: cx_loc on / off\r\n"
-        "english=1\r\n"
+        "text_english=1\r\n"
         "; 1 = hide the 3.19 menu buttons that have no backend yet (supply drops, crafting, theater, esports)\r\n"
         "ui_hide_unsupported=1\r\n"
         "; 3.19 menu theme: 0 CODO, 1 ESport, 2 SDP, 3 Dystopic, 4 Battle City, 5 Space Station; empty = the game's\r\n"
         "ui_theme=\r\n";
     FILE *f;
+    r1cfg_migrate();
     if (GetFileAttributesA(g_ini) != INVALID_FILE_ATTRIBUTES)
         return;
     f = fopen(g_ini, "wb");
@@ -274,7 +276,7 @@ static int find_ca_pem_319(const char *bdir, char *out, size_t out_sz)
     char tmpl[512], cert[MAX_PATH], base[MAX_PATH], *p, *slash;
     const char *flag;
     int i;
-    cfg("backend_cmd_319", BACKEND_CMD_319, tmpl, sizeof tmpl);
+    cfg("backend_cmd", BACKEND_CMD_319, tmpl, sizeof tmpl);
     if (!tmpl[0])
         _snprintf(tmpl, sizeof tmpl, "%s", BACKEND_CMD_319);
     flag = strstr(tmpl, "--certificate");
@@ -653,7 +655,7 @@ static int check_running_backend(const char *dir, unsigned short auth_port)
     return stop_backend(owner, auth_port) ? 0 : -1;
 }
 
-/* [launcher] account= in r1-mod.ini: the key the backend keeps this player's user id (the game's xuid) under, so
+/* launcher_account= in r1xo.ini: the key the backend keeps this player's user id (the game's xuid) under, so
  * stats and classes, stored by that id on servers and in the backend, survive a change of name. Made once per
  * profile (16 random hex digits); the backend gets it as R1MOD_ACCOUNT, which works with a custom backend_cmd too.
  * account_from= is the player name the profile had when the key was made, before anything could change it: on its
@@ -662,7 +664,7 @@ static int check_running_backend(const char *dir, unsigned short auth_port)
 static int read_account(char *account, size_t n)
 {
     int i;
-    GetPrivateProfileStringA(LAUNCHER_SECTION, "account", "", account, (DWORD)n, g_ini);
+    r1cfg_get(g_ini, "account", "", account, (DWORD)n);
     for (i = 0; account[i]; i++)
         if (!strchr("0123456789abcdefABCDEF", account[i]))
             return 0;
@@ -684,8 +686,8 @@ int account_ensure(int adopt_current_name)
         _snprintf(account + 2 * i, 3, "%02x", raw[i]);
     if (adopt_current_name)
         cfg("name", "player", name, sizeof name);
-    WritePrivateProfileStringA(LAUNCHER_SECTION, "account", account, g_ini);
-    WritePrivateProfileStringA(LAUNCHER_SECTION, "account_from", name, g_ini);
+    r1cfg_set(g_ini, "account", account);
+    r1cfg_set(g_ini, "account_from", name);
     profile_save();
     say("account: new account key %s for this profile%s%s%s\n", account, name[0] ? " (keeps the progress of \"" : "",
         name, name[0] ? "\")" : "");
@@ -701,7 +703,7 @@ static void set_account_env(void)
         return;
     }
     read_account(account, sizeof account);
-    GetPrivateProfileStringA(LAUNCHER_SECTION, "account_from", "", from, sizeof from, g_ini);
+    r1cfg_get(g_ini, "account_from", "", from, sizeof from);
     SetEnvironmentVariableA("R1MOD_ACCOUNT", account);
     /* set even when empty: an empty value tells the backend not to adopt by the current name */
     SetEnvironmentVariableA("R1MOD_ADOPT_NAME", from);
@@ -749,38 +751,38 @@ static void add_video_args(char *cmd, size_t n)
     }
 }
 
-/* game_server_319=auto: custom game rooms get a server of their own, started by the backend for each match and
+/* game_server=auto: custom game rooms get a server of their own, started by the backend for each match and
  * stopped when nobody is on it (backend custom_server.py). It uses the same launcher as the client's devmap / host
- * (private_server=, else the backend's own fallbacks), listens on private_bind, on custom_game_port. */
+ * (net_private_server=, else the backend's own fallbacks), listens on net_private_bind, on game_custom_port. */
 static void add_custom_game_args(char *cmd, size_t n)
 {
     char value[MAX_PATH];
-    cfg("private_server", "", value, sizeof value);
+    cfg("net_private_server", "", value, sizeof value);
     cfgpath_resolve(g_dir, value, sizeof value);
     if (value[0] && GetFileAttributesA(value) != INVALID_FILE_ATTRIBUTES)
         add_arg(cmd, n, "--custom-game-launcher", value);
-    cfg("game_dir_319", "", value, sizeof value);
+    cfg("game_dir", "", value, sizeof value);
     cfgpath_resolve(g_dir, value, sizeof value);
     add_arg(cmd, n, "--custom-game-dir", value);
-    cfg("custom_game_port", "", value, sizeof value);
+    cfg("game_custom_port", "", value, sizeof value);
     if (value[0] && strspn(value, "0123456789") == strlen(value) && atoi(value) > 1024 && atoi(value) < 65536)
         add_arg(cmd, n, "--custom-game-port", value);
-    cfg("custom_game_idle", "", value, sizeof value);
+    cfg("game_custom_idle", "", value, sizeof value);
     if (value[0] && strspn(value, "0123456789") == strlen(value) && atoi(value) >= 30)
         add_arg(cmd, n, "--custom-game-idle", value);
-    cfg("private_bind", "", value, sizeof value);
+    cfg("net_private_bind", "", value, sizeof value);
     if (value[0] && strspn(value, "0123456789.") == strlen(value))
         add_arg(cmd, n, "--custom-game-bind", value);
-    cfg("atlas", "", value, sizeof value);
+    cfg("game_atlas", "", value, sizeof value);
     cfgpath_resolve(g_dir, value, sizeof value);
     if (value[0] && GetFileAttributesA(value) != INVALID_FILE_ATTRIBUTES)
-        add_arg(cmd, n, "--atlas", value);
+        add_arg(cmd, n, "--game_atlas", value);
 }
 
-/* auth_port / lobby_port: what the 3.19 client dials (8443 / 3075); cmd_key names the r1-mod.ini command line,
+/* auth_port / lobby_port: what the 3.19 client dials (8443 / 3075); cmd_key names the r1xo.ini command line,
  * cmd_default is used when it is not set. Returns 1 when r1-mod's backend is up, 0 when it could not be started,
  * -1 when something else holds its port (the launch must stop). */
-static int start_backend(const char *name, unsigned short auth_port, unsigned short lobby_port,
+static int backend_start(const char *name, unsigned short auth_port, unsigned short lobby_port,
                          const char *cmd_key, const char *cmd_default)
 {
     char dir[MAX_PATH], tmpl[512], cmd[1024], line[1200], log[MAX_PATH];
@@ -789,14 +791,14 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE out, in;
     int i, have_dir, state;
-    /* start_backend=0: someone else runs the backend (by hand, or natively on Linux next to Wine / Proton, where
+    /* backend_start=0: someone else runs the backend (by hand, or natively on Linux next to Wine / Proton, where
      * the port's owner is not a Windows process at all), so whatever answers is left alone */
-    if (!GetPrivateProfileIntA(SECTION, "start_backend", 1, g_ini)) {
+    if (!r1cfg_int(g_ini, "backend_start", 1)) {
         if (port_open(auth_port) && port_open(lobby_port)) {
-            say("backend: start_backend=0, using the one answering on 127.0.0.1:%u / %u\n", auth_port, lobby_port);
+            say("backend: backend_start=0, using the one answering on 127.0.0.1:%u / %u\n", auth_port, lobby_port);
             return 1;
         }
-        say("backend: start_backend=0 and nothing answers on 127.0.0.1:%u / %u; start it yourself\n", auth_port,
+        say("backend: backend_start=0 and nothing answers on 127.0.0.1:%u / %u; start it yourself\n", auth_port,
             lobby_port);
         return 0;
     }
@@ -806,11 +808,11 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
     if (state != 0)
         return state;
     if (!have_dir) {
-        say("backend: no backend\\ folder found above %s; set backend_dir in r1-mod.ini\n", g_dir);
+        say("backend: no backend\\ folder found above %s; set backend_dir in r1xo.ini\n", g_dir);
         return 0;
     }
     cfg(cmd_key, cmd_default, tmpl, sizeof tmpl);
-    if (!tmpl[0]) /* "backend_cmd_319=" with nothing after it */
+    if (!tmpl[0]) /* "backend_cmd=" with nothing after it */
         _snprintf(tmpl, sizeof tmpl, "%s", cmd_default);
     {
         /* the line runs through cmd.exe, which eats ^ (the colour-code prefix, e.g. ^:yuzu for a rainbow name) and
@@ -827,10 +829,10 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
         replace_all(cmd, sizeof cmd, tmpl, "{name}", quoted);
     }
     {
-        /* the server a room is sent to when its host starts the match (r1-mod.ini game_server_319, "ip:port").
+        /* the server a room is sent to when its host starts the match (r1xo.ini game_server, "ip:port").
          * "none" leaves only startgame.trigger, which was lost whenever it was read before the room existed. */
         char game_server[64], expanded[1024];
-        cfg("game_server_319", "auto", game_server, sizeof game_server);
+        cfg("game_server", "auto", game_server, sizeof game_server);
         if (!game_server[0]) _snprintf(game_server, sizeof game_server, "auto");
         replace_all(expanded, sizeof expanded, cmd, "{game_server}", game_server);
         _snprintf(cmd, sizeof cmd, "%s", expanded);
@@ -838,10 +840,10 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
             add_custom_game_args(cmd, sizeof cmd);
     }
     {
-        /* r1-mod.ini zm_game_server_319 ("ip:port"): the codoMP_319 set up for Zombies; rooms on gametype zm go
+        /* r1xo.ini game_zm_server ("ip:port"): the codoMP_319 set up for Zombies; rooms on gametype zm go
          * there (backend --zm-game-server). Only for the 3.19 backend command, the one that takes --game-server. */
         char zm_server[64];
-        cfg("zm_game_server_319", "", zm_server, sizeof zm_server);
+        cfg("game_zm_server", "", zm_server, sizeof zm_server);
         if (zm_server[0] && strstr(cmd, "--game-server") && strlen(cmd) + strlen(zm_server) + 20 < sizeof cmd &&
             strspn(zm_server, "0123456789.:abcdefghijklmnopqrstuvwxyz-") == strlen(zm_server)) {
             strcat(cmd, " --zm-game-server ");
@@ -849,19 +851,19 @@ static int start_backend(const char *name, unsigned short auth_port, unsigned sh
         }
     }
     {
-        /* r1-mod.ini shared_game_server_319=1: game_server_319 is shared with other players, so a room start never
+        /* r1xo.ini game_shared_server=1: game_server is shared with other players, so a room start never
          * changes its map (backend --shared-game-server); a room for another map then gets no server. Default 0: the
          * server is this player's own and a room start loads the room's map on it, as before. */
         char shared[8];
-        cfg("shared_game_server_319", "0", shared, sizeof shared);
+        cfg("game_shared_server", "0", shared, sizeof shared);
         if (atoi(shared) == 1 && strstr(cmd, "--game-server") && strlen(cmd) + 25 < sizeof cmd)
             strcat(cmd, " --shared-game-server");
     }
     {
-        /* r1-mod.ini backend_port: the control channel the game sends its joins and devmap starts to (backend
+        /* r1xo.ini backend_control_port: the control channel the game sends its joins and devmap starts to (backend
          * control.py, default 20812). Only for the 3.19 backend command, and only when it is not the default. */
         char port[16], arg[40];
-        cfg("backend_port", "", port, sizeof port);
+        cfg("backend_control_port", "", port, sizeof port);
         if (port[0] && strspn(port, "0123456789") == strlen(port) && atoi(port) > 1024 && atoi(port) < 65536 &&
             atoi(port) != 20812 && strstr(cmd, "--game-server") && strlen(cmd) + 30 < sizeof cmd) {
             _snprintf(arg, sizeof arg, " --control-port %d", atoi(port));
@@ -936,7 +938,7 @@ DWORD any_client_running(void)
 {
     char exe[MAX_PATH], *slash;
     DWORD pid;
-    cfg("game_exe_319", "codoMP_client_shipRetail.exe", exe, sizeof exe);
+    cfg("game_exe", "codoMP_client_shipRetail.exe", exe, sizeof exe);
     slash = strrchr(exe, '\\');
     if ((pid = running_client(slash ? slash + 1 : exe)) != 0)
         return pid;
@@ -1039,6 +1041,66 @@ static int write_hash_file(const char *path, const char *hex)
     return 1;
 }
 
+/* The retail 3.19.26.22 client image (build 1649370). */
+#define RETAIL_319_SHA256 "36997674b18f2896de5e9d755686f6922af10708f355175714058d0a0172b537"
+
+/* the executable's FileVersion string (retail 3.19.26.22: "1649370"), when its version resource has one */
+static int read_exe_build(const char *path, char *out, size_t n)
+{
+    DWORD dummy = 0, size;
+    void *buf, *val;
+    UINT len = 0;
+    out[0] = 0;
+    size = GetFileVersionInfoSizeA(path, &dummy);
+    if (!size)
+        return 0;
+    buf = malloc(size);
+    if (!buf)
+        return 0;
+    if (GetFileVersionInfoA(path, 0, size, buf)) {
+        struct r1_translation {
+            WORD lang, codepage;
+        } *tr;
+        if (VerQueryValueA(buf, "\\VarFileInfo\\Translation", &val, &len) && len >= sizeof *tr) {
+            char sub[96];
+            tr = (struct r1_translation *)val;
+            _snprintf(sub, sizeof sub, "\\StringFileInfo\\%04x%04x\\FileVersion", tr->lang, tr->codepage);
+            if (VerQueryValueA(buf, sub, &val, &len) && len) {
+                _snprintf(out, n, "%s", (const char *)val);
+                out[n - 1] = 0;
+            }
+        }
+        if (!out[0] && VerQueryValueA(buf, "\\", &val, &len) && len >= sizeof(VS_FIXEDFILEINFO)) {
+            VS_FIXEDFILEINFO *fi = (VS_FIXEDFILEINFO *)val;
+            _snprintf(out, n, "%u.%u.%u.%u", HIWORD(fi->dwFileVersionMS), LOWORD(fi->dwFileVersionMS),
+                      HIWORD(fi->dwFileVersionLS), LOWORD(fi->dwFileVersionLS));
+            out[n - 1] = 0;
+        }
+    }
+    free(buf);
+    return out[0] != 0;
+}
+
+int game_exe_identity(const char *path, char *build, size_t n)
+{
+    char hex[65];
+    const char *name;
+    if (build && n)
+        build[0] = 0;
+    if (!path || !path[0] || GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        return GAME_EXE_MISSING;
+    read_exe_build(path, build, n);
+    if (sha256_file(path, hex) && !_stricmp(hex, RETAIL_319_SHA256))
+        return GAME_EXE_RETAIL;
+    /* inference: the unpacked workspace image is a supported analysis build; it has no fixed retail hash,
+     * so its exact name (and a readable file) is what we accept */
+    name = strrchr(path, '\\');
+    name = name ? name + 1 : path;
+    if (!_stricmp(name, "cod319_1649370_unpacked.exe"))
+        return GAME_EXE_UNPACKED;
+    return GAME_EXE_UNSUPPORTED;
+}
+
 /* Install <launcher folder>\src_name as <dir>\dst_name. The first pre-existing file becomes dst_name.orig with
  * its hash recorded in dst_name.orig.sha256; later runs verify that backup before trusting it. */
 static int install_guard(const char *dir, const char *dst_name, const char *src_name)
@@ -1129,7 +1191,7 @@ int launch_game(const struct launch_opts *o)
     PROCESS_INFORMATION pi;
     WSADATA wsa;
     DWORD pid, code = 0;
-    int wait = o->wait, skip_intro = o->skip_intro;
+    int wait = o->wait, game_skip_intro = o->game_skip_intro;
     char *slash, *exe_name;
 
     _snprintf(dll, sizeof dll, "%sr1xo.dll", g_dir);
@@ -1142,24 +1204,24 @@ int launch_game(const struct launch_opts *o)
     }
 
     /* 3.19.26.22: launch the retail client, prepare dwauth.ini / stun.ini / iips.ini / buildconfig.ini / cacert.pem in
-     * game_dir_319 (keeping .orig backups), start the local backend on the 3.19 ports (BACKEND_CMD_319),
+     * game_dir (keeping .orig backups), start the local backend on the 3.19 ports (BACKEND_CMD_319),
      * and install the TerSafe shim that loads r1-iips.dll + r1xo.dll in-process. */
     cfg("name", "player", name, sizeof name);
-    cfg("game_dir_319", "", game_dir, sizeof game_dir);
+    cfg("game_dir", "", game_dir, sizeof game_dir);
     cfgpath_resolve(g_dir, game_dir, sizeof game_dir);
     if (!game_dir[0]) {
-        say("set game_dir_319 in %s to your 3.19.26.22 install folder\n", g_ini);
+        say("set game_dir in %s to your 3.19.26.22 install folder\n", g_ini);
         return 1;
     }
-    cfg("game_exe_319", "codoMP_client_shipRetail.exe", game_exe, sizeof game_exe);
+    cfg("game_exe", "codoMP_client_shipRetail.exe", game_exe, sizeof game_exe);
     if (!game_exe[0])
         _snprintf(game_exe, sizeof game_exe, "codoMP_client_shipRetail.exe");
-    cfg("extra_args_319", "", extra, sizeof extra);
-    if (strchr(game_exe, ':') || game_exe[0] == '\\') /* absolute path, else a name under game_dir_319 */
+    cfg("game_args", "", extra, sizeof extra);
+    if (strchr(game_exe, ':') || game_exe[0] == '\\') /* absolute path, else a name under game_dir */
         _snprintf(path, sizeof path, "%s", game_exe);
     else
         _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
-    /* An older r1-mod.ini pointing at cod319_1649370_unpacked.exe falls back to the retail exe on a clean install. */
+    /* An older r1xo.ini pointing at cod319_1649370_unpacked.exe falls back to the retail exe on a clean install. */
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES &&
         !_stricmp(game_exe, "cod319_1649370_unpacked.exe")) {
         char retail[MAX_PATH];
@@ -1171,8 +1233,19 @@ int launch_game(const struct launch_opts *o)
         }
     }
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
-        say("missing 3.19 client image %s (set game_exe_319 in %s)\n", path, g_ini);
+        say("missing 3.19 client image %s (set game_exe in %s)\n", path, g_ini);
         return 1;
+    }
+    {
+        char build[32];
+        int kind = game_exe_identity(path, build, sizeof build);
+        if (kind != GAME_EXE_RETAIL && kind != GAME_EXE_UNPACKED) {
+            say("319: %s is not a verified 3.19.26.22 client (%s); set game_exe in %s\n", path,
+                kind == GAME_EXE_MISSING ? "missing" : "unsupported build", g_ini);
+            return 1;
+        }
+        say("319: build %s%s (%s)\n", build[0] ? build : "unknown",
+            kind == GAME_EXE_UNPACKED ? ", unpacked image accepted" : "", path);
     }
     exe_name = (slash = strrchr(path, '\\')) ? slash + 1 : path;
     _snprintf(cmdline, sizeof cmdline, "\"%s\" -q %s", path, extra);
@@ -1203,7 +1276,7 @@ int launch_game(const struct launch_opts *o)
     ensure_file(path, "build_version=release\r\nbuild_version_column=2\r\nstream=release\r\nmain_version=" BRAND_NAME "\r\n");
     if (have_bdir)
         SetEnvironmentVariableA("R1MOD_BACKEND_DIR", bdir);
-    switch (start_backend(name, 8443, 3075, "backend_cmd_319", BACKEND_CMD_319)) {
+    switch (backend_start(name, 8443, 3075, "backend_cmd", BACKEND_CMD_319)) {
     case -1:
         return 1;
     case 0:
@@ -1216,9 +1289,9 @@ int launch_game(const struct launch_opts *o)
         _snprintf(path, sizeof path, "%s\\%s", game_dir, game_exe);
 
     /* inherited by the game; read by r1xo.dll in DllMain */
-    if (skip_intro < 0)
-        skip_intro = GetPrivateProfileIntA(SECTION, "skip_intro", 0, g_ini) != 0;
-    SetEnvironmentVariableA("R1MOD_SKIP_INTRO", skip_intro ? "1" : NULL);
+    if (game_skip_intro < 0)
+        game_skip_intro = r1cfg_int(g_ini, "game_skip_intro", 0) != 0;
+    SetEnvironmentVariableA("R1MOD_SKIP_INTRO", game_skip_intro ? "1" : NULL);
 
     /* codoMP_client_shipRetail.exe statically imports codoMP_client_shipRetailBase.dll -> libcef.dll ->
      * VERSION.dll (not a KnownDLL), so <game>\version.dll loads r1-iips.dll + r1xo.dll before the packer's
@@ -1274,9 +1347,9 @@ static void usage(void)
         "  --cli                 launch without the window\n"
         "  --profile <name>      make <name> the active profile (a new name copies the active one)\n"
         "  --list-profiles       list the profiles (* = active) and exit\n"
-        "  --set <key>=<value>   change an [r1-mod] setting in the active profile (repeatable, saved)\n"
+        "  --set <key>=<value>   change an [r1xo] setting in the active profile (repeatable, saved)\n"
         "  --no-launch           apply --profile / --set and exit without launching\n"
-        "  --skip-intro | --intro  skip or play the start-up videos (default: skip_intro=)\n"
+        "  --skip-intro | --intro  skip or play the start-up videos (default: game_skip_intro=)\n"
         "  --no-wait             return once the client is started instead of waiting for it to exit\n"
         "  --help                this text\n");
 }
@@ -1302,16 +1375,17 @@ int main(int argc, char **argv)
     slash = strrchr(g_dir, '\\');
     if (slash)
         slash[1] = 0;
-    _snprintf(g_ini, sizeof g_ini, "%sr1-mod.ini", g_dir);
+    _snprintf(g_ini, sizeof g_ini, "%s" R1CFG_FILE, g_dir);
+    r1cfg_migrate();
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--no-wait"))
             o.wait = 0;
         else if (!strcmp(a, "--skip-intro"))
-            o.skip_intro = 1;
+            o.game_skip_intro = 1;
         else if (!strcmp(a, "--intro"))
-            o.skip_intro = 0;
+            o.game_skip_intro = 0;
         else if (!strcmp(a, "--gui"))
             gui = 1;
         else if (!strcmp(a, "--cli"))
@@ -1367,7 +1441,7 @@ int main(int argc, char **argv)
         }
         memcpy(key, sets[i], kl);
         key[kl] = 0;
-        WritePrivateProfileStringA(SECTION, key, eq + 1, g_ini);
+        r1cfg_set(g_ini, key, eq + 1);
         say("set %s=%s\n", key, eq + 1);
     }
     if (nsets && !profile_save())

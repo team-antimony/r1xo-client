@@ -5,7 +5,7 @@
  * r1_drawPathSpeed), and the current velocity as a line from the feet to where the player would be in a quarter of a
  * second. Like debug collision it shows only while the server allows cheats.
  *
- * Dvars (registered by `cx_path install`, queued at start; saved in r1-mod.ini):
+ * Dvars (registered by `cx_path install`, queued at start; saved in r1xo.ini):
  *   r1_drawPath       0 off, 1 trail, 2 velocity, 3 both
  *   r1_drawPathTime   seconds of trail kept, default 10
  *   r1_drawPathSpeed  speed (units/s) drawn red, default 400
@@ -46,7 +46,7 @@ static int is_319(void)
 
 static void ini_path(char *ini)
 {
-    _snprintf(ini, MAX_PATH, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[MAX_PATH - 1] = 0;
 }
 
@@ -217,12 +217,12 @@ void path_register(void)
 {
     char ini[MAX_PATH], text[32];
     ini_path(ini);
-    g_mode = g_mode_saved = GetPrivateProfileIntA("r1-mod", "path", 0, ini) & 3;
-    GetPrivateProfileStringA("r1-mod", "path_time", "10", text, sizeof text, ini);
+    g_mode = g_mode_saved = r1cfg_int(ini, "path", 0) & 3;
+    r1cfg_get(ini, "path_time", "10", text, sizeof text);
     g_time = g_time_saved = (float)atof(text);
     if (g_time < 1.0f || g_time > 120.0f)
         g_time = g_time_saved = 10.0f;
-    GetPrivateProfileStringA("r1-mod", "path_speed", "400", text, sizeof text, ini);
+    r1cfg_get(ini, "path_speed", "400", text, sizeof text);
     g_speed = g_speed_saved = (float)atof(text);
     if (g_speed < 50.0f || g_speed > 5000.0f)
         g_speed = g_speed_saved = 400.0f;

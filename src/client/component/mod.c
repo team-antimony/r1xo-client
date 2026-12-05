@@ -1,7 +1,7 @@
 /* ---- GSC mods on the local server ----
  * GSC runs only on the native server, which compiles every script from the first of its source roots that has the
  * file: codol_scriptMods (the mod folders, below), then codol_scriptNativeOverlay, codol_scriptOverlay and
- * codol_scriptPath (codol_script_source.c). A mod is a folder of GSC under [r1-mod] mods_dir (default <dll dir>\mods),
+ * codol_scriptPath (codol_script_source.c). A mod is a folder of GSC under [r1xo] mods_dir (default <dll dir>\mods),
  * laid out like the script set it replaces (a mod holding maps\mp\gametypes\war.gsc replaces Team Deathmatch).
  *
  * A server with script mods (codol_scriptMods, codoMP_319 and r1-server since 2026-11-21) layers them: cx_mod puts the
@@ -12,7 +12,7 @@
  *   requires=r1dbg other              mods this one needs: loaded with it, after it in the search order
  *   uses=ternary replacefunc          script features the mod uses; refused when the server's codol_scriptDialect lacks one
  * An older server binary has only the native overlay: cx_mod then replaces that one root with the mod's folder (one mod,
- * no init scripts: a mod that has them is refused) and remembers the old overlay in r1-mod.ini (mod_base_overlay).
+ * no init scripts: a mod that has them is refused) and remembers the old overlay in r1xo.ini (mod_base_overlay).
  *
  * Before it touches the server, cx_mod asks the server whether it can see each folder (codol_scriptmodcheck), so a mod
  * that is only on this PC's disk never reaches a restart. It then sets the dvars, restarts the map (SV_LoadLevel
@@ -59,7 +59,7 @@ static int conn_state(void)
 
 static void ini_path(char *path, size_t n)
 {
-    _snprintf(path, n, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(path, sizeof path);
     path[n - 1] = 0;
 }
 
@@ -70,7 +70,7 @@ static void mods_dir(char *dir, size_t n)
     ini_path(ini, sizeof ini);
     _snprintf(def, sizeof def, "%smods", g_dir);
     def[sizeof def - 1] = 0;
-    GetPrivateProfileStringA("r1-mod", "mods_dir", def, dir, (DWORD)n, ini);
+    r1cfg_get(ini, "mods_dir", def, dir, (DWORD)n);
     cfgpath_resolve(g_dir, dir, n);
     len = strlen(dir);
     while (len && (dir[len - 1] == '\\' || dir[len - 1] == '/'))
@@ -576,11 +576,11 @@ static DWORD WINAPI mod_thread(LPVOID param)
         }
         /* remember the server's own overlay the first time it is replaced */
         if (!active)
-            WritePrivateProfileStringA("r1-mod", "mod_base_overlay", st.overlay, ini);
+            r1cfg_set(ini, "mod_base_overlay", st.overlay);
         if (!strcmp(job->verb, "off")) {
-            GetPrivateProfileStringA("r1-mod", "mod_base_overlay", "", base, sizeof base, ini);
+            r1cfg_get(ini, "mod_base_overlay", "", base, sizeof base);
             if (!base[0] && !server_dvar("codol_scriptOverlay", base, sizeof base)) {
-                out("cx_mod: no mod_base_overlay in r1-mod.ini and no codol_scriptOverlay to fall back on\n");
+                out("cx_mod: no mod_base_overlay in r1xo.ini and no codol_scriptOverlay to fall back on\n");
                 goto done;
             }
             if (!active && !_stricmp(st.overlay, base)) {
@@ -805,7 +805,7 @@ static void __cdecl cmd_cx_mod(void)
         strcpy(job->verb, "set");
         _snprintf(job->name, sizeof job->name, "%s", a1);
     } else {
-        out("usage: cx_mod [<name> | add <name> | remove <name> | off]   (mods are folders in [r1-mod] mods_dir, default <dll dir>\\mods)\n");
+        out("usage: cx_mod [<name> | add <name> | remove <name> | off]   (mods are folders in [r1xo] mods_dir, default <dll dir>\\mods)\n");
         free(job);
         return;
     }

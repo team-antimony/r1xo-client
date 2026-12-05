@@ -3,7 +3,7 @@
 param([string]$Map = 'mp_crash_tropical', [string]$GameType = 'dm', [int]$Bots = 0, [switch]$BuildServer)
 $root = Split-Path (Split-Path $PSScriptRoot)
 $b = "$root\build\bin\Win32\Release"
-$game = (Select-String -Path "$b\r1-mod.ini" -Pattern '^game_dir=(.+)$' -ErrorAction SilentlyContinue | Select -First 1).Matches.Groups[1].Value
+$game = (Select-String -Path "$b\r1xo.ini" -Pattern '^game_dir=(.+)$' -ErrorAction SilentlyContinue | Select -First 1).Matches.Groups[1].Value
 
 # 1. client (only the 3.3.3.3 QA one; a 2.6.9.7 client has the same process name)
 Get-Process codoMP* -ErrorAction SilentlyContinue | Where-Object { $game -and $_.Path -like "$game\*" } | Stop-Process -Force

@@ -10,7 +10,7 @@
  * (sub_628210, call 0x62821A). After the engine's paths r1-mod adds <mods_dir>\<client_mod>. IW4's own fs_game (dvar
  * "1006" here) is left alone on purpose: the engine also keeps the player's config in the fs_game folder.
  *
- * The mod is [r1-mod] client_mod= in r1-mod.ini (read at start-up) or cx_clientmod. A change in the lobby calls
+ * The mod is [r1xo] client_mod= in r1xo.ini (read at start-up) or cx_clientmod. A change in the lobby calls
  * FS_Restart (sub_628210) on the game thread and then vid_restart to reload what is already loaded. vid_restart alone
  * does not rebuild the paths: sub_465260 restarts the file system only while 0x1A2A578 > 0 and fs_game changed.
  * Installed from DllMain: the file system starts before main_thread runs. A server can name the mod its players need
@@ -78,7 +78,7 @@ static uintptr_t va_connstate(void)
 
 static void ini_file(char *path, size_t n, const char *dir)
 {
-    _snprintf(path, n, "%sr1-mod.ini", dir);
+    r1cfg_ini_path(path, sizeof path);
     path[n - 1] = 0;
 }
 
@@ -245,7 +245,7 @@ static volatile LONG g_zones_served;
  * Zones written by Atlas are unsigned ("IWffu100"); the loader refuses those at sub_483DB0 0x483EC1, a `jz` taken when
  * the header is not the signed magic (edi is 0 there, so the unsigned flag in eax is compared with 0). Two NOPs let it
  * through to sub_483B40 with mode 0, which sets up plain inflate on the stream instead of the signed reader.
- * unsigned_zones=0 in r1-mod.ini leaves the check as the game has it. */
+ * unsigned_zones=0 in r1xo.ini leaves the check as the game has it. */
 #define VA319_ZONE_UNSIGNED_JZ 0x483EC1u /* 74 1C: jz error, when the header is not the signed magic */
 #define VA_QA_ZONE_UNSIGNED_JZ 0x4848F1u /* QA 3.3.3.3, sub_4847E0: the same `74 1C` after the same header compare */
 #define UM_MAX 1024
@@ -592,7 +592,7 @@ static void __cdecl paths_hook(void)
         mod_client_off(path);
 }
 
-/* [r1-mod] mods_dir and client_mod from the r1-mod.ini next to the DLL */
+/* [r1xo] mods_dir and client_mod from the r1xo.ini next to the DLL */
 static void load_config(void)
 {
     char dll[MAX_PATH], ini[MAX_PATH], def[MAX_PATH], mod[sizeof g_mod];
@@ -601,23 +601,23 @@ static void load_config(void)
     ini_file(ini, sizeof ini, dll);
     _snprintf(def, sizeof def, "%smods", dll);
     def[sizeof def - 1] = 0;
-    GetPrivateProfileStringA("r1-mod", "mods_dir", def, g_root, sizeof g_root, ini);
+    r1cfg_get(ini, "mods_dir", def, g_root, sizeof g_root);
     cfgpath_resolve(dll, g_root, sizeof g_root);
     len = strlen(g_root);
     while (len && (g_root[len - 1] == '\\' || g_root[len - 1] == '/'))
         g_root[--len] = 0;
-    GetPrivateProfileStringA("r1-mod", "client_mod", "", mod, sizeof mod, ini);
+    r1cfg_get(ini, "client_mod", "", mod, sizeof mod);
     _strlwr(mod);
     if (valid_name(mod))
         strcpy(g_mod, mod);
     _snprintf(def, sizeof def, "%susermaps", dll);
     def[sizeof def - 1] = 0;
-    GetPrivateProfileStringA("r1-mod", "usermaps_dir", def, g_um_root, sizeof g_um_root, ini);
+    r1cfg_get(ini, "usermaps_dir", def, g_um_root, sizeof g_um_root);
     cfgpath_resolve(dll, g_um_root, sizeof g_um_root);
     len = strlen(g_um_root);
     while (len && (g_um_root[len - 1] == '\\' || g_um_root[len - 1] == '/'))
         g_um_root[--len] = 0;
-    g_unsigned_ok = GetPrivateProfileIntA("r1-mod", "unsigned_zones", 1, ini) != 0;
+    g_unsigned_ok = r1cfg_int(ini, "unsigned_zones", 1) != 0;
 }
 
 /* 3.19.26.22: the two path-builder calls and the two reader calls in the open loop. Patches once:
@@ -719,7 +719,7 @@ static void list_client_mods(void)
 static void mod_zone_sync(void);
 static int g_mod_from_server;
 
-/* Loads (want = a folder name) or unloads (want = "") the client mod. save: keep it in r1-mod.ini (client_mod=). In the
+/* Loads (want = a folder name) or unloads (want = "") the client mod. save: keep it in r1xo.ini (client_mod=). In the
  * lobby the file system restarts and vid_restart is queued; in a match the change waits for the lobby or the next start.
  * Returns 0 when the hook is missing or the name is not a mod folder (the reason is printed), 1 when it was taken, 2 when
  * the file system restarted too (the renderer reloads for a few seconds). */
@@ -753,7 +753,7 @@ int fsmod_apply(const char *name, int save)
     LeaveCriticalSection(&g_lock);
     if (save) {
         ini_file(ini, sizeof ini, g_dir);
-        WritePrivateProfileStringA("r1-mod", "client_mod", want, ini);
+        r1cfg_set(ini, "client_mod", want);
     }
     __try {
         state = *(volatile int *)va_connstate();
@@ -1084,7 +1084,7 @@ static void __cdecl cmd_cx_fsfind(void)
 /* ---- the server's client mod (r1_clientMod) ----
  * r1-server sends r1_clientMod with the movement dvars (`s r1_clientMod "<name>"`). When it names a mod other than the
  * loaded one while the client is in a match, and mods_dir has that folder, r1-mod disconnects, loads it in the lobby
- * (FS_Restart + vid_restart, not saved to r1-mod.ini) and rejoins the same server with cx_match. Without the folder it
+ * (FS_Restart + vid_restart, not saved to r1xo.ini) and rejoins the same server with cx_match. Without the folder it
  * says so once. Back in the lobby the dvar is cleared, so a later server that does not send it changes nothing. */
 #define VA_DVAR_REGISTER_STRING 0x633DD0u /* cdecl dvar *(name, default, flags, desc); value string at +0x0C */
 

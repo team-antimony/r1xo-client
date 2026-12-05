@@ -217,7 +217,7 @@ def main():
                              '(custom_server.py, like an IW4x private match) and stop it when idle; "none" leaves '
                              'starts to startgame.trigger')
     parser.add_argument('--custom-game-launcher', default=None,
-                        help='--game-server auto: the server launcher (the r1-mod.ini private_server= contract, or a '
+                        help='--game-server auto: the server launcher (the r1xo.ini net_private_server= contract, or a '
                              'start-server.ps1); default: start-server.ps1 above --custom-game-dir, else '
                              'tools/dev/private_match.cmd')
     parser.add_argument('--custom-game-port', type=int, default=28971,

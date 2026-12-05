@@ -1,6 +1,6 @@
 /* ---- remote console ----
  * The QA client has no rcon command (only map_restart and devmap, which start a local map). cx_rcon sends
- * "rcon <password> <command>" out of band to the server in [r1-mod] rcon_address (unset: the server last joined
+ * "rcon <password> <command>" out of band to the server in [r1xo] rcon_address (unset: the server last joined
  * through cx_match or the browser, else 127.0.0.1:28960) with
  * rcon_password (default r1modlocal, what tools\dev\run_native.ps1 sets) and prints the server's replies. The reply
  * wait runs on its own thread so the game never blocks on it. */
@@ -24,9 +24,9 @@ static char g_target_override[64]; /* set by `devmap` while a private match serv
 static void rcon_resolve(char *target, size_t target_size, char *password, size_t password_size)
 {
     char ini[MAX_PATH];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     /* rcon_address when set; else the server last joined through cx_match / the browser ("ip port"); else 28960 */
-    GetPrivateProfileStringA("r1-mod", "rcon_address", "", target, target_size, ini);
+    r1cfg_get(ini, "rcon_address", "", target, target_size);
     if (g_target_override[0])
         _snprintf(target, target_size - 1, "%s", g_target_override);
     if (!target[0]) {
@@ -37,7 +37,7 @@ static void rcon_resolve(char *target, size_t target_size, char *password, size_
             _snprintf(target, target_size - 1, "127.0.0.1:28960");
         target[target_size - 1] = 0;
     }
-    GetPrivateProfileStringA("r1-mod", "rcon_password", "r1modlocal", password, password_size, ini);
+    r1cfg_get(ini, "rcon_password", "r1modlocal", password, password_size);
     if (g_password_override[0])
         _snprintf(password, password_size - 1, "%s", g_password_override);
 }
@@ -71,7 +71,7 @@ static int rcon_send(const char *line, char *reply, size_t reply_size, ULONGLONG
         reply[0] = 0;
     rcon_resolve(target, sizeof target, password, sizeof password);
     if (!parse_target(target, &ip, &port)) {
-        out("cx_rcon: bad rcon_address \"%s\" in r1-mod.ini\n", target);
+        out("cx_rcon: bad rcon_address \"%s\" in r1xo.ini\n", target);
         return 0;
     }
     if (!strchr(target, ':'))
@@ -145,7 +145,7 @@ static void __cdecl cmd_cx_rcon(void)
     int i;
     HANDLE t;
     if (Cmd_Argc() < 2) {
-        out("usage: cx_rcon <command>   e.g. cx_rcon map mp_seatown (server from [r1-mod] rcon_address)\n");
+        out("usage: cx_rcon <command>   e.g. cx_rcon map mp_seatown (server from [r1xo] rcon_address)\n");
         return;
     }
     line[0] = 0;
@@ -173,13 +173,13 @@ static void rcon_async(const char *line)
         CloseHandle(t);
 }
 
-/* 3.19: the slot of the status row that carries this player's name (r1-mod.ini name=, which r1-mod gives the game);
+/* 3.19: the slot of the status row that carries this player's name (r1xo.ini name=, which r1-mod gives the game);
  * blocking (an rcon round trip), so only from a worker thread. -1 when not found. */
 static int own_slot_from_status(void)
 {
     char ini[MAX_PATH], name[64], reply[8192], *line, *next;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "name", "", name, sizeof name, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "name", "", name, sizeof name);
     if (!name[0] || !rcon_exec("status", reply, sizeof reply))
         return -1;
     for (line = reply; line && *line; line = next) {
@@ -215,7 +215,7 @@ static DWORD WINAPI toggle_by_name_thread(LPVOID param)
     char line[64];
     int slot = own_slot_from_status();
     if (slot < 0) {
-        out("cx_%s: your name (r1-mod.ini name=) is not in the server's status; give a slot: cx_%s <slot>\n",
+        out("cx_%s: your name (r1xo.ini name=) is not in the server's status; give a slot: cx_%s <slot>\n",
             (char *)param, (char *)param);
     } else {
         _snprintf(line, sizeof line - 1, "%s %d", (char *)param, slot);
@@ -317,7 +317,7 @@ static void __cdecl cmd_cx_devmap(void)
  *   cx_stopserver             stops that server (it also stops when the game closes)
  * private_bind= (default 127.0.0.1) is the address it listens on, the fifth launcher argument: your VPN address
  * (Hamachi, Tailscale, Evolve) or 0.0.0.0 lets friends join with `cx_match <your vpn ip> <port>`; the rcon password
- * is then random per session. The server is whatever [r1-mod] private_server= in r1-mod.ini points to: a launcher called as
+ * is then random per session. The server is whatever [r1xo] private_server= in r1xo.ini points to: a launcher called as
  *   <launcher> <port> <map> <gametype> <rcon password>
  * that starts a dedicated server on 127.0.0.1:<port> (private_port=, default 28970), not listed with any master,
  * and returns at once (tools\dev\private_match.cmd is the template). Its process tree is tied to a job object, so
@@ -329,8 +329,8 @@ static int private_port(void)
 {
     char ini[MAX_PATH];
     int port;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    port = (int)GetPrivateProfileIntA("r1-mod", "private_port", 28970, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    port = (int)r1cfg_int(ini, "private_port", 28970);
     return port > 1024 && port < 65535 ? port : 28970;
 }
 
@@ -348,7 +348,7 @@ static int reply_value(const char *reply, char *out, size_t n)
     return 1;
 }
 
-/* The server launcher `devmap` and `host` start: [r1-mod] private_server= in r1-mod.ini when set; else the clean
+/* The server launcher `devmap` and `host` start: [r1xo] private_server= in r1xo.ini when set; else the clean
  * copy's start-server.ps1 one folder above the game (<root>\game + <root>\start-server.ps1 + <root>\server\bin\
  * codoMP_319.exe); else the repository's tools\dev\private_match.cmd next to the backend folder. kind: 0 = the
  * private_server contract (<port> <map> <gametype> <rcon> [bind] [master|-] [join password|-] [map|devmap]),
@@ -357,8 +357,8 @@ static int find_server_launcher(char *out, size_t n, int *kind)
 {
     char ini[MAX_PATH], path[MAX_PATH], dir[MAX_PATH], *slash;
     size_t len;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "private_server", "", path, sizeof path, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "private_server", "", path, sizeof path);
     cfgpath_resolve(g_dir, path, sizeof path);
     if (path[0] && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
         _snprintf(out, n - 1, "%s", path), out[n - 1] = 0;
@@ -381,7 +381,7 @@ static int find_server_launcher(char *out, size_t n, int *kind)
             return 1;
         }
     }
-    GetPrivateProfileStringA("r1-mod", "backend_dir", "", dir, sizeof dir, ini);
+    r1cfg_get(ini, "backend_dir", "", dir, sizeof dir);
     if (!dir[0])
         GetEnvironmentVariableA("R1MOD_BACKEND_DIR", dir, sizeof dir);
     cfgpath_resolve(g_dir, dir, sizeof dir);
@@ -408,7 +408,7 @@ static int plain_arg(const char *s)
            strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.:") == strlen(s);
 }
 
-/* bind / master / joinpw NULL: devmap's defaults (private_bind from r1-mod.ini, no master, no join password).
+/* bind / master / joinpw NULL: devmap's defaults (private_bind from r1xo.ini, no master, no join password).
  * cheats: 1 = devmap (sv_cheats 1), 0 = map. The rcon password is random per session unless the server stays on
  * 127.0.0.1 for a devmap. */
 static int start_private_server_opts(int port, const char *map, const char *type, const char *bind_in,
@@ -418,17 +418,17 @@ static int start_private_server_opts(int port, const char *map, const char *type
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     int kind = 0;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     if (!find_server_launcher(launcher, sizeof launcher, &kind)) {
-        out("^1%s: no server launcher found: set private_server=<launcher> in r1-mod.ini (a script that starts a "
+        out("^1%s: no server launcher found: set private_server=<launcher> in r1xo.ini (a script that starts a "
             "dedicated server on the port it is given, see tools\\dev\\private_match.cmd)\n", cheats ? "devmap" : "host");
         return 0;
     }
-    GetPrivateProfileStringA("r1-mod", "rcon_password", "r1modlocal", password, sizeof password, ini);
+    r1cfg_get(ini, "rcon_password", "r1modlocal", password, sizeof password);
     if (bind_in)
         _snprintf(bind, sizeof bind - 1, "%s", bind_in), bind[sizeof bind - 1] = 0;
     else
-        GetPrivateProfileStringA("r1-mod", "private_bind", "127.0.0.1", bind, sizeof bind, ini);
+        r1cfg_get(ini, "private_bind", "127.0.0.1", bind, sizeof bind);
     if (strcmp(bind, "127.0.0.1") || !cheats) {
         /* open to a VPN or the internet, or a hosted match: this session gets its own rcon password */
         _snprintf(password, sizeof password - 1, "r1p%08lx%08lx", GetTickCount() * 2654435761u,
@@ -647,8 +647,8 @@ static int __fastcall gs_load_hook(int local_client)
 void rcon_forget_private(void)
 {
     char ini[MAX_PATH], dir[MAX_PATH], file[MAX_PATH];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "backend_dir", "", dir, sizeof dir, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "backend_dir", "", dir, sizeof dir);
     if (!dir[0])
         GetEnvironmentVariableA("R1MOD_BACKEND_DIR", dir, sizeof dir);
     cfgpath_resolve(g_dir, dir, sizeof dir);
@@ -665,8 +665,8 @@ static int write_private_file(int port, const char *password, const char *map, c
 {
     char ini[MAX_PATH], dir[MAX_PATH], file[MAX_PATH];
     FILE *f;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "backend_dir", "", dir, sizeof dir, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "backend_dir", "", dir, sizeof dir);
     if (!dir[0])
         GetEnvironmentVariableA("R1MOD_BACKEND_DIR", dir, sizeof dir);
     cfgpath_resolve(g_dir, dir, sizeof dir);
@@ -674,7 +674,7 @@ static int write_private_file(int port, const char *password, const char *map, c
     file[sizeof file - 1] = 0;
     f = fopen(file, "wb");
     if (!f) {
-        out("^1devmap: cannot write %s (backend_dir in r1-mod.ini)\n", file);
+        out("^1devmap: cannot write %s (backend_dir in r1xo.ini)\n", file);
         return 0;
     }
     /* map and mode too: the backend keeps the server on them rather than the room's default map */
@@ -791,8 +791,8 @@ static DWORD WINAPI private_devmap_thread(LPVOID param)
         out("^1devmap: the private server is not on %s within 2 minutes (see its qconsole.log)\n", args);
         goto done;
     }
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "rcon_password", "r1modlocal", pw, sizeof pw, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "rcon_password", "r1modlocal", pw, sizeof pw);
     private_join("devmap", port, args, mode, g_password_override[0] ? g_password_override : pw, NULL, 1);
 done:
     free(param);
@@ -803,7 +803,7 @@ done:
 /* ---- host <map> [mode] [public] [password]: a match on your own server, listed in the browser ----
  * Starts the server launcher (find_server_launcher) on private_port (28970) with `map` (no cheats), a random rcon
  * password and the given join password (r1_joinPassword; none = anyone may join), lists it with the master in
- * r1-mod.ini (master=, default the backend's 127.0.0.1:20810), and joins it. public: binds 0.0.0.0 so players
+ * r1xo.ini (master=, default the backend's 127.0.0.1:20810), and joins it. public: binds 0.0.0.0 so players
  * outside this PC can reach it, and asks the master whether they can (its reachability probe, `getreach`). A server
  * this game started before (devmap or host) is stopped first. */
 struct host_args {
@@ -814,8 +814,8 @@ struct host_args {
 static void master_address(char *out, size_t n)
 {
     char ini[MAX_PATH];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "master", R1_DEFAULT_MASTER, out, (DWORD)n, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "master", R1_DEFAULT_MASTER, out, (DWORD)n);
 }
 
 /* the master's verdict on ip:port (its own view of this PC's address): reachable / unreachable / probing / unknown */
@@ -863,11 +863,11 @@ static DWORD WINAPI host_thread(LPVOID param)
     char master[128], reply[512], cur[64], ini[MAX_PATH], bind[48];
     int port = private_port(), alive = 0;
     ULONGLONG until;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     if (h->pub)
         _snprintf(bind, sizeof bind - 1, "0.0.0.0");
     else
-        GetPrivateProfileStringA("r1-mod", "private_bind", "127.0.0.1", bind, sizeof bind, ini);
+        r1cfg_get(ini, "private_bind", "127.0.0.1", bind, sizeof bind);
     bind[sizeof bind - 1] = 0;
     master_address(master, sizeof master);
     if (!match_leave_match("host"))

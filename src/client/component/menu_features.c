@@ -14,7 +14,7 @@
  *   ui_scaleform_log            Scaleform Logger verbosity 0..3 (opt-in)
  *   ui_enable_hudkit            Enable modular HUD kit in codoingame.gfx (default 1)
  *
- * r1-mod.ini [r1-mod]:
+ * r1xo.ini [r1xo]:
  *   ui_hide_unsupported=1 (default) hides supply drops, crafting, esports and global chat
  *   ui_theme=0..6 picks a theme; unset or empty leaves the game's own value
  *   ui_lock_cp_counter=0|1, ui_lock_cp_charger=0|1, ui_lock_complaints=0|1,
@@ -119,11 +119,11 @@ void menu_features_start_319(void)
     unsigned i;
     int any_opt = 0;
     long v;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    g_hide = GetPrivateProfileIntA("r1-mod", "ui_hide_unsupported", 1, ini) != 0;
+    r1cfg_ini_path(ini, sizeof ini);
+    g_hide = r1cfg_int(ini, "ui_hide_unsupported", 1) != 0;
     if (!g_hide)
         out("menu_features: ui_hide_unsupported=0, menu buttons left as the game sets them\n");
-    GetPrivateProfileStringA("r1-mod", "ui_theme", "", buf, sizeof buf, ini);
+    r1cfg_get(ini, "ui_theme", "", buf, sizeof buf);
     if (buf[0]) {
         v = strtol(buf, &end, 10);
         if (*end || v < 0 || v >= UI_THEME_COUNT)
@@ -133,7 +133,7 @@ void menu_features_start_319(void)
     }
     for (i = 0; i < OPT_COUNT; i++) {
         g_opt_vals[i] = -1;
-        GetPrivateProfileStringA("r1-mod", g_opt_dvars[i].ini_key, "", buf, sizeof buf, ini);
+        r1cfg_get(ini, g_opt_dvars[i].ini_key, "", buf, sizeof buf);
         if (buf[0]) {
             v = strtol(buf, &end, 10);
             if (!*end && v >= g_opt_dvars[i].min_val && v <= g_opt_dvars[i].max_val) {
@@ -175,7 +175,7 @@ static void __cdecl cmd_cx_uitheme(void)
         out("ui_theme = %d (%s)\n", cur, (cur >= 0 && cur < UI_THEME_COUNT) ? g_theme_names[cur] : "unknown");
         for (i = 0; i < UI_THEME_COUNT; i++)
             out("  %d: %s\n", i, g_theme_names[i]);
-        out("note: ui_theme is read once when codo.gfx starts; set in r1-mod.ini for next launch\n");
+        out("note: ui_theme is read once when codo.gfx starts; set in r1xo.ini for next launch\n");
         return;
     }
     i = atoi(Cmd_Argv(1));
@@ -184,7 +184,7 @@ static void __cdecl cmd_cx_uitheme(void)
         return;
     }
     ini_save("ui_theme", Cmd_Argv(1));
-    out("cx_uitheme: saved ui_theme=%d (%s) to r1-mod.ini (takes effect on next launch)\n", i, g_theme_names[i]);
+    out("cx_uitheme: saved ui_theme=%d (%s) to r1xo.ini (takes effect on next launch)\n", i, g_theme_names[i]);
 }
 
 void menu_features_register(void)

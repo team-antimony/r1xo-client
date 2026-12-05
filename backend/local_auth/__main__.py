@@ -10,7 +10,7 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     profile = sub.add_parser('profile', help='Create or show a persistent local player')
     profile.add_argument('name')
-    profile.add_argument('--account', help='Account key (r1-mod.ini [launcher] account=); the name is only shown')
+    profile.add_argument('--account', help='Account key (r1xo.ini [r1xo] launcher_account=); the name is only shown')
     profile.add_argument('--database', type=Path,
                          default=Path(__file__).resolve().parent.parent / 'data' / 'profiles.sqlite3')
     args = parser.parse_args()

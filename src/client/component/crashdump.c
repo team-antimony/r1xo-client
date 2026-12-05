@@ -13,7 +13,7 @@
  * On the packed 3.19 exe that import is only reachable once the game has started, so crashdump_register hooks it
  * there; until then keep_filter alone takes the filter back.
  *
- * r1-mod.ini: crash_dumps=0 writes no dumps, crash_recovery=0 never recovers. cx_crashtest makes a deliberate
+ * r1xo.ini: crash_dumps=0 writes no dumps, crash_recovery=0 never recovers. cx_crashtest makes a deliberate
  * crash on the main thread to try it. */
 #include "std_include.h"
 #include <dbghelp.h>
@@ -245,9 +245,9 @@ void crashdump_install(void)
 {
     char ini[MAX_PATH];
     HMODULE dbghelp;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    g_dumps = GetPrivateProfileIntA("r1-mod", "crash_dumps", 1, ini) != 0;
-    g_recovery = GetPrivateProfileIntA("r1-mod", "crash_recovery", 1, ini) != 0;
+    r1cfg_ini_path(ini, sizeof ini);
+    g_dumps = r1cfg_int(ini, "crash_dumps", 1) != 0;
+    g_recovery = r1cfg_int(ini, "crash_recovery", 1) != 0;
     dbghelp = LoadLibraryA("dbghelp.dll"); /* loaded now: a crash is no time to load a DLL */
     g_minidump = dbghelp ? (minidump_fn)GetProcAddress(dbghelp, "MiniDumpWriteDump") : NULL;
     g_real_set_filter = (LPTOP_LEVEL_EXCEPTION_FILTER(WINAPI *)(LPTOP_LEVEL_EXCEPTION_FILTER))GetProcAddress(

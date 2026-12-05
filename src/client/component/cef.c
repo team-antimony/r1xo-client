@@ -4,7 +4,7 @@
  * off-screen CefBrowser (dword_84AD6C8) backed by cef_process.exe, and can also spawn cef_process.exe directly on
  * FAQ/exit popups (sub_438460).
  *
- * When [r1-mod] disable_cef=1 in r1-mod.ini (or R1MOD_DISABLE_CEF=1 in the environment), this component stubs
+ * When [r1xo] disable_cef=1 in r1xo.ini (or R1MOD_DISABLE_CEF=1 in the environment), this component stubs
  * CEF init, web_view_texture creation, and external popup spawning before WinMain reaches 0x77F8B8, guards the six
  * callers that dereference dword_84AD6C8 without a NULL check, and fixes a NULL dereference in Scaleform's
  * "web_view_texture" lookup (sub_7327E0 @ 0x7328ED: cmp [esi], eax -> test esi, esi) so Scaleform falls back to the
@@ -64,9 +64,9 @@ static int cef_disable_requested(void)
     if (GetEnvironmentVariableA("R1MOD_DISABLE_CEF", env, sizeof env))
         return env[0] == '1';
     r1_home_dir(home, sizeof home);
-    _snprintf(ini, sizeof ini - 1, "%sr1-mod.ini", home);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[sizeof ini - 1] = 0;
-    return GetPrivateProfileIntA("r1-mod", "disable_cef", 0, ini) != 0;
+    return r1cfg_int(ini, "disable_cef", 0) != 0;
 }
 
 static int apply_patch(const struct cef_patch *pt)

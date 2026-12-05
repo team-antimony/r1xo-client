@@ -7,7 +7,7 @@ leaked from match to match (composed-gun numbering of the last map: error 181 on
 Like an IW4x / Plutonium private match, the room's host now gets a server of their own only while it is needed:
 
 * the room's start (its server search, 21/5) starts a server with the room's map and mode on the custom-game port
-  (default 28971) through the same launcher `devmap` / `host` use (r1-mod.ini private_server, START-PRIVATE.cmd
+  (default 28971) through the same launcher `devmap` / `host` use (r1xo.ini net_private_server, START-PRIVATE.cmd
   contract: <port> <map> <gametype> <rcon password> [bind] [master|-] [join password|-] [map|devmap], or a
   start-server.ps1 with named parameters), with a fresh random rcon password, and answers once it runs the map
   (a cold start is ~14 s; the client waits ~30 s);
@@ -314,7 +314,7 @@ class CustomGameServers:
 
     def _start_locked(self, map_name, mode, cheats=False):
         if not self.launcher or not os.path.exists(self.launcher):
-            raise RuntimeError('no server launcher (r1-mod.ini private_server=): %r' % self.launcher)
+            raise RuntimeError('no server launcher (r1xo.ini net_private_server=): %r' % self.launcher)
         if self.status(self.addr, 0.5) is not None:
             # something else (a server started by hand, or a dead backend's) holds the port
             raise RuntimeError('port %d is taken by a server this backend did not start' % self.port)

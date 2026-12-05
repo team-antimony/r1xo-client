@@ -208,7 +208,7 @@ static __declspec(naked) void frame_hook(void)
 /* 3.19's HUD voice bar (GVoiceChatBar: battery + speaker volume, bottom left). The per-frame HUD update 0x752D50 calls
  * 0x752BE0 at 0x752D8D, which shows it through the movie's cppShowGVoiceBar (hides it through cppHideGVoiceBar);
  * there is no voice chat here, so the call is replaced by one that does nothing and the bar stays at its start state,
- * hidden. show_voice_bar=1 in r1-mod.ini leaves it alone. */
+ * hidden. show_voice_bar=1 in r1xo.ini leaves it alone. */
 static int __cdecl no_voice_bar(void)
 {
     return 0;
@@ -219,9 +219,9 @@ int render_install_frame_hook(void)
     const struct render_build *b = rb();
     if (g_engine->build == BUILD_RETAIL_319) {
         char ini[MAX_PATH];
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        r1cfg_ini_path(ini, sizeof ini);
         ini[MAX_PATH - 1] = 0;
-        if (!GetPrivateProfileIntA("r1-mod", "show_voice_bar", 0, ini))
+        if (!r1cfg_int(ini, "show_voice_bar", 0))
             patch_call(0x752D8Du, 0x752BE0u, (void *)no_voice_bar, NULL);
     }
     return patch_call(b->frame_site, b->frame_marker, (void *)frame_hook, &g_orig_frame);

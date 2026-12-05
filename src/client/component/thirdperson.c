@@ -9,7 +9,7 @@
  *   3.19     0x1C166C4       0x1C24B3C            0x1C24E58            0x7ABED7C
  *   QA       0x1A15C58       0x1A200B8            0x1A20390            0x315457C
  * Values sit at +0x0C (bool byte / float), modified flag at +0x09 (tools/data/dvars319.tsv).
- * r1-mod.ini third_person=0|1, third_person_range=, third_person_angle=; cx_thirdperson changes and saves them. */
+ * r1xo.ini third_person=0|1, third_person_range=, third_person_angle=; cx_thirdperson changes and saves them. */
 #include "std_include.h"
 #include "game/game.h"
 #include "component/components.h"
@@ -113,7 +113,7 @@ void thirdperson_frame(int connstate)
 static void save_float(const char *key, float v)
 {
     char ini[MAX_PATH], text[32];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     _snprintf(text, sizeof text, "%g", (double)v);
     ini_save(key, text);
 }
@@ -123,7 +123,7 @@ static void __cdecl cmd_cx_thirdperson(void)
 {
     char ini[MAX_PATH];
     const char *a = Cmd_Argc() >= 2 ? Cmd_Argv(1) : "";
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     if (!_stricmp(a, "range") && Cmd_Argc() >= 3) {
         g_range = (float)atof(Cmd_Argv(2));
         if (g_range < 0.0f) g_range = 0.0f;
@@ -149,12 +149,12 @@ static void __cdecl cmd_cx_thirdperson(void)
 void thirdperson_register(void)
 {
     char ini[MAX_PATH], text[32];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    g_want = GetPrivateProfileIntA("r1-mod", "third_person", 0, ini) != 0;
-    GetPrivateProfileStringA("r1-mod", "third_person_range", "", text, sizeof text, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    g_want = r1cfg_int(ini, "third_person", 0) != 0;
+    r1cfg_get(ini, "third_person_range", "", text, sizeof text);
     if (text[0])
         g_range = (float)atof(text);
-    GetPrivateProfileStringA("r1-mod", "third_person_angle", "", text, sizeof text, ini);
+    r1cfg_get(ini, "third_person_angle", "", text, sizeof text);
     if (text[0])
         g_angle = (float)atof(text);
     command_add("cx_thirdperson", cmd_cx_thirdperson);

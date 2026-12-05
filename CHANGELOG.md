@@ -7,6 +7,28 @@ base version. The dated `YYYY.MM.DD` sections below are history from the previou
 
 ## Unreleased
 
+- Launcher: the window keeps one fixed width in both themes, so the anon skin now draws its avatar and
+  bust inside the same frame (character art stays a low-opacity backdrop and the white panel stays
+  opaque). The UI uses a 15 px monospace face chosen at runtime (Consolas / Lucida Console on Windows,
+  Courier New for corefonts and Wine) for readable settings text at 100-150% DPI. The anon skin shows
+  the profile avatar at the header's left and a randomly picked character (bust, point or sit) as a
+  faint backdrop on the panel; fields and buttons stay opaque over it. Settings and the log grow vertically only. The profile row gains Save / Cancel next to a
+  shortened name field (Enter saves, Esc or an outside click cancels), and the cursor is a hand only
+  over controls, an I-beam over editable fields and an arrow over static text. The header shows only
+  the launcher version; the selected game executable is hashed against the retail 3.19.26.22 image and
+  shows the build number from its version resource with a green check, a struck-through gray number and warning
+  icon when unsupported, or a red x when missing (tooltip carries the hash verdict), with the same check repeated
+  before launch. Hover
+  animation repaints only the changed rectangles over a cached backdrop. (`src/launcher/gui.c`,
+  `src/launcher/main.c`)
+
+- Config: settings moved to `r1xo.ini` `[r1xo]`, schema 1, with one `area_setting` key per setting.
+  The first start backs up an existing `r1-mod.ini` as `r1-mod.ini.bak`, migrates its `[r1-mod]` /
+  `[launcher]` values under the new names, and leaves the original; old keys and sections stay readable
+  for one release, while every write goes to the new key. Profiles remain `profiles\<name>.ini`.
+  `r1xo.dll`, the launcher, the dev scripts and the site use the new path. (`src/common/r1cfg.{c,h}`,
+  `premake5.lua`, `src/client/component/*`, `docs/CLIENT.md`, `site/js/content/install.js`)
+
 - A class gun whose composed weapon slot the server and the client number one apart no longer aborts
   CG_Init with error 181. The composed-name registration site (`0x59B596`) now keeps the definition the
   name resolved to on the expected slot, so the gun renders from its real definition instead of hitting

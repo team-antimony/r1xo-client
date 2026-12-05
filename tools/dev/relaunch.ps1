@@ -1,7 +1,7 @@
 # Rebuild, restart the client through the r1-mod launcher (no connect). Start the server separately with run_native.ps1.
 $root = Split-Path (Split-Path $PSScriptRoot)
 $b = "$root\build\bin\Win32\Release"
-$game = (Select-String -Path "$b\r1-mod.ini" -Pattern '^game_dir=(.+)$' -ErrorAction SilentlyContinue | Select -First 1).Matches.Groups[1].Value
+$game = (Select-String -Path "$b\r1xo.ini" -Pattern '^game_dir=(.+)$' -ErrorAction SilentlyContinue | Select -First 1).Matches.Groups[1].Value
 # Only the 3.3.3.3 QA client: a 2.6.9.7 client may be running under the same name.
 Get-Process codoMP* -ErrorAction SilentlyContinue | Where-Object { $game -and $_.Path -like "$game\*" } | Stop-Process -Force
 Start-Sleep 2

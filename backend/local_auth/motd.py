@@ -83,7 +83,8 @@ def _uptime(seconds):
 ON_DEMAND = 'on demand'
 
 # User-facing branding (matches src/common/brand.h BRAND_NAME = "r1xo").
-# Note: internal compatibility paths/keys (r1-mod.ini, r1-mod_binds.txt, r1_english.txt, r1_draw*) stay unchanged.
+# Note: r1xo.ini [r1xo] is the schema-1 registry; old r1-mod.ini / [r1-mod] / [launcher] names stay readable
+# for one release. Data file names (r1-mod_binds.txt, r1_english.txt, r1_draw*) are unchanged.
 PRODUCT = 'r1xo'
 CHANNEL = 'Public Testing Branch'
 DEFAULT_RELEASE = '1.0.0'

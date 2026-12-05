@@ -277,6 +277,7 @@ void console_open_log(void)
     WIN32_FILE_ATTRIBUTE_DATA fad;
     HANDLE th;
     r1_home_dir(g_dir, sizeof g_dir);
+    r1cfg_migrate();
     _snprintf(path, sizeof path, "%sr1-mod.log", g_dir);
     path[sizeof path - 1] = 0;
     if (GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) {
@@ -302,10 +303,10 @@ void console_open_window(void)
     char ini[MAX_PATH], env[8] = "";
     AllocConsole();
     /* background=1 (automated tests) or R1MOD_BACKGROUND=1: the window is not shown; r1-mod.log has the same text */
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[sizeof ini - 1] = 0;
     GetEnvironmentVariableA("R1MOD_BACKGROUND", env, sizeof env);
-    if (GetPrivateProfileIntA("r1-mod", "background", 0, ini) || env[0] == '1')
+    if (r1cfg_int(ini, "background", 0) || env[0] == '1')
         ShowWindow(GetConsoleWindow(), SW_HIDE);
     SetConsoleTitleA(BRAND_NAME " " R1_VERSION_LONG);
     if (g_io_ready)

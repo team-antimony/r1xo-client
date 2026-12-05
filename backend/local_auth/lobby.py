@@ -769,7 +769,7 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             elif on_demand and zombies:
                 # the private-match launcher starts multiplayer servers only (mp zones and tables)
                 event('room_zombies_no_server', player=player.name, map=map_name, mode=mode)
-                raise RuntimeError('no Zombies server (r1-mod.ini zm_game_server_319) for %s %s' % (map_name, mode))
+                raise RuntimeError('no Zombies server (r1xo.ini game_zm_server) for %s %s' % (map_name, mode))
             owned = self._owned((ip, port), private)
             if on_demand and map_name and mode:
                 # the room's own server: started (or reused) with the room's map and mode

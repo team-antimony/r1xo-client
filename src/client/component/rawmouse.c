@@ -18,7 +18,7 @@
  * So the raw input goes to a hidden message-only window on a thread of r1-mod's own (RIDEV_INPUTSINK, dropped unless the
  * game's window is in front) and the game's queue only ever holds the usual merged mouse moves.
  *
- * r1-mod.ini raw_input=0|1 (default 1); cx_rawinput 0|1 switches at run time and saves it. */
+ * r1xo.ini raw_input=0|1 (default 1); cx_rawinput 0|1 switches at run time and saves it. */
 #include "std_include.h"
 #include "game/game.h"
 #include "utils/hook.h"
@@ -198,8 +198,8 @@ static __declspec(naked) void mouse_event_hook(void)
 static void save(void)
 {
     char ini[MAX_PATH];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    WritePrivateProfileStringA("r1-mod", "raw_input", g_on ? "1" : "0", ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_set(ini, "raw_input", g_on ? "1" : "0");
 }
 
 /* cx_rawinput [0|1] */
@@ -225,8 +225,8 @@ void rawmouse_register(void)
 {
     char ini[MAX_PATH];
     int is319 = g_engine && g_engine->build == BUILD_RETAIL_319;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    g_on = GetPrivateProfileIntA("r1-mod", "raw_input", 1, ini) != 0;
+    r1cfg_ini_path(ini, sizeof ini);
+    g_on = r1cfg_int(ini, "raw_input", 1) != 0;
     command_add("cx_rawinput", cmd_cx_rawinput);
     g_installed = patch_call(is319 ? R319_MOUSE_SITE : QA_MOUSE_SITE, is319 ? R319_MOUSE_EVENT : QA_MOUSE_EVENT,
                              (void *)mouse_event_hook, &g_orig_mouse_event);

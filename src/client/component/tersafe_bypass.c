@@ -5,7 +5,7 @@
  * Tencent protection module (dwTencentInit = sub_642620) from inside the live process, after the
  * packer has decompressed .text, located by signature instead of absolute address.
  *
- * Gate: the launcher sets R1MOD_RUNTIME_UNPACK_319=1 (r1-mod.ini runtime_unpack_319=1) and injects
+ * Gate: the launcher sets R1MOD_RUNTIME_UNPACK_319=1 (r1xo.ini runtime_unpack_319=1) and injects
  * us at the entry-point hold, before the game's code runs. install() then inline-hooks two kernel32
  * exports *in kernel32's own code* (not the game's IAT, which the packer rebuilds during unpack):
  *

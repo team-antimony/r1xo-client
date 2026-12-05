@@ -12,7 +12,7 @@
  * zones there compare the speed after friction plus the step with the speed before friction (a step gains only
  * if it makes up what friction took). Hidden while spectating another player (otherFlags POF_FOLLOW).
  *
- * Dvars (registered on the game thread by `cx_cgaz install`, queued at start; saved in r1-mod.ini):
+ * Dvars (registered on the game thread by `cx_cgaz install`, queued at start; saved in r1xo.ini):
  *   r1_drawCgaz      0 off, 1 in the air (default when on), 2 on the ground too (ground accel and friction)
  *   r1_drawCgazSpeed 0 off, 1 horizontal speed under the bar, green while gaining, red while losing
  *   r1_cgazY         bar centre, 0..480 virtual units (240 = screen centre)
@@ -110,7 +110,7 @@ static int g_installed, g_frames;
 
 static void ini_path(char *ini)
 {
-    _snprintf(ini, MAX_PATH, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[MAX_PATH - 1] = 0;
 }
 
@@ -542,9 +542,9 @@ void cgaz_register(void)
     int i;
     ini_path(ini);
     for (i = 0; i < C_INT_COUNT; i++)
-        g_ival[i] = g_isaved[i] = clampi(GetPrivateProfileIntA("r1-mod", g_ints[i].ini, g_ints[i].def, ini), g_ints[i].max);
+        g_ival[i] = g_isaved[i] = clampi(r1cfg_int(ini, g_ints[i].ini, g_ints[i].def), g_ints[i].max);
     for (i = 0; i < C_FLOAT_COUNT; i++) {
-        GetPrivateProfileStringA("r1-mod", g_floats[i].ini, "", text, sizeof text, ini);
+        r1cfg_get(ini, g_floats[i].ini, "", text, sizeof text);
         g_fval[i] = text[0] ? clampf((float)atof(text), g_floats[i].min, g_floats[i].max) : g_floats[i].def;
         g_fsaved[i] = g_fval[i];
     }

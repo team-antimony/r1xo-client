@@ -281,17 +281,16 @@ static void set_byte(unsigned va, unsigned char v)
 static void save_palette(void)
 {
     char ini[MAX_PATH];
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    WritePrivateProfileStringA("r1-mod", "text_colors", g_palette == PALETTE_GAME ? NULL : g_palette_names[g_palette],
-                               ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_set(ini, "text_colors", g_palette == PALETTE_GAME ? NULL : g_palette_names[g_palette]);
 }
 
 static void load_palette(void)
 {
     char ini[MAX_PATH], text[16];
     int i;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    GetPrivateProfileStringA("r1-mod", "text_colors", "game", text, sizeof text, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "text_colors", "game", text, sizeof text);
     for (i = 0; i < 3; i++)
         if (!_stricmp(text, g_palette_names[i]))
             g_palette = i;

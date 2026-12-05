@@ -22,7 +22,7 @@
  *                  line and the ammo block, is free (2026-11-20).
  *   r1_hudInfoScale   text scale, 0.5 = the version line's
  *   r1_drawVersion    1 (default) the version line at the bottom left (3.19: the game's own UI, fed through dvar "version"; QA: drawn by render.c), 0 off; cx_version toggles
- * Saved in r1-mod.ini as draw_fps, draw_ping (the net mode, the old key), draw_speed, draw_camera, hud_corner,
+ * Saved in r1xo.ini as draw_fps, draw_ping (the net mode, the old key), draw_speed, draw_camera, hud_corner,
  * hud_scale when they change; until the dvars exist the .ini values are used. cx_drawfps / cx_drawping set the first
  * two; cx_camera prints the camera and copies it to the clipboard; cx_hudinfo shows all of them.
  *
@@ -111,7 +111,7 @@ static int g_installed;
 
 static void ini_path(char *ini)
 {
-    _snprintf(ini, MAX_PATH, "%sr1-mod.ini", g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
     ini[MAX_PATH - 1] = 0;
 }
 
@@ -780,7 +780,7 @@ static void __cdecl cmd_cx_hudinfo(void)
             out(BRAND_LOG_PREFIX "the r1_draw* dvars could not be registered; cx_drawfps / cx_drawping still work\n");
         return;
     }
-    out("HUD info (%s):\n", g_installed > 0 ? "dvars" : "r1-mod.ini only, dvars not registered");
+    out("HUD info (%s):\n", g_installed > 0 ? "dvars" : "r1xo.ini only, dvars not registered");
     for (i = 0; i < S_COUNT; i++)
         out("  %-17s %ld  (%s) - %s\n", g_set[i].dvar, g_val[i], g_set[i].ini, g_set[i].desc);
     out("  %-17s %g  (hud_scale)\n", "r1_hudInfoScale", (double)g_scale);
@@ -823,8 +823,8 @@ void hudinfo_register(void)
     ini_path(ini);
     for (i = 0; i < S_COUNT; i++)
         g_val[i] = g_saved[i] =
-            clamp(GetPrivateProfileIntA("r1-mod", g_set[i].ini, i == S_CORNER ? 5 : i == S_VERSION ? 1 : 0, ini), g_set[i].max);
-    GetPrivateProfileStringA("r1-mod", "hud_scale", "", text, sizeof text, ini);
+            clamp(r1cfg_int(ini, g_set[i].ini, i == S_CORNER ? 5 : i == S_VERSION ? 1 : 0), g_set[i].max);
+    r1cfg_get(ini, "hud_scale", "", text, sizeof text);
     if (text[0])
         g_scale = (float)atof(text);
     if (g_scale < 0.2f || g_scale > 2.0f)

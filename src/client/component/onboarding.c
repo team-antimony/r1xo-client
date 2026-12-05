@@ -190,7 +190,7 @@ static void apply_default_binds(void)
  * match once dw_enterRoomCountingDown (10 s) has passed if dw_autoStartGame is set: the host broadcasts
  * StartCountingDown(0) and the "战斗开始" dialog covers the class editor. With it off the room waits; the room
  * host logic (sub_6E7260) still starts at once when every member is Ready (准备), and the local backend answers
- * the StartCountingDown with StartGame. r1-mod.ini [r1-mod] auto_start=1 restores the timer. */
+ * the StartCountingDown with StartGame. r1xo.ini [r1xo] auto_start=1 restores the timer. */
 /* dw_autoStartGame alone is not enough: when the room's dw_enterRoomCountingDown (10 s, registered 0..60) runs
  * out the player is marked Ready anyway, and a room whose members are all Ready starts (sub_6E7260). The dvar's
  * value is written directly, past its registered maximum, so the room waits for 准备 (room_wait seconds). */
@@ -199,9 +199,9 @@ static void apply_room_settings(void)
     char ini[MAX_PATH], cmd[64];
     unsigned char *dvar;
     int on, wait;
-    _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
-    on = GetPrivateProfileIntA("r1-mod", "auto_start", 0, ini) != 0;
-    wait = GetPrivateProfileIntA("r1-mod", "room_wait", 3600, ini);
+    r1cfg_ini_path(ini, sizeof ini);
+    on = r1cfg_int(ini, "auto_start", 0) != 0;
+    wait = r1cfg_int(ini, "room_wait", 3600);
     _snprintf(cmd, sizeof cmd - 1, "set dw_autoStartGame %d\n", on);
     cmd[sizeof cmd - 1] = 0;
     Cbuf_AddText(cmd);

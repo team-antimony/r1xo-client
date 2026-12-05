@@ -96,7 +96,7 @@ static int __cdecl key_hook(int *ev)
  *   fix 1: ShowOwnedPopups runs for IME messages as before, otherwise at most once per POPUP_MS; ImmGetDefaultIMEWnd is
  *          cached per window for POPUP_MS. (It hides the IME's own popups; the game draws its own IME text.)
  *   cap n: at most n messages per pump call, the rest wait for the next frame (0 = no cap).
- * cx_pumpfix [0|1] [cap <n>] switches them while the game runs; saved as pump_fix / pump_cap in r1-mod.ini. */
+ * cx_pumpfix [0|1] [cap <n>] switches them while the game runs; saved as pump_fix / pump_cap in r1xo.ini. */
 #define POPUP_MS 100
 static volatile LONG g_fix = 1, g_cap;
 static LPMSG volatile g_cur_msg;      /* the pump's MSG (its PeekMessage / GetMessage buffer) */
@@ -295,10 +295,10 @@ void pumpstats_register_319(void)
     {
         char ini[MAX_PATH];
         void *unused = NULL;
-        _snprintf(ini, sizeof ini, "%sr1-mod.ini", g_dir);
+        r1cfg_ini_path(ini, sizeof ini);
         ini[sizeof ini - 1] = 0;
-        g_fix = GetPrivateProfileIntA("r1-mod", "pump_fix", 1, ini) != 0;
-        g_cap = GetPrivateProfileIntA("r1-mod", "pump_cap", 0, ini);
+        g_fix = r1cfg_int(ini, "pump_fix", 1) != 0;
+        g_cap = r1cfg_int(ini, "pump_cap", 0);
         g_imm_default = (ImmGetDefaultIMEWnd_t)GetProcAddress(LoadLibraryA("imm32.dll"), "ImmGetDefaultIMEWnd");
         n += patch_iat_call(0xBE01D4u, 0xCA8464u, (void *)peek_first);
         n += patch_iat_call(0xBE0306u, 0xCA8464u, (void *)peek_next);

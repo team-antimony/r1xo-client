@@ -11,7 +11,7 @@ FIELDS = """bg_top bg_bottom border panel panel_line stripe field field_line fie
 caption dim faint log_text primary_top primary_bottom primary_hot_top primary_hot_bottom primary_down_top
 primary_down_bottom primary_off_top primary_off_bottom primary_frame grey_top grey_bottom grey_hot_top grey_hot_bottom
 grey_line close_hot title_hot check_text grey_edge grey_hot_edge primary_edge primary_hot_edge primary_off_edge
-primary_text check_mark""".split()
+primary_text check_mark ok_text bad_text warn_text logo_accent""".split()
 
 
 def palette(name):
@@ -44,7 +44,8 @@ PAIRS = [
     ("text", "title_hot", 4.5), ("faint", "bg_top", 4.5), ("text", "bg_top", 4.5), ("text", "bg_bottom", 4.5),
     ("field_line", "panel", 3), ("field_hot", "panel", 3), ("focus", "panel", 3), ("select_line", "select", 3),
     ("check", "panel", 3), ("border", "bg_top", 3), ("primary_frame", "panel", 3), ("grey_line", "panel", 3),
-    ("check_mark", "check", 3),
+    ("check_mark", "check", 3), ("ok_text", "panel", 4.5), ("bad_text", "panel", 4.5), ("warn_text", "panel", 4.5),
+    ("logo_accent", "bg_top", 3),
 ]
 
 bad = 0

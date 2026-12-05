@@ -1,9 +1,9 @@
 /* Central branding definitions shared by the client DLL, launcher, and helpers.
  * Update these macros to rebrand every user-facing title, banner, and log prefix in one place.
  *
- * Binaries are r1xo.dll / r1xo.exe. Internal compatibility identifiers (INI section [r1-mod], r1-mod.ini,
- * r1-mod*.log and data files, R1MOD_* env vars, wire keys r1_compat / r1_version / r1_wfirst) remain stable so
- * existing configs and server handshakes keep working. */
+ * Binaries are r1xo.dll / r1xo.exe. Settings live in r1xo.ini [r1xo] (r1cfg.h, schema 1); the old r1-mod.ini /
+ * [r1-mod] / [launcher] names stay readable for one release. Logs, data files, R1MOD_* env vars and the wire keys
+ * r1_compat / r1_version / r1_wfirst are compatibility identifiers and keep their names. */
 #ifndef R1_BRAND_H
 #define R1_BRAND_H
 
@@ -19,7 +19,7 @@
 #define BRAND_DEVGUI_TITLE    BRAND_NAME " DevGui (F8)"
 #define BRAND_ASSET_DIR       "branding\\" BRAND_NAME "\\"
 
-/* Default server list master (UDP). Override at runtime via [r1-mod] master= in r1-mod.ini.
+/* Default server list master (UDP). Override at runtime via [r1xo] master= in r1xo.ini.
  * To point all r1xo builds at a public master once VPS + DNS are live, update R1_DEFAULT_MASTER here. */
 #define R1_DEFAULT_MASTER      "master.imaginary.network:20810"
 #define R1_DEFAULT_MASTER_PORT 20810

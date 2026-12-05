@@ -160,7 +160,7 @@ struct overlay_engine {
 };
 
 /* provided by overlay.cpp */
-void overlay_start(const struct overlay_engine *e); /* reads r1-mod.ini */
+void overlay_start(const struct overlay_engine *e); /* reads r1xo.ini */
 void overlay_render_scene(void);                    /* render thread, inside the frame's last scene */
 void overlay_print(const char *text);               /* appends text (may hold several lines) to the console */
 void overlay_game_frame(void);                      /* main thread, once per frame: input focus upkeep */
