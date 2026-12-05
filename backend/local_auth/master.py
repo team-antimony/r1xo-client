@@ -27,7 +27,7 @@ an optional IP/CIDR denylist (`--deny-file`, reloaded on SIGHUP or file change) 
 An optional read-only HTTP JSON API (`--http-port`) serves `GET /api/v1/servers` and `GET /health`.
 
 Standard library only, one file, so it can be copied to a host on its own.
-Runs inside `local_auth.server` (--master-port, default 20810) or on its own:
+Runs on its own, or inside `local_auth.server` when it is given an explicit `--master-port` (off by default):
 `python -m local_auth.master [--port 20810] [--bind 127.0.0.1]`.
 """
 import argparse

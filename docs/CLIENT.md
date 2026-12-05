@@ -667,11 +667,13 @@ frame 0x529114: `if (ent->loopSound /* +0x17C */) sub_5019B0`). The native serve
 slots, which named the announcer line in QA's table; it now translates them (`r1xo-server\src\sv_snapshot.c`).
 
 The browser asks the master in `[r1xo] net_master=` (default `R1_DEFAULT_MASTER` in `src/common/brand.h`,
-currently `127.0.0.1:20810`, the backend's `local_auth.master`) for `getservers <gamename> 6 full empty`
+`master.imaginary.network:20810`) for `getservers <gamename> 6 full empty`
 (`CoDOL319` on 3.19, `CoDOLQA` on QA), then each listed server for `getinfo`, and shows host name, map,
 mode, humans/slots (+bots) and ping. Public deployments of `backend/local_auth/master.py` can enable
 `--allow-gamename`, `--require-compat`, `--require-reachable`, `--deny-file`, and an optional read-only
-HTTP JSON API (`GET /api/v1/servers`, `GET /health`); see `backend/deploy/master/README.md`. The native
+HTTP JSON API (`GET /api/v1/servers`, `GET /health`); see `backend/deploy/master/README.md`. The bundled
+backend starts a local master only when `net_master` is a loopback address (for example `127.0.0.1:20810`);
+otherwise `master.imaginary.network` is used and no local master runs. The native
 server heartbeats to that master when started with `+set sv_master1 <host:port>` (`start-server.ps1`
 uses `-Master`, `R1_MASTER`, or `r1xo.ini`'s `net_master=`, and re-resolves DNS hourly). Joining
 uses the lobby's StartGame path: the backend first asks the server for its match key (`getmatchkey`, with

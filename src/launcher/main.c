@@ -110,6 +110,9 @@ void write_default_ini(void)
         "backend_cmd=\r\n"
         "; 1 = start the bundled backend; 0 = use an external backend you run yourself\r\n"
         "backend_start=1\r\n"
+        "; server-list master (UDP host:port). The public master is default; 127.0.0.1:20810 starts a local\r\n"
+        "; master inside the bundled backend. Servers use net_master= or start-server -Master.\r\n"
+        "master=" R1_DEFAULT_MASTER "\r\n"
         "; 1 = your own r1_english.txt (next to r1xo.dll or in the client mod) replaces the game's Chinese text;\r\n"
         "; 0 = the game's own text. " BRAND_NAME " ships no game text. In game: cx_loc on / off\r\n"
         "text_english=1\r\n"
@@ -266,7 +269,8 @@ static size_t strip_local_ca_tail(const unsigned char *buf, size_t len)
 
 /* The 3.19 client's endpoints: auth 8443 and lobby 3075 (its dwauth.ini), address discovery on UDP 3074 (a default
  * built into the client), STUN 8000 (stun.ini); its own certificate (build\pki319, trusted through the 3.19
- * folder's cacert.pem) and profile database. The master (UDP 20810) runs too: the server browser reads it. */
+ * folder's cacert.pem) and profile database. A local master runs only when `master=` points at loopback;
+ * otherwise the client and servers use the external master. */
 #define BACKEND_CMD_319 "uv run --with cryptography python -m local_auth.server --player {name} --port 8443 " \
     "--lobby-port 3075 --discovery-port 3074 --stun-port 8000 --game-server {game_server} " \
     "--certificate ../build/pki319/pki/server.pem --database ../build/profiles319.sqlite3"
@@ -868,6 +872,40 @@ static int backend_start(const char *name, unsigned short auth_port, unsigned sh
             atoi(port) != 20812 && strstr(cmd, "--game-server") && strlen(cmd) + 30 < sizeof cmd) {
             _snprintf(arg, sizeof arg, " --control-port %d", atoi(port));
             strcat(cmd, arg);
+        }
+    }
+    {
+        /* r1xo.ini master= (R1_DEFAULT_MASTER when unset): an external host leaves the backend's own
+         * master off. A loopback host means the user wants a local master, so the bundled backend
+         * starts one on that port; the client browser and hosted servers read the same address.
+         * A custom backend that already takes --master-port is left alone. */
+        char master[160], host[160];
+        const char *port_text = NULL;
+        cfg("master", R1_DEFAULT_MASTER, master, sizeof master);
+        if (master[0] && strstr(cmd, "local_auth.server") && !strstr(cmd, "--master-port")) {
+            _snprintf(host, sizeof host, "%s", master);
+            if (host[0] == '[') {
+                char *close = strchr(host, ']');
+                if (close) {
+                    *close = 0;
+                    memmove(host, host + 1, strlen(host));
+                    if (close[1] == ':') port_text = close + 2;
+                }
+            } else {
+                char *colon = strchr(host, ':');
+                if (colon) {
+                    *colon = 0;
+                    port_text = colon + 1;
+                }
+            }
+            if (!_stricmp(host, "127.0.0.1") || !_stricmp(host, "localhost") || !_stricmp(host, "::1")) {
+                int mport = (port_text && *port_text) ? atoi(port_text) : R1_DEFAULT_MASTER_PORT;
+                if (mport > 0 && mport < 65536 && strlen(cmd) + 56 < sizeof cmd) {
+                    char arg[64];
+                    _snprintf(arg, sizeof arg, " --master-port %d --master-bind 127.0.0.1", mport);
+                    strcat(cmd, arg);
+                }
+            }
         }
     }
     _snprintf(line, sizeof line, "cmd.exe /c %s", cmd);

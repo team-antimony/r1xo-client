@@ -1,8 +1,9 @@
 # backend
 
-The local Demonware backend for the CoD Online 3.3.3.3 QA client: HTTPS auth on `127.0.0.1:443`, the lobby on
-`127.0.0.1:3074`, STUN on `127.0.0.1:8000`, rooms and the StartGame push, publisher files, and a server list master
-on `127.0.0.1:20810`. It is loopback-only and stands in for Tencent's services; it is not an account service.
+The local Demonware backend for Call of Duty: Online 3.19.26.22: HTTPS auth on `127.0.0.1:8443`, the lobby on
+`127.0.0.1:3075`, STUN on `127.0.0.1:8000`, rooms and the StartGame push, and publisher files. It is loopback-only
+and stands in for Tencent's services; it is not an account service. The server-list master is external by default;
+the backend starts a local one only when asked.
 
 The r1-mod launcher starts it (`backend_cmd` in `r1xo.ini`) when nothing listens on 443 yet.
 
@@ -44,7 +45,9 @@ uv run --with cryptography python -m local_auth.server --player <name> --lobby-p
 A name selects a local profile (`data\profiles.sqlite3`); it is not a password. Do not expose or port-forward this
 service. No Tencent account credentials are read.
 
-The master: game servers send `heartbeat <game>` once a minute (the native server does with
+The master (off by default): start one with `--master-port 20810`, or run `python -m local_auth.master` on its own.
+The client and dedicated servers use `master=` / `net_master=` / `-Master`; a loopback value makes the launcher start
+this bundled master. Game servers send `heartbeat <game>` once a minute (the native server does with
 `+set sv_master1 127.0.0.1:20810`, as `run_native.ps1` sets) and `heartbeat flatline` when they stop. A heartbeat
 is not trusted on its own: the master answers `getinfo <challenge>` and lists the server only when an
 `infoResponse` with that challenge comes back from the same address (r1-server echoes it). A server is dropped
@@ -55,6 +58,7 @@ source IP gets its own rate limit for heartbeats (burst 20, then one per 3 s) an
 per 3 s), plus global caps, and at most 32 servers listed or being checked; packets that are too large or malformed
 are dropped and counted in a `master_dropped` log line once a minute. `--master-port 0` turns it off;
 `python -m local_auth.master` runs it alone (standard library only, so the one file can run on another host).
+The public master does not depend on this backend.
 
 ## 3.19 lobby services
 

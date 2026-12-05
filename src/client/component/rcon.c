@@ -803,7 +803,7 @@ done:
 /* ---- host <map> [mode] [public] [password]: a match on your own server, listed in the browser ----
  * Starts the server launcher (find_server_launcher) on private_port (28970) with `map` (no cheats), a random rcon
  * password and the given join password (r1_joinPassword; none = anyone may join), lists it with the master in
- * r1xo.ini (master=, default the backend's 127.0.0.1:20810), and joins it. public: binds 0.0.0.0 so players
+ * r1xo.ini (master=, default R1_DEFAULT_MASTER; a loopback value starts the bundled master), and joins it. public: binds 0.0.0.0 so players
  * outside this PC can reach it, and asks the master whether they can (its reachability probe, `getreach`). A server
  * this game started before (devmap or host) is stopped first. */
 struct host_args {

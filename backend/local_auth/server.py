@@ -248,9 +248,9 @@ def main():
     parser.add_argument('--control-port', type=int, default=20812,
                         help='Loopback TCP port of the control channel the game client sends its joins and devmap '
                              'starts to (control.py; the client reads [r1-mod] backend_port); 0 disables it')
-    parser.add_argument('--master-port', type=int, default=20810,
-                        help='UDP port of the server list master the r1-mod server browser reads '
-                             '(game servers heartbeat to it through sv_master1; use 0 to disable)')
+    parser.add_argument('--master-port', type=int, default=0,
+                        help='UDP port for a local server-list master (0 = off, the default; the client and '
+                             'servers use the external master in r1xo.ini / -Master)')
     parser.add_argument('--master-bind', default='127.0.0.1',
                         help='Address the master listens on; 0.0.0.0 lets servers and players on other '
                              'machines use it (a host running a public server list)')
