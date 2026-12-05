@@ -1,0 +1,221 @@
+import ctypes
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from local_auth.steam.client import SteamService
+from local_auth.steam.loader import GameLobbyJoinRequested, LobbyCreated, SteamUnavailable
+
+BUILD = '0.1.0-dev.39'
+STEAM_ID = 76561198000000001
+FRIEND = 76561198000000002
+LOBBY = 4242
+
+
+def payload(struct_object):
+    return bytes(struct_object)
+
+
+def make_dll(tmp):
+    path = Path(tmp) / 'steam_api64.dll'
+    path.write_bytes(b'MZ')
+    return str(tmp)
+
+
+class FakeApi:
+    def __init__(self, *, callbacks=(), init_error=None, init_delay=0.0, owner=FRIEND):
+        self.steam_id = STEAM_ID
+        self.persona = 'Tester'
+        self.callbacks = list(callbacks)
+        self.init_error = init_error
+        self.init_delay = init_delay
+        self.owner = owner
+        self.presence = {}
+        self.cleared = []
+        self.data = {}
+        self.invites = []
+        self.leaves = []
+        self.shutdown_called = False
+
+    def init(self):
+        if self.init_delay:
+            time.sleep(self.init_delay)
+        if self.init_error:
+            raise SteamUnavailable(self.init_error)
+        return self
+
+    def manual_dispatch_init(self):
+        pass
+
+    def run_frame(self):
+        pass
+
+    def next_callback(self):
+        return self.callbacks.pop(0) if self.callbacks else None
+
+    def set_presence(self, key, value):
+        self.presence[key] = value
+        return True
+
+    def clear_presence(self, key):
+        self.cleared.append(key)
+
+    def create_lobby(self, lobby_type, max_members):
+        return 7
+
+    def set_lobby_data(self, lobby_id, key, value):
+        self.data[(int(lobby_id), key)] = value
+        return True
+
+    def get_lobby_data(self, lobby_id, key):
+        return self.data.get((int(lobby_id), key), '')
+
+    def leave_lobby(self, lobby_id):
+        self.leaves.append(int(lobby_id))
+
+    def invite_user(self, lobby_id, friend_id):
+        self.invites.append((int(lobby_id), int(friend_id)))
+        return True
+
+    def lobby_owner(self, lobby_id):
+        return self.owner
+
+    def lobby_members(self, lobby_id):
+        return [STEAM_ID, self.owner]
+
+    def shutdown(self):
+        self.shutdown_called = True
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def service(self, api=None, **options):
+        events = []
+        options.setdefault('mode', 'auto')
+        options.setdefault('app_id', 480)
+        options.setdefault('build', BUILD)
+        options.setdefault('workdir', self.tmp.name)
+        service = SteamService(api_factory=lambda path: api or FakeApi(), event=lambda name, **kw: events.append((name, kw)),
+                               **options)
+        self.addCleanup(service.stop, 1.0)
+        service.events = events
+        return service
+
+    def test_off_is_offline_without_a_dll(self):
+        service = self.service(mode='0')
+        self.assertFalse(service.start())
+        self.assertEqual(service.state, 'off')
+        self.assertTrue(service.ready.is_set())
+        self.assertFalse(service.invite(FRIEND))
+        self.assertEqual(service.status()['mode'], 'off')
+
+    def test_no_app_id_keeps_the_adapter_off(self):
+        service = self.service(app_id=None, sdk_dir=make_dll(self.tmp.name))
+        self.assertTrue(service.start())
+        self.assertFalse(service.wait_ready(2.0))
+        self.assertEqual(service.state, 'unavailable')
+        self.assertIn('app id', service.reason)
+
+    def test_missing_dll_is_reported(self):
+        service = self.service(sdk_dir=str(Path(self.tmp.name) / 'empty'))
+        self.assertTrue(service.start())
+        self.assertFalse(service.wait_ready(2.0))
+        self.assertIn('steam_api64.dll', service.reason)
+
+    def test_init_failure_is_soft(self):
+        sdk = make_dll(self.tmp.name)
+        service = self.service(api=FakeApi(init_error='SteamAPI_Init returned false'), sdk_dir=sdk)
+        self.assertTrue(service.start())
+        self.assertFalse(service.wait_ready(2.0))
+        self.assertIn('Init returned false', service.reason)
+
+    def test_identity_lobby_presence_and_shutdown(self):
+        sdk = make_dll(self.tmp.name)
+        created = payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY))
+        api = FakeApi(callbacks=[(513, created)])
+        service = self.service(api=api, sdk_dir=sdk, account_id=987654, connect_line='connect 1.2.3.4:28960')
+        self.assertTrue(service.start())
+        self.assertTrue(service.wait_ready(2.0))
+        deadline = time.monotonic() + 2
+        while service.lobby.lobby_id != LOBBY and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(service.identity, {'steam_id': str(STEAM_ID), 'persona': 'Tester',
+                                            'account_id': '987654'})
+        self.assertEqual(api.data[(LOBBY, 'r1xo')], BUILD)
+        self.assertEqual(api.data[(LOBBY, 'connect')], 'connect 1.2.3.4:28960')
+        self.assertEqual(api.presence, {'r1xo': BUILD, 'connect': 'connect 1.2.3.4:28960'})
+        self.assertEqual(Path(self.tmp.name, 'steam_appid.txt').read_text(encoding='ascii'), '480\n')
+        self.assertTrue(service.stop())
+        self.assertEqual(api.leaves, [LOBBY])
+        self.assertTrue(api.shutdown_called)
+        self.assertEqual(sorted(api.cleared), ['connect', 'r1xo'])
+        self.assertFalse(Path(self.tmp.name, 'steam_appid.txt').exists())
+
+    def test_join_request_is_validated_and_routed(self):
+        sdk = make_dll(self.tmp.name)
+        routed = []
+
+        def router(lobby, request, *, event=None):
+            routed.append((lobby, request))
+
+        api = FakeApi(callbacks=[
+            (513, payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY))),
+            (333, payload(GameLobbyJoinRequested(m_steamIDLobby=4444, m_steamIDFriend=FRIEND))),
+        ])
+        api.data[(4444, 'r1xo')] = BUILD
+        api.data[(4444, 'connect')] = 'connect 1.2.3.4:28960'
+        marker = object()
+        service = self.service(api=api, sdk_dir=sdk, game_lobby=marker, join_router=router)
+        self.assertTrue(service.start())
+        self.assertTrue(service.wait_ready(2.0))
+        deadline = time.monotonic() + 2
+        while not routed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(routed), 1)
+        self.assertIs(routed[0][0], marker)
+        self.assertEqual((routed[0][1]['host'], routed[0][1]['port']), ('1.2.3.4', 28960))
+
+    def test_wrong_build_join_is_refused_without_routing(self):
+        sdk = make_dll(self.tmp.name)
+        routed = []
+        api = FakeApi(callbacks=[
+            (513, payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY))),
+            (333, payload(GameLobbyJoinRequested(m_steamIDLobby=4444, m_steamIDFriend=FRIEND))),
+        ])
+        api.data[(4444, 'r1xo')] = '0.1.0-dev.40'
+        api.data[(4444, 'connect')] = 'connect 1.2.3.4:28960'
+        service = self.service(api=api, sdk_dir=sdk, game_lobby=object(), join_router=lambda *a, **k: routed.append(a))
+        self.assertTrue(service.start())
+        self.assertTrue(service.wait_ready(2.0))
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            if any(name == 'steam_invite_refused' for name, _ in service.events):
+                break
+            time.sleep(0.01)
+        self.assertEqual(routed, [])
+        self.assertTrue(any(name == 'steam_invite_refused' for name, _ in service.events))
+
+    def test_command_queue_is_bounded_while_initializing(self):
+        sdk = make_dll(self.tmp.name)
+        service = self.service(api=FakeApi(init_delay=0.3), sdk_dir=sdk)
+        self.assertTrue(service.start())
+        accepted = [service.invite(FRIEND) for _ in range(40)]
+        self.assertEqual(accepted.count(True), 32)
+        self.assertEqual(accepted.count(False), 8)
+        self.assertTrue(service.wait_ready(2.0))
+
+    def test_initialization_timeout_gives_up(self):
+        sdk = make_dll(self.tmp.name)
+        service = self.service(api=FakeApi(init_delay=0.4), sdk_dir=sdk, startup_timeout=0.05)
+        self.assertTrue(service.start())
+        self.assertFalse(service.wait_ready(1.0))
+        self.assertEqual(service.state, 'unavailable')
+        self.assertIn('timed out', service.reason)
+
+
+if __name__ == '__main__':
+    unittest.main()

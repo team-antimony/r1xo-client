@@ -1,0 +1,133 @@
+import ctypes
+import json
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from local_auth import steam
+from local_auth.steam.loader import (CallbackMsg, GameLobbyJoinRequested, LobbyCreated, SteamApi,
+                                     SteamUnavailable, find_steam_api, pe_machine, validate_sdk_json,
+                                     write_steam_appid)
+
+FLAT_EXPORTS = [
+    'SteamAPI_Init', 'SteamAPI_Shutdown', 'SteamAPI_GetHSteamPipe',
+    'SteamAPI_ManualDispatch_Init', 'SteamAPI_ManualDispatch_RunFrame',
+    'SteamAPI_ManualDispatch_GetNextCallback', 'SteamAPI_ManualDispatch_FreeLastCallback',
+    'SteamAPI_SteamUser_v023', 'SteamAPI_SteamFriends_v018', 'SteamAPI_SteamMatchmaking_v009',
+    'SteamAPI_ISteamUser_GetSteamID', 'SteamAPI_ISteamFriends_GetPersonaName',
+    'SteamAPI_ISteamFriends_SetRichPresence', 'SteamAPI_ISteamFriends_ClearRichPresence',
+    'SteamAPI_ISteamMatchmaking_CreateLobby', 'SteamAPI_ISteamMatchmaking_LeaveLobby',
+    'SteamAPI_ISteamMatchmaking_SetLobbyData', 'SteamAPI_ISteamMatchmaking_GetLobbyData',
+    'SteamAPI_ISteamMatchmaking_InviteUserToLobby', 'SteamAPI_ISteamMatchmaking_GetLobbyOwner',
+    'SteamAPI_ISteamMatchmaking_GetNumLobbyMembers',
+    'SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex',
+]
+
+
+def write_pe(path, machine):
+    head = bytearray(0x46)
+    head[0:2] = b'MZ'
+    struct.pack_into('<I', head, 0x3C, 0x40)
+    head[0x40:0x44] = b'PE\0\0'
+    struct.pack_into('<H', head, 0x44, machine)
+    Path(path).write_bytes(bytes(head))
+
+
+class Export:
+    def __init__(self, result=None):
+        self.result = result
+        self.restype = None
+        self.argtypes = None
+
+    def __call__(self, *args):
+        return self.result
+
+
+class Library:
+    def __init__(self, names):
+        self.exports = {name: Export(1) for name in names}
+
+    def __getattr__(self, name):
+        if name in self.exports:
+            return self.exports[name]
+        raise AttributeError(name)
+
+
+class LoaderTests(unittest.TestCase):
+    def test_pe_machine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            x64 = Path(tmp) / 'x64.dll'
+            x86 = Path(tmp) / 'x86.dll'
+            write_pe(x64, 0x8664)
+            write_pe(x86, 0x14C)
+            self.assertEqual(pe_machine(x64), 0x8664)
+            self.assertEqual(pe_machine(x86), 0x14C)
+            self.assertIsNone(pe_machine(Path(tmp) / 'missing.dll'))
+            (Path(tmp) / 'text.dll').write_text('not a PE')
+            self.assertIsNone(pe_machine(Path(tmp) / 'text.dll'))
+
+    def test_find_steam_api_order_and_absent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / 'first'
+            second = Path(tmp) / 'second'
+            first.mkdir()
+            second.mkdir()
+            (first / 'steam_api64.dll').write_bytes(b'')
+            (second / 'steam_api64.dll').write_bytes(b'')
+            self.assertEqual(find_steam_api(str(first), extra_dirs=(str(second),), environ={}),
+                             str(first / 'steam_api64.dll'))
+            self.assertEqual(find_steam_api(None, extra_dirs=(str(second),), environ={}),
+                             str(second / 'steam_api64.dll'))
+            self.assertEqual(find_steam_api(str(first / 'steam_api64.dll'), environ={}),
+                             str(first / 'steam_api64.dll'))
+            self.assertIsNone(find_steam_api(None, environ={}))
+
+    def test_find_uses_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'steam_api64.dll').write_bytes(b'')
+            found = find_steam_api(None, environ={'STEAM_SDK_DIR': tmp})
+            self.assertEqual(found, str(Path(tmp) / 'steam_api64.dll'))
+
+    def test_bind_reports_missing_export(self):
+        names = [name for name in FLAT_EXPORTS if name != 'SteamAPI_ISteamFriends_GetPersonaName']
+        with self.assertRaises(SteamUnavailable) as caught:
+            SteamApi(Library(names))
+        self.assertIn('GetPersonaName', caught.exception.reason)
+
+    def test_bind_success_and_accessors(self):
+        api = SteamApi(Library(FLAT_EXPORTS))
+        self.assertEqual(api.steam_user(), 1)
+        self.assertEqual(api.steam_friends(), 1)
+        self.assertEqual(api.pipe(), 1)
+
+    def test_callback_structs_match_the_header_layout(self):
+        # steam_api_flat.h: HSteamUser(int), int, uint8*, int; LobbyCreated: EResult + pad + CSteamID;
+        # GameLobbyJoinRequested: two CSteamIDs.
+        self.assertEqual(CallbackMsg.m_hSteamUser.offset, 0)
+        self.assertEqual(CallbackMsg.m_iCallback.offset, 4)
+        self.assertEqual(CallbackMsg.m_cubParam.offset, 16)
+        self.assertEqual(ctypes.sizeof(CallbackMsg), 24)
+        self.assertEqual(LobbyCreated.m_ulSteamIDLobby.offset, 8)
+        self.assertEqual(GameLobbyJoinRequested.m_steamIDFriend.offset, 8)
+
+    def test_write_steam_appid_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, created = write_steam_appid(tmp, 480)
+            self.assertTrue(created)
+            self.assertEqual(path.read_text(encoding='ascii'), '480\n')
+            path2, created2 = write_steam_appid(tmp, 480)
+            self.assertFalse(created2)
+            self.assertEqual(path2, path)
+
+    def test_validate_sdk_json_reports_missing_exports(self):
+        document = {'functions': [{'name': name} for name in FLAT_EXPORTS if name != 'SteamAPI_Init']}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'steam_api.json'
+            path.write_text(json.dumps(document), encoding='utf-8')
+            self.assertEqual(validate_sdk_json(None, path), ['SteamAPI_Init'])
+        self.assertTrue(hasattr(steam, 'start_steam'))
+
+
+if __name__ == '__main__':
+    unittest.main()

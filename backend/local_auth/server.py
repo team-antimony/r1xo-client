@@ -197,6 +197,13 @@ class RotatingJsonlLog:
 
 def main():
     root = Path(__file__).resolve().parent.parent
+    steam_mode = (os.environ.get('R1MOD_STEAM') or 'auto').strip().lower()
+    if steam_mode in ('off', 'false', 'no'):
+        steam_mode = '0'
+    elif steam_mode in ('on', 'true', 'yes'):
+        steam_mode = '1'
+    elif steam_mode not in ('auto', '0', '1'):
+        steam_mode = 'auto'
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--player', required=True, help='The name the player is shown as')
     parser.add_argument('--account', default=os.environ.get('R1MOD_ACCOUNT') or None,
@@ -248,6 +255,13 @@ def main():
     parser.add_argument('--control-port', type=int, default=20812,
                         help='Loopback TCP port of the control channel the game client sends its joins and devmap '
                              'starts to (control.py; the client reads [r1-mod] backend_port); 0 disables it')
+    parser.add_argument('--steam', default=steam_mode, choices=('auto', '0', '1'),
+                        help='Optional Steam adapter (docs/STEAM.md): auto = on when steam_api64.dll and an app id '
+                             'are configured; 0 = off; 1 = try and log why it could not start (default: $R1MOD_STEAM)')
+    parser.add_argument('--steam-sdk-dir', default=os.environ.get('R1MOD_STEAM_SDK_DIR') or None,
+                        help='Folder holding steam_api64.dll (or the DLL itself); default: $STEAM_SDK_DIR')
+    parser.add_argument('--steam-app-id', default=os.environ.get('R1MOD_STEAM_APPID') or None,
+                        help='Licensed Steam app id; 480 = Spacewar, development only. Empty = adapter off')
     parser.add_argument('--master-port', type=int, default=0,
                         help='UDP port for a local server-list master (0 = off, the default; the client and '
                              'servers use the external master in r1xo.ini / -Master)')
@@ -286,7 +300,7 @@ def main():
         log_writer.write_line(row)
     ensure_certificate(args.certificate)
     server = make_server(player, port=args.port, certfile=str(args.certificate), event=event)
-    lobby = lobby_thread = stun = discovery = master = content = control = None
+    lobby = lobby_thread = stun = discovery = master = content = control = steam = None
     try:
         if args.content_port:
             from . import motd
@@ -346,6 +360,17 @@ def main():
                 except OSError as exc:
                     # the client falls back to startgame.trigger
                     event('control_unavailable', port=args.control_port, reason=str(exc))
+        if lobby is not None:
+            from .steam import start_steam
+            server_text = args.game_server.strip().lower()
+            connect_line = ('connect ' + args.game_server.strip()
+                            if server_text not in ('', 'auto', 'none') else '')
+            steam = start_steam(mode=args.steam, app_id=args.steam_app_id, sdk_dir=args.steam_sdk_dir,
+                                build=os.environ.get('R1MOD_VERSION') or '0.1.0',
+                                connect_line=connect_line, account_id=player.user_id, game_lobby=lobby,
+                                workdir=Path.cwd(), event=event)
+        elif args.steam != '0':
+            event('steam', message='steam: unavailable: this backend has no lobby')
         record = write_pid_record(root / 'state', args.port)
         event('listening', endpoint=f'127.0.0.1:{args.port}', player=player.name, pid_record=str(record))
         server.serve_forever()
@@ -366,6 +391,8 @@ def main():
             master.stop()
         if discovery is not None:
             discovery.stop()
+        if steam is not None:
+            steam.stop()
         if lobby is not None:
             if getattr(lobby, 'custom_games', None) is not None:
                 lobby.custom_games.close()

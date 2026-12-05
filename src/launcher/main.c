@@ -110,6 +110,13 @@ void write_default_ini(void)
         "backend_cmd=\r\n"
         "; 1 = start the bundled backend; 0 = use an external backend you run yourself\r\n"
         "backend_start=1\r\n"
+        "; Steam friends, presence, lobby and invites (docs/STEAM.md). auto = on when a 64-bit Steamworks\r\n"
+        "; SDK and steam_app_id are configured and Steam is usable; 0 = off; 1 = try and log why not\r\n"
+        "steam=auto\r\n"
+        "; folder holding steam_api64.dll (or the DLL path); empty = $STEAM_SDK_DIR, then this folder\r\n"
+        "steam_sdk_dir=\r\n"
+        "; the licensed Steam app id; 480 = Spacewar, development only; empty = the adapter stays off\r\n"
+        "steam_app_id=\r\n"
         "; server-list master (UDP host:port). The public master is default; 127.0.0.1:20810 starts a local\r\n"
         "; master inside the bundled backend. Servers use net_master= or start-server -Master.\r\n"
         "master=" R1_DEFAULT_MASTER "\r\n"
@@ -783,6 +790,83 @@ static void add_custom_game_args(char *cmd, size_t n)
         add_arg(cmd, n, "--game_atlas", value);
 }
 
+static int path_is_file(const char *path)
+{
+    return path && path[0] && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+/* dir (or a full steam_api64.dll path) -> out; 1 when out names an existing file */
+static int steam_dll_in(const char *dir, char *out, size_t n)
+{
+    size_t len;
+    if (!dir || !dir[0])
+        return 0;
+    len = strlen(dir);
+    if (len > 4 && !_stricmp(dir + len - 4, ".dll") && path_is_file(dir)) {
+        _snprintf(out, n, "%s", dir);
+        out[n - 1] = 0;
+        return 1;
+    }
+    if (dir[len - 1] == '\\' || dir[len - 1] == '/')
+        _snprintf(out, n, "%ssteam_api64.dll", dir);
+    else
+        _snprintf(out, n, "%s\\steam_api64.dll", dir);
+    out[n - 1] = 0;
+    return path_is_file(out);
+}
+
+/* Steam launches a game with SDL_GAMECONTROLLER_IGNORE_DEVICES* set so its own input layer owns the pads. A game
+ * Steam did not launch must not inherit them from a shell that has Steam's variables, or SDL hides physical
+ * controllers; clear them only when this process was not Steam-launched. */
+static void steam_restore_controller_env(void)
+{
+    const char *launch = getenv("SteamClientLaunch");
+    if ((launch && *launch && strcmp(launch, "0")) || getenv("SteamAppId") || getenv("SteamGameId") ||
+        getenv("SteamOverlayGameId"))
+        return;
+    SetEnvironmentVariableA("SDL_GAMECONTROLLER_IGNORE_DEVICES", NULL);
+    SetEnvironmentVariableA("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT", NULL);
+}
+
+/* r1xo.ini steam=: decide once, export it to the backend before it starts, and say one line. The backend does the
+ * actual SDK load (docs/STEAM.md); an unset steam_app_id keeps is off there even when steam=1. */
+static void steam_prepare(void)
+{
+    char mode[16] = "auto", sdk[1024] = "", app[32] = "", dll[MAX_PATH] = "";
+    int on;
+    cfg("steam", "auto", mode, sizeof mode);
+    cfg("steam_sdk_dir", "", sdk, sizeof sdk);
+    cfg("steam_app_id", "", app, sizeof app);
+    if (sdk[0])
+        cfgpath_resolve(g_dir, sdk, sizeof sdk);
+    steam_restore_controller_env();
+    SetEnvironmentVariableA("R1MOD_VERSION", R1_VERSION);
+    SetEnvironmentVariableA("R1MOD_STEAM_APPID", app[0] ? app : NULL);
+    if (!_stricmp(mode, "0") || !_stricmp(mode, "off") || !_stricmp(mode, "false")) {
+        SetEnvironmentVariableA("R1MOD_STEAM", "0");
+        say("steam: off (steam=%s)\n", mode);
+        return;
+    }
+    on = !_stricmp(mode, "1") || !_stricmp(mode, "on") || !_stricmp(mode, "true");
+    if (!on) {
+        if (!steam_dll_in(sdk, dll, sizeof dll) &&
+            !steam_dll_in(getenv("STEAM_SDK_DIR"), dll, sizeof dll))
+            steam_dll_in(g_dir, dll, sizeof dll);
+        on = path_is_file(dll);
+    }
+    SetEnvironmentVariableA("R1MOD_STEAM", on ? "1" : "0");
+    SetEnvironmentVariableA("R1MOD_STEAM_SDK_DIR", (on && dll[0]) ? dll : (sdk[0] ? sdk : NULL));
+    if (!on) {
+        say("steam: auto, no steam_api64.dll found; off\n");
+    } else if (!_stricmp(mode, "auto")) {
+        say("steam: auto, SDK %s; on%s\n", dll, app[0] ? "" : " (set steam_app_id)");
+    } else if (app[0]) {
+        say("steam: on (steam=1, app %s)\n", app);
+    } else {
+        say("steam: on (steam=1; set steam_app_id, the backend reports the rest)\n");
+    }
+}
+
 /* auth_port / lobby_port: what the 3.19 client dials (8443 / 3075); cmd_key names the r1xo.ini command line,
  * cmd_default is used when it is not set. Returns 1 when r1-mod's backend is up, 0 when it could not be started,
  * -1 when something else holds its port (the launch must stop). */
@@ -795,6 +879,7 @@ static int backend_start(const char *name, unsigned short auth_port, unsigned sh
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE out, in;
     int i, have_dir, state;
+    steam_prepare();
     /* backend_start=0: someone else runs the backend (by hand, or natively on Linux next to Wine / Proton, where
      * the port's owner is not a Windows process at all), so whatever answers is left alone */
     if (!r1cfg_int(g_ini, "backend_start", 1)) {

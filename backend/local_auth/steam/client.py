@@ -1,0 +1,325 @@
+"""The Steam worker: one thread, a bounded command queue, manual dispatch.
+
+Nothing on the lobby/control/game threads calls Steam. ``start()`` spawns the
+worker and returns; ``wait_ready`` (tests, tooling) observes initialization.
+The worker loads ``steam_api64.dll``, calls ``SteamAPI_Init``, pumps
+``SteamAPI_ManualDispatch_RunFrame`` and drains callbacks. A join intent is
+validated and handed to ``control.run_join`` on its own thread.
+"""
+import queue
+import threading
+import time
+from pathlib import Path
+
+from .invites import InviteError, read_join_request, route_join
+from .loader import (GAME_LOBBY_JOIN_REQUESTED_CALLBACK, LOBBY_CREATED_CALLBACK, GameLobbyJoinRequested,
+                     SteamApi, SteamUnavailable, find_steam_api, write_steam_appid)
+from .lobby import BUILD_KEY, CONNECT_KEY, LobbySession, decode
+from .presence import Presence
+
+QUEUE_DEPTH = 32
+FRAME_SECONDS = 0.01
+CALLBACKS_PER_FRAME = 32
+DEV_APP_ID = 480
+STARTUP_TIMEOUT = 15.0
+
+
+def parse_mode(value):
+    """'auto' | 'on' | 'off' from the config/env spelling."""
+    text = str(value or 'auto').strip().lower()
+    if text in ('0', 'off', 'false', 'no', 'disabled'):
+        return 'off'
+    if text in ('1', 'on', 'true', 'yes', 'enabled'):
+        return 'on'
+    return 'auto'
+
+
+class SteamService:
+    def __init__(self, *, mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='',
+                 connect_line='', account_id=None, game_lobby=None, workdir=None,
+                 api_factory=None, join_router=None, event=None,
+                 startup_timeout=STARTUP_TIMEOUT, frame_seconds=FRAME_SECONDS):
+        self.mode = parse_mode(mode)
+        self.app_id = app_id
+        self.sdk_dir = sdk_dir
+        self.extra_dirs = tuple(extra_dirs or ())
+        self.build = str(build or 'unknown')
+        self.connect_line = connect_line
+        self.account_id = account_id
+        self.game_lobby = game_lobby
+        self.workdir = workdir
+        self.api_factory = api_factory or (lambda path: SteamApi.load(path))
+        self.join_router = join_router or route_join
+        self.event = event or (lambda *args, **kwargs: None)
+        self.startup_timeout = float(startup_timeout)
+        self.frame_seconds = float(frame_seconds)
+
+        self.state = 'off'
+        self.reason = 'not started'
+        self.ready = threading.Event()
+        self.identity = None
+        self.lobby = None
+        self._api = None
+        self._presence = Presence()
+        self._thread = None
+        self._watchdog = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._commands = queue.Queue(maxsize=QUEUE_DEPTH)
+        self._appid_path = None
+        self._appid_created = False
+        self._dropped = 0
+        self._presence_dirty = False
+
+    # -- public surface ----------------------------------------------------
+    def start(self):
+        """Spawn the worker. -> False only when the configuration is off."""
+        if self.mode == 'off':
+            # the launcher already wrote its one steam: line; off stays exactly like today
+            self.state = 'off'
+            self.reason = 'steam=0'
+            self.ready.set()
+            return False
+        self.state = 'starting'
+        self.reason = 'starting'
+        self._thread = threading.Thread(target=self._run, name='steam', daemon=True)
+        self._watchdog = threading.Thread(target=self._deadline, name='steam-deadline', daemon=True)
+        self._thread.start()
+        self._watchdog.start()
+        return True
+
+    def wait_ready(self, timeout=None):
+        """Block until initialization succeeded/failed; -> state == 'ready'."""
+        self.ready.wait(self.startup_timeout if timeout is None else timeout)
+        return self.state == 'ready'
+
+    def invite(self, friend_id):
+        """Queue InviteUserToLobby on the worker; -> False when off/full."""
+        return self._enqueue(('invite', friend_id))
+
+    def set_connect(self, line):
+        """Queue a join-line change (presence + lobby data); -> False when off/full."""
+        return self._enqueue(('connect', line))
+
+    def stop(self, timeout=5.0):
+        self._stop.set()
+        self._enqueue(('stop',))
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout)
+        return not (thread is not None and thread.is_alive())
+
+    def status(self):
+        with self._lock:
+            return {
+                'mode': self.mode,
+                'state': self.state,
+                'reason': self.reason,
+                'app_id': self.app_id,
+                'identity': dict(self.identity) if self.identity else None,
+                'lobby': str(self.lobby.lobby_id) if self.lobby and self.lobby.lobby_id else None,
+                'connect': self._current_connect(),
+                'dropped': self._dropped,
+            }
+
+    def _current_connect(self):
+        line = self.connect_line() if callable(self.connect_line) else self.connect_line
+        return str(line or '')
+
+    # -- worker ------------------------------------------------------------
+    def _log(self, text):
+        self.event('steam', message=text)
+
+    def _fail(self, reason):
+        with self._lock:
+            if self.state == 'unavailable':
+                return
+            self.state = 'unavailable'
+            self.reason = str(reason)
+        self._log('steam: unavailable: %s' % reason)
+        self.ready.set()
+
+    def _deadline(self):
+        if self.ready.wait(self.startup_timeout):
+            return
+        with self._lock:
+            if self.state != 'starting':
+                return
+        self._fail('initialization timed out after %.0f s' % self.startup_timeout)
+
+    def _run(self):
+        api = None
+        try:
+            if not self.app_id:
+                raise SteamUnavailable('no app id configured (set steam_app_id in r1xo.ini)')
+            try:
+                app_id = int(str(self.app_id).strip())
+            except (TypeError, ValueError):
+                raise SteamUnavailable('steam app id is not a number')
+            path = find_steam_api(self.sdk_dir, extra_dirs=self.extra_dirs)
+            if not path:
+                raise SteamUnavailable('steam_api64.dll not found (set steam_sdk_dir in r1xo.ini)')
+            api = self.api_factory(path)
+            self._api = api
+            if app_id == DEV_APP_ID:
+                self._log('steam: app id 480 (Spacewar, development only)')
+            if self.workdir:
+                self._appid_path, self._appid_created = write_steam_appid(self.workdir, app_id)
+            api.init()
+            self.identity = {
+                'steam_id': str(api.steam_id),
+                'persona': api.persona,
+                'account_id': str(self.account_id) if self.account_id is not None else None,
+            }
+            api.manual_dispatch_init()
+            self._presence.set(BUILD_KEY, self.build)
+            self._presence.set(CONNECT_KEY, self._current_connect())
+            self.lobby = LobbySession(api, build=self.build, connect=self._current_connect())
+            self.lobby.create()
+            self._presence.apply(api)
+            with self._lock:
+                if self.state == 'unavailable':
+                    self._shutdown(api)
+                    return
+                self.state = 'ready'
+                self.reason = 'ready'
+            self.ready.set()
+            self._log('steam: %s (%s) app %d' % (api.persona or 'player', api.steam_id, app_id))
+            self.event('steam_identity', steam_id=str(api.steam_id), persona=api.persona,
+                       account_id=self.identity['account_id'])
+            self._loop(api)
+        except SteamUnavailable as exc:
+            self._fail(exc.reason)
+            self._shutdown(api)
+            return
+        except Exception as exc:                       # a broken SDK call must not kill the backend
+            self._fail('steam error: %r' % exc)
+            self._shutdown(api)
+            return
+        self._shutdown(api)
+
+    def _loop(self, api):
+        while not self._stop.is_set():
+            self._drain_commands(api)
+            try:
+                api.run_frame()
+            except Exception as exc:
+                self._fail('manual dispatch failed: %r' % exc)
+                return
+            for _ in range(CALLBACKS_PER_FRAME):
+                try:
+                    message = api.next_callback()
+                except Exception as exc:
+                    self._fail('callback pump failed: %r' % exc)
+                    return
+                if message is None:
+                    break
+                self._callback(api, message[0], message[1])
+                if self._stop.is_set():
+                    break
+            if self._presence_dirty:
+                self._presence_dirty = False
+                self._presence.apply(api)
+            self._stop.wait(self.frame_seconds)
+
+    def _callback(self, api, callback_id, payload):
+        if callback_id == LOBBY_CREATED_CALLBACK and self.lobby is not None:
+            if self.lobby.on_created(payload):
+                self.event('steam_lobby', lobby=str(self.lobby.lobby_id), build=self.build)
+                self._presence_dirty = True
+            else:
+                self._fail(self.lobby.error or 'lobby creation failed')
+        elif callback_id == GAME_LOBBY_JOIN_REQUESTED_CALLBACK:
+            requested = decode(GameLobbyJoinRequested, payload)
+            if requested is None:
+                self.event('steam_invite_refused', reason='short GameLobbyJoinRequested_t')
+                return
+            self._join_requested(api, int(requested.m_steamIDLobby), int(requested.m_steamIDFriend))
+
+    def _join_requested(self, api, lobby_id, friend_id):
+        try:
+            request = read_join_request(api, lobby_id, build=self.build, friend_id=friend_id,
+                                        our_lobby_id=self.lobby.lobby_id if self.lobby else 0)
+        except InviteError as exc:
+            self.event('steam_invite_refused', lobby=str(lobby_id), friend=str(friend_id),
+                       reason=str(exc))
+            return
+        self.event('steam_invite', lobby=str(lobby_id), friend=str(friend_id),
+                   target='%s:%d' % (request['host'], request['port']))
+        if self.game_lobby is None:
+            self.event('steam_invite_refused', reason='no lobby in this backend')
+            return
+        self.join_router(self.game_lobby, request, event=self.event)
+
+    def _drain_commands(self, api):
+        for _ in range(QUEUE_DEPTH):
+            try:
+                command = self._commands.get_nowait()
+            except queue.Empty:
+                return
+            kind = command[0]
+            if kind == 'invite' and self.lobby is not None:
+                try:
+                    ok = self.lobby.invite(command[1])
+                except SteamUnavailable as exc:
+                    ok = False
+                    self.event('steam_invite_sent', ok=False, reason=str(exc))
+                else:
+                    self.event('steam_invite_sent', ok=bool(ok), friend=str(command[1]))
+            elif kind == 'connect':
+                line = str(command[1] or '')
+                self._presence.set(CONNECT_KEY, line)
+                self._presence_dirty = True
+                if self.lobby is not None:
+                    self.lobby.set_connect(line)
+            elif kind == 'stop':
+                self._stop.set()
+                return
+
+    def _enqueue(self, command):
+        if self.state in ('off', 'unavailable', 'stopped'):
+            self._dropped += 1
+            return False
+        try:
+            self._commands.put_nowait(command)
+            return True
+        except queue.Full:
+            self._dropped += 1
+            self.event('steam_command_dropped', kind=command[0], dropped=self._dropped)
+            return False
+
+    def _shutdown(self, api):
+        if api is not None:
+            try:
+                self._presence.clear(api)
+            except Exception:
+                pass
+            if self.lobby is not None:
+                try:
+                    self.lobby.leave()
+                except Exception:
+                    pass
+            try:
+                api.shutdown()
+            except Exception:
+                pass
+        if self._appid_created and self._appid_path:
+            try:
+                Path(self._appid_path).unlink()
+            except OSError:
+                pass
+        with self._lock:
+            if self.state != 'unavailable':
+                self.state = 'stopped'
+                self.reason = 'stopped'
+        self.ready.set()
+
+
+def start_steam(*, mode='auto', app_id=None, sdk_dir=None, build='', connect_line='', account_id=None,
+                game_lobby=None, workdir=None, event=None):
+    """Construct and start the adapter; returns the service (inspectable, never blocking)."""
+    service = SteamService(mode=mode, app_id=app_id, sdk_dir=sdk_dir, build=build,
+                           connect_line=connect_line, account_id=account_id, game_lobby=game_lobby,
+                           workdir=workdir, event=event)
+    service.start()
+    return service

@@ -938,6 +938,28 @@ Discord SDK is used.
   restarts and clears the status on `cx_discord 0`.
 - A wrong ID is answered with `{"code":4000,"message":"Invalid Client ID"}`, which `cx_discord` shows.
 
+### 3.19: Steam friends, presence and invites (`steam=auto`)
+
+The backend can attach the local account to Steam for a SteamID64/persona, rich presence, one
+friends-only lobby and validated invite-to-join. It is optional and lives entirely in
+`backend\local_auth\steam\` on one 64-bit worker thread; `r1xo.dll` and the game never load a Valve
+library, and LAN/relay invites and direct connect are unchanged. See [STEAM.md](STEAM.md) for the
+design and limits.
+
+- `r1xo.ini`: `steam=auto|0|1` (default `auto`), `steam_sdk_dir=` (folder with `steam_api64.dll`,
+  or the DLL path), `steam_app_id=` (the licensed app id; `480` is Spacewar, development only).
+  No app id means the adapter stays off; an absent SDK or a Steam client that is not running only
+  produces a log line.
+- The launcher decides once before starting the backend, exports `R1MOD_STEAM`,
+  `R1MOD_STEAM_APPID`, `R1MOD_STEAM_SDK_DIR` and `R1MOD_VERSION`, and logs one `steam:` line.
+- Presence: `r1xo` = the build string, `connect` = `connect <host>:<port>` when a concrete
+  `game_server` is configured; both are change-only and cleared on exit.
+- Invites: the lobby data carries the build and join line. `GameLobbyJoinRequested` is accepted
+  only from this player's own lobby or its owner, only for this build, and only after the join line
+  passes a strict `connect host[:port] [password]` check. It then enters the normal
+  control/`run_join` path, so the match key and StartGame push are the same as a menu join.
+- Steam cannot launch r1xo from an invite under app 480; the friend must already be running it.
+
 ## Notes
 
 - Commands need a node in both lists: `0x2E0111C` (walked by the executor `0x58D910`) and `0x2E01224`

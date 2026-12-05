@@ -1,0 +1,143 @@
+# Steam friends, presence and invites
+
+r1xo can optionally attach the local account backend to Steam for identity, rich presence, a
+friends-only lobby and invite-to-join. Steam is an adapter, never a dependency: with `steam=0`,
+with no Steamworks SDK, or with Steam not running, the client and backend behave exactly as they
+do without this feature.
+
+The tracker is `ROADMAP.md` §3.7; the decision record and alternatives are in
+`work/steam-friends-integration.md` (untracked).
+
+## Process boundary
+
+```text
+r1xo.exe (launcher)               backend/local_auth (64-bit Python)          game
+  reads r1xo.ini steam=             steam/ worker thread                      r1xo.dll
+  discovers steam_api64.dll  --->   load -> SteamAPI_Init                     (no Steam code)
+  exports R1MOD_STEAM* env          presence + lobby + manual dispatch pump
+  one log line                      validated invite -> control.run_join ---> existing StartGame push
+```
+
+- The Steam adapter lives in the bundled backend, not in `r1xo.dll` and not in the game. The game
+  keeps its Demonware loopback path and never loads a Valve library.
+- The backend's Python is 64-bit (`python.exe` is PE32+), so the adapter loads `steam_api64.dll`
+  through the official Steamworks C flat API (`ctypes.WinDLL`). It never loads the game's 32-bit
+  `steam_api.dll`, and it does not copy the x64 vtable shim from mw2-recompiled.
+- One worker thread owns the Steam API. It initialises, pumps
+  `SteamAPI_ManualDispatch_RunFrame`, handles callbacks and drains a bounded command queue. The
+  lobby/control/game threads only enqueue work; they never call into Steam.
+- Callback payloads are decoded from `CallbackMsg_t` with fixed `ctypes.Structure` layouts and
+  checked against `sizeof` before use. The ABI subset follows `steam_api_flat.h` and
+  `steam_api.json` from the installed SDK; `loader.validate_sdk_json()` can compare the resolved
+  export names against a user-supplied `steam_api.json` (no Valve file is committed).
+
+## Locating the SDK
+
+Search order (first hit wins):
+
+1. `steam_sdk_dir` in `r1xo.ini` (a directory or a full `steam_api64.dll` path), exported by the
+   launcher as `R1MOD_STEAM_SDK_DIR`.
+2. `$STEAM_SDK_DIR`.
+3. The launcher's own folder (`r1xo.exe` next to the DLL is a convenient dev layout).
+
+A file whose PE machine is not x86-64 is refused (`0x14c` is reported as a 32-bit DLL). Nothing is
+copied into the repository. `steam_api*.dll`, `steam_appid.txt` and Steam logs are ignored by git.
+
+## App id
+
+`SteamAPI_Init` only succeeds for a licensed/configured app id. r1xo uses:
+
+- `steam_app_id` in `r1xo.ini`, exported as `R1MOD_STEAM_APPID`; or
+- the backend's `--steam-app-id`.
+
+There is no implicit app id. An unset app id leaves the adapter off with one log line, even when
+`steam=1`. `480` (Spacewar) is accepted only when it is written explicitly in the configuration and
+is logged as development-only: app 480 is shared by every Steam account, so lobby membership is
+not authentication and Steam cannot launch r1xo from an invite (it would start Spacewar; the friend
+must already be running r1xo).
+
+The backend writes a generated `steam_appid.txt` in its working directory for the duration of the
+process, because that is the documented development mechanism. It is removed on shutdown if the
+backend created it. It is never committed or shipped. The adapter does not set `SteamAppId` /
+`SteamGameId` environment variables and does not call `SteamAPI_RestartAppIfNecessary` (which would
+relaunch through `steam://run/<AppID>`).
+
+## Identity
+
+After `SteamAPI_Init` the adapter reads the SteamID64 and persona name. They are exposed read-only
+through the backend status/event log and mapped in memory to the canonical local account
+(`profiles.sqlite` `profiles.user_id`, the game's xuid). The mapping never rewrites `profiles`
+rows: SteamID64 is an optional external link, not a replacement for the local id.
+
+## Presence
+
+Rich presence is set with change-only updates (the Discord component follows the same rule):
+
+- `r1xo` = build string (`R1MOD_VERSION`, e.g. `0.1.0-dev.39`) so app-480 users without this key
+  are not treated as r1xo players.
+- `connect` = the validated join line (`connect <host>:<port>`), only when a concrete game server
+  address is configured. With `game_server=auto` (an on-demand local server) there is no stable
+  advertised address and the key is absent; the invite then carries only the lobby and the host
+  must share a reachable address.
+- Both keys are cleared on shutdown.
+
+## Lobby and invites
+
+At startup the worker creates one friends-only lobby (`k_ELobbyTypeFriendsOnly`, 18 members) and
+publishes `r1xo` = build and `connect` = join line. `InviteUserToLobby` is available through the
+worker queue for a future UI; `GameLobbyJoinRequested` is handled on the worker.
+
+Validation before any join is attempted:
+
+1. The lobby's `r1xo` data must equal this build; a missing or different value is refused.
+2. The lobby must be this player's own lobby, or the inviting friend must be the lobby owner.
+3. The `connect` value is parsed strictly: `connect <host>[:<port>] [password]`, where the host is
+   1-253 characters of `A-Z a-z 0-9 . - _`, the port is 1-65535, and the optional password is at
+   most 63 characters of a conservative set that excludes whitespace, `;"'\\`$()<>|&^` and all
+   control characters. Anything else, including extra tokens, is refused without echoing the
+   value.
+4. A refused invite is logged once with the reason and never reaches the game.
+
+An accepted invite becomes a normal backend join: `control.run_join()` fetches the match key and
+pushes the StartGame over the client's existing lobby connection. LAN/relay invites and direct
+connect are unchanged.
+
+## Configuration
+
+```ini
+[r1xo]
+; auto = on when a 64-bit Steamworks SDK and an app id are configured and Steam is usable;
+; 0 = off (Steam never loads); 1 = try, and log why it could not start.
+steam=auto
+; folder holding steam_api64.dll (or a full path to the DLL); empty = $STEAM_SDK_DIR, then the
+; launcher folder
+steam_sdk_dir=
+; the licensed app id; 480 = Spacewar, development only. Empty = adapter off.
+steam_app_id=
+```
+
+The launcher decides once, before spawning the backend, exports `R1MOD_STEAM` (`0`/`1`),
+`R1MOD_STEAM_APPID` and `R1MOD_STEAM_SDK_DIR` when set, and writes one line:
+
+```text
+steam: off (steam=0)
+steam: auto, no steam_api64.dll found; off
+steam: on (SDK C:\...\steamworks\sdk, app 480 (development))
+steam: on (steam=1; the backend reports if Steam is unavailable)
+```
+
+## Limits
+
+- App 480 is shared; a lobby is not a trust boundary. The adapter only acts on joins from its own
+  lobby or from the lobby's owner and revalidates the join line.
+- Steam cannot start r1xo from an invite under an app id that is not r1xo's own. A production
+  AppID is a partner/user decision.
+- `ISteamNetworkingMessages` (Steam P2P transport) and the in-game overlay are out of scope: the
+  invite carries the existing `host:port` line over the normal netcode.
+- Second Steam instances on one machine, Flatpak/snap namespaces and host migration are not
+  handled by this adapter.
+- `ValvePython/steam` (MIT) was evaluated as option B: it is a CM/protobuf client for friends,
+  presence and messaging, but it needs account credentials and Steam Guard, opens a second CM
+  session that can conflict with the running Steam client, and exposes neither Steamworks lobbies
+  nor P2P transport. It is not a dependency and is not implemented; the Steamworks flat API
+  (option A) covers every requirement here.
