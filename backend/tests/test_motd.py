@@ -43,9 +43,9 @@ class MotdTests(unittest.TestCase):
 
     def test_broadcast_names_the_release(self):
         from local_auth.motd import broadcast_text, debug_broadcast
-        expected = ('r1xo 0.2.0 PUBLIC BETA 2 - work in progress: expect bugs, crashes and resets. '
+        expected = ('r1xo 0.3.0 PUBLIC BETA 3 - work in progress: expect bugs, crashes and resets. '
                     'Please report any problems. | '
-                    'r1xo 0.2.0 公开测试版 Beta 2 - 开发测试中：可能出现错误、崩溃或数据重置，如有问题请及时反馈。')
+                    'r1xo 0.3.0 公开测试版 Beta 3 - 开发测试中：可能出现错误、崩溃或数据重置，如有问题请及时反馈。')
         self.assertEqual(broadcast_text(), expected)
         data = debug_broadcast(now=1800000000)
         self.assertTrue(data.startswith(b'<MSG P=1,T=1800003600 />'))
@@ -107,9 +107,9 @@ class WebNoticeTests(unittest.TestCase):
             self.assertIn(text_, page)
         self.assertIn('imagePath', web)
         # versions on the page come from the data, not from the template
-        self.assertIn('"title": "r1xo 0.2.0 — beta 2"', page)
-        self.assertIn('"Release", "r1xo 0.2.0 (beta 2)"', page)
-        self.assertIn('"channel": "Beta 2"', page)
+        self.assertIn('"title": "r1xo 0.3.0 — beta 3"', page)
+        self.assertIn('"Release", "r1xo 0.3.0 (beta 3)"', page)
+        self.assertIn('"channel": "Beta 3"', page)
         self.assertIn('"game": "3.19.26.22"', page)
         self.assertNotIn('{release}', page)
         self.assertNotIn('Welcome to r1-mod', page)

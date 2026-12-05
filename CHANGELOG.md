@@ -7,7 +7,9 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
-## 0.1.0 - 2026-12-05
+## 0.3.0 - 2026-12-05
+
+- Unified release with `r1xo-server` 0.3.0; supersedes the `v0.2.0` version-alignment tag.
 
 - Optional Steam adapter (`steam=auto` in `r1xo.ini`): when a 64-bit Steamworks SDK and an app id
   are configured, the backend reads SteamID64/persona (mapped read-only to the local profile id),
@@ -28,7 +30,20 @@ previous scheme.
   and routed through `match_join()`. `discord_invite=0` turns it off.
   (`src/client/component/discord.c`, `match.c`, `docs/CLIENT.md`)
 
-- First unified `r1xo-client` / `r1xo-server` release, published as **v0.1.0 (beta 1)**; both
+- The website moved to the distribution repository `team-antimony/r1xo` and is deployed from there
+  to Cloudflare Pages (`r1xo.imaginary.network`); `site/` no longer exists in this repository.
+
+- Builds now carry a release / beta / dev channel (`R1_BUILD_CHANNEL`, `r1xo_channel` in Steam rich
+  presence and lobby data) while the connect `r1_version` and `r1_compat` stay unchanged.
+
+- The red broadcast notice names the release (`r1xo 0.3.0 PUBLIC BETA 3`, bilingual) instead of the
+  generic public-testing-branch text; release and channel come from `version.h`/`CHANNEL`, and
+  `debug_broadcast(text=...)` is the seam for a future remote-updatable notice.
+  (`backend/local_auth/motd.py`)
+
+## 0.1.0 - 2026-12-05
+
+- First unified `r1xo-client` / `r1xo-server` version, tagged **v0.1.0 (beta 1)**; both
   repositories carry the same `v0.1.0` tag.
 
 - Launcher: the window keeps one fixed width in both themes, so the anon skin now draws its avatar and
