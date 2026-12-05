@@ -7,6 +7,13 @@ base version. The dated `YYYY.MM.DD` sections below are history from the previou
 
 ## Unreleased
 
+- Lobby: changing the map (or mode) in the room after pressing Ready now moves the room's owned server to
+  the new one before its StartGame. The search had already loaded the old map while the client starts
+  loading the room's current map, so Ready on `mp_killhouse_sh` followed by `mp_raid` loaded raid on the
+  client and killhouse on the server. The start now re-prepares the on-demand or owned server and leaves a
+  `map` command out when it already runs it; a Zombies server and a devmap room keep their own map as
+  before. (`backend/local_auth/lobby.py`, `backend/tests/test_matchmaking319.py`)
+
 - Inventory: the `SCALEFORM_MEMORY_EXCEEDED` crash ("Scaleform memory segments exceeded") that could end
   the session while browsing gear such as gloves. The enlarged zone reservation (default 512 MB) moved the
   frontend arena, but Scaleform's custom SysAlloc still bounded every allocation to the stock 256 MB pool
