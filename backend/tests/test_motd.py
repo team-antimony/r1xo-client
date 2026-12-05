@@ -41,6 +41,19 @@ class MotdTests(unittest.TestCase):
         data = build_motd(['x' * 600] * 10, now=1)
         self.assertLessEqual(len(base64.b64decode(parse_ini(data)['notice0']['message'])), 2048)
 
+    def test_broadcast_names_the_release(self):
+        from local_auth.motd import broadcast_text, debug_broadcast
+        expected = ('r1xo 0.2.0 PUBLIC BETA 2 - work in progress: expect bugs, crashes and resets. '
+                    'Please report any problems. | '
+                    'r1xo 0.2.0 公开测试版 Beta 2 - 开发测试中：可能出现错误、崩溃或数据重置，如有问题请及时反馈。')
+        self.assertEqual(broadcast_text(), expected)
+        data = debug_broadcast(now=1800000000)
+        self.assertTrue(data.startswith(b'<MSG P=1,T=1800003600 />'))
+        self.assertTrue(data.endswith(expected.encode('utf-8') + b'\n'))
+        self.assertLessEqual(len(data), 2047)
+        remote = debug_broadcast(now=1800000000, text='remote notice')
+        self.assertTrue(remote.endswith(b'remote notice\n'))
+
     def test_debug_lines_show_build_client_and_server(self):
         info = {'hostname': 'r1 & <test>', 'mapname': 'mp_crash', 'clients': '3', 'sv_maxclients': '18'}
         data = debug_motd(player=PLAYER, client_version=220, game_server=('127.0.0.1', 28960), now=1800000000,
