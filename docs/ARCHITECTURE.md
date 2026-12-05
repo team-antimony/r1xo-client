@@ -1,18 +1,18 @@
-# r1-mod architecture
+# r1xo architecture
 
-How the parts fit, for someone extending the mod. For the command and hook reference see
+How the parts fit, for someone extending r1xo. For the command and hook reference see
 [CLIENT.md](CLIENT.md); for build and run see the [README](../README.md).
 
 ## The parts
 
 ```
 r1xo.exe  (launcher)   starts the backend, installs the guard DLLs, launches the game
-r1xo.dll  (client mod)  runs inside the 3.19 client (and still detects a legacy QA build): console, UI, rooms, joining
+r1xo.dll  (mod)         runs inside the retail client: console, UI, rooms, joining
 backend/    (local Demonware)  auth, lobby, store, rewards, friends, matchmaking, publisher files, server list master
 r1xo-server (separate repo)  the native dedicated server a match runs on (codoMP_319.exe)
 ```
 
-The 3.19 client normally talks to Tencent's Demonware services. Those are gone, so `backend/` stands in for them
+The retail client normally talks to Tencent's Demonware services. Those are gone, so `backend/` stands in for them
 on loopback: the launcher points the game's Demonware endpoints at `127.0.0.1`, the backend answers auth and the
 lobby, and a match is played on a `codoMP_319` from r1xo-server, on this PC or another one. r1xo ships none of the
 game's own files — you supply a clean 3.19.26.22 install (see the README).
@@ -21,7 +21,7 @@ game's own files — you supply a clean 3.19.26.22 install (see the README).
 
 1. The launcher writes `r1xo.ini`, points the game's Demonware config at the local backend, starts the backend,
    installs the `version.dll` proxy (which loads `r1xo.dll` in-process before the packer's entry point runs)
-   and launches the client.
+   and launches the retail client.
 2. `r1xo.dll` applies the offline profile (playerdata, unlock, stats overlay), skips onboarding, and draws the
    console and server browser.
 3. `cx_match` / `cx_room` / `cx_start` drive the lobby's own StartGame path. The backend starts (or reuses) a
@@ -57,5 +57,5 @@ sends packets, `tools/dev` holds the test loops (including `run_native.ps1`, whi
 ## What is game-derived and stays out
 
 Nothing from the game is in the repo: no executables, fastfiles, zones, Scaleform movies or decompiled AS3, and no
-QA-derived tables — `data/` is regenerated from your own running client (see `data/README.md`). Unpacking the game
+game-derived tables — `data/` is regenerated from your own running client (see `data/README.md`). Unpacking the game
 and anything that reads a key from, or patches, the game binary are left to the user and are not covered here.
