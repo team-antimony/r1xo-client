@@ -3420,6 +3420,30 @@
     const movieParam = params.get("movie");
     const symbolParam = params.get("symbol");
     const layoutParam = params.get("layout");
+    const screenParam = params.get("screen");
+    const themeParam = params.get("theme");
+    if (themeParam) {
+      let theme = null;
+      if (themeParam.trim().startsWith("{")) {
+        try { theme = JSON.parse(themeParam); } catch (_) {}
+      } else {
+        try {
+          const res = await fetch("/api/theme?name=" + encodeURIComponent(themeParam));
+          if (res.ok) {
+            const data = await res.json();
+            theme = data.values || data;
+          }
+        } catch (_) {}
+      }
+      if (theme) {
+        for (const key of Object.keys(theme || {})) {
+          if (Object.prototype.hasOwnProperty.call(cfg, key) && key !== "scene") {
+            cfg[key] = theme[key];
+          }
+        }
+        if (cfg.fontExpr) cfg.fontCss = fontExprToCss(cfg.fontExpr);
+      }
+    }
     if (movieParam) {
       document.getElementById("movie-select").value = movieParam;
       await loadInfo();
@@ -3430,7 +3454,9 @@
       document.getElementById("variant-select").value = params.get("variant");
     }
     if (symbolParam) cfg.sceneSymbol = symbolParam;
-    if (layoutParam) {
+    if (screenParam && screenParam !== "scene") {
+      setScreen(screenParam);
+    } else if (layoutParam) {
       cfg.screen = "scene";
       document.getElementById("screen-select").value = "scene";
       await loadProjectByName(layoutParam);

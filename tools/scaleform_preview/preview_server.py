@@ -26,6 +26,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 STATIC_DIR = os.path.join(HERE, "static")
 SESSIONS_DIR = os.path.join(HERE, "sessions")
+THEMES_DIR = os.path.join(HERE, "themes")
+_THEME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
@@ -1066,6 +1068,43 @@ class SessionInstance:
         }
 
 
+def read_theme(name):
+    """Load one themes/<name>.json preset, or None."""
+    if not _THEME_NAME_RE.match(name or ""):
+        return None
+    path = os.path.join(THEMES_DIR, name + ".json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data.get("values"), dict):
+        return None
+    data.setdefault("name", name)
+    return data
+
+
+def list_themes():
+    rows = []
+    if not os.path.isdir(THEMES_DIR):
+        return rows
+    for fn in sorted(os.listdir(THEMES_DIR)):
+        if not fn.endswith(".json"):
+            continue
+        name = fn[:-5]
+        data = read_theme(name)
+        if data:
+            rows.append({
+                "name": data.get("name", name),
+                "title": data.get("title", ""),
+                "keys": len(data.get("values") or {}),
+                "notes": data.get("notes", ""),
+            })
+    return rows
+
+
 def make_handler(state):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -1201,6 +1240,16 @@ def make_handler(state):
                     })
                 return self._send_json({"movie": movie, "variant": variant, "total": len(out),
                                         "symbols": out[:600]})
+
+            if path == "/api/themes":
+                return self._send_json({"themes": list_themes()})
+
+            if path == "/api/theme":
+                name = qs.get("name", [""])[0]
+                theme = read_theme(name)
+                if not theme:
+                    return self._send_json({"error": f"theme not found: {name}"}, 404)
+                return self._send_json(theme)
 
             if path == "/api/layouts":
                 names = []

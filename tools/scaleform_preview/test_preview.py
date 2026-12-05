@@ -589,6 +589,21 @@ class TestPreviewHttpServer(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(ended["ok"])
 
+    def test_api_themes(self) -> None:
+        status, _, data = self._get("/api/themes")
+        self.assertEqual(status, 200)
+        names = [row["name"] for row in json.loads(data)["themes"]]
+        self.assertIn("mw2019", names)
+        status, _, data = self._get("/api/theme?name=mw2019")
+        theme = json.loads(data)
+        self.assertEqual(theme["values"]["bladeX"], 86)
+        self.assertEqual(theme["values"]["rowH"], 72)
+        self.assertEqual(theme["values"]["rowGap"], 14)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._get("/api/theme?name=../outside")
+        self.assertEqual(ctx.exception.code, 404)
+        ctx.exception.close()
+
     def test_mcp_measure_live(self) -> None:
         if "codoingame" not in self.state.movies:
             self.skipTest("codoingame.gfx not loaded")

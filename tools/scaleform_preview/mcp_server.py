@@ -287,15 +287,23 @@ class Server:
                    "dry_run": {"type": "boolean"}},
                   ["movie", "symbol"]),
             _tool("screenshot",
-                  "Capture the workbench headlessly (Edge/Chrome) for a saved layout or a base symbol.",
-                  {"layout": {"type": "string", "description": "Saved layout name (preferred)"},
+                  "Capture the workbench headlessly (Edge/Chrome) for a saved layout, a base symbol, or a mock theme screen.",
+                  {"layout": {"type": "string", "description": "Saved layout name (preferred for scenes)"},
                    "movie": _MOVIE, "symbol": _SYMBOL, "variant": _VARIANT,
+                   "screen": {"type": "string", "description": "Mock screen: home, servers, custom, armory, options, tooltip"},
+                   "theme": {"type": "object",
+                             "description": "Inline cfg overrides for mock screens (bladeX/Y/W, rowH, rowGap, palette, fonts)"},
+                   "theme_name": {"type": "string",
+                                  "description": "Theme preset name under themes/, e.g. mw2019"},
                    "path": {"type": "string", "description": "Output PNG path (default work/preview-<ts>.png)"},
                    "width": {"type": "integer"}, "height": {"type": "integer"},
                    "wait_ms": {"type": "integer", "description": "Headless virtual time budget"},
                    "browser": {"type": "string", "description": "Explicit browser executable"}},
                   []),
             _tool("theme_state", "Read the live patched-AS3 palette/layout/typography state.", {}, []),
+            _tool("list_themes", "Saved theme presets under tools/scaleform_preview/themes.", {}, []),
+            _tool("get_theme", "Read one theme preset.",
+                  {"name": {"type": "string"}}, ["name"]),
             _tool("apply_theme", "Write palette/layout/typography state back to the patched AS3 sources.",
                   {"state": {"type": "object", "description": "accent/panel/header/... keys as /api/apply-theme accepts"}},
                   ["state"]),
@@ -398,16 +406,23 @@ class Server:
         layout = args.get("layout")
         movie = args.get("movie")
         symbol = args.get("symbol")
-        if not layout and not symbol:
-            raise PreviewError("screenshot needs a layout name or a symbol")
+        screen = args.get("screen")
+        if not layout and not symbol and not screen:
+            raise PreviewError("screenshot needs a layout name, a symbol, or a mock screen")
         query = {}
         if layout:
             query["layout"] = layout
+        elif screen and screen != "scene":
+            query["screen"] = screen
         else:
             query["movie"] = movie or "codo"
             query["symbol"] = symbol
             if args.get("variant") is not None:
                 query["variant"] = args["variant"]
+        if args.get("theme_name"):
+            query["theme"] = args["theme_name"]
+        elif args.get("theme"):
+            query["theme"] = json.dumps(args["theme"], separators=(",", ":"))
         width = int(args.get("width") or 1600)
         height = int(args.get("height") or 1000)
         wait_ms = int(args.get("wait_ms") or 8000)
@@ -453,6 +468,12 @@ class Server:
 
     def _tool_theme_state(self, args):
         return self.client.get("/api/theme-state")
+
+    def _tool_list_themes(self, args):
+        return self.client.get("/api/themes")
+
+    def _tool_get_theme(self, args):
+        return self.client.get("/api/theme", {"name": args["name"]})
 
     def _tool_apply_theme(self, args):
         return self.client.post("/api/apply-theme", args.get("state") or {})
