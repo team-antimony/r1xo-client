@@ -1746,6 +1746,8 @@ void scorebar_frame_319(int connstate)
 #define EA319_COMPOSED_NORMAL 0x59B59Cu     /* after the original jnz */
 #define EA319_COMPOSED_RESUME 0x59B688u
 #define EA319_WEAPON_DEFS 0x1988B50u
+#define EA319_COMPOSED_NAME 0x59B56Fu       /* mov esi,eax; mov al,[esi]; test al,al */
+#define EA319_COMPOSED_NAME_RESUME 0x59B575u /* the original jz after test al,al */
 static int patch_composed_mismatch_319(void)
 {
     unsigned char *site = (unsigned char *)A(EA319_COMPOSED_MISMATCH);
@@ -1799,6 +1801,51 @@ static int patch_composed_mismatch_319(void)
     return 1;
 }
 
+/* s_181_s_d_d fetches the composed name configstring and dereferences it. When
+ * the gamestate did not set that slot the fetch returns NULL and the client
+ * crashes at 0x59B571 (fault 0) before the mismatch check above can run. Skip
+ * a missing name: a slot with no composed name registers nothing. */
+static int patch_composed_null_319(void)
+{
+    unsigned char *site = (unsigned char *)A(EA319_COMPOSED_NAME);
+    unsigned char *cave;
+    unsigned char code[6];
+    DWORD old;
+    size_t n = 0;
+    if (site[0] != 0x8B || site[1] != 0xF0 || site[2] != 0x8A ||
+        site[3] != 0x06 || site[4] != 0x84 || site[5] != 0xC0)
+        return 0;
+    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave)
+        return 0;
+    cave[n++] = 0x85; /* test eax, eax */
+    cave[n++] = 0xC0;
+    cave[n++] = 0x0F; /* jz s_181 return */
+    cave[n++] = 0x84;
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_COMPOSED_RESUME) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    cave[n++] = 0x8B; /* mov esi, eax */
+    cave[n++] = 0xF0;
+    cave[n++] = 0x8A; /* mov al, [esi] */
+    cave[n++] = 0x06;
+    cave[n++] = 0xE9; /* jmp the original test al, al / jz */
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_COMPOSED_NAME_RESUME) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), cave, n);
+    code[0] = 0xE9; /* jmp cave; a present name runs the original pair */
+    *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
+    code[5] = 0x90;
+    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(cave, 0, MEM_RELEASE);
+        return 0;
+    }
+    memcpy(site, code, sizeof code);
+    VirtualProtect(site, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, sizeof code);
+    return 1;
+}
+
 void checksum_install_319(void)
 {
     void *orig = NULL;
@@ -1807,6 +1854,10 @@ void checksum_install_319(void)
         out(BRAND_LOG_PREFIX "3.19 composed weapon mismatch site not recognised; a bad class gun can still abort CG_Init\n");
     else
         out(BRAND_LOG_PREFIX "3.19 composed weapon mismatch repaired; a class gun uses its resolved definition instead of error 181\n");
+    if (!patch_composed_null_319())
+        out(BRAND_LOG_PREFIX "3.19 composed weapon name site not recognised; a missing name can still crash CG_Init\n");
+    else
+        out(BRAND_LOG_PREFIX "3.19 composed weapon name guard installed; a missing name is skipped instead of crashing\n");
     if (!install_hudname_guard())
         out(BRAND_LOG_PREFIX "3.19 HUD weapon-name site not recognised; an unregistered weapon can still crash the HUD\n");
     if (!install_scorebar_guard())
