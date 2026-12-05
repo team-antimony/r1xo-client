@@ -11,6 +11,7 @@ from .loader import (LOBBY_CREATED_CALLBACK, LOBBY_TYPE_FRIENDS_ONLY, RESULT_OK,
                      SteamUnavailable)
 
 BUILD_KEY = 'r1xo'
+CHANNEL_KEY = 'r1xo_channel'
 CONNECT_KEY = 'connect'
 MAX_MEMBERS = 18
 
@@ -23,9 +24,10 @@ def decode(struct_type, payload):
 
 
 class LobbySession:
-    def __init__(self, api, *, build, connect=None, max_members=MAX_MEMBERS):
+    def __init__(self, api, *, build, channel='unknown', connect=None, max_members=MAX_MEMBERS):
         self.api = api
         self.build = str(build)
+        self.channel = str(channel)
         self.connect = str(connect or '')
         self.max_members = int(max_members)
         self.lobby_id = 0
@@ -54,6 +56,7 @@ class LobbySession:
         if not self.lobby_id:
             return False
         ok = self.api.set_lobby_data(self.lobby_id, BUILD_KEY, self.build)
+        ok = self.api.set_lobby_data(self.lobby_id, CHANNEL_KEY, self.channel) and ok
         if self.connect:
             ok = self.api.set_lobby_data(self.lobby_id, CONNECT_KEY, self.connect) and ok
         else:
@@ -90,5 +93,5 @@ class LobbySession:
         return self.api.get_lobby_data(self.lobby_id if lobby_id is None else int(lobby_id), key)
 
 
-__all__ = ['BUILD_KEY', 'CONNECT_KEY', 'MAX_MEMBERS', 'LobbySession', 'LOBBY_CREATED_CALLBACK',
-           'decode']
+__all__ = ['BUILD_KEY', 'CHANNEL_KEY', 'CONNECT_KEY', 'MAX_MEMBERS', 'LobbySession',
+           'LOBBY_CREATED_CALLBACK', 'decode']

@@ -43,6 +43,16 @@
 #ifndef R1_CHANNEL
 #define R1_CHANNEL "dev"
 #endif
+/* Non-wire identity: "release", "beta" (the public testing branch) or "dev".
+ * premake5.lua emits it; Steam presence/lobby data and the launcher log use it,
+ * while R1_VERSION (and its connect userinfo r1_version) keeps "-ptb.N". */
+#ifndef R1_BUILD_CHANNEL
+#if defined(R1_RELEASE)
+#define R1_BUILD_CHANNEL "release"
+#else
+#define R1_BUILD_CHANNEL "dev"
+#endif
+#endif
 
 #if defined(R1_RELEASE)
 #define R1_VERSION R1_VERSION_CORE

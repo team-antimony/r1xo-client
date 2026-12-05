@@ -46,6 +46,10 @@ workspace "r1-mod"
 		-- dirty; CI and local release packaging set it. A bare clean tag is the other path.
 		local release = explicitRelease or (not dirty and tag:match("^v%d+%.%d+%.%d+$") ~= nil)
 		local channel = branch:match("ptb") and "ptb" or "dev"
+		-- Non-wire identity for Steam presence/lobby data and launcher logs: release,
+		-- beta (the public testing branch, still "-ptb.N" in R1_VERSION for the wire)
+		-- and dev are distinct strings. R1_VERSION / the connect userinfo are unchanged.
+		local build_channel = release and "release" or (channel == "ptb" and "beta" or "dev")
 		local numfile = root .. "/build/build_num.txt"
 		local n = tonumber((io.readfile(numfile) or ""):match("%d+")) or 0
 		n = n + 1
@@ -53,6 +57,7 @@ workspace "r1-mod"
 		io.writefile(numfile, tostring(n))
 		local stamp_h = git_line
 			.. '#define R1_BUILD_NUM "' .. n .. '"\n'
+			.. '#define R1_BUILD_CHANNEL "' .. build_channel .. '"\n'
 			.. '#define R1_STAMP "' .. os.date("%a %b %d %Y %I:%M:%S%p") .. '"\n'
 		if release then
 			stamp_h = stamp_h .. '#define R1_RELEASE 1\n'

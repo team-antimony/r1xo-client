@@ -366,7 +366,8 @@ def main():
             connect_line = ('connect ' + args.game_server.strip()
                             if server_text not in ('', 'auto', 'none') else '')
             steam = start_steam(mode=args.steam, app_id=args.steam_app_id, sdk_dir=args.steam_sdk_dir,
-                                build=os.environ.get('R1MOD_VERSION') or '0.1.0',
+                                build=os.environ.get('R1MOD_VERSION') or 'unknown',
+                                channel=os.environ.get('R1MOD_CHANNEL') or 'unknown',
                                 connect_line=connect_line, account_id=player.user_id, game_lobby=lobby,
                                 workdir=Path.cwd(), event=event)
         elif args.steam != '0':

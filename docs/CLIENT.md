@@ -952,12 +952,15 @@ design and limits.
   produces a log line.
 - The launcher decides once before starting the backend, exports `R1MOD_STEAM`,
   `R1MOD_STEAM_APPID`, `R1MOD_STEAM_SDK_DIR` and `R1MOD_VERSION`, and logs one `steam:` line.
-- Presence: `r1xo` = the build string, `connect` = `connect <host>:<port>` when a concrete
-  `game_server` is configured; both are change-only and cleared on exit.
-- Invites: the lobby data carries the build and join line. `GameLobbyJoinRequested` is accepted
-  only from this player's own lobby or its owner, only for this build, and only after the join line
-  passes a strict `connect host[:port] [password]` check. It then enters the normal
-  control/`run_join` path, so the match key and StartGame push are the same as a menu join.
+- Presence: `r1xo` = the build string, `r1xo_channel` = `release`/`beta`/`dev`, and `connect` =
+  `connect <host>:<port>` when a concrete `game_server` is configured; all are change-only and
+  cleared on exit. The channel is out-of-protocol: `R1_VERSION` (and the connect userinfo
+  `r1_version`) keeps `0.1.0`, `0.1.0-ptb.N` or `0.1.0-dev.N`, and `r1_compat` does not change.
+- Invites: the lobby data carries the build, channel and join line. `GameLobbyJoinRequested` is
+  accepted only from this player's own lobby or its owner, only for this build and channel, and
+  only after the join line passes a strict `connect host[:port] [password]` check. It then enters
+  the normal control/`run_join` path, so the match key and StartGame push are the same as a menu
+  join.
 - Steam cannot launch r1xo from an invite under app 480; the friend must already be running it.
 
 ## Notes

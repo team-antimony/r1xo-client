@@ -75,21 +75,28 @@ Rich presence is set with change-only updates (the Discord component follows the
 
 - `r1xo` = build string (`R1MOD_VERSION`, e.g. `0.1.0-dev.39`) so app-480 users without this key
   are not treated as r1xo players.
+- `r1xo_channel` = `release`, `beta` or `dev` (`R1MOD_CHANNEL`). This is an out-of-protocol
+  identity: the public testing branch still carries `-ptb.N` in `R1_VERSION`, so the connect
+  userinfo `r1_version` and `r1_compat` are untouched. `R1_VERSION` already distinguishes the
+  three builds (`0.1.0`, `0.1.0-ptb.N`, `0.1.0-dev.N`); the explicit channel also covers a
+  release build made from a dev tree and makes the launcher line unambiguous.
 - `connect` = the validated join line (`connect <host>:<port>`), only when a concrete game server
   address is configured. With `game_server=auto` (an on-demand local server) there is no stable
   advertised address and the key is absent; the invite then carries only the lobby and the host
   must share a reachable address.
-- Both keys are cleared on shutdown.
+- All keys are cleared on shutdown.
 
 ## Lobby and invites
 
 At startup the worker creates one friends-only lobby (`k_ELobbyTypeFriendsOnly`, 18 members) and
-publishes `r1xo` = build and `connect` = join line. `InviteUserToLobby` is available through the
-worker queue for a future UI; `GameLobbyJoinRequested` is handled on the worker.
+publishes `r1xo` = build, `r1xo_channel` = channel and `connect` = join line. `InviteUserToLobby`
+is available through the worker queue for a future UI; `GameLobbyJoinRequested` is handled on the
+worker.
 
 Validation before any join is attempted:
 
-1. The lobby's `r1xo` data must equal this build; a missing or different value is refused.
+1. The lobby's `r1xo` data must equal this build and `r1xo_channel` must equal this channel; a
+   missing or different value is refused.
 2. The lobby must be this player's own lobby, or the inviting friend must be the lobby owner.
 3. The `connect` value is parsed strictly: `connect <host>[:<port>] [password]`, where the host is
    1-253 characters of `A-Z a-z 0-9 . - _`, the port is 1-65535, and the optional password is at
@@ -117,14 +124,18 @@ steam_app_id=
 ```
 
 The launcher decides once, before spawning the backend, exports `R1MOD_STEAM` (`0`/`1`),
-`R1MOD_STEAM_APPID` and `R1MOD_STEAM_SDK_DIR` when set, and writes one line:
+`R1MOD_VERSION`, `R1MOD_CHANNEL` (`release`/`beta`/`dev`), `R1MOD_STEAM_APPID` and
+`R1MOD_STEAM_SDK_DIR` when set, and writes one line:
 
 ```text
 steam: off (steam=0)
 steam: auto, no steam_api64.dll found; off
-steam: on (SDK C:\...\steamworks\sdk, app 480 (development))
-steam: on (steam=1; the backend reports if Steam is unavailable)
+steam: auto, SDK C:\...\steamapi64.dll; on (dev, 0.1.0-dev.39)
+steam: on (steam=1, app 480, beta)
 ```
+
+An external backend that was not started by the launcher has no `R1MOD_VERSION`/`R1MOD_CHANNEL`;
+it uses `unknown` for both, so it cannot claim a release identity.
 
 ## Limits
 

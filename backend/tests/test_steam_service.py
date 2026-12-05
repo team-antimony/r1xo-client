@@ -8,6 +8,7 @@ from local_auth.steam.client import SteamService
 from local_auth.steam.loader import GameLobbyJoinRequested, LobbyCreated, SteamUnavailable
 
 BUILD = '0.1.0-dev.39'
+CHANNEL = 'dev'
 STEAM_ID = 76561198000000001
 FRIEND = 76561198000000002
 LOBBY = 4242
@@ -98,6 +99,7 @@ class ServiceTests(unittest.TestCase):
         options.setdefault('mode', 'auto')
         options.setdefault('app_id', 480)
         options.setdefault('build', BUILD)
+        options.setdefault('channel', CHANNEL)
         options.setdefault('workdir', self.tmp.name)
         service = SteamService(api_factory=lambda path: api or FakeApi(), event=lambda name, **kw: events.append((name, kw)),
                                **options)
@@ -146,13 +148,15 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(service.identity, {'steam_id': str(STEAM_ID), 'persona': 'Tester',
                                             'account_id': '987654'})
         self.assertEqual(api.data[(LOBBY, 'r1xo')], BUILD)
+        self.assertEqual(api.data[(LOBBY, 'r1xo_channel')], CHANNEL)
         self.assertEqual(api.data[(LOBBY, 'connect')], 'connect 1.2.3.4:28960')
-        self.assertEqual(api.presence, {'r1xo': BUILD, 'connect': 'connect 1.2.3.4:28960'})
+        self.assertEqual(api.presence, {'r1xo': BUILD, 'r1xo_channel': CHANNEL,
+                                         'connect': 'connect 1.2.3.4:28960'})
         self.assertEqual(Path(self.tmp.name, 'steam_appid.txt').read_text(encoding='ascii'), '480\n')
         self.assertTrue(service.stop())
         self.assertEqual(api.leaves, [LOBBY])
         self.assertTrue(api.shutdown_called)
-        self.assertEqual(sorted(api.cleared), ['connect', 'r1xo'])
+        self.assertEqual(sorted(api.cleared), ['connect', 'r1xo', 'r1xo_channel'])
         self.assertFalse(Path(self.tmp.name, 'steam_appid.txt').exists())
 
     def test_join_request_is_validated_and_routed(self):
@@ -167,6 +171,7 @@ class ServiceTests(unittest.TestCase):
             (333, payload(GameLobbyJoinRequested(m_steamIDLobby=4444, m_steamIDFriend=FRIEND))),
         ])
         api.data[(4444, 'r1xo')] = BUILD
+        api.data[(4444, 'r1xo_channel')] = CHANNEL
         api.data[(4444, 'connect')] = 'connect 1.2.3.4:28960'
         marker = object()
         service = self.service(api=api, sdk_dir=sdk, game_lobby=marker, join_router=router)
@@ -187,6 +192,7 @@ class ServiceTests(unittest.TestCase):
             (333, payload(GameLobbyJoinRequested(m_steamIDLobby=4444, m_steamIDFriend=FRIEND))),
         ])
         api.data[(4444, 'r1xo')] = '0.1.0-dev.40'
+        api.data[(4444, 'r1xo_channel')] = CHANNEL
         api.data[(4444, 'connect')] = 'connect 1.2.3.4:28960'
         service = self.service(api=api, sdk_dir=sdk, game_lobby=object(), join_router=lambda *a, **k: routed.append(a))
         self.assertTrue(service.start())

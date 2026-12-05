@@ -14,7 +14,7 @@ from pathlib import Path
 from .invites import InviteError, read_join_request, route_join
 from .loader import (GAME_LOBBY_JOIN_REQUESTED_CALLBACK, LOBBY_CREATED_CALLBACK, GameLobbyJoinRequested,
                      SteamApi, SteamUnavailable, find_steam_api, write_steam_appid)
-from .lobby import BUILD_KEY, CONNECT_KEY, LobbySession, decode
+from .lobby import BUILD_KEY, CHANNEL_KEY, CONNECT_KEY, LobbySession, decode
 from .presence import Presence
 
 QUEUE_DEPTH = 32
@@ -36,7 +36,7 @@ def parse_mode(value):
 
 class SteamService:
     def __init__(self, *, mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='',
-                 connect_line='', account_id=None, game_lobby=None, workdir=None,
+                 channel='unknown', connect_line='', account_id=None, game_lobby=None, workdir=None,
                  api_factory=None, join_router=None, event=None,
                  startup_timeout=STARTUP_TIMEOUT, frame_seconds=FRAME_SECONDS):
         self.mode = parse_mode(mode)
@@ -44,6 +44,7 @@ class SteamService:
         self.sdk_dir = sdk_dir
         self.extra_dirs = tuple(extra_dirs or ())
         self.build = str(build or 'unknown')
+        self.channel = str(channel or 'unknown')
         self.connect_line = connect_line
         self.account_id = account_id
         self.game_lobby = game_lobby
@@ -116,6 +117,8 @@ class SteamService:
                 'state': self.state,
                 'reason': self.reason,
                 'app_id': self.app_id,
+                'build': self.build,
+                'channel': self.channel,
                 'identity': dict(self.identity) if self.identity else None,
                 'lobby': str(self.lobby.lobby_id) if self.lobby and self.lobby.lobby_id else None,
                 'connect': self._current_connect(),
@@ -173,8 +176,10 @@ class SteamService:
             }
             api.manual_dispatch_init()
             self._presence.set(BUILD_KEY, self.build)
+            self._presence.set(CHANNEL_KEY, self.channel)
             self._presence.set(CONNECT_KEY, self._current_connect())
-            self.lobby = LobbySession(api, build=self.build, connect=self._current_connect())
+            self.lobby = LobbySession(api, build=self.build, channel=self.channel,
+                                      connect=self._current_connect())
             self.lobby.create()
             self._presence.apply(api)
             with self._lock:
@@ -186,7 +191,7 @@ class SteamService:
             self.ready.set()
             self._log('steam: %s (%s) app %d' % (api.persona or 'player', api.steam_id, app_id))
             self.event('steam_identity', steam_id=str(api.steam_id), persona=api.persona,
-                       account_id=self.identity['account_id'])
+                       account_id=self.identity['account_id'], build=self.build, channel=self.channel)
             self._loop(api)
         except SteamUnavailable as exc:
             self._fail(exc.reason)
@@ -225,7 +230,8 @@ class SteamService:
     def _callback(self, api, callback_id, payload):
         if callback_id == LOBBY_CREATED_CALLBACK and self.lobby is not None:
             if self.lobby.on_created(payload):
-                self.event('steam_lobby', lobby=str(self.lobby.lobby_id), build=self.build)
+                self.event('steam_lobby', lobby=str(self.lobby.lobby_id), build=self.build,
+                           channel=self.channel)
                 self._presence_dirty = True
             else:
                 self._fail(self.lobby.error or 'lobby creation failed')
@@ -238,7 +244,8 @@ class SteamService:
 
     def _join_requested(self, api, lobby_id, friend_id):
         try:
-            request = read_join_request(api, lobby_id, build=self.build, friend_id=friend_id,
+            request = read_join_request(api, lobby_id, build=self.build, channel=self.channel,
+                                        friend_id=friend_id,
                                         our_lobby_id=self.lobby.lobby_id if self.lobby else 0)
         except InviteError as exc:
             self.event('steam_invite_refused', lobby=str(lobby_id), friend=str(friend_id),
@@ -315,10 +322,10 @@ class SteamService:
         self.ready.set()
 
 
-def start_steam(*, mode='auto', app_id=None, sdk_dir=None, build='', connect_line='', account_id=None,
-                game_lobby=None, workdir=None, event=None):
+def start_steam(*, mode='auto', app_id=None, sdk_dir=None, build='', channel='unknown', connect_line='',
+                account_id=None, game_lobby=None, workdir=None, event=None):
     """Construct and start the adapter; returns the service (inspectable, never blocking)."""
-    service = SteamService(mode=mode, app_id=app_id, sdk_dir=sdk_dir, build=build,
+    service = SteamService(mode=mode, app_id=app_id, sdk_dir=sdk_dir, build=build, channel=channel,
                            connect_line=connect_line, account_id=account_id, game_lobby=game_lobby,
                            workdir=workdir, event=event)
     service.start()

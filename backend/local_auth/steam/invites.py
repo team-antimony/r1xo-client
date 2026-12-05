@@ -9,7 +9,7 @@ the client's existing StartGame push); nothing here executes a console command.
 import re
 import threading
 
-from .lobby import BUILD_KEY, CONNECT_KEY
+from .lobby import BUILD_KEY, CHANNEL_KEY, CONNECT_KEY
 
 DEFAULT_PORT = 28960
 MAX_HOST = 253
@@ -48,11 +48,13 @@ def parse_connect_line(text):
     return {'host': host, 'port': port, 'password': password or ''}
 
 
-def validate_join_request(*, lobby_data, build, lobby_id, friend_id, owner_id, our_lobby_id=0):
+def validate_join_request(*, lobby_data, build, channel, lobby_id, friend_id, owner_id, our_lobby_id=0):
     """Validate untrusted lobby data for a GameLobbyJoinRequested -> join request."""
     marker = lobby_data.get(BUILD_KEY) or ''
     if marker != build:
         raise InviteError('lobby build does not match this client')
+    if (lobby_data.get(CHANNEL_KEY) or '') != channel:
+        raise InviteError('lobby channel does not match this client')
     if not our_lobby_id or int(lobby_id) != int(our_lobby_id):
         if int(friend_id) != int(owner_id):
             raise InviteError('invite is not from the lobby owner')
@@ -62,14 +64,15 @@ def validate_join_request(*, lobby_data, build, lobby_id, friend_id, owner_id, o
     return request
 
 
-def read_join_request(api, lobby_id, *, build, friend_id, our_lobby_id=0):
+def read_join_request(api, lobby_id, *, build, channel, friend_id, our_lobby_id=0):
     """Read a lobby's data and validate it (used on the worker)."""
     data = {
         BUILD_KEY: api.get_lobby_data(lobby_id, BUILD_KEY),
+        CHANNEL_KEY: api.get_lobby_data(lobby_id, CHANNEL_KEY),
         CONNECT_KEY: api.get_lobby_data(lobby_id, CONNECT_KEY),
     }
     owner = api.lobby_owner(lobby_id)
-    return validate_join_request(lobby_data=data, build=build, lobby_id=lobby_id,
+    return validate_join_request(lobby_data=data, build=build, channel=channel, lobby_id=lobby_id,
                                  friend_id=friend_id, owner_id=owner, our_lobby_id=our_lobby_id)
 
 

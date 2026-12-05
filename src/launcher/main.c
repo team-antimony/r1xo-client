@@ -841,6 +841,7 @@ static void steam_prepare(void)
         cfgpath_resolve(g_dir, sdk, sizeof sdk);
     steam_restore_controller_env();
     SetEnvironmentVariableA("R1MOD_VERSION", R1_VERSION);
+    SetEnvironmentVariableA("R1MOD_CHANNEL", R1_BUILD_CHANNEL);
     SetEnvironmentVariableA("R1MOD_STEAM_APPID", app[0] ? app : NULL);
     if (!_stricmp(mode, "0") || !_stricmp(mode, "off") || !_stricmp(mode, "false")) {
         SetEnvironmentVariableA("R1MOD_STEAM", "0");
@@ -859,11 +860,12 @@ static void steam_prepare(void)
     if (!on) {
         say("steam: auto, no steam_api64.dll found; off\n");
     } else if (!_stricmp(mode, "auto")) {
-        say("steam: auto, SDK %s; on%s\n", dll, app[0] ? "" : " (set steam_app_id)");
+        say("steam: auto, SDK %s; on (%s, %s)%s\n", dll, R1_BUILD_CHANNEL, R1_VERSION,
+            app[0] ? "" : " (set steam_app_id)");
     } else if (app[0]) {
-        say("steam: on (steam=1, app %s)\n", app);
+        say("steam: on (steam=1, app %s, %s)\n", app, R1_BUILD_CHANNEL);
     } else {
-        say("steam: on (steam=1; set steam_app_id, the backend reports the rest)\n");
+        say("steam: on (steam=1, %s; set steam_app_id, the backend reports the rest)\n", R1_BUILD_CHANNEL);
     }
 }
 

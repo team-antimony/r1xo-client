@@ -11,8 +11,9 @@ previous scheme.
 
 - Optional Steam adapter (`steam=auto` in `r1xo.ini`): when a 64-bit Steamworks SDK and an app id
   are configured, the backend reads SteamID64/persona (mapped read-only to the local profile id),
-  publishes the `r1xo` build and a `connect` join line as change-only rich presence, keeps one
-  friends-only lobby, and routes a validated `GameLobbyJoinRequested` through the existing
+  publishes the `r1xo` build, an out-of-protocol `r1xo_channel` (`release`/`beta`/`dev`) and a
+  `connect` join line as change-only rich presence, keeps one friends-only lobby, and routes a
+  validated `GameLobbyJoinRequested` through the existing
   control/join path. No Valve binary ships, `r1xo.dll` and the game never load Steam, and no SDK,
   app-id file, profile or credential is committed; without Steam the behaviour is unchanged apart
   from one `steam:` log line. (`backend/local_auth/steam/`, `src/launcher/main.c`, `docs/STEAM.md`)
