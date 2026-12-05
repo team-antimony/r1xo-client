@@ -2,6 +2,18 @@
 
 Standalone, zero-dependency Python + HTML5 Canvas workbench for prototyping Call of Duty: Online (`3.19.26.22`) Scaleform UI screens, MW2019 (`ui_theme=6`) layout/palette tweaks, and rendering the real `.gfx` symbol tree without restarting the game client.
 
+## Preview
+
+![Scaleform Workbench: outliner, rendered lobby scene and contextual inspector](docs/images/workbench.png)
+
+Every loaded menu/HUD session preset, captured from the live canvas. These are
+retail `.gfx` scenes without loose atlas files, so unresolved bitmaps appear as
+amber placeholders; supply extracted textures with `--images-dir` for full art.
+
+![Menu and HUD session frameshow](docs/images/menu-frames.gif)
+
+![Bake review dialog with output and deploy paths](docs/images/bake-review.png)
+
 ## Features
 
 - **Real Scaleform GFx 4 Binary Parser (`gfx_parser.py`)**: Reads `codo.gfx` and `codoingame.gfx` directly (CFX/GFX headers, compressed/uncompressed bodies) and extracts:
@@ -35,7 +47,9 @@ Double-click [START-PREVIEW.cmd](START-PREVIEW.cmd) or run:
 python tools/scaleform_preview/preview_server.py
 ```
 
-Then open `http://127.0.0.1:8765` in any browser. Select **Real .gfx Scene (selected symbol)** in the screen dropdown, then pick a view/HUD symbol in the sidebar.
+Then open `http://127.0.0.1:8765` in any browser. The workbench opens in Scene
+mode on `gameLobbyView`; pick a movie/variant, search or pick a symbol in the top
+bar or left browser, or use a session preset.
 
 ### Editor workflow and shortcuts
 
