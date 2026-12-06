@@ -2054,6 +2054,93 @@ static int patch_empty_configstring_319(void)
     return 1;
 }
 
+/* CL_GetConfigString (0x514880): when a slot is marked as a net-const in
+ * byte_77D8250 but sub_661C50 returns 0, out_str ([ebp-4]) is NULL and the
+ * getter returns NULL directly to callers that immediately read *s (e.g.
+ * sub_7BDDE0 at 0x7BDE1B, s_181_s_d_d at 0x59B571). Return "" instead of NULL,
+ * matching the gamestate-pool branch at 0x5148DB. */
+#define EA319_CL_GETCS_RET 0x5148D4u /* mov eax,[ebp-4]; mov esp,ebp; pop ebp; ret */
+static const char g_empty_cs[1] = "";
+
+static int patch_getcs_null_319(void)
+{
+    unsigned char *site = (unsigned char *)A(EA319_CL_GETCS_RET);
+    unsigned char *cave;
+    unsigned char code[7];
+    DWORD old;
+    size_t n = 0;
+    if (site[0] != 0x8B || site[1] != 0x45 || site[2] != 0xFC ||
+        site[3] != 0x8B || site[4] != 0xE5 || site[5] != 0x5D || site[6] != 0xC3)
+        return 0;
+    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave)
+        return 0;
+    cave[n++] = 0x8B; /* mov eax, [ebp-4] */
+    cave[n++] = 0x45;
+    cave[n++] = 0xFC;
+    cave[n++] = 0x85; /* test eax, eax */
+    cave[n++] = 0xC0;
+    cave[n++] = 0x75; /* jnz +5 (skip mov eax, offset g_empty_cs) */
+    cave[n++] = 0x05;
+    cave[n++] = 0xB8; /* mov eax, offset g_empty_cs */
+    *(unsigned *)(cave + n) = (unsigned)(uintptr_t)g_empty_cs;
+    n += 4;
+    cave[n++] = 0x8B; /* mov esp, ebp */
+    cave[n++] = 0xE5;
+    cave[n++] = 0x5D; /* pop ebp */
+    cave[n++] = 0xC3; /* ret */
+    VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), cave, n);
+    code[0] = 0xE9;
+    *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
+    code[5] = 0x90;
+    code[6] = 0x90;
+    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(cave, 0, MEM_RELEASE);
+        return 0;
+    }
+    memcpy(site, code, sizeof code);
+    VirtualProtect(site, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, sizeof code);
+    return 1;
+}
+
+/* Non-preloaded join (byte_76446A4 == 0, e.g. custom-lobby private match):
+ * CL_ParseGamestate builds the net-const tables (0x4731A6) BEFORE sub_5C0310 ->
+ * sub_5BFBB0 unloads ui_mp / frontend common_gametype_mp (free_flags 0x1A) and
+ * CL_InitCGame calls sub_49E600 (0x5156BF) to load the map + gametype zones.
+ * Retail never rebuilds NetConstStrings after sub_49E600, leaving 0x77D8188
+ * pointing into unloaded zone memory and byte_77D8250 missing the map's NCS
+ * assets when CG_Init (0x453760) runs. Sync the newly queued zones and rebuild
+ * the net-const tables before CG_Init reads any configstring. */
+#define EA319_CG_ZONE_LOAD_SITE 0x5156BFu /* CL_InitCGame: call sub_49E600 */
+#define EA319_DB_LOAD_LEVEL     0x49E600u /* ecx = gametype, [esp+4] = mapname, caller cleans */
+#define EA319_DB_SYNC_XASSETS   0x49F970u /* cdecl void DB_SyncXAssets(void) */
+static void *g_orig_cg_zone_load;
+
+static void __cdecl cg_rebuild_ncs_after_zone_load(void)
+{
+    ((void(__cdecl *)(void))A(EA319_DB_SYNC_XASSETS))();
+    ((void(__cdecl *)(void))g_orig_ncs_clear)();
+    ((void(__cdecl *)(void))g_orig_ncs_build)();
+    ncs319_after_build(0);
+    out(BRAND_LOG_PREFIX "3.19 CG_Init: rebuilt net-const tables after non-preloaded zone load (checksum %u)\n",
+        *(const unsigned *)A(0x77D8240u));
+}
+
+static __declspec(naked) void cg_zone_load_hook(void)
+{
+    __asm {
+        push dword ptr [esp+4]
+        call dword ptr [g_orig_cg_zone_load]
+        add esp, 4
+        pushad
+        call cg_rebuild_ncs_after_zone_load
+        popad
+        ret
+    }
+}
+
 void checksum_install_319(void)
 {
     void *orig = NULL;
@@ -2074,6 +2161,10 @@ void checksum_install_319(void)
         out(BRAND_LOG_PREFIX "3.19 empty net-const configstring site not recognised; an unset value can still crash CG_Init\n");
     else
         out(BRAND_LOG_PREFIX "3.19 empty net-const configstring guard installed; an unset value is skipped\n");
+    if (!patch_getcs_null_319())
+        out(BRAND_LOG_PREFIX "3.19 CL_GetConfigString return site not recognised; an unset net-const can still return NULL\n");
+    else
+        out(BRAND_LOG_PREFIX "3.19 CL_GetConfigString NULL guard installed; an unset net-const returns empty string\n");
     if (!install_hudname_guard())
         out(BRAND_LOG_PREFIX "3.19 HUD weapon-name site not recognised; an unregistered weapon can still crash the HUD\n");
     if (!install_scorebar_guard())
@@ -2085,6 +2176,11 @@ void checksum_install_319(void)
     if (!a || !b)
         out(BRAND_LOG_PREFIX "3.19 net-const build calls not recognised (%d/%d); the tables are not dumped\n", a, b);
     g_orig_ncs_clear = (void *)A(EA319_NCS_CLEAR);
+    g_orig_cg_zone_load = (void *)A(EA319_DB_LOAD_LEVEL);
+    if (!patch_call(EA319_CG_ZONE_LOAD_SITE, EA319_DB_LOAD_LEVEL, (void *)cg_zone_load_hook, &g_orig_cg_zone_load))
+        out(BRAND_LOG_PREFIX "3.19 CG_Init zone-load call not recognised; non-preloaded joins may keep stale net-const tables\n");
+    else
+        out(BRAND_LOG_PREFIX "3.19 CG_Init net-const rebuild hook installed (rebuilds after non-preloaded zone load)\n");
     g_cs_store_path = A(EA319_CS_STORE_PATH);
     {
         char ini[MAX_PATH];
