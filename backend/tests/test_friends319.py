@@ -8,7 +8,7 @@ from local_auth.frames import w_blob, w_str, w_u8, w_u32, w_u64
 from local_auth.friends319 import (ERR_EXISTS, ERR_NOT_A_FRIEND, ERR_NOT_REQUESTED, ERR_PENDING, ERR_SELF,
                                    NOTICE_ACCEPTED, NOTICE_REMOVED, PUSH_FRIEND_CHAT, PUSH_INSTANT_MESSAGE,
                                    PUSH_NOTICE, PUSH_PRESENCE, PUSH_PROPOSAL, Friends319, friend_record,
-                                   notice_record, presence_record)
+                                   notice_record, presence_record, wire_name)
 
 ALICE, BOB, CARL = 0x1111222233334444, 0x5555666677778888, 77
 
@@ -34,9 +34,9 @@ class FriendsTests(unittest.TestCase):
         self.assertEqual(self.call(ALICE, 9, 1, w_u64(BOB))[1], ERR_PENDING)
         self.assertEqual(self.call(ALICE, 9, 1, w_u64(ALICE))[1], ERR_SELF)
         incoming = self.call(BOB, 9, 14, w_u32(100))[0]
-        self.assertEqual(incoming, (w_u64(ALICE) + w_str('alice') + w_blob(b''),))
+        self.assertEqual(incoming, (w_u64(ALICE) + w_str(wire_name('alice')) + w_blob(b''),))
         outgoing = self.call(ALICE, 9, 12, w_u32(100))[0]
-        self.assertEqual(outgoing, (w_u64(BOB) + w_str('bob') + w_blob(b''),))
+        self.assertEqual(outgoing, (w_u64(BOB) + w_str(wire_name('bob')) + w_blob(b''),))
         results, err, pushes, _ = self.call(BOB, 9, 2, w_u64(ALICE))
         self.assertEqual(err, 0)
         kinds = [(r, t) for r, t, _ in pushes]
@@ -68,7 +68,7 @@ class FriendsTests(unittest.TestCase):
 
     def test_name_lookup_is_base64(self):
         args = w_u32(2) + w_str(base64.b64encode(b'bob').decode()) + w_str(base64.b64encode(b'nobody').decode())
-        self.assertEqual(self.call(ALICE, 12, 10, args)[0], (w_u64(BOB) + w_str('bob'),))
+        self.assertEqual(self.call(ALICE, 12, 10, args)[0], (w_u64(BOB) + w_str(wire_name('bob')),))
 
     def test_presence_set_get_and_disconnect(self):
         self.call(ALICE, 9, 1, w_u64(BOB))
@@ -91,9 +91,9 @@ class FriendsTests(unittest.TestCase):
         self.call(ALICE, 9, 1, w_u64(BOB))
         self.call(BOB, 9, 2, w_u64(ALICE))
         pushes = self.call(ALICE, 9, 27, w_blob(b'hi') + w_u64(BOB) + w_u64(CARL))[2]
-        self.assertEqual(pushes, [(BOB, PUSH_FRIEND_CHAT, w_u64(ALICE) + w_str('alice') + w_blob(b'hi'))])
+        self.assertEqual(pushes, [(BOB, PUSH_FRIEND_CHAT, w_u64(ALICE) + w_str(wire_name('alice')) + w_blob(b'hi'))])
         pushes = self.call(ALICE, 6, 14, w_u64(CARL) + w_blob(b'mminvite 1 2 3 x 0 0 0'))[2]
-        self.assertEqual(pushes, [(CARL, PUSH_INSTANT_MESSAGE, w_u64(ALICE) + w_str('alice') +
+        self.assertEqual(pushes, [(CARL, PUSH_INSTANT_MESSAGE, w_u64(ALICE) + w_str(wire_name('alice')) +
                                    w_blob(b'mminvite 1 2 3 x 0 0 0'))])
 
     def test_steam_friends_merge_and_invite(self):
@@ -109,9 +109,9 @@ class FriendsTests(unittest.TestCase):
         self.assertEqual(err, 0)
         merged = b''.join(records)
         self.assertIn(w_u64(steam_id), merged)
-        self.assertIn(w_str('SteamBuddy'), merged)
-        self.assertIn(w_str('Steam 0002'), merged)
-        self.assertIn(w_str('Jose'), merged)
+        self.assertIn(w_str(wire_name('SteamBuddy')), merged)
+        self.assertIn(w_str(wire_name('Steam 0002')), merged)
+        self.assertIn(w_str(wire_name('Jose')), merged)
         self.assertNotIn('\u52d5'.encode('utf-8'), merged)
         self.assertEqual((note['friends'], note['steam']), (3, 3))
         records, err, pushes, note = self.call(ALICE, 6, 14, w_u64(steam_id) + w_blob(b'mminvite 1 2 3'))
@@ -127,7 +127,7 @@ class FriendsTests(unittest.TestCase):
         # Limit=2 must cap the merged list and prioritize online Steam friends first.
         records, err, _, note = self.call(ALICE, 9, 5, w_u32(2))
         self.assertEqual((err, len(records), note['steam']), (0, 2, 2))
-        self.assertIn(w_str('OnlineOne'), records[0])
+        self.assertIn(w_str(wire_name('OnlineOne')), records[0])
         # Service 68/4 reports online Steam friends as status=1 and offline as status=0.
         got = self.call(ALICE, 68, 4,
                         w_str('') + w_u64(76561198000000011) + w_str('') + w_u64(76561198000000010))[0]
