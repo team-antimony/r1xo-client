@@ -363,8 +363,10 @@ class CustomGameServers:
         with self.lock:
             self._stop_locked(reason)
 
-    def _clear_dead_locked(self):
-        self.event('custom_server_exited', host='%s:%d' % self.addr)
+    def _clear_dead_locked(self, reason='unknown'):
+        rc = self.proc.poll() if self.proc is not None else None
+        self.event('custom_server_exited', host='%s:%d' % self.addr, reason=reason,
+                   missed_polls=self._missed_polls, proc_rc=rc)
         if self.job is not None:
             try:
                 self.job.terminate()
@@ -416,11 +418,14 @@ class CustomGameServers:
             now = self.clock()
             alive = self._job_alive()
             if alive is False:
-                self._clear_dead_locked()
+                self._clear_dead_locked('job_empty')
                 return
             count = self.players(self.addr)
             if count is None:
                 self._missed_polls += 1
+                if self._missed_polls in (1, 4, 8, 12):
+                    self.event('custom_server_poll_missed', host='%s:%d' % self.addr,
+                               missed=self._missed_polls, job_alive=alive)
                 # The launcher wrapper (cmd.exe / PowerShell) exits immediately while codoMP_319 keeps
                 # running in the job, and cold-start weapon/checksum loading can hitch UDP getstatus.
                 # When OS job accounting is available, alive is False above catches real exits immediately;
@@ -429,7 +434,8 @@ class CustomGameServers:
                 exited = ((alive is None and self.proc.poll() is not None and self._missed_polls >= 2) or
                           self._missed_polls >= 12)
                 if exited:
-                    self._clear_dead_locked()
+                    reason = 'missed_polls_hang' if self._missed_polls >= 12 else 'proc_exited'
+                    self._clear_dead_locked(reason)
                     return
             else:
                 self._missed_polls = 0
