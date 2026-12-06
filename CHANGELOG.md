@@ -21,10 +21,18 @@ previous scheme.
   (`src/client/component/checksum.c`)
 
 - Later private-match retests reached a third `CG_Init` path: the net-const precache used an
-  unset value as a string pointer at `0x44E046` (configstring 2818) and then at `0x44EBBF`
-  in the 4137.. loop. All three precache loops now skip an unset value
-  (`0x44E012`, `0x44EB87`, `0x44ED42`) and continue with the next configstring; the log shows
-  the empty-configstring guard line. (`src/client/component/checksum.c`)
+  unset value as a string pointer at `0x44E046` (configstring 2818), `0x44EBBF` in the 4137..
+  loop, and `0x7BDE1B` (`sub_7BDDE0`, configstring 3594). Root cause: on non-preloaded joins
+  (`byte_76446A4 == 0`, including custom-lobby private matches), `CL_ParseGamestate` builds
+  `NetConstStrings` (`0x4731A6`) before `sub_5BFBB0` unloads `ui_mp`/`common_gametype_mp` and
+  `CL_InitCGame` calls `sub_49E600` (`0x5156BF`) to load the map and gametype zones, leaving
+  `0x77D8188` pointing at unloaded zone assets. `r1xo` now hooks `0x5156BF` to sync queued
+  zones (`0x49F970`) and rebuild `NetConstStrings` (`0x661610` + `0x661A30`) before `CG_Init`,
+  guards `CL_GetConfigString` (`0x5148D4`) to return `""` instead of `NULL`, and retains the
+  three precache-loop guards (`0x44E012`, `0x44EB87`, `0x44ED42`). Verified in a live
+  non-preloaded private match (`mp_killhouse_sh`/`dm`, 17 regular bots, 0 crashes, 0 minidumps,
+  5,577 gamestate net-const strings matching server `V461_NcsTypes`).
+  (`src/client/component/checksum.c`)
 
 - The server ships the 3.19 `mp/botdifficultytable.csv` extracted from the `common_mp_reload`
   StringTable (43 properties x 4 tiers) under `data\319ref\mp\`, so the
