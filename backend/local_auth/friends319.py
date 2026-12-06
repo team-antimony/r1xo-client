@@ -244,10 +244,12 @@ class Friends319:
         u64s = [v for v in values if isinstance(v, int) and not isinstance(v, bool) and v > 0]
         if service == 9 and task in (5, 30):               # friends list
             limit = values[0] if values else MAX_FRIENDS
-            ids = self._friends(conn, me)[:max(0, min(limit, MAX_FRIENDS))]
+            cap = max(0, min(limit, MAX_FRIENDS))
+            ids = self._friends(conn, me)[:cap]
             names = self._names(conn, ids)
             records = [friend_record(f, names.get(f, 'player'), self.is_online(f)) for f in ids]
-            extra = self._steam_friends(ids)
+            extra = sorted(self._steam_friends(ids), key=lambda f: 0 if f.get('online') else 1)
+            extra = extra[:max(0, cap - len(records))]
             records.extend(friend_record(int(f['steam_id']), steam_name(f.get('name'), f['steam_id']),
                                          bool(f.get('online'))) for f in extra)
             return tuple(records), 0, [], {'friends': len(records), 'steam': len(extra)}
@@ -357,9 +359,16 @@ class Friends319:
             return (), 0, pushes, {'status': status, 'changed': changed}
         if service == 68 and task in (4, 5):               # presence of listed users
             ids = [v for v in values if isinstance(v, int) and v > 0][:50]
+            steam_online = {int(f['steam_id']): bool(f.get('online')) for f in self._steam_snapshot()
+                            if isinstance(f, dict) and f.get('steam_id')}
             records = []
             for uid in ids:
-                status, data = self._status(uid)
+                if self.is_online(uid):
+                    status, data = self._status(uid)
+                elif uid in steam_online:
+                    status, data = (1, b'') if steam_online[uid] else (0, b'')
+                else:
+                    status, data = 0, b''
                 records.append(presence_record(uid, status, data))
             return tuple(records), 0, [], {'users': len(records)}
         if service == 68 and task == 8:                    # stop presence updates

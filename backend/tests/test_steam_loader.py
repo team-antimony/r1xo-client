@@ -6,20 +6,22 @@ import unittest
 from pathlib import Path
 
 from local_auth import steam
-from local_auth.steam.loader import (CallbackMsg, GameLobbyJoinRequested, LobbyCreated, SteamApi,
-                                     SteamUnavailable, find_steam_api, pe_machine, validate_sdk_json,
-                                     write_steam_appid)
+from local_auth.steam.loader import (CallbackMsg, GameLobbyJoinRequested, LobbyCreated, LobbyEnter,
+                                     SteamAPICallCompleted, SteamApi, SteamUnavailable, find_steam_api,
+                                     load_library, pe_machine, validate_sdk_json, write_steam_appid)
 
 FLAT_EXPORTS = [
     'SteamAPI_Init', 'SteamAPI_Shutdown', 'SteamAPI_GetHSteamPipe',
     'SteamAPI_ManualDispatch_Init', 'SteamAPI_ManualDispatch_RunFrame',
     'SteamAPI_ManualDispatch_GetNextCallback', 'SteamAPI_ManualDispatch_FreeLastCallback',
+    'SteamAPI_ManualDispatch_GetAPICallResult',
     'SteamAPI_SteamUser_v023', 'SteamAPI_SteamFriends_v018', 'SteamAPI_SteamMatchmaking_v009',
     'SteamAPI_ISteamUser_GetSteamID', 'SteamAPI_ISteamFriends_GetPersonaName',
     'SteamAPI_ISteamFriends_GetFriendCount', 'SteamAPI_ISteamFriends_GetFriendByIndex',
     'SteamAPI_ISteamFriends_GetFriendPersonaName', 'SteamAPI_ISteamFriends_GetFriendPersonaState',
     'SteamAPI_ISteamFriends_SetRichPresence', 'SteamAPI_ISteamFriends_ClearRichPresence',
-    'SteamAPI_ISteamMatchmaking_CreateLobby', 'SteamAPI_ISteamMatchmaking_LeaveLobby',
+    'SteamAPI_ISteamMatchmaking_CreateLobby', 'SteamAPI_ISteamMatchmaking_JoinLobby',
+    'SteamAPI_ISteamMatchmaking_RequestLobbyData', 'SteamAPI_ISteamMatchmaking_LeaveLobby',
     'SteamAPI_ISteamMatchmaking_SetLobbyData', 'SteamAPI_ISteamMatchmaking_GetLobbyData',
     'SteamAPI_ISteamMatchmaking_InviteUserToLobby', 'SteamAPI_ISteamMatchmaking_GetLobbyOwner',
     'SteamAPI_ISteamMatchmaking_GetNumLobbyMembers',
@@ -134,6 +136,47 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(ctypes.sizeof(CallbackMsg), 24)
         self.assertEqual(LobbyCreated.m_ulSteamIDLobby.offset, 8)
         self.assertEqual(GameLobbyJoinRequested.m_steamIDFriend.offset, 8)
+        self.assertEqual(SteamAPICallCompleted.m_hAsyncCall.offset, 0)
+        self.assertEqual(SteamAPICallCompleted.m_iCallback.offset, 8)
+        self.assertEqual(SteamAPICallCompleted.m_cubParam.offset, 12)
+        self.assertEqual(ctypes.sizeof(SteamAPICallCompleted), 16)
+        self.assertEqual(LobbyEnter.m_ulSteamIDLobby.offset, 0)
+        self.assertEqual(LobbyEnter.m_rgfChatPermissions.offset, 8)
+        self.assertEqual(LobbyEnter.m_bLocked.offset, 12)
+        self.assertEqual(LobbyEnter.m_EChatRoomEnterResponse.offset, 16)
+        self.assertEqual(ctypes.sizeof(LobbyEnter), 24)
+
+    def test_clear_presence_deletes_single_key_not_all(self):
+        calls = []
+
+        class RecordingExport(Export):
+            def __init__(self, label):
+                super().__init__(True)
+                self.label = label
+
+            def __call__(self, *args):
+                calls.append((self.label, args))
+                return True
+
+        lib = Library(FLAT_EXPORTS)
+        lib.exports['SteamAPI_ISteamFriends_SetRichPresence'] = RecordingExport('set')
+        lib.exports['SteamAPI_ISteamFriends_ClearRichPresence'] = RecordingExport('clear_all')
+        api = SteamApi(lib)
+        api.clear_presence('connect')
+        api.clear_all_presence()
+        self.assertEqual(calls, [('set', (1, b'connect', None)), ('clear_all', (1,))])
+
+    def test_load_library_refuses_32bit_and_non_pe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            x86 = Path(tmp) / 'steam_api.dll'
+            write_pe(x86, 0x14C)
+            with self.assertRaises(SteamUnavailable) as caught:
+                load_library(x86)
+            self.assertIn('32-bit', caught.exception.reason)
+            bad = Path(tmp) / 'bad.dll'
+            bad.write_text('hello', encoding='ascii')
+            with self.assertRaises(SteamUnavailable):
+                load_library(bad)
 
     def test_write_steam_appid_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:

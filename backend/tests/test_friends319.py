@@ -118,6 +118,22 @@ class FriendsTests(unittest.TestCase):
         self.assertEqual((err, pushes), (0, []))
         self.assertEqual(sent, [(steam_id, b'mminvite 1 2 3')])
 
+    def test_steam_friends_online_first_cap_and_presence_query(self):
+        self.f.steam_friends = lambda: [
+            {'steam_id': 76561198000000010, 'name': 'OfflineOne', 'online': False},
+            {'steam_id': 76561198000000011, 'name': 'OnlineOne', 'online': True},
+            {'steam_id': 76561198000000012, 'name': 'OfflineTwo', 'online': False},
+        ]
+        # Limit=2 must cap the merged list and prioritize online Steam friends first.
+        records, err, _, note = self.call(ALICE, 9, 5, w_u32(2))
+        self.assertEqual((err, len(records), note['steam']), (0, 2, 2))
+        self.assertIn(w_str('OnlineOne'), records[0])
+        # Service 68/4 reports online Steam friends as status=1 and offline as status=0.
+        got = self.call(ALICE, 68, 4,
+                        w_str('') + w_u64(76561198000000011) + w_str('') + w_u64(76561198000000010))[0]
+        self.assertEqual(got, (presence_record(76561198000000011, 1, b''),
+                               presence_record(76561198000000010, 0, b'')))
+
     def test_real_samples_parse(self):
         # 68/3 and 9/5 as the live 3.19 client sent them (ef_spec_inputs.txt)
         sample = bytes.fromhex('10000a22e1beb336ed1b3810000301130810000000000000000000000061436c69656e740000')

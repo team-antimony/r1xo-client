@@ -20,10 +20,12 @@ PE_MACHINE_I386 = 0x14C
 PE_MACHINE_AMD64 = 0x8664
 
 # k_iCallback values (steam_api_flat.h / steamclient public headers).
+LOBBY_ENTER_CALLBACK = 504
+LOBBY_DATA_UPDATE_CALLBACK = 505
 LOBBY_CREATED_CALLBACK = 513
 GAME_LOBBY_JOIN_REQUESTED_CALLBACK = 333
-LOBBY_DATA_UPDATE_CALLBACK = 505
 PERSONA_STATE_CHANGE_CALLBACK = 304
+STEAM_API_CALL_COMPLETED_CALLBACK = 703
 
 # EFriendFlags / EPersonaState
 FRIEND_FLAG_IMMEDIATE = 4
@@ -31,8 +33,9 @@ PERSONA_STATE_OFFLINE = 0
 
 # ELobbyType
 LOBBY_TYPE_FRIENDS_ONLY = 1
-# EResult
+# EResult / EChatRoomEnterResponse
 RESULT_OK = 1
+CHAT_ROOM_ENTER_RESPONSE_SUCCESS = 1
 
 MAX_LOBBY_DATA = 1024
 
@@ -77,6 +80,25 @@ class LobbyDataUpdate(ctypes.Structure):
         ('m_ulSteamIDLobby', ctypes.c_uint64),
         ('m_ulSteamIDMember', ctypes.c_uint64),
         ('m_bSuccess', ctypes.c_uint8),
+    ]
+
+
+class LobbyEnter(ctypes.Structure):
+    """LobbyEnter_t: CSteamID lobby, uint32 permissions, bool locked, uint32 response."""
+    _fields_ = [
+        ('m_ulSteamIDLobby', ctypes.c_uint64),
+        ('m_rgfChatPermissions', ctypes.c_uint32),
+        ('m_bLocked', ctypes.c_uint8),
+        ('m_EChatRoomEnterResponse', ctypes.c_uint32),
+    ]
+
+
+class SteamAPICallCompleted(ctypes.Structure):
+    """SteamAPICallCompleted_t: SteamAPICall_t, int callback id, uint32 param size."""
+    _fields_ = [
+        ('m_hAsyncCall', ctypes.c_uint64),
+        ('m_iCallback', ctypes.c_int32),
+        ('m_cubParam', ctypes.c_uint32),
     ]
 
 
@@ -188,6 +210,10 @@ class SteamApi:
         self._next_callback = _bind(lib, 'SteamAPI_ManualDispatch_GetNextCallback', ctypes.c_bool,
                                     [ctypes.c_int32, ctypes.POINTER(CallbackMsg)])
         self._free_callback = _bind(lib, 'SteamAPI_ManualDispatch_FreeLastCallback', None, [ctypes.c_int32])
+        self._get_api_call_result = _bind(
+            lib, 'SteamAPI_ManualDispatch_GetAPICallResult', ctypes.c_bool,
+            [ctypes.c_int32, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32,
+             ctypes.POINTER(ctypes.c_bool)])
         self._user_accessor = _bind_first(lib, self.USER_ACCESSORS, ctypes.c_void_p)
         self._friends_accessor = _bind_first(lib, self.FRIENDS_ACCESSORS, ctypes.c_void_p)
         self._matchmaking_accessor = _bind_first(lib, self.MATCHMAKING_ACCESSORS, ctypes.c_void_p)
@@ -206,9 +232,13 @@ class SteamApi:
         self._set_presence = _bind(lib, 'SteamAPI_ISteamFriends_SetRichPresence', ctypes.c_bool,
                                    [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p])
         self._clear_presence = _bind(lib, 'SteamAPI_ISteamFriends_ClearRichPresence', None,
-                                     [ctypes.c_void_p, ctypes.c_char_p])
+                                     [ctypes.c_void_p])
         self._create_lobby = _bind(lib, 'SteamAPI_ISteamMatchmaking_CreateLobby', ctypes.c_uint64,
                                    [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32])
+        self._join_lobby = _bind(lib, 'SteamAPI_ISteamMatchmaking_JoinLobby', ctypes.c_uint64,
+                                 [ctypes.c_void_p, ctypes.c_uint64])
+        self._request_lobby_data = _bind(lib, 'SteamAPI_ISteamMatchmaking_RequestLobbyData', ctypes.c_bool,
+                                         [ctypes.c_void_p, ctypes.c_uint64])
         self._leave_lobby = _bind(lib, 'SteamAPI_ISteamMatchmaking_LeaveLobby', None,
                                   [ctypes.c_void_p, ctypes.c_uint64])
         self._set_lobby_data = _bind(lib, 'SteamAPI_ISteamMatchmaking_SetLobbyData', ctypes.c_bool,
@@ -275,6 +305,19 @@ class SteamApi:
         finally:
             self._free_callback(self.pipe())
 
+    def get_api_call_result(self, async_call, callback_id, size):
+        """Read a completed SteamAPICall_t payload -> (bytes, failed) or None."""
+        size = int(size)
+        if size <= 0 or size > 65536:
+            return None
+        buf = (ctypes.c_ubyte * size)()
+        failed = ctypes.c_bool(False)
+        ok = self._get_api_call_result(self.pipe(), int(async_call), buf, size, int(callback_id),
+                                       ctypes.byref(failed))
+        if not ok:
+            return None
+        return bytes(buf), bool(failed.value)
+
     # -- friends -----------------------------------------------------------
     def friend_list(self, limit=200):
         """Immediate Steam friends as [{'steam_id', 'name', 'online'}]; no game-launch filtering."""
@@ -298,11 +341,21 @@ class SteamApi:
                                        value.encode('utf-8')))
 
     def clear_presence(self, key):
-        self._clear_presence(self.steam_friends(), key.encode('utf-8'))
+        # Steamworks deletes a single key via SetRichPresence(key, NULL); ClearRichPresence() clears all keys.
+        self._set_presence(self.steam_friends(), key.encode('utf-8'), None)
+
+    def clear_all_presence(self):
+        self._clear_presence(self.steam_friends())
 
     # -- lobby -------------------------------------------------------------
     def create_lobby(self, lobby_type=LOBBY_TYPE_FRIENDS_ONLY, max_members=18):
         return int(self._create_lobby(self.steam_matchmaking(), int(lobby_type), int(max_members)))
+
+    def join_lobby(self, lobby_id):
+        return int(self._join_lobby(self.steam_matchmaking(), int(lobby_id)))
+
+    def request_lobby_data(self, lobby_id):
+        return bool(self._request_lobby_data(self.steam_matchmaking(), int(lobby_id)))
 
     def leave_lobby(self, lobby_id):
         self._leave_lobby(self.steam_matchmaking(), int(lobby_id))
@@ -360,11 +413,13 @@ def validate_sdk_json(api, path):
         'SteamAPI_Init', 'SteamAPI_Shutdown', 'SteamAPI_GetHSteamPipe',
         'SteamAPI_ManualDispatch_Init', 'SteamAPI_ManualDispatch_RunFrame',
         'SteamAPI_ManualDispatch_GetNextCallback', 'SteamAPI_ManualDispatch_FreeLastCallback',
+        'SteamAPI_ManualDispatch_GetAPICallResult',
         'SteamAPI_ISteamUser_GetSteamID', 'SteamAPI_ISteamFriends_GetPersonaName',
         'SteamAPI_ISteamFriends_GetFriendCount', 'SteamAPI_ISteamFriends_GetFriendByIndex',
         'SteamAPI_ISteamFriends_GetFriendPersonaName', 'SteamAPI_ISteamFriends_GetFriendPersonaState',
         'SteamAPI_ISteamFriends_SetRichPresence', 'SteamAPI_ISteamFriends_ClearRichPresence',
-        'SteamAPI_ISteamMatchmaking_CreateLobby', 'SteamAPI_ISteamMatchmaking_LeaveLobby',
+        'SteamAPI_ISteamMatchmaking_CreateLobby', 'SteamAPI_ISteamMatchmaking_JoinLobby',
+        'SteamAPI_ISteamMatchmaking_RequestLobbyData', 'SteamAPI_ISteamMatchmaking_LeaveLobby',
         'SteamAPI_ISteamMatchmaking_SetLobbyData', 'SteamAPI_ISteamMatchmaking_GetLobbyData',
         'SteamAPI_ISteamMatchmaking_InviteUserToLobby',
         'SteamAPI_ISteamMatchmaking_GetLobbyOwner',
