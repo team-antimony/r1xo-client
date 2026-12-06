@@ -7,6 +7,18 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## Unreleased
+
+- Experimental client-side voice chat for 3.19 (**untested, off by default**; targeted for the
+  next release alongside the friends API adapters): opt in with `voice_enabled=1` in `r1xo.ini`,
+  `cx_voice on`, or `r1_voice 1`. Uses Win32 `waveIn`/`waveOut` on a dedicated worker thread with
+  self-contained 16 kHz mono 20 ms IMA-ADPCM frames (164 bytes; 174-byte single-frame OOB `"v"`
+  packet) over the active Demonware DTLS or `cx_net direct` transport, with push-to-talk (`z` /
+  `+talk`), VAD mode, volume/gain/mute controls, per-player mute, HUD talking indicator, and
+  `cx_voice loopback 1` local testing. Live two-player audio awaits the matching `r1xo-server`
+  relay enablement (`sv_voice 1` + 3.19 snapshot voice send). (`src/client/component/voice.{c,h}`,
+  `src/client/component/direct_connect.c`, `src/client/component/render.c`, `docs/CLIENT.md`)
+
 ## 0.1.0 - 2026-12-05
 
 - Optional Steam adapter (`steam=auto` in `r1xo.ini`): when a 64-bit Steamworks SDK and an app id

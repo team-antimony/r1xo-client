@@ -283,7 +283,9 @@ static struct voice_talker_ring g_talkers[VOICE_MAX_TALKERS];
 static uint8_t g_player_muted[VOICE_MAX_TALKERS];
 
 /* ---- Settings (synced between r1xo.ini, dvars, and console commands) ---- */
-static volatile LONG g_enabled = 1;
+/* Off by default while voice chat is introduced as an experimental/untested feature
+ * (opt in with voice_enabled=1 in r1xo.ini, cx_voice on, or r1_voice 1). */
+static volatile LONG g_enabled = 0;
 static volatile LONG g_mode = 0;           /* 0 = PTT, 1 = VAD */
 static volatile LONG g_mute_self = 0;
 static volatile LONG g_loopback = 0;
@@ -312,7 +314,7 @@ static unsigned char *g_dv_mute;
 static unsigned char *g_dv_loopback;
 
 /* Last saved values to detect dvar edits from console/DevGui */
-static int g_saved_enable = 1, g_saved_mode = 0, g_saved_mute = 0;
+static int g_saved_enable = 0, g_saved_mode = 0, g_saved_mute = 0;
 static float g_saved_vol = 1.0f, g_saved_gain = 1.0f, g_saved_vad = 0.02f;
 
 /* Stats */
@@ -738,7 +740,7 @@ static void voice_load_config(void)
     r1cfg_ini_path(ini, sizeof ini);
     ini[MAX_PATH - 1] = 0;
 
-    g_enabled = r1cfg_int(ini, "voice_enabled", 1) ? 1 : 0;
+    g_enabled = r1cfg_int(ini, "voice_enabled", 0) ? 1 : 0;
     g_mode = r1cfg_int(ini, "voice_mode", 0) ? 1 : 0;
     g_mute_self = r1cfg_int(ini, "voice_mute", 0) ? 1 : 0;
 
@@ -779,7 +781,7 @@ static void voice_register_dvars_319(void)
     g_dv_cl_voice = reg_bool("cl_voice", (char)(g_enabled ? 1 : 0), DVAR_USERINFO_FLAG,
                              "Receive voice chat from server");
     g_dv_enable = reg_int("r1_voice", (int)g_enabled, 0, 1, 0,
-                          "Enable client-side voice chat (0 off, 1 on)");
+                          "Enable client-side voice chat (experimental/untested: 0 off, 1 on)");
     g_dv_vol = reg_float("r1_voiceVolume", g_volume, 0.0f, 2.0f, 0,
                          "Voice chat playback volume (0.0-2.0)");
     g_dv_gain = reg_float("r1_voiceMicGain", g_mic_gain, 0.0f, 4.0f, 0,
@@ -987,7 +989,7 @@ static void __cdecl cmd_cx_voice(void)
         return;
     }
     if (argc < 2 || !_stricmp(Cmd_Argv(1), "status")) {
-        out("voice: %s  mode=%s  ptt=%s(vk=0x%x)  mute=%d  vol=%.2f  gain=%.2f  vad=%.3f  loopback=%d\n"
+        out("voice (experimental, untested): %s  mode=%s  ptt=%s(vk=0x%x)  mute=%d  vol=%.2f  gain=%.2f  vad=%.3f  loopback=%d\n"
             "  tx: %ld pkts (%ld frames, %ld fail)  rx: %ld pkts (%ld frames, %ld bad)\n",
             g_enabled ? "on" : "off",
             g_mode ? "vad" : "ptt",
