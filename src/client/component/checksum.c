@@ -1754,6 +1754,12 @@ void scorebar_frame_319(int connstate)
 #define EA319_EMPTY_CS 0x44E012u        /* mov eax,[ebp-0xA0] */
 #define EA319_EMPTY_CS_STRING 0x44E046u /* mov cl,[eax] */
 #define EA319_EMPTY_CS_NEXT 0x44E062u   /* next configstring iteration */
+#define EA319_EMPTY_CS2 0x44EB87u       /* mov eax,[ebp-0xB4] */
+#define EA319_EMPTY_CS2_STRING 0x44EBBFu
+#define EA319_EMPTY_CS2_NEXT 0x44EBD5u
+#define EA319_EMPTY_CS3 0x44ED42u       /* mov esi,[ebp-0xB4] */
+#define EA319_EMPTY_CS3_STRING 0x44ED71u
+#define EA319_EMPTY_CS3_NEXT 0x44ED9Cu
 static int patch_composed_mismatch_319(void)
 {
     unsigned char *site = (unsigned char *)A(EA319_COMPOSED_MISMATCH);
@@ -1947,6 +1953,95 @@ static int patch_empty_configstring_319(void)
     VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
     FlushInstructionCache(GetCurrentProcess(), cave, n);
     code[0] = 0xE9; /* jmp cave; a set value runs the original loads */
+    *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
+    code[5] = 0x90;
+    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(cave, 0, MEM_RELEASE);
+        return 0;
+    }
+    memcpy(site, code, sizeof code);
+    VirtualProtect(site, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, sizeof code);
+    /* The second loop (4137..) has the same unset-value path; the 2026-12-06
+     * 14:41 retest crashed at 0x44EBBF after the first site was guarded. */
+    site = (unsigned char *)A(EA319_EMPTY_CS2);
+    if (site[0] != 0x8B || site[1] != 0x85 || site[2] != 0x4C ||
+        site[3] != 0xFF || site[4] != 0xFF || site[5] != 0xFF)
+        return 0;
+    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave)
+        return 0;
+    n = 0;
+    cave[n++] = 0x8B; /* mov eax, [ebp-0xB4] */
+    cave[n++] = 0x85;
+    *(int *)(cave + n) = -0xB4;
+    n += 4;
+    cave[n++] = 0x8B; /* mov esi, [ebp-0xBC] */
+    cave[n++] = 0xB5;
+    *(int *)(cave + n) = -0xBC;
+    n += 4;
+    cave[n++] = 0x8B; /* mov edi, [ebp-0xA0] */
+    cave[n++] = 0xBD;
+    *(int *)(cave + n) = -0xA0;
+    n += 4;
+    cave[n++] = 0x8B; /* mov ebx, [ebp-0xCC] */
+    cave[n++] = 0x9D;
+    *(int *)(cave + n) = -0xCC;
+    n += 4;
+    cave[n++] = 0x85; /* test eax, eax */
+    cave[n++] = 0xC0;
+    cave[n++] = 0x0F; /* jz next configstring */
+    cave[n++] = 0x84;
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_EMPTY_CS2_NEXT) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    cave[n++] = 0xE9; /* jmp the original string read */
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_EMPTY_CS2_STRING) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), cave, n);
+    code[0] = 0xE9;
+    *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
+    code[5] = 0x90;
+    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(cave, 0, MEM_RELEASE);
+        return 0;
+    }
+    memcpy(site, code, sizeof code);
+    VirtualProtect(site, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, sizeof code);
+    /* The third loop (4793..) uses the same unset ArgList as esi at 0x44ED42. */
+    site = (unsigned char *)A(EA319_EMPTY_CS3);
+    if (site[0] != 0x8B || site[1] != 0xB5 || site[2] != 0x4C ||
+        site[3] != 0xFF || site[4] != 0xFF || site[5] != 0xFF)
+        return 0;
+    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave)
+        return 0;
+    n = 0;
+    cave[n++] = 0x8B; /* mov esi, [ebp-0xB4] */
+    cave[n++] = 0xB5;
+    *(int *)(cave + n) = -0xB4;
+    n += 4;
+    cave[n++] = 0x8B; /* mov ebx, [ebp-0xBC] */
+    cave[n++] = 0x9D;
+    *(int *)(cave + n) = -0xBC;
+    n += 4;
+    cave[n++] = 0x8B; /* mov edi, [ebp-0xA0] */
+    cave[n++] = 0xBD;
+    *(int *)(cave + n) = -0xA0;
+    n += 4;
+    cave[n++] = 0x85; /* test esi, esi */
+    cave[n++] = 0xF6;
+    cave[n++] = 0x0F; /* jz next configstring */
+    cave[n++] = 0x84;
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_EMPTY_CS3_NEXT) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    cave[n++] = 0xE9; /* jmp the original string read */
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_EMPTY_CS3_STRING) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), cave, n);
+    code[0] = 0xE9;
     *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
     code[5] = 0x90;
     if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
