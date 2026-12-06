@@ -20,11 +20,11 @@ previous scheme.
   `0x58F3C0`, eax `0x487`); the log shows both guard lines.
   (`src/client/component/checksum.c`)
 
-- A later private-match retest reached a third `CG_Init` path at `0x44E046`: the net-const
-  precache jumped back to `loc_44E012` with an unset value (configstring 2818, category 21)
-  and read it as a string. `loc_44E012` now skips an unset value and continues with the next
-  configstring; the log shows the empty-configstring guard line.
-  (`src/client/component/checksum.c`)
+- Later private-match retests reached a third `CG_Init` path: the net-const precache used an
+  unset value as a string pointer at `0x44E046` (configstring 2818) and then at `0x44EBBF`
+  in the 4137.. loop. All three precache loops now skip an unset value
+  (`0x44E012`, `0x44EB87`, `0x44ED42`) and continue with the next configstring; the log shows
+  the empty-configstring guard line. (`src/client/component/checksum.c`)
 
 - The server ships the 3.19 `mp/botdifficultytable.csv` extracted from the `common_mp_reload`
   StringTable (43 properties x 4 tiers) under `data\319ref\mp\`, so the
