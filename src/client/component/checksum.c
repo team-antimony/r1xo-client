@@ -1748,6 +1748,9 @@ void scorebar_frame_319(int connstate)
 #define EA319_WEAPON_DEFS 0x1988B50u
 #define EA319_COMPOSED_NAME 0x59B56Fu       /* mov esi,eax; mov al,[esi]; test al,al */
 #define EA319_COMPOSED_NAME_RESUME 0x59B575u /* the original jz after test al,al */
+#define EA319_SPAWNED_GRENADES 0x58F3B9u     /* mov ecx, dword_1988B50[ecx*4] */
+#define EA319_SPAWNED_GRENADES_RESUME 0x58F3C0u /* mov esi, [ecx] */
+#define EA319_SPAWNED_GRENADES_RETURN 0x58F742u /* function epilogue */
 static int patch_composed_mismatch_319(void)
 {
     unsigned char *site = (unsigned char *)A(EA319_COMPOSED_MISMATCH);
@@ -1846,6 +1849,54 @@ static int patch_composed_null_319(void)
     return 1;
 }
 
+/* sub_590A60 walks every weapon index up to a numeric configstring and calls
+ * s_mp_spawnedGrenadeWeapons_csv for each. A slot whose composed name was
+ * missing (the guard above) has no WeaponDef, so sub_58F370 dereferences NULL
+ * at 0x58F3C0 and crashes CG_Init at match start. Skip a NULL definition: the
+ * slot has no grenade data to build. */
+static int patch_spawned_grenades_319(void)
+{
+    unsigned char *site = (unsigned char *)A(EA319_SPAWNED_GRENADES);
+    unsigned char *cave;
+    unsigned char code[7];
+    DWORD old;
+    size_t n = 0;
+    if (site[0] != 0x8B || site[1] != 0x0C || site[2] != 0x8D ||
+        site[3] != 0x50 || site[4] != 0x8B || site[5] != 0x98 || site[6] != 0x01)
+        return 0;
+    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave)
+        return 0;
+    cave[n++] = 0x8B; /* mov ecx, dword_1988B50[ecx*4] */
+    cave[n++] = 0x0C;
+    cave[n++] = 0x8D;
+    *(unsigned *)(cave + n) = (unsigned)(uintptr_t)A(EA319_WEAPON_DEFS);
+    n += 4;
+    cave[n++] = 0x85; /* test ecx, ecx */
+    cave[n++] = 0xC9;
+    cave[n++] = 0x0F; /* jz function return */
+    cave[n++] = 0x84;
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_SPAWNED_GRENADES_RETURN) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    cave[n++] = 0xE9; /* jmp mov esi, [ecx] */
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_SPAWNED_GRENADES_RESUME) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), cave, n);
+    code[0] = 0xE9; /* jmp cave; a present definition runs the original read */
+    *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
+    code[5] = 0x90;
+    code[6] = 0x90;
+    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(cave, 0, MEM_RELEASE);
+        return 0;
+    }
+    memcpy(site, code, sizeof code);
+    VirtualProtect(site, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, sizeof code);
+    return 1;
+}
+
 void checksum_install_319(void)
 {
     void *orig = NULL;
@@ -1858,6 +1909,10 @@ void checksum_install_319(void)
         out(BRAND_LOG_PREFIX "3.19 composed weapon name site not recognised; a missing name can still crash CG_Init\n");
     else
         out(BRAND_LOG_PREFIX "3.19 composed weapon name guard installed; a missing name is skipped instead of crashing\n");
+    if (!patch_spawned_grenades_319())
+        out(BRAND_LOG_PREFIX "3.19 spawned-grenade weapon site not recognised; a missing definition can still crash CG_Init\n");
+    else
+        out(BRAND_LOG_PREFIX "3.19 spawned-grenade weapon guard installed; a missing definition is skipped\n");
     if (!install_hudname_guard())
         out(BRAND_LOG_PREFIX "3.19 HUD weapon-name site not recognised; an unregistered weapon can still crash the HUD\n");
     if (!install_scorebar_guard())
