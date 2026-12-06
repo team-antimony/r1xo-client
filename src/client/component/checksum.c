@@ -1751,6 +1751,9 @@ void scorebar_frame_319(int connstate)
 #define EA319_SPAWNED_GRENADES 0x58F3B9u     /* mov ecx, dword_1988B50[ecx*4] */
 #define EA319_SPAWNED_GRENADES_RESUME 0x58F3C0u /* mov esi, [ecx] */
 #define EA319_SPAWNED_GRENADES_RETURN 0x58F742u /* function epilogue */
+#define EA319_EMPTY_CS 0x44E012u        /* mov eax,[ebp-0xA0] */
+#define EA319_EMPTY_CS_STRING 0x44E046u /* mov cl,[eax] */
+#define EA319_EMPTY_CS_NEXT 0x44E062u   /* next configstring iteration */
 static int patch_composed_mismatch_319(void)
 {
     unsigned char *site = (unsigned char *)A(EA319_COMPOSED_MISMATCH);
@@ -1897,6 +1900,65 @@ static int patch_spawned_grenades_319(void)
     return 1;
 }
 
+/* sub_44D540's net-const precache walks every configstring. When a slot's
+ * category has no asset list, or its loaded bit is already set, the code jumps
+ * back to loc_44E012 with var_A0 unset (0) and then treats it as the string
+ * pointer at 0x44E046. An empty net-const value at 2818 (category 21) crashed
+ * CG_Init at 0x44E046 (fault 0) on 2026-12-06. Skip an unset value: the loop
+ * has nothing to precache for it. */
+static int patch_empty_configstring_319(void)
+{
+    unsigned char *site = (unsigned char *)A(EA319_EMPTY_CS);
+    unsigned char *cave;
+    unsigned char code[6];
+    DWORD old;
+    size_t n = 0;
+    if (site[0] != 0x8B || site[1] != 0x85 || site[2] != 0x60 ||
+        site[3] != 0xFF || site[4] != 0xFF || site[5] != 0xFF)
+        return 0;
+    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave)
+        return 0;
+    cave[n++] = 0x8B; /* mov eax, [ebp-0xA0] */
+    cave[n++] = 0x85;
+    *(int *)(cave + n) = -0xA0;
+    n += 4;
+    cave[n++] = 0x8B; /* mov esi, [ebp-0xA4] */
+    cave[n++] = 0xB5;
+    *(int *)(cave + n) = -0xA4;
+    n += 4;
+    cave[n++] = 0x8B; /* mov edi, [ebp-0xB0] */
+    cave[n++] = 0xBD;
+    *(int *)(cave + n) = -0xB0;
+    n += 4;
+    cave[n++] = 0x8B; /* mov ebx, [ebp-0xCC] */
+    cave[n++] = 0x9D;
+    *(int *)(cave + n) = -0xCC;
+    n += 4;
+    cave[n++] = 0x85; /* test eax, eax */
+    cave[n++] = 0xC0;
+    cave[n++] = 0x0F; /* jz next configstring */
+    cave[n++] = 0x84;
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_EMPTY_CS_NEXT) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    cave[n++] = 0xE9; /* jmp the original string read */
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_EMPTY_CS_STRING) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), cave, n);
+    code[0] = 0xE9; /* jmp cave; a set value runs the original loads */
+    *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
+    code[5] = 0x90;
+    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(cave, 0, MEM_RELEASE);
+        return 0;
+    }
+    memcpy(site, code, sizeof code);
+    VirtualProtect(site, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, sizeof code);
+    return 1;
+}
+
 void checksum_install_319(void)
 {
     void *orig = NULL;
@@ -1913,6 +1975,10 @@ void checksum_install_319(void)
         out(BRAND_LOG_PREFIX "3.19 spawned-grenade weapon site not recognised; a missing definition can still crash CG_Init\n");
     else
         out(BRAND_LOG_PREFIX "3.19 spawned-grenade weapon guard installed; a missing definition is skipped\n");
+    if (!patch_empty_configstring_319())
+        out(BRAND_LOG_PREFIX "3.19 empty net-const configstring site not recognised; an unset value can still crash CG_Init\n");
+    else
+        out(BRAND_LOG_PREFIX "3.19 empty net-const configstring guard installed; an unset value is skipped\n");
     if (!install_hudname_guard())
         out(BRAND_LOG_PREFIX "3.19 HUD weapon-name site not recognised; an unregistered weapon can still crash the HUD\n");
     if (!install_scorebar_guard())
