@@ -178,26 +178,56 @@ static int __cdecl send_hook(int size, const void *data, unsigned a0, unsigned a
     return g_orig_send(size, data, a0, a1, a2, a3, a4, handle);
 }
 
+static int is_voice_oob(const char *buf, int n)
+{
+    return n >= 7 &&
+           (unsigned char)buf[0] == 0xFFu && (unsigned char)buf[1] == 0xFFu &&
+           (unsigned char)buf[2] == 0xFFu && (unsigned char)buf[3] == 0xFFu &&
+           buf[4] == 'v' && buf[5] == 0;
+}
+
+int direct_connect_send_raw(const unsigned na[6], const void *data, int size)
+{
+    if (!na || !data || size <= 0)
+        return -1;
+    if (na[5] == DIRECT_HANDLE || g_orig_send)
+        return send_hook(size, data, na[0], na[1], na[2], na[3], na[4], na[5]);
+    return -1;
+}
+
 static int __cdecl recv_hook(unsigned *out, char *buf, int maxlen)
 {
+    int guard;
     direct_watch();
-    if (InterlockedCompareExchange(&g_direct_active, 0, 0) && g_sock != INVALID_SOCKET) {
-        struct sockaddr_in from;
-        int fromlen = sizeof from;
-        int n = recvfrom(g_sock, buf, maxlen, 0, (struct sockaddr *)&from, &fromlen);
-        if (n > 0) {
-            fill_direct_netadr(out, from.sin_addr.s_addr, from.sin_port);
-            g_received++;
-            hudinfo_packet_in(out, buf, n);
+    for (guard = 0; guard < 16; ++guard) {
+        if (InterlockedCompareExchange(&g_direct_active, 0, 0) && g_sock != INVALID_SOCKET) {
+            struct sockaddr_in from;
+            int fromlen = sizeof from;
+            int n = recvfrom(g_sock, buf, maxlen, 0, (struct sockaddr *)&from, &fromlen);
+            if (n > 0) {
+                fill_direct_netadr(out, from.sin_addr.s_addr, from.sin_port);
+                g_received++;
+                hudinfo_packet_in(out, buf, n);
+                if (is_voice_oob(buf, n)) {
+                    voice_on_packet_in(out, (const unsigned char *)buf + 6, n - 6);
+                    continue;
+                }
+                return n;
+            }
+        }
+        {
+            int n = g_orig_recv(out, buf, maxlen);
+            if (n > 0) {
+                hudinfo_packet_in(out, buf, n);
+                if (is_voice_oob(buf, n)) {
+                    voice_on_packet_in(out, (const unsigned char *)buf + 6, n - 6);
+                    continue;
+                }
+            }
             return n;
         }
     }
-    {
-        int n = g_orig_recv(out, buf, maxlen);
-        if (n > 0)
-            hudinfo_packet_in(out, buf, n);
-        return n;
-    }
+    return 0;
 }
 
 int direct_connect_install(void)
@@ -357,6 +387,34 @@ static void direct_connect(const char *target)
 /* cx_net [direct <ip>[:port] | off]   direct mode (debugging only) stays on until switched off: while it is on, every
  * host address the game resolves (a lobby start too) is replaced by the direct target and played unencrypted. On 3.19
  * that sent lobby starts for 28962 to an earlier target (2026-11-16). `cx_net off` returns to the lobby path. */
+
+/* cx_joinraw <ip>[:port] [map] [mode]: join a dedicated server whose getstatus
+ * is unavailable (a 3.19 server does not answer getinfo/getstatus), supplying
+ * the map and mode the caller already knows. Debugging/voice-test path; the
+ * normal `connect` goes through the backend preflight. */
+static void __cdecl cmd_joinraw(void)
+{
+    unsigned ip;
+    unsigned short port;
+    char target[160], host[64];
+    const char *colon;
+    size_t n;
+    if (!target_from_args(1, target, sizeof target) || !parse_target(target, &ip, &port)) {
+        out("usage: cx_joinraw <ip>[:port] [map] [mode]   (bypasses the status preflight)\n");
+        return;
+    }
+    colon = strrchr(target, ':');
+    n = colon ? (size_t)(colon - target) : strlen(target);
+    if (n >= sizeof host) n = sizeof host - 1;
+    memcpy(host, target, n);
+    host[n] = 0;
+    out("cx_joinraw: %s:%d map=%s mode=%s (no getstatus preflight)\n", host, ntohs(port),
+        Cmd_Argc() > 2 ? Cmd_Argv(2) : "mp_nuked", Cmd_Argc() > 3 ? Cmd_Argv(3) : "war");
+    match_join_direct(host, ntohs(port), NULL,
+                      Cmd_Argc() > 2 ? Cmd_Argv(2) : "mp_nuked",
+                      Cmd_Argc() > 3 ? Cmd_Argv(3) : "war");
+}
+
 static void __cdecl cmd_cx_net(void)
 {
     if (Cmd_Argc() >= 2 && !strcmp(Cmd_Argv(1), "direct")) {
@@ -390,6 +448,7 @@ static void __cdecl cmd_cx_gdvars(void)
 void direct_connect_register(void)
 {
     command_add("connect", cmd_connect);
+    command_add("cx_joinraw", cmd_joinraw);
     command_add("cx_net", cmd_cx_net);
     if (dc()->gdvars)
         command_add("cx_gdvars", cmd_cx_gdvars);

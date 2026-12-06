@@ -145,6 +145,7 @@ static void __cdecl draw_banner(void)
         scorebar_frame_319(connstate); /* menu HUD team bars: ui_scorelimit >= the leading score */
         card319_frame(connstate);      /* r1card: rank and playercard for other players' killcams */
         gamepad_frame();               /* cx_gpad: controller buttons, menu keys and cursor */
+        voice_frame(connstate, A(b->draw_text), font, sc); /* cx_voice: TX flush, dvars, HUD */
     }
     sample = textcolor_sample();
     /* r1_drawFps / r1_drawNet / r1_drawSpeed / r1_drawCamera; the version line's, for the bottom-left corner */

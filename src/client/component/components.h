@@ -194,6 +194,14 @@ void discord_register(void);
  * Friends panel and invite UI are drawn; social data comes from friends319 and
  * the Steam adapter (steam_tcls=0 turns it off). */
 void steam_bridge_start(void);
+/* voice.c (3.19): client-side voice chat over OOB "v" (IMA-ADPCM 16 kHz mono +
+ * Win32 waveIn/waveOut). Uses direct_connect_send_raw for TX and recv_hook
+ * interception for RX so both Demonware DTLS and cx_net direct work cleanly. */
+void voice_register(void);
+void voice_start(void);
+void voice_frame(int connstate, uintptr_t draw_text_addr, int font, const float *sc);
+void voice_on_packet_in(const unsigned *from_na, const unsigned char *payload, int len);
+int direct_connect_send_raw(const unsigned na[6], const void *data, int size);
 /* onboarding.c's 319 hook reports that Demonware is live and the profile is in;
  * this is when the TCLS gate may be turned on (not before: the client would
  * take its TCLS auth path and the backend does not answer that). */

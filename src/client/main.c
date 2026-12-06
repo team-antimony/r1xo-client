@@ -674,6 +674,7 @@ static DWORD run_retail_319(void) {
   console_register();
   render_register();
   discord_register();
+  voice_register();
   movement_register();
   legacy_anims_register();
   turn_speed_register();
@@ -724,6 +725,7 @@ static DWORD run_retail_319(void) {
   branding_start();
   CreateThread(NULL, 0, keep_thread_319, NULL, 0, NULL);
   discord_start();
+  voice_start();
   steam_bridge_start();
   menu_features_start_319();
   CreateThread(NULL, 0, name_thread_319, NULL, 0, NULL);
