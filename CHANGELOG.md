@@ -7,6 +7,26 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## 0.3.1 - 2026-12-06
+
+- Unified release with `r1xo-server` 0.3.1. No wire or gameplay change; this is the
+  private-match crash and bot-difficulty fix on top of 0.3.0.
+
+- A private match no longer crashes in `CG_Init` when a class weapon slot has no composed
+  weapon name. The composed-name read at `0x59B56F` now returns on a NULL configstring, and
+  the spawned-grenade pass that walks every weapon index (`0x58F3B9`) skips a NULL
+  `WeaponDef` instead of dereferencing it at `0x58F3C0`. Measured: minidumps
+  `r1xo-319-20261205-164452-308` (old `0x59B571`) and `r1xo-319-20261205-235034-144` (new
+  `0x58F3C0`, eax `0x487`); the log shows both guard lines.
+  (`src/client/component/checksum.c`)
+
+- The server ships the 3.19 `mp/botdifficultytable.csv` extracted from the `common_mp_reload`
+  StringTable (43 properties x 4 tiers) under `data\319ref\mp\`, so the
+  recruit/regular/hardened/veteran values come from the same build as the game instead of
+  the 1.1.1.13 copy. The server also accepts the older `minFireTime`/`maxFireTime` spelling
+  and treats the older crouch timers as optional. (`r1xo-server` `codol_bot.c`,
+  `tools/portable/EXCEPTIONS.md`)
+
 ## 0.3.0 - 2026-12-05
 
 - Unified release with `r1xo-server` 0.3.0; supersedes the `v0.2.0` version-alignment tag.
