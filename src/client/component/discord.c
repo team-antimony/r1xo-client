@@ -61,9 +61,9 @@ static int json_string(const char *json, const char *key, char *out, size_t n)
 /* "r1xo:<host>:<port>" -> ip/port; 0 on anything unexpected */
 static int parse_join_secret(const char *secret, char *ip, size_t ipn, unsigned short *port)
 {
-    const char *s, *colon;
-    int p;
-    size_t hostn;
+    const char *s, *colon, *q;
+    int p = 0;
+    size_t hostn, digits = 0;
     if (!secret || strncmp(secret, "r1xo:", 5) != 0)
         return 0;
     s = secret + 5;
@@ -71,12 +71,16 @@ static int parse_join_secret(const char *secret, char *ip, size_t ipn, unsigned 
     if (!colon)
         return 0;
     hostn = (size_t)(colon - s);
-    if (hostn == 0 || hostn >= ipn || hostn > 48)
+    if (hostn == 0 || hostn >= ipn || hostn > 127)
         return 0;
     if (strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_") < hostn)
         return 0;
-    p = atoi(colon + 1);
-    if (p <= 0 || p > 65535)
+    for (q = colon + 1; *q; q++) {
+        if (*q < '0' || *q > '9' || ++digits > 5)
+            return 0;
+        p = p * 10 + (*q - '0');
+    }
+    if (digits == 0 || p <= 0 || p > 65535)
         return 0;
     memcpy(ip, s, hostn);
     ip[hostn] = 0;
@@ -84,11 +88,17 @@ static int parse_join_secret(const char *secret, char *ip, size_t ipn, unsigned 
     return 1;
 }
 
-/* ACTIVITY_JOIN_REQUEST carries {"user":{"id":"..."}}; the id lives inside the user object */
+/* ACTIVITY_JOIN_REQUEST carries {"user":{"id":"..."}}; the id lives inside the user object
+ * and must be a numeric Discord snowflake before it is interpolated back into JSON. */
 static int json_user_id(const char *json, char *out, size_t n)
 {
-    const char *user = strstr(json, "\"user\"");
-    return user && json_string(user, "id", out, n);
+    const char *user = strstr(json, "\"user\""), *q;
+    if (!user || !json_string(user, "id", out, n))
+        return 0;
+    for (q = out; *q; q++)
+        if (*q < '0' || *q > '9')
+            return 0;
+    return q > out;
 }
 
 static void set_state(const char *fmt, ...)
@@ -167,7 +177,7 @@ static int drain(void)
             continue;
         }
         if (strstr(buf, "\"evt\":\"ACTIVITY_JOIN\"")) {
-            char secret[128], ip[64];
+            char secret[192], ip[128];
             unsigned short port;
             if (json_string(buf, "secret", secret, sizeof secret) &&
                 parse_join_secret(secret, ip, sizeof ip, &port)) {
@@ -251,12 +261,61 @@ static const char *dvar_string(const char *name)
     return value;
 }
 
+static int dvar_int(const char *name, int fallback)
+{
+    int value = fallback;
+    __try {
+        unsigned char *d = Dvar_FindVar(name);
+        if (d && d[8] == 5)
+            value = *(const int *)(d + 0x0C);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        value = fallback;
+    }
+    return value;
+}
+
+/* Live match player count from 3.19 cgame clientinfo (same verified offsets as card319.c).
+ * Returns 0 when not in a match or unreadable; caller falls back to 1. */
+#define CG319_TABLE 0x1C1D188u
+#define CG319_KEY   0x82C3B58u
+#define CG319_XOR   0xFBB2C97Au
+#define CG319_CI    0x180C50u
+#define CI_STRIDE   1104u
+static int match_player_count(void)
+{
+    int count = 0;
+    unsigned n;
+    if (!g_engine || g_engine->build != BUILD_RETAIL_319)
+        return 0;
+    __try {
+        unsigned key = *(volatile unsigned *)A(CG319_KEY);
+        uintptr_t cg;
+        if (key > 64)
+            return 0;
+        cg = ((volatile unsigned *)A(CG319_TABLE))[key] ^ CG319_XOR;
+        if (cg < 0x10000)
+            return 0;
+        for (n = 0; n < 19; n++) {
+            const unsigned char *ci = (const unsigned char *)(cg + CG319_CI + CI_STRIDE * n);
+            if (*(const int *)ci)
+                count++;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return count;
+}
+
 static const char *mode_name(const char *gt)
 {
     static const char *const names[][2] = {
-        {"war", "Team Deathmatch"}, {"dm", "Free-for-all"},      {"dom", "Domination"},
-        {"sd", "Search and Destroy"}, {"sab", "Sabotage"},       {"koth", "Headquarters"},
-        {"ctf", "Capture the Flag"}, {"conf", "Kill Confirmed"}, {"hns", "Hide and Seek"},
+        {"war", "Team Deathmatch"}, {"dm", "Free-for-all"},        {"dom", "Domination"},
+        {"sd", "Search and Destroy"}, {"sab", "Sabotage"},         {"koth", "Headquarters"},
+        {"ctf", "Capture the Flag"}, {"conf", "Kill Confirmed"},   {"hns", "Hide and Seek"},
+        {"dem", "Demolition"},      {"dd", "Demolition"},          {"gun", "Gun Game"},
+        {"infect", "Infected"},     {"oic", "One in the Chamber"}, {"tdef", "Team Defender"},
+        {"grnd", "Drop Zone"},      {"survival", "Survival"},      {"coop", "Co-op"},
+        {"zm", "Zombies"},          {"zombies", "Zombies"},        {"zarena", "Zombie Arena"},
     };
     int i;
     for (i = 0; gt && i < (int)(sizeof names / sizeof names[0]); i++)
@@ -281,7 +340,13 @@ static void build_activity(char *out_json, size_t size)
             g_menu_since = time(NULL);
         g_last_conn = conn;
     }
-    if (map && !strncmp(map, "mp_", 3))
+    if (map && !strncmp(map, "coop_survival_mp_", 17))
+        map += 17;
+    else if (map && !strncmp(map, "mp_", 3))
+        map += 3;
+    else if (map && !strncmp(map, "zm_", 3))
+        map += 3;
+    else if (map && !strncmp(map, "za_", 3))
         map += 3;
     {
         /* "highrise" -> "Highrise", "crash_tropical" -> "Crash Tropical" */
@@ -323,15 +388,23 @@ static void build_activity(char *out_json, size_t size)
         /* joinable while a cx_match/connect target exists: Discord's Join
          * button sends ACTIVITY_JOIN back with this secret, which drain()
          * validates before match_join(). Party id is the same target. */
-        char ip[64], secret[128];
+        char ip[128], secret[192];
         unsigned short port;
         size_t used = strlen(out_json);
         if (g_invite && match_current_target(ip, sizeof ip, &port)) {
+            int players = conn == CONNSTATE_ACTIVE ? match_player_count() : 0;
+            int max_players = conn == CONNSTATE_ACTIVE ? dvar_int("sv_maxclients", 18) : 18;
+            if (max_players < 1 || max_players > 32)
+                max_players = 18;
+            if (players < 1)
+                players = 1;
+            if (players > max_players)
+                max_players = players;
             _snprintf(secret, sizeof secret - 1, "r1xo:%s:%u", ip, port);
             secret[sizeof secret - 1] = 0;
             _snprintf(out_json + used, size - used,
-                      ",\"party\":{\"id\":\"%s\",\"size\":[1,18]},\"secrets\":{\"join\":\"%s\"},"
-                      "\"instance\":true}", secret, secret);
+                      ",\"party\":{\"id\":\"%s\",\"size\":[%d,%d]},\"secrets\":{\"join\":\"%s\"},"
+                      "\"instance\":true}", secret, players, max_players, secret);
         } else {
             _snprintf(out_json + used, size - used, "}");
         }
