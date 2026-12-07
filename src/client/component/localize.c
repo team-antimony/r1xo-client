@@ -53,6 +53,12 @@
 #define A319_DB_BUCKETS 0x1E2D338u
 #define A319_DB_ENTRIES 0x239B120u
 #define A319_DB_HASH 0x1D4C0u
+/* 3.19: SEH_StringEd_GetString (0x74FF70) has the binary's only call to
+ * DB_FindXAsset (0x49CF30) with ASSET_LOCALIZE (27), at 0x74FFCA. Hooking it
+ * patches LocalizeEntry->value synchronously on first lookup, eliminating the
+ * zone-load / Scaleform caching race window. */
+#define A319_LOC_FIND_CALL 0x74FFCAu
+#define A319_DB_FIND_ASSET 0x49CF30u
 
 /* ---- playlist publisher text: its own english lines under the game's
  * language ---- mp_playlists.info carries each field twice: catinfo ... ""
@@ -82,6 +88,11 @@ static volatile LONG g_playlist_on = 1;
 static int g_playlist_hooked;
 static SRWLOCK g_playlist_lock = SRWLOCK_INIT;
 
+typedef void *(__cdecl *db_find_asset_t)(int, const char *, int);
+static db_find_asset_t g_orig_find_asset;
+static int g_loc_find_hooked;
+static int g_loc_config_loaded;
+
 struct loc_entry {
   char *key, *text;
   const char *
@@ -89,6 +100,7 @@ struct loc_entry {
   const char *orig;
   int order; /* line order in the file, for keeping the last of duplicate keys
               */
+  unsigned char skipped; /* 1 when slot's &&n placeholders differed from text */
 };
 
 static int cmp_entry(const void *a, const void *b) {
@@ -171,7 +183,7 @@ static int loc_restore(void) {
   int i, put_back = 0;
   for (i = 0; i < g_loc_n; i++) {
     __try {
-      if (g_loc[i].slot &&
+      if (g_loc[i].slot && !g_loc[i].skipped &&
           *g_loc[i].slot ==
               g_loc[i].text) { /* still ours: the zone did not go away */
         *g_loc[i].slot = g_loc[i].orig;
@@ -181,6 +193,7 @@ static int loc_restore(void) {
     }
     g_loc[i].slot = NULL;
     g_loc[i].orig = NULL;
+    g_loc[i].skipped = 0;
   }
   g_loc_applied = 0;
   return put_back;
@@ -385,13 +398,19 @@ static int loc_apply(void) {
         continue;
       if (*slot != g_loc[i].text) {
         if (placeholders(*slot) != placeholders(g_loc[i].text)) {
+          g_loc[i].slot = slot;
+          g_loc[i].orig = *slot;
+          g_loc[i].skipped = 1;
           skipped++;
           continue;
         }
         g_loc[i].slot = slot; /* a reloaded zone gives a new slot: keep its own
                                  text to put back */
         g_loc[i].orig = *slot;
+        g_loc[i].skipped = 0;
         *slot = g_loc[i].text;
+      } else {
+        g_loc[i].skipped = 0;
       }
       shown++;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -798,6 +817,20 @@ static void __cdecl cmd_cx_loc(void) {
     ReleaseSRWLockExclusive(&g_lock);
     return;
   }
+  if (!strcmp(arg, "skipped")) {
+    int i, count = 0;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; i < g_loc_n; i++) {
+      if (g_loc[i].skipped) {
+        out("  skipped: %s\n", g_loc[i].key);
+        count++;
+      }
+    }
+    ReleaseSRWLockShared(&g_lock);
+    out("cx_loc skipped: %d key(s) omitted due to &&n placeholder mismatch\n",
+        count);
+    return;
+  }
   if (arg[0]) {
     __try {
       const char **slot = slot_of(arg);
@@ -806,15 +839,104 @@ static void __cdecl cmd_cx_loc(void) {
     }
     return;
   }
-  out("cx_loc: custom text %s; playlist text %s; %d strings from %s, %d in use "
-      "at the last apply, %d left out (their &&n "
-      "placeholders differ from the game's string)\n",
-      g_on ? "on" : "off (english=0)", g_playlist_on ? "English" : "as shipped",
-      g_loc_n, files_summary(), g_loc_applied, g_loc_skipped);
+  out("cx_loc: custom text %s; lookup hook %s; playlist text %s; %d strings "
+      "from %s, %d in use, %d left out (cx_loc skipped)\n",
+      g_on ? "on" : "off (english=0)", g_loc_find_hooked ? "active" : "off",
+      g_playlist_on ? "English" : "as shipped", g_loc_n, files_summary(),
+      g_loc_applied, g_loc_skipped);
+}
+
+/* 3.19 SEH_StringEd_GetString -> DB_FindXAsset(27, key, 0) hook.
+ * Fast path uses a shared lock and returns immediately when already patched;
+ * only the first lookup of an unpatched key after a zone load takes the
+ * exclusive lock. */
+static void *__cdecl loc_find_asset_hook(int type, const char *key,
+                                         int allow_default) {
+  void *entry = g_orig_find_asset(type, key, allow_default);
+  const char **loc = (const char **)entry;
+  int need_patch = 0;
+  if (!loc || !key || !key[0] || !g_on)
+    return entry;
+  AcquireSRWLockShared(&g_lock);
+  if (g_on && g_loc_n) {
+    struct loc_entry *mine = find_key(key);
+    if (mine) {
+      __try {
+        if (*loc && *loc != mine->text &&
+            !(mine->skipped && mine->slot == loc))
+          need_patch = 1;
+      } __except (EXCEPTION_EXECUTE_HANDLER) {
+        need_patch = 0;
+      }
+    }
+  }
+  ReleaseSRWLockShared(&g_lock);
+  if (!need_patch)
+    return entry;
+  AcquireSRWLockExclusive(&g_lock);
+  if (g_on && g_loc_n) {
+    struct loc_entry *mine = find_key(key);
+    if (mine) {
+      __try {
+        if (*loc && *loc != mine->text &&
+            !(mine->skipped && mine->slot == loc)) {
+          if (placeholders(*loc) != placeholders(mine->text)) {
+            if (!mine->skipped || mine->slot != loc)
+              g_loc_skipped++;
+            mine->slot = loc;
+            mine->orig = *loc;
+            mine->skipped = 1;
+          } else {
+            if (mine->slot != loc || mine->skipped)
+              g_loc_applied++;
+            mine->slot = loc;
+            mine->orig = *loc;
+            mine->skipped = 0;
+            *loc = mine->text;
+          }
+        }
+      } __except (EXCEPTION_EXECUTE_HANDLER) {
+      }
+    }
+  }
+  ReleaseSRWLockExclusive(&g_lock);
+  return entry;
+}
+
+static void loc_read_config(void) {
+  char ini[MAX_PATH];
+  r1cfg_ini_path(ini, sizeof ini);
+  ini[sizeof ini - 1] = 0;
+  g_on = r1cfg_int(ini, "english", 1) != 0;
+  g_playlist_on = r1cfg_int(ini, "playlist_english", g_on) != 0;
+  r1cfg_get(ini, "localization", LOC_CUSTOM_DEFAULT, g_custom, sizeof g_custom);
+  g_loc_config_loaded = 1;
+}
+
+/* 3.19 early startup (before Com_Init): load the localization table and hook
+ * SEH_StringEd_GetString's DB_FindXAsset call so even the earliest Scaleform /
+ * menu lookups get translated synchronously. 1 = hooked, 0 = site not found. */
+int localize_install_319(void) {
+  if (!is_319())
+    return 0;
+  AcquireSRWLockExclusive(&g_lock);
+  if (!g_loc_config_loaded) {
+    loc_read_config();
+    loc_load();
+  }
+  ReleaseSRWLockExclusive(&g_lock);
+  if (g_loc_find_hooked)
+    return 1;
+  if (!patch_call(A319_LOC_FIND_CALL, A319_DB_FIND_ASSET,
+                  (void *)loc_find_asset_hook, (void **)&g_orig_find_asset))
+    return 0;
+  g_loc_find_hooked = 1;
+  return 1;
 }
 
 /* keep thread (50 ms): a changed connection state (a map loading, the lobby
- * again) may have brought new zones */
+ * again) may have brought new zones; still useful for QA and for background
+ * readers (such as discord.c) that read LocalizeEntry slots directly. */
 void localize_keep(void) {
   static int last = -1;
   static DWORD again;
@@ -837,15 +959,19 @@ void localize_keep(void) {
 }
 
 void localize_register(void) {
-  char ini[MAX_PATH];
-  r1cfg_ini_path(ini, sizeof ini);
-  ini[sizeof ini - 1] = 0;
-  g_on = r1cfg_int(ini, "english", 1) != 0;
-  g_playlist_on =
-      r1cfg_int(ini, "playlist_english", g_on) != 0;
-  r1cfg_get(ini, "localization", LOC_CUSTOM_DEFAULT, g_custom, sizeof g_custom);
   command_add("cx_loc", cmd_cx_loc);
-  if (loc_load())
+  AcquireSRWLockExclusive(&g_lock);
+  if (!g_loc_config_loaded) {
+    loc_read_config();
+    loc_load();
+  } else if (fsmod_dir()) {
+    /* A client mod may supply its own r1_english(_319).txt / custom files. */
+    loc_load();
+  }
+  if (g_on && g_loc_n)
+    loc_apply();
+  ReleaseSRWLockExclusive(&g_lock);
+  if (g_loc_n)
     out(BRAND_LOG_PREFIX "%d custom strings from %s%s\n", g_loc_n,
         files_summary(), g_on ? "" : " (english=0: not applied)");
 }

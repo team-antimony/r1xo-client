@@ -791,6 +791,9 @@ static void install_early_319(void) {
   g_menu_scene = menu_scene_install_319(); /* the ui_mp zone list is built
                                               during start-up */
   g_fsmod = fsmod_install_319();           /* before FS_InitFilesystem */
+  if (!localize_install_319())
+    out(BRAND_LOG_PREFIX "localization lookup call not recognised; falling "
+                         "back to connstate re-apply\n");
   if (!localize_playlist_install_319())
     out(BRAND_LOG_PREFIX "playlist parser call not recognised; playlist text "
                          "stays as shipped\n");

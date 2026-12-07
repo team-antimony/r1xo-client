@@ -420,6 +420,9 @@ void localize_register(
     void); /* localize.c: r1_english.txt over the game's Chinese strings */
 void localize_keep(void); /* timescale guard: queue a re-apply when the
                              connection state changes */
+int localize_install_319(
+    void); /* localize.c: early table load + SEH_StringEd_GetString lookup hook
+              (3.19) */
 int localize_playlist_install_319(
     void); /* localize.c: English playlist/category text over the publisher file
               (3.19) */
