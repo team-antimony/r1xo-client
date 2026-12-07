@@ -2,78 +2,69 @@
 
 Commands, dvars, hooks and engine behaviour for r1xo. Building and running are in the top-level README.
 
-## Launcher
+## Launcher (`0.5.0`, `launcher/`)
 
-`r1xo.exe` prepares and starts the 3.19.26.22 client, configured by `r1xo.ini` (written with defaults on first
-run; the file documents every key):
+`r1xo.exe` is a cross-platform native Rust + WebView (`tao` + `wry`) launcher downloaded from the
+[main webpage](https://r1xo.imaginary.network) (Turnstile-verified, backed by Cloudflare R2). It stages client and
+server payloads under OS ProgramData (`C:\ProgramData\r1xo` on Windows, with `%LOCALAPPDATA%\r1xo` fallback only if
+ProgramData is non-writable; `/var/lib/r1xo` or `$XDG_DATA_HOME/r1xo` on Linux; `/Library/Application Support/r1xo`
+or `~/Library/Application Support/r1xo` on macOS):
 
-1. Makes sure the game folder's `dwauth.ini` (127.0.0.1, ports 3075 / 8443), `stun.ini` (127.0.0.1) and
-   `iips.ini` (`enable_iips=1`) are set, and that `cacert.pem` trusts the backend's local CA; each stock file is
-   kept once as `<name>.orig`.
-2. Starts the local backend for 3.19 (`backend\`: `local_auth.server --port 8443 --lobby-port 3075
-   --discovery-port 3074 --stun-port 8000`, output in `backend.log`) unless `backend_start=0`, and waits for the
-   auth and lobby ports.
-3. Installs `r1-version.dll` as `<game>\version.dll` (and `<game>\IIPS\version.dll` for `IIPSHostApp.exe`),
-   backing up any pre-existing file to `*.orig` with SHA-256 verification, and starts `game_exe` (default
-   `codoMP_client_shipRetail.exe`) with `-q` and `game_args`. The proxy loads `r1-iips.dll` then `r1xo.dll`
-   from `R1MOD_HOME` before the packer's entry point runs; see "Launching 3.19 with r1xo.exe" below. `--no-wait`
-   returns once the client is started instead of waiting for the game to exit.
+1. On startup, checks Cloudflare R2 (`https://releases.imaginary.network/channels/{release,beta}.json`, `schema: 2`)
+   for independent **Launcher**, **Client**, and **Server** updates and fetches master metadata (`GET /health`,
+   `GET /api/v1/servers`).
+2. Verifies the selected **Game Directory** (`codoMP_client_shipRetail.exe`) using pure-Rust PE32 parsing (`pelite`)
+   for build `1649370`, retail section/signature checks, and SHA-256. Unpacked or modified executables are strictly
+   rejected.
+3. Prepares `dwauth.ini` (`127.0.0.1`, ports `3075` / `8443`), `stun.ini` (`127.0.0.1`), `iips.ini` (`enable_iips=1`),
+   `buildconfig.ini`, and `cacert.pem` (trusting the local CA), backing up stock files once as `<name>.orig`.
+4. Starts the local Demonware backend (`backend/local_auth/server.py`, `CREATE_NO_WINDOW` on Windows, piping
+   `[backend]` logs into the launcher's embedded log drawer and `<staging>\logs\backend.log`), installs
+   `r1-version.dll` as `<game>\version.dll` and `<game>\IIPS\version.dll` (with `.orig` + `.sha256` verification),
+   and starts `codoMP_client_shipRetail.exe` (natively on Windows, or via Wine/Proton/CrossOver/Whisky with
+   `WINEDLLOVERRIDES="version=n,b"` on Linux/macOS).
 
 ### Window, command line and profiles
 
-Started with no options from Explorer, a shortcut, Steam or Proton (it has no console to share), `r1xo.exe` opens
-a settings window: profile, player name, launch resolution / window mode / refresh rate (`video_resolution`,
-`video_window_mode`, `video_refresh`; empty keeps the game's own), game folder / executable / arguments, match
-server, backend folder, and the Skip intro / Close after launch / Start bundled backend / English text overlay
-switches (the last is `text_english`: your own `r1_english.txt` over the game's Chinese text, see `cx_loc`), the
-Localization files list (`text_files`), with a log of the launch and a Launch button. The window keeps one fixed
-width; only Settings and the log grow it vertically. The game executable setting shows the SHA-256 verdict for the
-selected image: a green check with `build <buildnum>` (read from the executable's version resource) for the
-retail 3.19.26.22 hash or the accepted unpacked image, a warning icon with the build number struck through in gray
-for any other build, and a red x for a missing file. A tooltip shows the hash verdict and the reason. The same check
-runs again before every launch, which refuses a missing or unsupported executable. The video values are passed as `+set r_mode`,
-`+set r_displayMode` (`fullscreen` / `windowed fullscreen (no border)` / `windowed`) and `+set r_displayRefresh`
-after `game_args`, before the renderer starts. Everything else in `r1xo.ini` (the DLL's settings) is one
-click away in "Edit r1xo.ini"; the window rereads the file when it changes outside it. "Close this window once
-the game starts"
-(`launcher_close_on_launch=1`) launches without waiting for the game. The window is plain Win32 (user32,
-comctl32, comdlg32, shell32), so Wine and Proton draw it like Windows does.
+Started with no arguments, `r1xo.exe` opens the native WebView window with zero background console window
+(`windows_subsystem = "windows"` on Windows):
 
-Started from a terminal, or with any option, it launches from the command line as before; `--gui` / `--cli` force
-either way:
+- **Play**: Profile selector (`+ New`), Player Name, **Game Directory** (`Browse…` + `Re-check` + inline verified
+  retail build badge), Skip Intro / Close-on-Launch, 3-column Video options (`+set r_mode`, `+set r_displayMode`,
+  `+set r_displayRefresh`), `PLAY CLIENT` + `HOST SERVER`, and a collapsible log drawer.
+- **Releases**: Independent **Launcher**, **Client**, and **Server** cards with `SHA-256 verified (HTTPS)` badges,
+  download/verify actions, and 1-line Master status. (`r1xo-client-*.zip` contains no `r1xo.exe` binary.)
+- **Settings**: Gameplay & Network (`game_server`, `master`, `game_args`, `lang`, `ui_theme`, `ui_hide_unsupported`,
+  `input_raw`, `input_gamepad`, `client_disable_cef`), **Integrations** (Steam `auto`/`1`/`0`, `steam_app_id`,
+  `steam_tcls`; Discord Rich Presence & `discord_invite` pinned to the canonical r1xo Discord app), Updates
+  (`channel`, `auto_update_client`, `auto_update_server`), and Appearance (built-in + `<staging>\themes\*.toml`
+  presets, live accent/rounding/density customizer, WCAG contrast warnings). Staging and backend directory overrides
+  are intentionally absent from the UI and controlled only via CLI/env.
 
-| Option | |
+Passed CLI options, `r1xo.exe` attaches to the parent terminal on Windows (`AttachConsole`) and runs headlessly when
+requested:
+
+| Option / Env | |
 | --- | --- |
-| `--profile <name>` | make `<name>` the active profile; a new name starts as a copy of the active one |
-| `--list-profiles` | list the profiles, `*` marks the active one |
-| `--set <key>=<value>` | change an `[r1xo]` setting in the active profile (repeatable, saved) |
-| `--no-launch` | apply `--profile` / `--set` and exit |
-| `--skip-intro` / `--intro` | skip or play the logo videos, this launch (default `game_skip_intro=`) |
-| `--no-wait` | return once the client is started |
-| `--help` | the list above |
+| `--staging-dir` / `R1XO_STAGING_DIR` | override the ProgramData / OS staging root (fails loudly if non-writable) |
+| `--game-dir` / `R1XO_GAME_DIR` | override the retail `3.19.26.22` directory (`R1MOD_GAME_DIR` also read) |
+| `--client-dir` / `R1XO_CLIENT_DIR` | override the staged client payload directory |
+| `--server-dir` / `R1XO_SERVER_DIR` | override the staged dedicated server directory |
+| `--master` / `R1XO_MASTER` | override the master server `host:port` (`R1_MASTER` also read) |
+| `--manifest-url` / `R1XO_MANIFEST_URL` | override the Cloudflare R2 release manifest URL |
+| `--channel` / `R1XO_CHANNEL` | release channel (`release` / `beta`) |
+| `--auto-update` / `--no-auto-update` (`R1XO_NO_AUTO_UPDATE`) | force or disable automatic updates for this run |
+| `--check-updates` / `--update-client` / `--update-server` | check or stage R2 releases headlessly and exit |
+| `--launch-server` | launch the staged dedicated server (`codoMP_319.exe`) |
+| `--wine` / `R1XO_WINE`, `--wineprefix` / `WINEPREFIX` | override Wine binary or prefix on Linux/macOS |
+| `--gui` / `--cli` | force the WebView window or headless CLI launch |
+| `--profile <name>` / `--list-profiles` | switch/clone profile or list profiles in `<staging>\profiles\` |
+| `--set <key>=<value>` / `--no-launch` | update an `[r1xo]` setting in the active profile, or apply and exit |
+| `--skip-intro` / `--intro` / `--no-wait` / `--help` | intro video override, return immediately, or print CLI help |
 
-**Profiles:** `r1xo.ini` is always the active profile, because r1xo.dll reads it and `cx_` commands save into it.
-Each profile is also kept whole in `profiles\<name>.ini`; switching saves `r1xo.ini` to the active profile's file
-and copies the chosen one over it, and `launcher_profile=` names the active one (`default` on an install from
-before profiles). Nothing is switched while a client is running. In the window, the profile box is also the name
-input: pick a profile from its menu, or start New / Rename; the edit field's Save and Cancel buttons (Enter / Esc)
-stay inside the profile row, and a click outside cancels the edit.
-
-**Config registry (`r1xo.ini`, `[r1xo]`, schema 1).** Every setting has one `area_setting` key (`game_`, `player_`,
-`backend_`, `video_`, `text_`, `chat_`, `menu_`, `ui_`, `input_`, `camera_`, `net_`, `client_`, `mod_`, `discord_`,
-`debug_`, `launcher_`). The first start on an install that still has `r1-mod.ini` copies it to
-`r1-mod.ini.bak`, rewrites the `[r1-mod]` / `[launcher]` values into `[r1xo]` under their canonical names, and
-leaves the original in place; `r1xo.dll` migrates the same way if it starts first. Old key and section names stay
-readable for one release (`r1cfg.h` holds the alias table), and writes always go to the new key. Profiles remain
-`profiles\<name>.ini`. A launcher-side stats view is deliberately absent: the backend profile format stores only
-`account`, `name`, `user_id` and `auth_key` (`backend/local_auth/profiles.py`); it holds no stats to read.
-
-**Linux / Proton:** run `r1xo.exe` as the game's executable in the Wine prefix (a Steam non-Steam game with
-Proton, Lutris, or `wine r1xo.exe`). The log names the Wine version. The backend can run inside the prefix
-(Windows `uv` and Python there) or natively on Linux: set `backend_start=0`, start
-`python -m local_auth.server ...` from `backend/` yourself, and the launcher uses whatever answers on the auth and
-lobby ports instead of stopping it (the 3.19 ports 8443 / 3075 / 3074 / 8000 are unprivileged, so no `setcap` or
-root is needed).
+**Profiles & Config (`<staging>\r1xo.ini`, `[r1xo]`, schema 1):** `r1xo.ini` in `<staging>` is always the active
+profile (`profiles\<name>.ini` stores saved copies; `launcher.json` stores update/theme preferences). Switching
+profiles is blocked while a client or server process is running.
 
 **Player name:** without a Demonware account name, `dw_username` stays `unknown_user` and `sub_6CA5B0` replaces it
 with the first 9 characters of the Windows user name + "Client" (GetUserNameA, `sub_643770`), hence "aClient".

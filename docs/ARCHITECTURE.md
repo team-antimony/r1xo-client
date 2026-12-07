@@ -6,10 +6,10 @@ How the parts fit, for someone extending r1xo. For the command and hook referenc
 ## The parts
 
 ```
-r1xo.exe  (launcher)   starts the backend, installs the guard DLLs, launches the game
-r1xo.dll  (runtime patch) patches the retail client: console, UI, rooms, joining
-backend/    (local Demonware)  auth, lobby, store, rewards, friends, matchmaking, publisher files, server list master
-r1xo-server (separate repo)  the native dedicated server a match runs on (codoMP_319.exe)
+r1xo.exe  (launcher/)      ProgramData staging, R2 updates, PE retail check, backend/game launch
+r1xo.dll  (runtime patch)  patches the retail client: console, UI, rooms, joining
+backend/  (local Demonware) auth, lobby, store, rewards, friends, matchmaking, publisher files, server list master
+r1xo-server (separate repo) the native dedicated server a match runs on (codoMP_319.exe)
 ```
 
 The retail client normally talks to Tencent's Demonware services. Those are gone, so `backend/` stands in for them
@@ -19,9 +19,11 @@ game's own files — you supply a clean 3.19.26.22 install (see the README).
 
 ## Start-up and join, at a glance
 
-1. The launcher writes `r1xo.ini`, points the game's Demonware config at the local backend, starts the backend,
-   installs the `version.dll` proxy (which loads `r1xo.dll` in-process before the packer's entry point runs)
-   and launches the retail client.
+1. `r1xo.exe` (`launcher/`, native Rust + `tao`/`wry` WebView) checks Cloudflare R2 (`channels/{release,beta}.json`)
+   for independent Launcher, Client, and Server updates, stages payloads under `C:\ProgramData\r1xo` (or OS
+   equivalent), verifies your retail `3.19.26.22` (`1649370`) executable (rejecting unpacked binaries), starts the
+   backend, installs the `version.dll` proxy (which loads `r1-iips.dll` + `r1xo.dll` in-process before the packer's
+   entry point runs) and launches the retail client.
 2. `r1xo.dll` applies the offline profile (playerdata, unlock, stats overlay), skips onboarding, and draws the
    console and server browser.
 3. `cx_match` / `cx_room` / `cx_start` drive the lobby's own StartGame path. The backend starts (or reuses) a

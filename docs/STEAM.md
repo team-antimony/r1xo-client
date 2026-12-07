@@ -35,10 +35,10 @@ r1xo.exe (launcher)               backend/local_auth (64-bit Python)          ga
 
 Search order (first hit wins):
 
-1. `steam_sdk_dir` in `r1xo.ini` (a directory or a full `steam_api64.dll` path), exported by the
+1. `steam_sdk_dir` in `r1xo.ini` (a directory or a full `steam_api64.dll` path; configured in `r1xo.ini` or via `--set`, never a UI path picker), exported by the
    launcher as `R1MOD_STEAM_SDK_DIR`.
 2. `$STEAM_SDK_DIR`.
-3. The launcher's own folder (`r1xo.exe` next to the DLL is a convenient dev layout).
+3. The staged client folder (`<staging>\client\steam_api64.dll`).
 
 A file whose PE machine is not x86-64 is refused (`0x14c` is reported as a 32-bit DLL). Nothing is
 copied into the repository. `steam_api*.dll`, `steam_appid.txt` and Steam logs are ignored by git.

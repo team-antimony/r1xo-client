@@ -11,7 +11,7 @@ logs in, keeps its menus, unlocks, chat and stats, and plays on private or LAN s
 > repository contains no executables, zones, fastfiles or extracted assets, and does not tell you where to get
 > them. r1xo is not affiliated with, authorized, or endorsed by Activision or Tencent.
 
-**Status: 0.1.0 (beta 1).** Versions are SemVer 2.0.0 (`0.1.0`, pre-releases `0.1.0-dev.<build>`);
+**Status: 0.5.0.** Versions are SemVer 2.0.0 (`0.5.0`);
 see [CHANGELOG.md](CHANGELOG.md).
 The lobby, rooms and match start, store, daily challenges, friends, chat, unlocks, stats and FastDL work. The
 menu buttons that still have no backend (supply drops, crafting, theater, esports) are hidden by default
@@ -19,19 +19,25 @@ menu buttons that still have no backend (supply drops, crafting, theater, esport
 
 ## How it works
 
-`r1xo.exe` prepares the retail client and starts the backend; `r1xo.dll` patches the retail client at runtime;
-`r1-iips.dll` provides administrator-free IIPS support; `r1-version.dll` loads the mod DLLs in-process; and
-`backend/` provides the local Demonware services and master. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+`r1xo.exe` (`launcher/`, native Rust + `tao`/`wry` WebView) manages staging in `C:\ProgramData\r1xo` (or OS equivalent),
+fetches independent **Launcher**, **Client**, and **Server** updates from Cloudflare R2, verifies your retail
+`3.19.26.22` executable, prepares the game folder, and starts the backend; `r1xo.dll` patches the retail client at
+runtime; `r1-iips.dll` provides administrator-free IIPS support; `r1-version.dll` loads the mod DLLs in-process;
+and `backend/` provides the local Demonware services and master. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Features
 
-- **Launcher** (`r1xo.exe`): settings window with profiles when started from Explorer, Steam or Proton (plain
-  Win32, Wine-friendly), command line otherwise (`--help`, `--profile`, `--set`, `--skip-intro`, ...). The default
-  theme follows the r1xo site (matte charcoal, electric blue, the wordmark); the optional anon skin puts the
-  profile's character beside the controls. The main view sets the launch resolution, window mode and refresh rate.
-  On launch it
-  prepares `dwauth.ini` / `stun.ini` / `iips.ini` / `buildconfig.ini` / `cacert.pem` in the game folder (originals kept as `.orig`),
-  starts the local backend, installs the `version.dll` proxy and starts the client.
+- **Launcher** (`r1xo.exe`, `0.5.0`): cross-platform native WebView launcher (Windows `x86_64`/`x86`, Linux
+  `x86_64`/`aarch64`, macOS `aarch64`) with zero background console window in GUI mode. Download it from the
+  [main webpage](https://r1xo.imaginary.network) (Turnstile-verified, served from Cloudflare R2). On the **Play**
+  screen, pick your clean retail `3.19.26.22` **Game Directory** (`Browse…` + `Re-check`); r1xo verifies PE build
+  `1649370` + SHA-256 and strictly rejects unpacked or modified binaries. **Releases** checks Cloudflare R2
+  (`channels/{release,beta}.json`) on startup for independent **Launcher**, **Client**, and **Server** updates.
+  **Settings** exposes gameplay/network, Steam/Discord integrations, player toggles (`ui_theme`,
+  `ui_hide_unsupported`, `client_disable_cef`, `input_raw`, `input_gamepad`), and TOML theme packs (`themes/*.toml`).
+  Staging/backend paths are controlled solely via CLI flags and environment variables (`--staging-dir`/`R1XO_STAGING_DIR`,
+  `--game-dir`/`R1XO_GAME_DIR`, `--master`/`R1XO_MASTER`, `--manifest-url`/`R1XO_MANIFEST_URL`, `--no-auto-update`,
+  `--wine`/`R1XO_WINE`).
 - **Console** (`` ` ``) with completion and history, and an ImGui overlay: version line, stats panel (F7), server
   browser (F6).
 - **Join and host**: server browser lists servers from a master; `cx_match <ip> [port] [password]` joins any
@@ -62,15 +68,20 @@ Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); 
 
 ## Quick start
 
-1. **Build** (or use a release archive):
+1. **Download or build**:
+   - **Players**: download `r1xo-launcher-0.5.0-windows-x86_64.zip` (or `windows-x86`) from
+     [r1xo.imaginary.network](https://r1xo.imaginary.network), run `r1xo.exe`, download **r1xo Client** in the
+     **Releases** tab, and select your retail `3.19.26.22` **Game Directory** on the **Play** tab. (`r1xo-client-*.zip`
+     contains only the client mod payload and no `r1xo.exe` launcher binary.)
+   - **Developers**:
 
    ```
-   build.bat                 Release -> build\bin\Win32\Release\ (r1xo.exe, r1xo.dll, r1-iips.dll, r1-version.dll)
-   build.bat debug           Debug   -> build\bin\Win32\Debug\
-   generate.bat              only write build\r1-mod.sln for Visual Studio
+   cd launcher && cargo build --release     # Native WebView launcher -> launcher\target\release\r1xo.exe
+   build.bat                                # 32-bit mod DLLs -> build\bin\Win32\Release\ (r1xo.dll, r1-iips.dll, r1-version.dll)
+   build.bat debug                          # Debug mod DLLs -> build\bin\Win32\Debug\
    ```
 
-2. **Create the local certificate** the backend's HTTPS auth uses:
+2. **Create the local certificate** (only when building from source without a staged `pki319`):
 
    ```
    cd backend
@@ -79,26 +90,12 @@ Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); 
    copy pki\*.pem ..\build\pki319\pki\
    ```
 
-   `build\pki319\pki\server.pem` is what the launcher's default `backend_cmd` expects. (Point
-   `backend_cmd` at another certificate with `--certificate <path>`; the launcher finds `ca.pem` next to it and
-   appends it to the game's `cacert.pem` on first launch.)
-
-3. **First run**: start `build\bin\Win32\Release\r1xo.exe`. It writes `r1xo.ini` next to the exe and stops.
-   Set `game_dir` to your clean 3.19 install folder and run it again.
-
-   ```
-   [r1xo]
-   player_name=YourName
-   game_dir=C:\Games\codol
-   ```
-
-The launcher starts the backend and waits for it before launching the retail client. Certificate, publisher and
-backend details are in [docs/CLIENT.md](docs/CLIENT.md).
-
 ## Configuration
 
-`r1xo.ini` beside `r1xo.exe` is the active profile. The launcher writes defaults and documents every key; the
-full reference is in [docs/CLIENT.md](docs/CLIENT.md).
+`r1xo.ini` (`[r1xo]`, `schema=1`) and `launcher.json` live in the OS staging directory (`C:\ProgramData\r1xo` on
+Windows, with `%LOCALAPPDATA%\r1xo` fallback if ProgramData is non-writable; `/var/lib/r1xo` or `~/.local/share/r1xo`
+on Linux; `/Library/Application Support/r1xo` or `~/Library/Application Support/r1xo` on macOS). The full reference
+is in [docs/CLIENT.md](docs/CLIENT.md).
 
 ## Servers
 
