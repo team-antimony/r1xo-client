@@ -60,13 +60,18 @@ def steam_name(name, steam_id):
     return folded[:45] or 'Steam %s' % str(steam_id)[-4:]
 
 
+def wire_name(name):
+    """Base64-encoded UTF-8 username; the 3.19 client Base64-decodes friend/chat/notice names."""
+    return base64.b64encode(clean_name(name).encode('utf-8')).decode('ascii')
+
+
 def friend_record(user_id, name, online):
     flag = 1 if online else 0
-    return w_u64(user_id) + w_str(clean_name(name)) + bytes([1, flag]) + w_u8(flag)
+    return w_u64(user_id) + w_str(wire_name(name)) + bytes([1, flag]) + w_u8(flag)
 
 
 def proposal_record(user_id, name, message):
-    return w_u64(user_id) + w_str(clean_name(name)) + w_blob(bytes(message or b'')[:1024])
+    return w_u64(user_id) + w_str(wire_name(name)) + w_blob(bytes(message or b'')[:1024])
 
 
 def presence_record(user_id, status, data):
@@ -74,7 +79,7 @@ def presence_record(user_id, status, data):
 
 
 def notice_record(kind, notice_id, other_id, other_name):
-    return (w_u32(kind) + w_u32(0) + w_u64(notice_id) + w_u64(other_id) + w_str(clean_name(other_name)) +
+    return (w_u32(kind) + w_u32(0) + w_u64(notice_id) + w_u64(other_id) + w_str(wire_name(other_name)) +
             w_u64(0) + w_str('') + w_u64(0) + w_str(''))
 
 
@@ -244,10 +249,12 @@ class Friends319:
         u64s = [v for v in values if isinstance(v, int) and not isinstance(v, bool) and v > 0]
         if service == 9 and task in (5, 30):               # friends list
             limit = values[0] if values else MAX_FRIENDS
-            ids = self._friends(conn, me)[:max(0, min(limit, MAX_FRIENDS))]
+            cap = max(0, min(limit, MAX_FRIENDS))
+            ids = self._friends(conn, me)[:cap]
             names = self._names(conn, ids)
             records = [friend_record(f, names.get(f, 'player'), self.is_online(f)) for f in ids]
-            extra = self._steam_friends(ids)
+            extra = sorted(self._steam_friends(ids), key=lambda f: 0 if f.get('online') else 1)
+            extra = extra[:max(0, cap - len(records))]
             records.extend(friend_record(int(f['steam_id']), steam_name(f.get('name'), f['steam_id']),
                                          bool(f.get('online'))) for f in extra)
             return tuple(records), 0, [], {'friends': len(records), 'steam': len(extra)}
@@ -309,7 +316,7 @@ class Friends319:
         if service == 9 and task == 27:                    # friend chat
             blob = next((v for v in values if isinstance(v, bytes)), b'')
             friends = set(self._friends(conn, me))
-            payload = w_u64(me) + w_str(clean_name(my_name)) + w_blob(blob[:2048])
+            payload = w_u64(me) + w_str(wire_name(my_name)) + w_blob(blob[:2048])
             pushes = [(r, PUSH_FRIEND_CHAT, payload) for r in u64s if r in friends]
             return (), 0, pushes, {'recipients': len(pushes)}
         if service == 9 and task == 29:                    # purpose unknown; Ember Forge does not answer it
@@ -333,7 +340,7 @@ class Friends319:
                 if self.steam_invite is not None:
                     self.steam_invite(target, blob)
                 return (), 0, [], {'steam_invite': target}
-            payload = w_u64(me) + w_str(clean_name(my_name)) + w_blob(blob[:4096])
+            payload = w_u64(me) + w_str(wire_name(my_name)) + w_blob(blob[:4096])
             return (), 0, ([(target, PUSH_INSTANT_MESSAGE, payload)] if target else []), {'target': target}
         if service == 12 and task == 10:                   # user ids by (Base64) name
             records = []
@@ -346,7 +353,7 @@ class Friends319:
                     continue
                 row = conn.execute('SELECT user_id, name FROM users WHERE name = ?', (clean_name(wanted),)).fetchone()
                 if row:
-                    records.append(w_u64(row[0]) + w_str(row[1]))
+                    records.append(w_u64(row[0]) + w_str(wire_name(row[1])))
             return tuple(records), 0, [], {'found': len(records)}
         if service == 68 and task == 3:                    # set own presence
             status = next((v for v in values[2:] if isinstance(v, int) and v <= 4), 1)
@@ -357,9 +364,16 @@ class Friends319:
             return (), 0, pushes, {'status': status, 'changed': changed}
         if service == 68 and task in (4, 5):               # presence of listed users
             ids = [v for v in values if isinstance(v, int) and v > 0][:50]
+            steam_online = {int(f['steam_id']): bool(f.get('online')) for f in self._steam_snapshot()
+                            if isinstance(f, dict) and f.get('steam_id')}
             records = []
             for uid in ids:
-                status, data = self._status(uid)
+                if self.is_online(uid):
+                    status, data = self._status(uid)
+                elif uid in steam_online:
+                    status, data = (1, b'') if steam_online[uid] else (0, b'')
+                else:
+                    status, data = 0, b''
                 records.append(presence_record(uid, status, data))
             return tuple(records), 0, [], {'users': len(records)}
         if service == 68 and task == 8:                    # stop presence updates

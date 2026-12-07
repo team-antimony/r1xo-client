@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 
 from local_auth.steam.client import SteamService
-from local_auth.steam.loader import GameLobbyJoinRequested, LobbyCreated, SteamUnavailable
+from local_auth.steam.loader import (GameLobbyJoinRequested, LobbyCreated, LobbyEnter,
+                                     SteamAPICallCompleted, SteamUnavailable)
 
 BUILD = '0.1.0-dev.39'
 CHANNEL = 'dev'
@@ -229,6 +230,111 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(service.wait_ready(1.0))
         self.assertEqual(service.state, 'unavailable')
         self.assertIn('timed out', service.reason)
+
+    def test_manual_dispatch_call_result_and_remote_lobby_join_flow(self):
+        sdk = make_dll(self.tmp.name)
+        routed = []
+
+        class AsyncFakeApi(FakeApi):
+            def __init__(self):
+                super().__init__()
+                self.joined = []
+                self.call_results = {
+                    7: (payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY)), False),
+                    99: (payload(LobbyEnter(m_ulSteamIDLobby=4444, m_rgfChatPermissions=0,
+                                            m_bLocked=0, m_EChatRoomEnterResponse=1)), False),
+                }
+                self.callbacks = [
+                    (703, payload(SteamAPICallCompleted(m_hAsyncCall=7, m_iCallback=513,
+                                                        m_cubParam=ctypes.sizeof(LobbyCreated)))),
+                    # Duplicate broadcast 513 should not double-emit steam_lobby.
+                    (513, payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY))),
+                    (333, payload(GameLobbyJoinRequested(m_steamIDLobby=4444, m_steamIDFriend=FRIEND))),
+                ]
+
+            def get_api_call_result(self, async_call, callback_id, size):
+                return self.call_results.get(async_call)
+
+            def join_lobby(self, lobby_id):
+                self.joined.append(int(lobby_id))
+                # Populate lobby metadata/owner only after JoinLobby (matching real Steamworks).
+                self.data[(4444, 'r1xo')] = BUILD
+                self.data[(4444, 'r1xo_channel')] = CHANNEL
+                self.data[(4444, 'connect')] = 'connect 5.6.7.8:28961'
+                self.callbacks.append((703, payload(SteamAPICallCompleted(
+                    m_hAsyncCall=99, m_iCallback=504, m_cubParam=ctypes.sizeof(LobbyEnter)))))
+                return 99
+
+        api = AsyncFakeApi()
+        service = self.service(api=api, sdk_dir=sdk, game_lobby=object(),
+                               join_router=lambda lobby, req, *, event=None: routed.append(req))
+        self.assertTrue(service.start())
+        self.assertTrue(service.wait_ready(2.0))
+        deadline = time.monotonic() + 2
+        while not routed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(api.joined, [4444])
+        self.assertEqual(len(routed), 1)
+        self.assertEqual((routed[0]['host'], routed[0]['port']), ('5.6.7.8', 28961))
+        # Temporary remote lobby is left after reading/routing, while our own lobby remains.
+        self.assertIn(4444, api.leaves)
+        self.assertEqual(service.lobby.lobby_id, LOBBY)
+        lobby_events = [e for e in service.events if e[0] == 'steam_lobby']
+        self.assertEqual(len(lobby_events), 1)
+
+    def test_remote_lobby_enter_failure_refuses_and_leaves(self):
+        sdk = make_dll(self.tmp.name)
+        routed = []
+
+        class FailEnterApi(FakeApi):
+            def __init__(self):
+                super().__init__()
+                self.callbacks = [
+                    (513, payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY))),
+                    (333, payload(GameLobbyJoinRequested(m_steamIDLobby=5555, m_steamIDFriend=FRIEND))),
+                ]
+
+            def join_lobby(self, lobby_id):
+                self.callbacks.append((504, payload(LobbyEnter(
+                    m_ulSteamIDLobby=5555, m_rgfChatPermissions=0, m_bLocked=0,
+                    m_EChatRoomEnterResponse=2))))
+                return 100
+
+        api = FailEnterApi()
+        service = self.service(api=api, sdk_dir=sdk, game_lobby=object(),
+                               join_router=lambda *a, **k: routed.append(a))
+        self.assertTrue(service.start())
+        self.assertTrue(service.wait_ready(2.0))
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if any(name == 'steam_invite_refused' for name, _ in service.events):
+                break
+            time.sleep(0.01)
+        self.assertEqual(routed, [])
+        self.assertIn(5555, api.leaves)
+        refused = [kw for name, kw in service.events if name == 'steam_invite_refused']
+        self.assertTrue(refused and 'JoinLobby failed' in refused[0]['reason'])
+
+    def test_set_connect_updates_and_clears_only_connect(self):
+        sdk = make_dll(self.tmp.name)
+        api = FakeApi(callbacks=[(513, payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY)))])
+        service = self.service(api=api, sdk_dir=sdk)
+        self.assertTrue(service.start())
+        self.assertTrue(service.wait_ready(2.0))
+        deadline = time.monotonic() + 2
+        while service.lobby.lobby_id != LOBBY and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(service.set_connect('connect 9.8.7.6:28960'))
+        deadline = time.monotonic() + 2
+        while api.data.get((LOBBY, 'connect')) != 'connect 9.8.7.6:28960' and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(api.presence.get('connect'), 'connect 9.8.7.6:28960')
+        self.assertTrue(service.set_connect(''))
+        deadline = time.monotonic() + 2
+        while 'connect' not in api.cleared and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(api.data.get((LOBBY, 'connect')), '')
+        self.assertEqual(api.cleared, ['connect'])
 
 
 if __name__ == '__main__':

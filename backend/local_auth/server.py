@@ -370,6 +370,8 @@ def main():
                                 channel=os.environ.get('R1MOD_CHANNEL') or 'unknown',
                                 connect_line=connect_line, account_id=player.user_id, game_lobby=lobby,
                                 workdir=Path.cwd(), event=event)
+            lobby.steam = steam
+            lobby.steam_default_connect = connect_line
             # friends319 asks the worker for its cached Steam list and sends Steam invites there;
             # no SDK call runs on the lobby thread.
             from .lobby import friends_319

@@ -357,6 +357,11 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                         service, task, args, user_id=player.user_id, name=player.name)
                     event('friends_reply', player=player.name, service=service, task=task, error=error,
                           results=len(results), pushes=len(friend_pushes), **note)
+                    # Returning to menus (68/3 status == 1) clears a match join line from Steam presence/lobby.
+                    if (service, task) == (68, 3) and note.get('status') == 1:
+                        steam = getattr(self.server, 'steam', None)
+                        if steam is not None:
+                            steam.set_connect(getattr(self.server, 'steam_default_connect', ''))
                 elif self.client_version == 220 and (service, task) in MM319_TASKS:
                     results, ds_pushes = self._matchmaking_319(service, task, args, player, event)
                 elif service == 71 and task == 4:
@@ -918,6 +923,9 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                                                   sender_name='CODOL', room_id=self.channel_id)
         frame = self._send(inner_type, application)
         self.match_server = (ip, port)
+        steam = getattr(self.server, 'steam', None)
+        if steam is not None and ip and str(ip).lower() not in ('127.0.0.1', '::1', 'localhost'):
+            steam.set_connect('connect %s:%d' % (ip, int(port)))
         event('room_startgame_pushed', player=player, host=f'{ip}:{port}', job=job.id if job else None,
               session_id=session_id.hex(), security_key=security_key.hex(),
               record_hex=record.hex(), frame_bytes=len(frame))
@@ -969,6 +977,8 @@ class LobbyServer(socketserver.ThreadingTCPServer):
         self.active = None                  # newest authenticated game connection (control channel pushes)
         self.custom_games = None            # custom_server.CustomGameServers with --game-server auto
         self.control = None                 # control.ControlServer, when one runs
+        self.steam = None                   # steam.SteamService, when enabled
+        self.steam_default_connect = ''
         # devmap private server (control.py host_private): rooms start there while active; an explicit join only
         # makes it inactive (private_inactive_since also outranks an older private_server.txt)
         self.private_lock = threading.Lock()

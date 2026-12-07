@@ -12,8 +12,11 @@ import time
 from pathlib import Path
 
 from .invites import InviteError, read_join_request, route_join
-from .loader import (GAME_LOBBY_JOIN_REQUESTED_CALLBACK, LOBBY_CREATED_CALLBACK, GameLobbyJoinRequested,
-                     SteamApi, SteamUnavailable, find_steam_api, write_steam_appid)
+from .loader import (CHAT_ROOM_ENTER_RESPONSE_SUCCESS, GAME_LOBBY_JOIN_REQUESTED_CALLBACK,
+                     LOBBY_CREATED_CALLBACK, LOBBY_ENTER_CALLBACK, PERSONA_STATE_CHANGE_CALLBACK,
+                     STEAM_API_CALL_COMPLETED_CALLBACK, GameLobbyJoinRequested, LobbyEnter,
+                     SteamAPICallCompleted, SteamApi, SteamUnavailable, find_steam_api,
+                     write_steam_appid)
 from .lobby import BUILD_KEY, CHANNEL_KEY, CONNECT_KEY, LobbySession, decode
 from .presence import Presence
 
@@ -22,6 +25,7 @@ FRAME_SECONDS = 0.01
 CALLBACKS_PER_FRAME = 32
 DEV_APP_ID = 480
 STARTUP_TIMEOUT = 15.0
+JOIN_TIMEOUT = 15.0
 
 
 def parse_mode(value):
@@ -75,6 +79,7 @@ class SteamService:
         self._friends_lock = threading.Lock()
         self._friends_next = 0.0
         self._friends_error = None
+        self._pending_joins = {}                # lobby_id -> (friend_id, deadline)
 
     # -- public surface ----------------------------------------------------
     def start(self):
@@ -124,6 +129,8 @@ class SteamService:
         return not (thread is not None and thread.is_alive())
 
     def status(self):
+        with self._friends_lock:
+            friend_count = len(self._friends)
         with self._lock:
             return {
                 'mode': self.mode,
@@ -135,7 +142,7 @@ class SteamService:
                 'identity': dict(self.identity) if self.identity else None,
                 'lobby': str(self.lobby.lobby_id) if self.lobby and self.lobby.lobby_id else None,
                 'connect': self._current_connect(),
-                'friends': len(self._friends),
+                'friends': friend_count,
                 'dropped': self._dropped,
             }
 
@@ -239,10 +246,20 @@ class SteamService:
             if self._presence_dirty:
                 self._presence_dirty = False
                 self._presence.apply(api)
-            if time.monotonic() >= self._friends_next:
+            now = time.monotonic()
+            if self._pending_joins:
+                self._expire_pending_joins(now)
+            if now >= self._friends_next:
                 self._refresh_friends(api)
                 self._friends_next = time.monotonic() + 10.0
             self._stop.wait(self.frame_seconds)
+
+    def _expire_pending_joins(self, now):
+        expired = [lid for lid, (_, deadline) in self._pending_joins.items() if now >= deadline]
+        for lid in expired:
+            friend_id, _ = self._pending_joins.pop(lid)
+            self.event('steam_invite_refused', lobby=str(lid), friend=str(friend_id),
+                       reason='lobby join timed out')
 
     def _refresh_friends(self, api):
         try:
@@ -257,11 +274,30 @@ class SteamService:
             self._friends = rows
 
     def _callback(self, api, callback_id, payload):
+        if callback_id == STEAM_API_CALL_COMPLETED_CALLBACK:
+            completed = decode(SteamAPICallCompleted, payload)
+            if completed is None:
+                return
+            getter = getattr(api, 'get_api_call_result', None)
+            if getter is None:
+                return
+            result = getter(int(completed.m_hAsyncCall), int(completed.m_iCallback), int(completed.m_cubParam))
+            if result is None:
+                return
+            inner_payload, failed = result
+            if failed:
+                if int(completed.m_iCallback) == LOBBY_CREATED_CALLBACK and self.lobby is not None:
+                    self._fail('CreateLobby async call failed')
+                return
+            self._callback(api, int(completed.m_iCallback), inner_payload)
+            return
         if callback_id == LOBBY_CREATED_CALLBACK and self.lobby is not None:
+            prev_id = self.lobby.lobby_id
             if self.lobby.on_created(payload):
-                self.event('steam_lobby', lobby=str(self.lobby.lobby_id), build=self.build,
-                           channel=self.channel)
-                self._presence_dirty = True
+                if self.lobby.lobby_id != prev_id:
+                    self.event('steam_lobby', lobby=str(self.lobby.lobby_id), build=self.build,
+                               channel=self.channel)
+                    self._presence_dirty = True
             else:
                 self._fail(self.lobby.error or 'lobby creation failed')
         elif callback_id == GAME_LOBBY_JOIN_REQUESTED_CALLBACK:
@@ -270,8 +306,43 @@ class SteamService:
                 self.event('steam_invite_refused', reason='short GameLobbyJoinRequested_t')
                 return
             self._join_requested(api, int(requested.m_steamIDLobby), int(requested.m_steamIDFriend))
+        elif callback_id == LOBBY_ENTER_CALLBACK:
+            entered = decode(LobbyEnter, payload)
+            if entered is None:
+                return
+            self._lobby_entered(api, int(entered.m_ulSteamIDLobby), int(entered.m_EChatRoomEnterResponse))
+        elif callback_id == PERSONA_STATE_CHANGE_CALLBACK:
+            # Debounce friend refresh to 0.5 s instead of waiting up to 10 s for the poll interval.
+            self._friends_next = min(self._friends_next, time.monotonic() + 0.5)
 
     def _join_requested(self, api, lobby_id, friend_id):
+        our_lobby = self.lobby.lobby_id if self.lobby else 0
+        # For a remote lobby on real Steam, GetLobbyData and GetLobbyOwner require entering the lobby first.
+        if (not our_lobby or lobby_id != our_lobby) and hasattr(api, 'join_lobby'):
+            self._pending_joins[lobby_id] = (friend_id, time.monotonic() + JOIN_TIMEOUT)
+            api.join_lobby(lobby_id)
+            return
+        self._validate_and_route_join(api, lobby_id, friend_id)
+
+    def _lobby_entered(self, api, lobby_id, response):
+        pending = self._pending_joins.pop(lobby_id, None)
+        if pending is None:
+            return
+        friend_id, _ = pending
+        try:
+            if response != CHAT_ROOM_ENTER_RESPONSE_SUCCESS:
+                self.event('steam_invite_refused', lobby=str(lobby_id), friend=str(friend_id),
+                           reason='JoinLobby failed (response %d)' % response)
+                return
+            self._validate_and_route_join(api, lobby_id, friend_id)
+        finally:
+            if not self.lobby or lobby_id != self.lobby.lobby_id:
+                try:
+                    api.leave_lobby(lobby_id)
+                except Exception:
+                    pass
+
+    def _validate_and_route_join(self, api, lobby_id, friend_id):
         try:
             request = read_join_request(api, lobby_id, build=self.build, channel=self.channel,
                                         friend_id=friend_id,
@@ -328,6 +399,8 @@ class SteamService:
         if api is not None:
             try:
                 self._presence.clear(api)
+                if hasattr(api, 'clear_all_presence'):
+                    api.clear_all_presence()
             except Exception:
                 pass
             if self.lobby is not None:
