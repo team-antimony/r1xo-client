@@ -114,6 +114,29 @@ room and press Ready. See [docs/CLIENT.md](docs/CLIENT.md) for hosting and rcon.
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | client/server compatibility and the `r1_compat` number |
 | [CHANGELOG.md](CHANGELOG.md) | user-visible changes by release |
 
+## Building
+
+### Launcher (`launcher/`, `0.5.0`)
+
+- **Prerequisites**: Rust 1.80+ and platform WebView runtime (Edge WebView2 on Windows, WebKitGTK on Linux, WKWebView on macOS).
+
+```powershell
+# Native release build (or target x86_64-pc-windows-msvc / i686-pc-windows-msvc /
+# x86_64-unknown-linux-gnu / aarch64-unknown-linux-gnu / aarch64-apple-darwin)
+cargo build --release --manifest-path launcher/Cargo.toml
+cargo test --manifest-path launcher/Cargo.toml --all-targets
+```
+
+### Client Mod DLLs (`r1xo.dll`, `r1-iips.dll`, `r1-version.dll`)
+
+- **Prerequisites**: Visual Studio 2022 or Build Tools with C++ x86 (`vcvars32.bat`) and Python 3 + `uv` for backend tests.
+
+```bat
+build.bat                 REM Release -> build\bin\Win32\Release\
+build.bat debug           REM Debug   -> build\bin\Win32\Debug\
+generate.bat              REM Write build\r1-mod.sln for Visual Studio
+```
+
 ## Development
 
 - **Build**: `build.bat` (Release), `build.bat debug`, `build.bat dll dev1_` (only the DLL, renamed, for testing
