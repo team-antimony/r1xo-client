@@ -7,6 +7,16 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## 0.4.0 - 2026-12-06
+
+- Discord Rich Presence: resolve localized player-facing map titles from `mp/coMapList.csv` and `LocalizeEntry` slots (with `MPUI_` and filename fallbacks), harden `ACTIVITY_JOIN` secret and Discord snowflake parsing, and report live 3.19 match player counts. (`src/client/component/discord.c`)
+
+- Localization: load `r1_english.txt` early and hook `SEH_StringEd_GetString` (`localize_install_319`) on startup so English strings resolve cleanly before zone/UI init. (`src/client/component/localize.c`, `components.h`, `main.c`)
+
+- Steam & Friends: fix Steam rich presence clear, remote lobby join, connect updates, and friend presence, and base64-encode friend, proposal, notice, and chat names on the 3.19 wire. (`backend/local_auth/steam/`, `friends319.py`, `lobby.py`, `server.py`)
+
+- Private-match stability: guard unset net-const configstrings and all three precache loops, rebuild net-const tables after non-preloaded zone loads, and log custom server missed polls and exit reasons. (`src/client/`, `backend/local_auth/`)
+
 ## 0.1.0 - 2026-12-05
 
 - Optional Steam adapter (`steam=auto` in `r1xo.ini`): when a 64-bit Steamworks SDK and an app id
