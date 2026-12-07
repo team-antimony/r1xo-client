@@ -36,7 +36,9 @@ static HANDLE g_wake;
 static int g_nonce;
 static time_t g_menu_since, g_match_since;
 static int g_last_conn = -1;
-#define CONNSTATE_ACTIVE 10 /* in a match, as hudinfo.c / thirdperson.c */
+#define CONNSTATE_ACTIVE  10 /* in a match, as hudinfo.c / thirdperson.c */
+#define EA319_ASSET_FIND  0x49CA70u /* cdecl entry (type, name), lookup only (card319.c) */
+#define ASSET_STRINGTABLE 37
 
 /* the string body of "key":"..." in one Discord frame (no escapes beyond \\ and \") */
 static int json_string(const char *json, const char *key, char *out, size_t n)
@@ -265,12 +267,145 @@ static const char *mode_name(const char *gt)
     return gt;
 }
 
+/* Copy a loaded LocalizeEntry value into dst, stripping CoD color codes (^0..^9) and control chars.
+ * Returns 1 when a non-empty localized string was found. */
+static int copy_localized(const char *key, char *dst, size_t size)
+{
+    const char **slot;
+    const char *src = NULL;
+    size_t n = 0;
+    if (!key || !key[0] || size < 2)
+        return 0;
+    __try {
+        slot = localize_entry_slot(key);
+        if (slot && *slot && (*slot)[0])
+            src = *slot;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        src = NULL;
+    }
+    if (!src)
+        return 0;
+    __try {
+        for (; *src && n + 1 < size; src++) {
+            if (src[0] == '^' && src[1] >= '0' && src[1] <= '9') {
+                src++;
+                continue;
+            }
+            if ((unsigned char)*src >= 0x20)
+                dst[n++] = *src;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        dst[0] = 0;
+        return 0;
+    }
+    while (n > 0 && dst[n - 1] == ' ')
+        n--;
+    dst[n] = 0;
+    return n > 0;
+}
+
+/* Build "MPUI_<UPPER(suffix)>" into out; returns 0 if empty. */
+static int make_mpui_key(const char *suffix, char *out, size_t size)
+{
+    size_t n = 5;
+    if (!suffix || !suffix[0] || size <= 6)
+        return 0;
+    memcpy(out, "MPUI_", 5);
+    for (; *suffix && n + 1 < size; suffix++) {
+        char c = *suffix;
+        out[n++] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+    }
+    out[n] = 0;
+    return n > 5;
+}
+
+/* Look up mapname in the loaded mp/coMapList.csv StringTable (col 4 = filename, col 5 = MPUI key).
+ * Uses lookup-only EA319_ASSET_FIND so it never allocates a default asset on the background thread. */
+static int map_localize_key_from_table(const char *mapname, char *key_out, size_t key_size)
+{
+    typedef const unsigned char *(__cdecl *find_t)(int, const char *);
+    if (!mapname || !mapname[0] || key_size < 2 || !g_engine || g_engine->build != BUILD_RETAIL_319)
+        return 0;
+    __try {
+        const unsigned char *entry = ((find_t)A(EA319_ASSET_FIND))(ASSET_STRINGTABLE, "mp/coMapList.csv");
+        const unsigned char *t;
+        const char *const *cells;
+        int cols, rows, r;
+        if (!entry || !entry[16])
+            return 0;
+        t = *(const unsigned char *const *)(entry + 8);
+        if (!t)
+            return 0;
+        cols = *(const int *)(t + 4);
+        rows = *(const int *)(t + 8);
+        cells = *(const char *const *const *)(t + 12);
+        if (cols <= 5 || rows <= 0 || rows > 4096 || !cells)
+            return 0;
+        for (r = 0; r < rows; r++) {
+            const char *file_col = cells[2 * (r * cols + 4)];
+            if (file_col && !_stricmp(file_col, mapname)) {
+                const char *loc_col = cells[2 * (r * cols + 5)];
+                if (loc_col && loc_col[0]) {
+                    _snprintf(key_out, key_size - 1, "%s", loc_col);
+                    key_out[key_size - 1] = 0;
+                    return 1;
+                }
+                return 0;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return 0;
+}
+
+/* Resolve the player-facing map title from localization:
+ *   1. mp/coMapList.csv col 4 -> col 5 localization key (handles aliases like mp_mountain -> MPUI_SUMMIT)
+ *   2. Direct MPUI_<MAP> / MPUI_<stripped> keys (handles rows where col 4 is empty, e.g. mp_cargoship -> Wet Work)
+ *   3. Prettified map filename fallback for unlocalized custom maps */
+static void resolve_map_title(const char *mapname, char *out_title, size_t size)
+{
+    char key[96];
+    const char *raw;
+    size_t i = 0;
+    int up = 1;
+    if (!mapname || !mapname[0] || size < 2) {
+        if (size >= 2) {
+            out_title[0] = '?';
+            out_title[1] = 0;
+        }
+        return;
+    }
+    if (map_localize_key_from_table(mapname, key, sizeof key) && copy_localized(key, out_title, size))
+        return;
+    if (make_mpui_key(mapname, key, sizeof key) && copy_localized(key, out_title, size))
+        return;
+    if (!_strnicmp(mapname, "mp_", 3) && make_mpui_key(mapname + 3, key, sizeof key) &&
+        copy_localized(key, out_title, size))
+        return;
+    if (!_strnicmp(mapname, "coop_survival_mp_", 17) && make_mpui_key(mapname + 17, key, sizeof key) &&
+        copy_localized(key, out_title, size))
+        return;
+    if (!_strnicmp(mapname, "coop_evac_mp_", 13) && make_mpui_key(mapname + 13, key, sizeof key) &&
+        copy_localized(key, out_title, size))
+        return;
+
+    /* Fallback: "mp_crash_tropical" -> "Crash Tropical" */
+    raw = !_strnicmp(mapname, "mp_", 3) ? mapname + 3 : mapname;
+    for (; raw[i] && i + 1 < size; i++) {
+        char c = raw[i] == '_' ? ' ' : raw[i];
+        out_title[i] = up && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+        up = c == ' ';
+    }
+    out_title[i] = 0;
+}
+
 /* the activity JSON for the game's current state */
 static void build_activity(char *out_json, size_t size)
 {
     int conn = *(volatile int *)A(EA319_CONNSTATE);
     const char *map = dvar_string("mapname"), *gt = dvar_string("g_gametype");
-    char details[128], map_esc[96], mode_esc[96], image[320];
+    char details[128], map_title[96], map_esc[128], mode_esc[96], image[320];
     time_t since;
     /* 0 menus, 1..8 connecting and loading, 9 primed (waiting for the first snapshot), 10 in a match: the game itself
      * tests `>= 9` for a loaded cgame and `== 10` / `>= 10` for a running match */
@@ -281,27 +416,14 @@ static void build_activity(char *out_json, size_t size)
             g_menu_since = time(NULL);
         g_last_conn = conn;
     }
-    if (map && !strncmp(map, "mp_", 3))
-        map += 3;
-    {
-        /* "highrise" -> "Highrise", "crash_tropical" -> "Crash Tropical" */
-        char pretty[64];
-        size_t i = 0;
-        int up = 1;
-        for (; map && map[i] && i + 1 < sizeof pretty; i++) {
-            char c = map[i] == '_' ? ' ' : map[i];
-            pretty[i] = up && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
-            up = c == ' ';
-        }
-        pretty[i] = 0;
-        json_escape(map_esc, sizeof map_esc, map ? pretty : "?");
-    }
     json_escape(mode_esc, sizeof mode_esc, gt ? mode_name(gt) : "Match");
     json_escape(image, sizeof image, g_image);
     if (conn == 0 || !map || strstr(map, "ui_viewer")) {
         _snprintf(details, sizeof details, "In the menus");
         since = g_menu_since;
     } else {
+        resolve_map_title(map, map_title, sizeof map_title);
+        json_escape(map_esc, sizeof map_esc, map_title);
         _snprintf(details, sizeof details, "%s on %s", mode_esc, map_esc);
         since = conn == CONNSTATE_ACTIVE ? g_match_since : g_menu_since;
     }
