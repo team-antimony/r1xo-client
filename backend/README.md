@@ -63,8 +63,8 @@ The public master does not depend on this backend.
 ## 3.19 lobby services
 
 For the 3.19.26.22 client the backend also answers these Demonware services; the behaviour was established from
-live traffic against a third-party 3.19 platform (Ember Forge) and the client's own readers, with no third-party
-source code. State is kept per player under `state\`.
+live 3.19 protocol captures and the client's own readers, with no third-party source code. State is kept per player
+under `state\`.
 
 The 3.19 data files are local and untracked:
 

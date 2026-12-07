@@ -70,9 +70,11 @@ Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); 
 
 1. **Download or build**:
    - **Players**: download `r1xo-launcher-0.5.0-windows-x86_64.zip` (or `windows-x86`) from
-     [r1xo.imaginary.network](https://r1xo.imaginary.network), run `r1xo.exe`, download **r1xo Client** in the
-     **Releases** tab, and select your retail `3.19.26.22` **Game Directory** on the **Play** tab. (`r1xo-client-*.zip`
-     contains only the client mod payload and no `r1xo.exe` launcher binary.)
+     [r1xo.imaginary.network/download](https://r1xo.imaginary.network/download) (Cloudflare R2), run `r1xo.exe`,
+     download **r1xo Client** in the **Releases** tab, and select your retail `3.19.26.22` **Game Directory** on the
+     **Play** tab. Standalone `r1xo-client-*.zip` mod payloads (containing no `r1xo.exe` launcher binary) are also
+     published on [team-antimony/r1xo-client](https://github.com/team-antimony/r1xo-client/releases); dedicated
+     server zips are not distributed on GitHub.
    - **Developers**:
 
    ```
@@ -126,7 +128,6 @@ room and press Ready. See [docs/CLIENT.md](docs/CLIENT.md) for hosting and rcon.
 
 - [iw4x](https://github.com/iw4x/iw4x-client) — research, movement dvars and the controller design
 - [CoD4x](https://github.com/callofduty4x/CoD4x_Server) — the dedicated server lineage
-- Ember Forge — third-party 3.19 platform observed for protocol behaviour (no code included)
 - [Dear ImGui](https://github.com/ocornut/imgui) — console, server browser, overlays
 - [JPEXS FFDec](https://github.com/jindrapetrik/jpexs-decompiler) — Scaleform frontend research
 

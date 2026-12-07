@@ -4,8 +4,8 @@ Commands, dvars, hooks and engine behaviour for r1xo. Building and running are i
 
 ## Launcher (`0.5.0`, `launcher/`)
 
-`r1xo.exe` is a cross-platform native Rust + WebView (`tao` + `wry`) launcher downloaded from the
-[main webpage](https://r1xo.imaginary.network) (Turnstile-verified, backed by Cloudflare R2). It stages client and
+`r1xo.exe` is a cross-platform native Rust + WebView (`tao` + `wry`) launcher downloaded from
+[r1xo.imaginary.network/download](https://r1xo.imaginary.network/download) (Cloudflare R2). It stages client and
 server payloads under OS ProgramData (`C:\ProgramData\r1xo` on Windows, with `%LOCALAPPDATA%\r1xo` fallback only if
 ProgramData is non-writable; `/var/lib/r1xo` or `$XDG_DATA_HOME/r1xo` on Linux; `/Library/Application Support/r1xo`
 or `~/Library/Application Support/r1xo` on macOS):
@@ -33,7 +33,8 @@ Started with no arguments, `r1xo.exe` opens the native WebView window with zero 
   retail build badge), Skip Intro / Close-on-Launch, 3-column Video options (`+set r_mode`, `+set r_displayMode`,
   `+set r_displayRefresh`), `PLAY CLIENT` + `HOST SERVER`, and a collapsible log drawer.
 - **Releases**: Independent **Launcher**, **Client**, and **Server** cards with `SHA-256 verified (HTTPS)` badges,
-  download/verify actions, and 1-line Master status. (`r1xo-client-*.zip` contains no `r1xo.exe` binary.)
+  download/verify actions, and 1-line Master status. (`r1xo-client-*.zip` contains no `r1xo.exe` binary and is also
+  published on `team-antimony/r1xo-client` GitHub Releases; server zips are not distributed on GitHub.)
 - **Settings**: Gameplay & Network (`game_server`, `master`, `game_args`, `lang`, `ui_theme`, `ui_hide_unsupported`,
   `input_raw`, `input_gamepad`, `client_disable_cef`), **Integrations** (Steam `auto`/`1`/`0`, `steam_app_id`,
   `steam_tcls`; Discord Rich Presence & `discord_invite` pinned to the canonical r1xo Discord app), Updates

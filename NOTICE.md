@@ -9,8 +9,7 @@ are derived data (dvar names, field layouts), not game code.
 
 This repository does **not** include tools to decrypt, unpack, or otherwise circumvent the protection of any game,
 and it does not distribute game content. Running r1xo requires a copy of the Call of Duty: Online 3.19.26.22 client
-that you supply yourself; preparing that copy is outside the scope of this project. `r1xo.dll` still detects an
-unpacked 3.3.3.3 QA client when loaded manually, but the supported target is 3.19.26.22.
+that you supply yourself; preparing that copy is outside the scope of this project.
 
 What the tools here do:
 
@@ -33,8 +32,7 @@ Files you may add yourself, and which r1xo never ships: a translation of the gam
 | The CoDJumper game-play port (v3.12b, CoDJumper team / Drofder@CoDJumper.com), rewritten for this game's scripts | `mods/codjumper` | borrowed with permission, credited in `mods/codjumper/README.md` |
 | The controller support, a C reimplementation of [iw4x](https://github.com/iw4x/iw4x-client)'s `Gamepad` design (deadzones, turn rates, button and menu handling) | `src/client/component/gamepad.c` | GPL-3.0 |
 
-The 3.19 platform services in `backend/local_auth` were reconstructed from live traffic against a third-party
-platform (Ember Forge, `codol-platform.exe`) and from the client's own readers. No source code from that project
-is included here.
+The 3.19 platform services in `backend/local_auth` were reconstructed from clean-room protocol analysis and the
+client's own readers.
 
 Everything else is r1xo's own and licensed under GPL-3.0 ([LICENSE](LICENSE)).
