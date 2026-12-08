@@ -4,6 +4,13 @@
   "main": "./dist/_worker.js/index.js",
   "compatibility_date": "2026-12-07",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "r1xo.imaginary.network",
+      "custom_domain": true
+    }
+  ],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
