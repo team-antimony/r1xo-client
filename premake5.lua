@@ -111,8 +111,6 @@ project "client"
 	filter "configurations:Debug"
 		postbuildcommands {
 			'{COPYDIR} "%{wks.location}/../mods" "%{cfg.targetdir}/mods"',
-			'{COPYDIR} "%{wks.location}/../mods/r1dbg/maps" "%{cfg.targetdir}/mods/codjumper/maps"',
-			'{COPYFILE} "%{wks.location}/../mods/codjumper/maps/mp/gametypes/_r1_main.gsc" "%{cfg.targetdir}/mods/codjumper/maps/mp/gametypes/_r1_main.gsc"',
 		}
 	filter {}
 

@@ -29,7 +29,6 @@ Files you may add yourself, and which r1xo never ships: a translation of the gam
 | [Dear ImGui](https://github.com/ocornut/imgui) 1.92.7, with its DX9 and Win32 backends | `deps/imgui` | MIT ([deps/imgui/LICENSE.txt](deps/imgui/LICENSE.txt)) |
 | [premake](https://premake.github.io/) 5, which includes Lua 5.3 | `tools/premake5.exe` | BSD-3-Clause ([tools/premake-license.txt](tools/premake-license.txt)); Lua: MIT |
 | The movement dvars, a port of [iw4x](https://github.com/iw4x/iw4x-client)'s `PlayerMovement` | `src/client/component/movement.c` | GPL-3.0 |
-| The CoDJumper game-play port (v3.12b, CoDJumper team / Drofder@CoDJumper.com), rewritten for this game's scripts | `mods/codjumper` | borrowed with permission, credited in `mods/codjumper/README.md` |
 | The controller support, a C reimplementation of [iw4x](https://github.com/iw4x/iw4x-client)'s `Gamepad` design (deadzones, turn rates, button and menu handling) | `src/client/component/gamepad.c` | GPL-3.0 |
 
 The 3.19 platform services in `backend/local_auth` were reconstructed from clean-room protocol analysis and the

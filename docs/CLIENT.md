@@ -150,7 +150,7 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_console [0\|1]` | open or close the overlay console (the console key does the same); no argument toggles |
 | `cx_yawspeed [n\|off]` / `cx_pitchspeed [n\|off]` | show or set how fast `+left`/`+right` and `+lookup`/`+lookdown` turn the view, in degrees per second: dvars `965` and `966` (IW4 `cl_yawspeed`, `cl_pitchspeed`, default 140; `+speed` multiplies them by dvar `967`, 1.5). r1xo keeps the value and saves it as `camera_yaw_speed` / `camera_pitch_speed` in `r1xo.ini`; `off` hands it back to the game |
 | `cx_rcon <command>` | send a command to the game server over rcon and print its reply, e.g. `cx_rcon map mp_seatown`, `cx_rcon status`. The QA client has no rcon of its own. Server and password come from `net_rcon_address` (unset: the server last joined through `cx_match` or the browser, else `127.0.0.1:28960`) and `net_rcon_password` (default `r1modlocal`, as `tools\dev\run_native.ps1` sets) in `r1xo.ini` |
-| `cx_mod [<name>\| add <name>\| remove <name>\| off]` | GSC mods on the server over rcon, layered over its own scripts (`cx_mod r1dbg`, `cx_mod add azza`, `off`); with no argument it lists the mods and shows which run. Both builds. See "GSC mods" |
+| `cx_mod [<name>\| add <name>\| remove <name>\| off]` | GSC mods on the server over rcon, layered over its own scripts (`cx_mod r1dbg`, `cx_mod add <name>`, `off`); with no argument it lists the mods and shows which run. Both builds. See "GSC mods" |
 | `cx_movement` | show the movement dvars the server sent (`bg_bounces` and the rest; see "Movement dvars") |
 | `cx_inspect` / `state` / `stop` | play the held gun's inspect animation (QA's inspect key does the same), with Modern Warfare Remastered's rules: gun ready, not aimed, one at a time. An akimbo gun plays both hands' clips (`viewmodel_<gun>_akimbo_inspect_r` / `_l`) on its two view models. `state` prints the weapon state, ADS fraction and whether an inspect plays; `stop` ends it. The clips come from `r1_xanims_319.bin` next to the DLL or in the client mod's folder, which r1xo does not include |
 | `cx_loadout` / `<1-5> <primary\|secondary> <weapon> [attachment ...]` / `akimbo` | show the current operator's five classes, or set one weapon of a class and its attachments by name (`cx_loadout 5 secondary degold_mp akimbo`; `_mp` may be left out; a short attachment name is tried with the gun's name after it, `red_pst` -> `red_pstdegold`). `akimbo` lists the guns QA has an akimbo part for. The class caches are reloaded, so the menu and the next match use it; change classes in the lobby, the server reads them when you join. Akimbo needs an r1xo-server with QA akimbo |
@@ -272,14 +272,14 @@ the user overlay, the base scripts, r1xo-server's own) stays visible, so a mod r
 
 ```
 [mod]
-init=maps/mp/gametypes/_azza     ; script the server starts after r1xo-server's own start scripts: path or path::function
+init=maps/mp/gametypes/_custom   ; script the server starts after r1xo-server's own start scripts: path or path::function
 requires=r1dbg                   ; mods loaded with this one, searched after it
 uses=ternary replacefunc         ; script features the mod needs; refused when codol_scriptDialect lacks one
 ```
 
 `init` is what a mod used to get from a copy of `_r1_main.gsc`: the server runs `maps/mp/gametypes/_r1_main::init()`
 after every game type's start-up, and after it each `init` named in `codol_scriptModInit`, dependencies first. A mod
-that carries its own `_r1_main.gsc` still works (it shadows r1xo-server's), as `r1dbg` and `codjumper` do. The server
+that carries its own `_r1_main.gsc` still works (it shadows r1xo-server's), as `r1dbg` does. The server
 publishes `codol_scriptDialect` (what its script compiler accepts: `ternary preprocessor insert replacefunc mods`).
 
 `cx_mod <name>`, step by step:
@@ -315,7 +315,6 @@ countdowns belong in `setTimer`/`setValue`. A path with a space may be split by 
 
 | Mod | |
 |---|---|
-| `azza` | Trickshot lobby menu, in any mode (starts r1dbg too): bots that stand where you put them, save/load position, explosive bullets, actionslot binds for canswap/instaswap/nac and clip tricks, slow motion, killcam length and final-kill slow motion, lobby movement dvars, crates and bounces, bolt movement. ADS + actionslot 2 opens it: `mods\azza\README.md` |
 | `r1dbg` | Test tools for development, in any mode: give weapons and step through weapon, model and animation lists, profile classes, view models, bodies/heads/attachments, dummies (copies of a player, world models, turntable), animations and emotes on dummies, a numeric readout. Commands through `cx_rcon set r1dbg <command>`: `mods\r1dbg\README.md` |
 
 ## Client mods

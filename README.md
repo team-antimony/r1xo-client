@@ -53,7 +53,7 @@ and `backend/` provides the local Demonware services and master. See [docs/ARCHI
 - **3.19 tools**: snapshot/prediction telemetry (`cx_snap`, `cx_wlog`, `cx_predlog`), configstring tools
   (`cx_cs`, `cx_ncs319`), menu scene and gametype-zone replacements, Discord rich presence, controller support
   with DualSense/DualShock USB/Bluetooth, and cheats-gated debug views (strafe HUD, collision, path trail, DevGui).
-- **GSC mods** on the dedicated server (`cx_mod r1dbg`, `cx_mod add azza`); release builds ship `mods/r1dbg`.
+- **GSC mods** on the dedicated server (`cx_mod r1dbg`, `cx_mod add <name>`); release builds ship `mods/r1dbg`.
 - **CEF off** (`client_disable_cef=1` in `r1xo.ini`): skips the retail client's embedded Chromium for a leaner process.
 
 Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); how the parts fit is in
