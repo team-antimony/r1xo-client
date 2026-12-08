@@ -1,0 +1,45 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import PageHero from "../components/PageHero.astro";
+import { FAQ_ITEMS } from "../data/faq";
+---
+
+<BaseLayout
+  title="FAQ — r1xo"
+  description="Frequently asked questions for r1xo client and dedicated server."
+  activePage="faq"
+  canonicalPath="/faq"
+>
+  <PageHero
+    title="Frequently Asked Questions"
+    lead="Common questions before you start. See Documentation for commands and hosting reference."
+    compact
+  />
+
+  <section class="section">
+    <div class="container-narrow">
+      <div class="faq-list">
+        {
+          FAQ_ITEMS.map((item) => (
+            <details class="faq-item" id={item.id}>
+              <summary>
+                <span>{item.q}</span>
+                <svg
+                  class="faq-chevron"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </summary>
+              <div class="faq-answer" set:html={item.aHtml} />
+            </details>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+</BaseLayout>

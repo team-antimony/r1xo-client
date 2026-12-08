@@ -1,0 +1,113 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import PageHero from "../components/PageHero.astro";
+import CodeBlock from "../components/CodeBlock.astro";
+import { SITE_CONFIG } from "../data/site";
+---
+
+<BaseLayout
+  title="Servers — r1xo"
+  description="Live r1xo community server browser from master.imaginary.network."
+  activePage="servers"
+  canonicalPath="/servers"
+>
+  <PageHero title="Server Browser" compact>
+    <p class="page-lead">
+      Live server list from{" "}
+      <a href={`${SITE_CONFIG.master.httpBase}/api/v1/servers`} target="_blank" rel="noopener">{SITE_CONFIG.master.host}</a>.
+      Copy a server's <code>connect</code> command for the console, or browse in-game with{" "}
+      <kbd>F6</kbd>.
+    </p>
+  </PageHero>
+
+  <section class="section" id="servers-app">
+    <div class="container">
+      <div class="master-bar">
+        <div class="master-stat">
+          <span class="master-stat-label">Master</span>
+          <div class="master-stat-row">
+            <span class="mono">{SITE_CONFIG.master.udpAddress}</span>
+            <span class="badge badge-neutral" id="master-status-pill">Connecting…</span>
+          </div>
+        </div>
+
+        <div class="master-stat">
+          <span class="master-stat-label">Servers</span>
+          <span class="master-stat-val" id="stat-servers">—</span>
+        </div>
+
+        <div class="master-stat">
+          <span class="master-stat-label">Players</span>
+          <span class="master-stat-val" id="stat-players">—</span>
+        </div>
+
+        <div class="master-stat">
+          <span class="master-stat-label">Uptime</span>
+          <span class="master-stat-val mono" id="stat-uptime">—</span>
+        </div>
+
+        <div class="master-stat">
+          <span class="master-stat-label">Updated</span>
+          <span class="master-stat-val mono" id="stat-updated">—</span>
+        </div>
+      </div>
+
+      <div class="server-controls">
+        <input
+          type="search"
+          id="servers-search"
+          class="search-input server-search"
+          placeholder="Filter by server name, map, mode, or IP…"
+          aria-label="Filter servers by name, map, mode, or IP"
+          autocomplete="off"
+        />
+
+        <div class="server-toggles">
+          <label class="toggle-chip">
+            <input type="checkbox" id="filter-hide-empty" />
+            <span>Hide empty</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="filter-hide-full" />
+            <span>Hide full</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="filter-hide-pw" />
+            <span>Hide locked</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="servers-auto" checked />
+            <span>Auto 30s</span>
+          </label>
+          <button type="button" class="btn btn-outline btn-sm" id="servers-refresh">
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      <div id="servers-table-mount" aria-live="polite"></div>
+
+      <div class="master-connect-grid">
+        <div class="connect-card">
+          <p class="connect-caption">Point a client at the master</p>
+          <CodeBlock
+            label="Client — r1xo.ini"
+            content={`[r1xo]\nnet_master=${SITE_CONFIG.master.udpAddress}`}
+          />
+        </div>
+
+        <div class="connect-card">
+          <p class="connect-caption">Announce a dedicated server</p>
+          <CodeBlock
+            label="Dedicated Server — Heartbeat"
+            content={`+set sv_master1 ${SITE_CONFIG.master.udpAddress}`}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    import "../scripts/servers";
+  </script>
+</BaseLayout>

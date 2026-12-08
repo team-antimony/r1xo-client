@@ -1,0 +1,91 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import PageHero from "../components/PageHero.astro";
+import { RELEASES } from "../data/releases";
+import { SITE_CONFIG } from "../data/site";
+
+const turnstileSitekey =
+  import.meta.env.PUBLIC_TURNSTILE_SITEKEY || "0x4AAAAAAGg_FUrOje8HquDS";
+
+const artifacts = [RELEASES.client, RELEASES.server, RELEASES.symbols].filter(
+  (entry): entry is NonNullable<typeof entry> => Boolean(entry)
+);
+---
+
+<BaseLayout
+  title="Download — r1xo"
+  description="Download r1xo v0.4.0 client and dedicated server packages for Call of Duty: Online 3.19.26.22."
+  activePage="download"
+  canonicalPath="/download"
+>
+  <PageHero
+    title="Download"
+    lead={`Release v${RELEASES.client.version} (${RELEASES.channel}, ${RELEASES.client.date}) for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}).`}
+    compact
+  />
+
+  <section class="section">
+    <div class="container">
+      <div class="download-gate-box">
+        <div class="turnstile-slot">
+          <div>
+            <p id="download-status" class="download-status" role="status" aria-live="polite">
+              Select a package below to start downloading.
+            </p>
+          </div>
+          <div id="download-turnstile" data-sitekey={turnstileSitekey}></div>
+        </div>
+      </div>
+
+      <div class="download-grid">
+        {
+          artifacts.map((item, idx) => (
+            <article class:list={["download-card", { "download-card--primary": idx === 0 }]}>
+              <div class="download-card-head">
+                <h2>{item.name}</h2>
+                <span class="badge badge-blue">v{item.version}</span>
+              </div>
+
+              <div class="download-meta">
+                <span>{item.filename}</span>
+                <span>{item.sizeLabel}</span>
+              </div>
+
+              {item.notes && <p class="download-desc">{item.notes}</p>}
+
+              {item.sha256 && (
+                <div class="download-sha" tabindex="0" aria-label={`SHA-256 for ${item.filename}`}>
+                  <strong>SHA-256</strong>
+                  <span>{item.sha256}</span>
+                </div>
+              )}
+
+              <div class="download-actions">
+                <button
+                  type="button"
+                  class:list={["btn", idx === 0 ? "btn-primary" : "btn-outline"]}
+                  data-download-artifact={item.id}
+                >
+                  Download {item.filename}
+                </button>
+              </div>
+            </article>
+          ))
+        }
+      </div>
+
+      <div class="callout">
+        <div class="callout-title">Before you install</div>
+        <p>
+          No copyrighted game files are included. Supply your own {SITE_CONFIG.supportedBuild.label} (build {SITE_CONFIG.supportedBuild.build}) copy,
+          verify the archive SHA-256 after download, and follow the{" "}
+          <a href="/install">Install Guide</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    import "../scripts/download-gate";
+  </script>
+</BaseLayout>

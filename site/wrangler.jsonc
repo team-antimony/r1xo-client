@@ -1,0 +1,46 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "r1xo-site",
+  "main": "./dist/_worker.js/index.js",
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
+  "r2_buckets": [
+    {
+      // Private bucket (disable r2.dev and public custom domains).
+      // Downloads are streamed through /api/download only after Turnstile passes.
+      "binding": "RELEASES_BUCKET",
+      "bucket_name": "r1xo-releases"
+    }
+  ],
+  "vars": {
+    // Public Turnstile widget sitekey (safe for client exposure).
+    "PUBLIC_TURNSTILE_SITEKEY": "0x4AAAAAAGg_FUrOje8HquDS",
+    // Production frontend hostname allowlist for siteverify.
+    // Never include localhost or 127.0.0.1 here; override in .dev.vars for local dev.
+    "TURNSTILE_HOSTNAMES": "r1xo.imaginary.network",
+    // Upstream master server HTTP API used by /api/servers.
+    "MASTER_HTTP_BASE": "https://master.imaginary.network",
+    // Lifetime (seconds) for HMAC-signed download tickets minted after Turnstile passes.
+    "DOWNLOAD_TOKEN_TTL_SECONDS": "120"
+  }
+  // Secrets (configure with `wrangler secret put <NAME>`, never commit):
+  // - TURNSTILE_SECRET: Cloudflare Turnstile widget secret key
+  // - DOWNLOAD_SIGNING_SECRET: Random 32+ byte hex secret for HMAC-SHA256 download tickets
+  // - DOWNLOAD_TARGETS_JSON (optional fallback): JSON map of artifactId -> private https URL
+}

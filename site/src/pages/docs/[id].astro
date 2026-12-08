@@ -1,0 +1,38 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import PageHero from "../../components/PageHero.astro";
+import DocView from "../../components/DocView.astro";
+import { DOC_MODULES, type DocModule } from "../../data/docs";
+
+export function getStaticPaths() {
+  return DOC_MODULES.map((mod) => ({
+    params: { id: mod.id },
+    props: { mod }
+  }));
+}
+
+interface Props {
+  mod: DocModule;
+}
+
+const { mod } = Astro.props;
+---
+
+<BaseLayout
+  title={`${mod.title} — Documentation — r1xo`}
+  description={mod.lead}
+  activePage="docs"
+  canonicalPath={`/docs/${mod.id}`}
+>
+  <PageHero
+    title="Documentation"
+    lead="Commands, configuration, hosting, movement, mods, and troubleshooting."
+    compact
+  />
+
+  <section class="section">
+    <div class="container">
+      <DocView activeModule={mod} />
+    </div>
+  </section>
+</BaseLayout>

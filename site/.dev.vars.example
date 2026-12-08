@@ -1,0 +1,15 @@
+# Copy to .dev.vars for local `npm run dev` / `npm run preview` (gitignored).
+# Never commit real secrets.
+
+# Cloudflare Turnstile always-passes dummy secret for local development only:
+# https://developers.cloudflare.com/turnstile/troubleshooting/testing/
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+
+# Local dev hostnames only — production wrangler.jsonc allows only r1xo.imaginary.network.
+TURNSTILE_HOSTNAMES=localhost,127.0.0.1
+
+# Random secret used to sign short-lived /api/download GET tickets (generate with `openssl rand -hex 32`).
+DOWNLOAD_SIGNING_SECRET=replace-with-local-dev-random-hex-secret
+
+# Optional fallback when RELEASES_BUCKET has no local objects populated:
+# DOWNLOAD_TARGETS_JSON={"client":"https://example.invalid/r1xo-client-0.4.0.zip","server":"https://example.invalid/r1xo-server-0.4.0.zip","client-symbols":"https://example.invalid/r1xo-client-0.4.0-symbols.zip"}

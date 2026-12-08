@@ -1,0 +1,23 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout
+  title="Page not found — r1xo"
+  description="That page does not exist."
+  activePage="404"
+  noindex
+  hideChrome
+>
+  <section class="hero">
+    <div class="hero-backdrop" aria-hidden="true"></div>
+    <div class="container hero-inner">
+      <img class="hero-logo" src="/assets/r1xo-logo.svg" alt="R1XO" width="360" height="108" />
+      <p class="hero-subtitle">That page does not exist.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="/">Return home</a>
+        <a class="btn btn-outline" href="/docs">Documentation</a>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

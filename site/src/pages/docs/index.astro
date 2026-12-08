@@ -1,0 +1,27 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import PageHero from "../../components/PageHero.astro";
+import DocView from "../../components/DocView.astro";
+import { DOC_MODULES } from "../../data/docs";
+
+const firstModule = DOC_MODULES[0];
+---
+
+<BaseLayout
+  title="Documentation — r1xo"
+  description="Quick-reference commands, configuration, hosting, movement, mods, and troubleshooting for r1xo."
+  activePage="docs"
+  canonicalPath="/docs"
+>
+  <PageHero
+    title="Documentation"
+    lead="Commands, configuration, hosting, movement, mods, and troubleshooting."
+    compact
+  />
+
+  <section class="section">
+    <div class="container">
+      <DocView activeModule={firstModule} />
+    </div>
+  </section>
+</BaseLayout>

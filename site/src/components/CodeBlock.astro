@@ -1,0 +1,15 @@
+---
+interface Props {
+  label: string;
+  content: string;
+}
+
+const { label, content } = Astro.props;
+---
+
+<div class="code-block">
+  <div class="code-head">
+    <span>{label}</span>
+  </div>
+  <pre tabindex="0" aria-label={`${label} code snippet`}><code>{content}</code></pre>
+</div>
