@@ -774,7 +774,12 @@ static int install_cycle_cap_patch(void)
  * each, and both keys walk the same ring in opposite directions. Without a melee weapon nothing changes. */
 static int install_prev_melee_patch(void)
 {
-    static const unsigned char expect[] = {0xF7, 0xD8, 0x1B, 0xC0, 0x83, 0xE0, 0xFA, 0x83, 0xC0, 0x06};
+    /* 0x594ACB..0x594ADB: neg eax; sbb eax, eax; and eax, -6; mov dword ptr [ebp-28h], 0; add eax, 6 */
+    static const unsigned char expect[] = {
+        0xF7, 0xD8, 0x1B, 0xC0, 0x83, 0xE0, 0xFA,
+        0xC7, 0x45, 0xD8, 0x00, 0x00, 0x00, 0x00,
+        0x83, 0xC0, 0x06
+    };
     unsigned char *p = (unsigned char *)A(0x594ACBu);
     DWORD old;
     if (memcmp(p, expect, sizeof expect) || !VirtualProtect(p + 6, 1, PAGE_EXECUTE_READWRITE, &old))
