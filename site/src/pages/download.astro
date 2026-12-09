@@ -29,7 +29,7 @@ const allEntries = [
 >
   <PageHero
     title="Download"
-    lead={`Client & Server v${RELEASES.version} · Launcher ${RELEASES.launcherVersion} (${RELEASES.date}) for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}).`}
+    lead={`Client & Server v${RELEASES.version} · Launcher commit ${RELEASES.launcherVersion} (${RELEASES.date}) for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}).`}
     compact
   />
 
@@ -46,7 +46,20 @@ const allEntries = [
               Preserves <code>r1xo.ini</code>, profiles, and <code>server/userraw/</code> across updates.
             </p>
           </div>
-          <span class="badge badge-blue">{RELEASES.launcherVersion}</span>
+          <a
+            class="badge badge-blue badge-commit"
+            href={`https://github.com/team-antimony/r1xo-client/commit/${RELEASES.launcherVersion}`}
+            target="_blank"
+            rel="noopener"
+            title={`Launcher release commit ${RELEASES.launcherVersion}`}
+          >
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="8" cy="8" r="3"></circle>
+              <line x1="1" y1="8" x2="5" y2="8"></line>
+              <line x1="11" y1="8" x2="15" y2="8"></line>
+            </svg>
+            <span>{RELEASES.launcherVersion}</span>
+          </a>
         </div>
 
         <div class="dl-hero-controls">

@@ -292,6 +292,20 @@ details:not([open])::details-content {
   gap: var(--space-3);
 }
 
+.badge-commit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--font-mono);
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.badge-commit:hover {
+  filter: brightness(1.15);
+}
+
 .dl-hero-head h2 {
   font-family: var(--font-sans);
   font-size: 1.25rem;

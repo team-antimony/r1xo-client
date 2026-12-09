@@ -20,23 +20,23 @@ interface ArtifactSpec {
 
 const ARTIFACTS: Record<string, ArtifactSpec> = {
   "launcher-x64": {
-    filename: "r1xo-launcher-0.5.2-windows-x86_64.zip",
-    r2Key: "launcher/0.5.2/r1xo-launcher-0.5.2-windows-x86_64.zip",
+    filename: "r1xo-launcher-89aaa92-windows-x86_64.zip",
+    r2Key: "launcher/89aaa92/r1xo-launcher-89aaa92-windows-x86_64.zip",
     contentType: "application/zip",
   },
   "launcher-x86": {
-    filename: "r1xo-launcher-0.5.2-windows-x86.zip",
-    r2Key: "launcher/0.5.2/r1xo-launcher-0.5.2-windows-x86.zip",
+    filename: "r1xo-launcher-89aaa92-windows-x86.zip",
+    r2Key: "launcher/89aaa92/r1xo-launcher-89aaa92-windows-x86.zip",
     contentType: "application/zip",
   },
   "launcher-linux-x64": {
-    filename: "r1xo-launcher-0.5.2-linux-x86_64.zip",
-    r2Key: "launcher/0.5.2/r1xo-launcher-0.5.2-linux-x86_64.zip",
+    filename: "r1xo-launcher-89aaa92-linux-x86_64.zip",
+    r2Key: "launcher/89aaa92/r1xo-launcher-89aaa92-linux-x86_64.zip",
     contentType: "application/zip",
   },
   "launcher-linux-arm64": {
-    filename: "r1xo-launcher-0.5.2-linux-aarch64.zip",
-    r2Key: "launcher/0.5.2/r1xo-launcher-0.5.2-linux-aarch64.zip",
+    filename: "r1xo-launcher-89aaa92-linux-aarch64.zip",
+    r2Key: "launcher/89aaa92/r1xo-launcher-89aaa92-linux-aarch64.zip",
     contentType: "application/zip",
   },
   client: {
