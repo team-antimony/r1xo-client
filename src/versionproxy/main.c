@@ -27,23 +27,25 @@ static HMODULE g_real;
 static INIT_ONCE g_real_once = INIT_ONCE_STATIC_INIT;
 static char g_log[MAX_PATH];
 
-static void proxy_log(const char *fmt, ...)
+static void proxy_log(const char *level, const char *fmt, ...)
 {
-    char line[1024];
+    char line[1024], msg[896];
     va_list ap;
+    SYSTEMTIME st;
     FILE *f;
     int n;
 
     if (!g_log[0])
         return;
+    GetLocalTime(&st);
     va_start(ap, fmt);
-    n = _vsnprintf(line, sizeof line - 2, fmt, ap);
+    _vsnprintf(msg, sizeof msg - 1, fmt, ap);
     va_end(ap);
-    if (n < 0)
-        n = 0;
-    line[n++] = '\r';
-    line[n++] = '\n';
-    line[n] = 0;
+    msg[sizeof msg - 1] = 0;
+    n = _snprintf(line, sizeof line - 2, "[%02u:%02u:%02u.%03u] [%-5.5s] [version] [pid %lu] %s\r\n",
+                  st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, level, (unsigned long)GetCurrentProcessId(), msg);
+    if (n < 0 || n >= (int)sizeof line)
+        n = (int)strlen(line);
     f = fopen(g_log, "ab");
     if (f) {
         fwrite(line, 1, (size_t)n, f);
@@ -96,13 +98,13 @@ static void load_from_home(const char *home, const char *dll_name, int required)
     if (!required && GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
         return;
     h = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-    proxy_log("[%lu] %s: %s (error %lu)", GetCurrentProcessId(), path, h ? "loaded" : "FAILED",
+    proxy_log(h ? "OK" : "ERROR", "%s: %s (error %lu)", path, h ? "loaded" : "FAILED",
               h ? 0 : GetLastError());
 }
 
 static void maybe_load_mods(void)
 {
-    char home[MAX_PATH], exe_path[MAX_PATH], target[MAX_PATH];
+    char home[MAX_PATH], log_dir[MAX_PATH], old_log[MAX_PATH], exe_path[MAX_PATH], target[MAX_PATH];
     const char *exe;
     DWORD n;
     int is_host = 0, is_client = 0;
@@ -137,9 +139,25 @@ static void maybe_load_mods(void)
     if (!is_host && !is_client)
         return;
 
-    _snprintf(g_log, sizeof g_log, "%s" BRAND_VERSION_LOG_FILE, home);
+    n = GetEnvironmentVariableA("R1MOD_LOG_DIR", log_dir, sizeof log_dir);
+    if (n > 0 && n < sizeof log_dir - 2) {
+        log_dir[sizeof log_dir - 1] = 0;
+        if (log_dir[n - 1] != '\\' && log_dir[n - 1] != '/')
+            strcat(log_dir, "\\");
+        CreateDirectoryA(log_dir, NULL);
+    } else {
+        _snprintf(log_dir, sizeof log_dir - 1, "%s", home);
+        log_dir[sizeof log_dir - 1] = 0;
+    }
+
+    _snprintf(g_log, sizeof g_log - 1, "%s" BRAND_VERSION_LOG_FILE, log_dir);
     g_log[sizeof g_log - 1] = 0;
-    proxy_log("[%lu] attached to %s", GetCurrentProcessId(), exe);
+    if (is_client && GetFileAttributesA(g_log) != INVALID_FILE_ATTRIBUTES) {
+        _snprintf(old_log, sizeof old_log - 1, "%s" BRAND_VERSION_LOG_FILE ".old", log_dir);
+        old_log[sizeof old_log - 1] = 0;
+        MoveFileExA(g_log, old_log, MOVEFILE_REPLACE_EXISTING);
+    }
+    proxy_log("INFO", "attached to %s", exe);
 
     if (is_host) {
         load_from_home(home, "r1-iips.dll", 0);

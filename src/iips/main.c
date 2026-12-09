@@ -41,12 +41,13 @@ static CRITICAL_SECTION g_patch_lock; /* guards g_done + patch_imports (safe und
 static PVOID g_dll_notify_cookie;
 static LUID g_global_luid;
 static volatile LONG g_renamed, g_priv_faked;
+static int g_verbose;
 
 /* ---------------------------------------------------------------- log */
 
-static void iips_log(const char *fmt, ...)
+static void iips_log_lvl(const char *level, const char *fmt, ...)
 {
-    char line[1024];
+    char line[1024], msg[896];
     int n;
     va_list ap;
     HANDLE f;
@@ -54,15 +55,14 @@ static void iips_log(const char *fmt, ...)
     SYSTEMTIME t;
 
     GetLocalTime(&t);
-    n = _snprintf(line, sizeof line - 2, "%02d:%02d:%02d [%lu] ", t.wHour, t.wMinute, t.wSecond,
-                  GetCurrentProcessId());
     va_start(ap, fmt);
-    n += _vsnprintf(line + n, sizeof line - 2 - n, fmt, ap);
+    _vsnprintf(msg, sizeof msg - 1, fmt, ap);
     va_end(ap);
-    if (n < 0 || n > (int)sizeof line - 2)
-        n = (int)sizeof line - 2;
-    line[n++] = '\r';
-    line[n++] = '\n';
+    msg[sizeof msg - 1] = 0;
+    n = _snprintf(line, sizeof line - 2, "[%02u:%02u:%02u.%03u] [%-5.5s] [iips] [pid %lu] %s\r\n",
+                  t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, level, (unsigned long)GetCurrentProcessId(), msg);
+    if (n < 0 || n >= (int)sizeof line)
+        n = (int)strlen(line);
     f = CreateFileW(g_log_path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
                     FILE_ATTRIBUTE_NORMAL, NULL);
     if (f != INVALID_HANDLE_VALUE) {
@@ -70,6 +70,9 @@ static void iips_log(const char *fmt, ...)
         CloseHandle(f);
     }
 }
+
+#define iips_log(...) iips_log_lvl("INFO", __VA_ARGS__)
+#define iips_log_v(...) do { if (g_verbose) iips_log_lvl("DEBUG", __VA_ARGS__); } while (0)
 
 /* ---------------------------------------------------------------- Global\ -> Local\ */
 
@@ -79,7 +82,7 @@ static const char *fix_a(const char *name, char *buf, size_t cap)
         _snprintf(buf, cap, "Local\\%s", name + 7);
         buf[cap - 1] = 0;
         if (InterlockedIncrement(&g_renamed) <= 40)
-            iips_log("rename %s -> %s", name, buf);
+            iips_log_v("rename %s -> %s", name, buf);
         return buf;
     }
     return name;
@@ -91,7 +94,7 @@ static const WCHAR *fix_w(const WCHAR *name, WCHAR *buf, size_t cap)
         _snwprintf(buf, cap, L"Local\\%ls", name + 7);
         buf[cap - 1] = 0;
         if (InterlockedIncrement(&g_renamed) <= 40)
-            iips_log("rename %ls -> %ls", name, buf);
+            iips_log_v("rename %ls -> %ls", name, buf);
         return buf;
     }
     return name;
@@ -458,7 +461,7 @@ static void patch_one_module(HMODULE mod, const WCHAR *path)
     if (!known) {
         if (g_ndone < MAX_DONE)
             g_done[g_ndone++] = mod;
-        iips_log("patched %ls (%d imports)", path, slots);
+        iips_log_v("patched %ls (%d imports)", path, slots);
     }
     LeaveCriticalSection(&g_patch_lock);
 }
@@ -645,17 +648,26 @@ static void install(void)
     GetModuleFileNameW(g_self, self, MAX_PATH);
     if ((slash = wcsrchr(self, L'\\')) != NULL)
         slash[1] = 0;
-    /* a staged copy runs from %LOCALAPPDATA%\r1-mod\run\...: the launcher says where the log goes (R1MOD_HOME) and
-     * which folder is the game's (R1MOD_GAME_DIR, whose IIPS\ holds the modules that get the hooks) */
+    /* a staged copy runs from %LOCALAPPDATA%\r1-mod\run\...: the launcher says where logs go (R1MOD_LOG_DIR,
+     * else R1MOD_HOME) and which folder is the game's (R1MOD_GAME_DIR, whose IIPS\ holds the modules that get the hooks) */
     {
-        WCHAR home[MAX_PATH], game[MAX_PATH];
+        WCHAR home[MAX_PATH], log_dir[MAX_PATH], old_log[MAX_PATH], game[MAX_PATH], venv[8] = L"";
+        if (GetEnvironmentVariableW(L"R1MOD_LOG_VERBOSE", venv, 8) > 0 && venv[0] == L'1')
+            g_verbose = 1;
         env_dir(L"R1MOD_HOME", home, self);
+        env_dir(L"R1MOD_LOG_DIR", log_dir, home);
+        CreateDirectoryW(log_dir, NULL);
         env_dir(L"R1MOD_GAME_DIR", game, self);
-        _snwprintf(g_log_path, MAX_PATH, L"%ls" BRAND_IIPS_LOG_FILE_W, home);
+        _snwprintf(g_log_path, MAX_PATH, L"%ls" BRAND_IIPS_LOG_FILE_W, log_dir);
         _snwprintf(g_iips_dir, MAX_PATH, L"%lsiips\\", game);
+        g_log_path[MAX_PATH - 1] = g_iips_dir[MAX_PATH - 1] = 0;
+        _wcslwr(g_iips_dir);
+        if (!in_iips_dir(exe) && GetFileAttributesW(g_log_path) != INVALID_FILE_ATTRIBUTES) {
+            _snwprintf(old_log, MAX_PATH, L"%ls" BRAND_IIPS_LOG_FILE_W L".old", log_dir);
+            old_log[MAX_PATH - 1] = 0;
+            MoveFileExW(g_log_path, old_log, MOVEFILE_REPLACE_EXISTING);
+        }
     }
-    g_log_path[MAX_PATH - 1] = g_iips_dir[MAX_PATH - 1] = 0;
-    _wcslwr(g_iips_dir);
     LookupPrivilegeValueW(NULL, L"SeCreateGlobalPrivilege", &g_global_luid);
 
     if (is_elevated()) {

@@ -7,6 +7,14 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## Unreleased
+
+- Unified satellite client logs (`r1xo-version.log`, `r1xo-iips.log`, and `backend.log`) on the structured
+  `[HH:MM:SS.mmm] [LEVEL] [tag] message` format: `r1-version.dll` and `r1-iips.dll` now honor `R1MOD_LOG_DIR`, rotate
+  per launch, and gate per-DLL/rename chatter behind `R1MOD_LOG_VERBOSE=1`; `backend/local_auth/server.py` keeps full
+  JSONL in `local-auth.jsonl` while formatting concise, redacted lifecycle lines to stdout (`backend.log` and the
+  launcher Activity Log drawer). (`src/versionproxy/main.c`, `src/iips/main.c`, `backend/local_auth/server.py`)
+
 ## 0.6.2 - 2026-12-09
 
 - Improved FastDL, usermap syncing, and asset diagnostics: usermaps now sync against `manifest.json` SHA-256 hashes

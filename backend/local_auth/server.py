@@ -156,6 +156,48 @@ def remove_pid_record(state, port):
         pass
 
 
+_NOISY_CONSOLE_EVENTS = frozenset({
+    'lobby_data_verified',
+    'lobby_service_received',
+    'lobby_service_fallback',
+    'lobby_reply_built',
+    'lobby_reply_sent',
+    'stun_reply',
+    'discovery_reply',
+    'profile_saved',
+})
+
+
+def format_console_event(kind, fields, verbose=False):
+    """Format a backend event for human-readable stdout / backend.log / launcher drawer.
+
+    Returns None when the event is per-RPC transport chatter and verbose is False.
+    """
+    if not verbose and kind in _NOISY_CONSOLE_EVENTS:
+        return None
+    now = time.time()
+    lt = time.localtime(now)
+    ms = int((now - int(now)) * 1000)
+    low = kind.lower()
+    if any(k in low for k in ('error', 'failed', 'crash')):
+        lvl = 'ERROR'
+    elif any(k in low for k in ('unavailable', 'warn', 'refused', 'timeout', 'closed')):
+        lvl = 'WARN '
+    elif any(k in low for k in ('listening', 'started', 'pushed', 'ready', 'created')):
+        lvl = 'OK   '
+    else:
+        lvl = 'INFO '
+    parts = []
+    for k, v in fields.items():
+        if v is None or v == '':
+            continue
+        if any(s in k.lower() for s in ('password', 'secret', 'key_hex', 'token')):
+            v = '<redacted>'
+        parts.append(f'{k}={v}')
+    detail = (' ' + ' '.join(parts)) if parts else ''
+    return f'[{lt.tm_hour:02d}:{lt.tm_min:02d}:{lt.tm_sec:02d}.{ms:03d}] [{lvl}] [backend] {kind}{detail}'
+
+
 class RotatingJsonlLog:
     """Thread-safe rotating JSONL logger with persistent open handle."""
 
@@ -294,13 +336,17 @@ def main():
     except (ValueError, TypeError) as exc:
         parser.error(str(exc))
     logfile = root / 'logs' / 'local-auth.jsonl'
-    log_writer = RotatingJsonlLog(logfile)
+    log_writer = RotatingJsonlLog(logfile, echo=False)
+    verbose_console = bool(args.verbose_log) or os.environ.get('R1MOD_LOG_VERBOSE') == '1'
     def event(kind, /, **fields):
         if not args.verbose_log:
             fields.pop('args_hex', None)
             fields.pop('reply_hex', None)
         row = json.dumps({'time': time.time(), 'event': kind, **fields}, ensure_ascii=True)
         log_writer.write_line(row)
+        pretty = format_console_event(kind, fields, verbose=verbose_console)
+        if pretty is not None:
+            print(pretty, flush=True)
     ensure_certificate(args.certificate)
     server = make_server(player, port=args.port, certfile=str(args.certificate), event=event)
     lobby = lobby_thread = stun = discovery = master = content = control = steam = None
