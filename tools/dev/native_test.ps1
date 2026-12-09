@@ -6,7 +6,7 @@ $b = "$root\build\bin\Win32\Release"
 & "$PSScriptRoot\run_native.ps1" -Map $Map
 $started = Get-Date
 & "$PSScriptRoot\relaunch.ps1" | Out-Null
-$log = "$b\r1-mod.log"
+$log = "$b\r1xo.log"
 $t = 0
 while (-not (Select-String -Path $log -Pattern 'onboarding skipped' -Quiet) -and $t -lt 120) { Start-Sleep 2; $t += 2 }
 Start-Sleep 5

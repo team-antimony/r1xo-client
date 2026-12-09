@@ -21,7 +21,7 @@ if ($BuildServer) { $serverArgs.Build = $true }
 & "$PSScriptRoot\run_native.ps1" @serverArgs
 
 # 4. launcher: starts the backend (nothing listens on 443 now), then the client
-Remove-Item "$b\r1-mod.log", "$b\r1-mod_in.txt" -ErrorAction SilentlyContinue
+Remove-Item "$b\r1xo.log", "$b\r1-mod_in.txt" -ErrorAction SilentlyContinue
 $p = Start-Process "$b\r1xo.exe" -ArgumentList '--no-wait','--skip-intro' -WorkingDirectory $b -WindowStyle Hidden `
     -RedirectStandardOutput "$b\launch.out" -RedirectStandardError "$b\launch.err" -PassThru
 $p.WaitForExit(120000) | Out-Null

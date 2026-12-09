@@ -17,7 +17,7 @@ extern "C" {
 /* provided by console.c */
 uintptr_t r1_addr(unsigned ida_va);                 /* IDA address -> runtime address */
 const char *r1_build(void);                         /* "build N", from the game exe's version resource */
-void r1_log(const char *fmt, ...);                  /* r1-mod.log, the console window and the overlay */
+void r1_log(const char *fmt, ...);                  /* r1xo.log, the console window and the overlay */
 void r1_exec(const char *line);                     /* the console line runner (dvar, cmdlist, help, Cbuf) */
 const char *r1_dir(void);                           /* folder of r1xo.dll, ends with a backslash */
 /* Calls back once per engine command (d NULL) and dvar (d described) whose name starts

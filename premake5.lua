@@ -145,3 +145,4 @@ project "versionproxy"
 	language "C"
 	targetname "r1-version"
 	files { "src/versionproxy/**.c", "src/versionproxy/**.def" }
+	includedirs { "src/common" }

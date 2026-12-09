@@ -13,12 +13,14 @@
  *
  * Only processes launched with R1MOD_HOME set whose executable matches R1MOD_TARGET_EXE (or the known 3.19
  * client / IIPSHostApp.exe names) load mod DLLs; every other executable in the folder (cef_process.exe,
- * bugreport.exe, etc.) simply gets transparent forwarding to the real system version.dll. */
+ * bugreport.exe, etc.) simply gets transparent forwarding to the real system version.dll.
+ * Log: r1xo-version.log in R1MOD_HOME (only for the target client or IIPSHostApp.exe). */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include "brand.h"
 
 static HMODULE g_self;
 static HMODULE g_real;
@@ -135,7 +137,7 @@ static void maybe_load_mods(void)
     if (!is_host && !is_client)
         return;
 
-    _snprintf(g_log, sizeof g_log, "%sr1-version.log", home);
+    _snprintf(g_log, sizeof g_log, "%s" BRAND_VERSION_LOG_FILE, home);
     g_log[sizeof g_log - 1] = 0;
     proxy_log("[%lu] attached to %s", GetCurrentProcessId(), exe);
 

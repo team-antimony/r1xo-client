@@ -16,7 +16,7 @@ int command_engine_count(
 
 /* console.c: log, console window, line runner, game message mirror */
 void out(const char *fmt, ...);
-void log_flush(void); /* r1-mod.log and the console window up to date now, on
+void log_flush(void); /* r1xo.log and the console window up to date now, on
                          this thread (error and crash paths) */
 void ini_save(const char *key,
               const char *value); /* [r1xo] key=value in r1xo.ini, written
@@ -26,7 +26,7 @@ int log_error_test_armed(
     void); /* cx_logtest <n> error is under way: the Com_Error hook ends the
               process after its flush */
 void console_open_log(void);
-/* the folder r1xo.ini, r1-mod.log, the data files and r1_english*.txt live
+/* the folder r1xo.ini, r1xo.log, the data files and r1_english*.txt live
  * in, with a trailing backslash: the launcher's folder (R1MOD_HOME, set when it
  * injects a staged copy of the DLL), else the DLL's own. Callable from DllMain,
  * before console_open_log sets g_dir. */

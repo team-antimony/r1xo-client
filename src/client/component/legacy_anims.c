@@ -154,7 +154,7 @@ static int g_track_n;
 static volatile LONG g_written, g_restored;
 /* a slot's definition pointer whose record or name failed the pointer checks: skipped until the slot changes. Each
  * IsBad*Ptr miss is an access violation that the crash logger would see first (2026-11-18: ~6 per walk, 550k lines,
- * 127 MB of r1-mod.log and a slow game) */
+ * 127 MB of r1xo.log and a slow game) */
 static unsigned char *g_skip[WEAPON_SLOTS];
 
 static int dvar_value(void)

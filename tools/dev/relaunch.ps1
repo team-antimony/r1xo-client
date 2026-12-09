@@ -6,12 +6,12 @@ $game = (Select-String -Path "$b\r1xo.ini" -Pattern '^game_dir=(.+)$' -ErrorActi
 Get-Process codoMP* -ErrorAction SilentlyContinue | Where-Object { $game -and $_.Path -like "$game\*" } | Stop-Process -Force
 Start-Sleep 2
 cmd /c "`"$root\build.bat`"" 2>&1 | Select-String -Pattern 'error' | ForEach-Object { $_.Line }
-Remove-Item "$b\r1-mod.log","$b\r1-mod_in.txt" -ErrorAction SilentlyContinue
+Remove-Item "$b\r1xo.log","$b\r1-mod_in.txt" -ErrorAction SilentlyContinue
 # not -Wait: that also waits for the game, which the launcher leaves running
 $p = Start-Process "$b\r1xo.exe" -ArgumentList '--no-wait','--skip-intro' -WorkingDirectory $b -WindowStyle Hidden -RedirectStandardOutput "$b\launch.out" -RedirectStandardError "$b\launch.err" -PassThru
 $p.WaitForExit(90000) | Out-Null
 Get-Content "$b\launch.out"
 $t = 0
-while (-not (Test-Path "$b\r1-mod.log") -and $t -lt 150) { Start-Sleep 2; $t += 2 }
+while (-not (Test-Path "$b\r1xo.log") -and $t -lt 150) { Start-Sleep 2; $t += 2 }
 Start-Sleep 3
 'relaunched'

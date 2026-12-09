@@ -204,7 +204,7 @@ static int texsearch_patch(unsigned va, unsigned done_va)
 /* ---- QA diagnostic: every reference the asset loader cannot resolve ----
  * sub_49E570 (usercall: eax = asset type, [esp+4] = the asset's name) hands out the default asset of a type when an asset a
  * zone refers to is in no loaded zone, and ends the game with WIN_LOAD_ASSET_ERROR ("unable to load default resources") when
- * even the default is missing. The first five bytes are detoured to write the type and name to r1-mod.log. */
+ * even the default is missing. The first five bytes are detoured to write the type and name to r1xo.log. */
 #define VA_DEFAULT_ASSET 0x49E570u
 #define VA319_DEFAULT_ASSET 0x49CC70u /* same usercall and prologue on 3.19 */
 

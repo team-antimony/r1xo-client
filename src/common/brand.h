@@ -1,9 +1,10 @@
 /* Central branding definitions shared by the client DLL, launcher, and helpers.
- * Update these macros to rebrand every user-facing title, banner, and log prefix in one place.
+ * Update these macros to rebrand every user-facing title, banner, log filename, and log prefix in one place.
  *
- * Binaries are r1xo.dll / r1xo.exe. Settings live in r1xo.ini [r1xo] (r1cfg.h, schema 1); the old r1-mod.ini /
- * [r1-mod] / [launcher] names stay readable for one release. Logs, data files, R1MOD_* env vars and the wire keys
- * r1_compat / r1_version / r1_wfirst are compatibility identifiers and keep their names. */
+ * Binaries are r1xo.dll / r1xo.exe and logs are r1xo.log / r1xo-iips.log / r1xo-version.log. Settings live in
+ * r1xo.ini [r1xo] (r1cfg.h, schema 1); the old r1-mod.ini / [r1-mod] / [launcher] names stay readable for one release.
+ * Data files, R1MOD_* env vars and the wire keys r1_compat / r1_version / r1_wfirst are compatibility identifiers and
+ * keep their names. */
 #ifndef R1_BRAND_H
 #define R1_BRAND_H
 
@@ -11,7 +12,11 @@
 #define BRAND_NAME_UPPER      "R1XO"
 #define BRAND_GAME_SUBTITLE   "Call of Duty Online"
 
-#define BRAND_LOG_PREFIX      BRAND_NAME ": "
+#define BRAND_LOG_PREFIX       BRAND_NAME ": "
+#define BRAND_LOG_FILE         BRAND_NAME ".log"
+#define BRAND_LOG_OLD_FILE     BRAND_LOG_FILE ".old"
+#define BRAND_IIPS_LOG_FILE_W  L"r1xo-iips.log"
+#define BRAND_VERSION_LOG_FILE BRAND_NAME "-version.log"
 #define BRAND_LAUNCHER_TITLE  BRAND_NAME " launcher"
 #define BRAND_GAME_TITLE_W    L"r1xo - Call of Duty Online"
 #define BRAND_BANNER_PREFIX   BRAND_NAME " MP"

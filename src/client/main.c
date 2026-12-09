@@ -190,7 +190,7 @@ static LONG CALLBACK crash_logger(EXCEPTION_POINTERS *ep) {
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
-/* ---- 3.19: every Com_Error to r1-mod.log, with its arguments ----
+/* ---- 3.19: every Com_Error to r1xo.log, with its arguments ----
  * 3.19 passes a localisation key ("WIN_FILE_NOT_FOUND") or a number as the
  * format and shows the key's text in the fatal dialog, without the arguments:
  * "can't find file ''" names no file. The detour logs the arguments, then the

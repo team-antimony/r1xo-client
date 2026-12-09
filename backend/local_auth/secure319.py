@@ -3,7 +3,7 @@
 The 3.19 client keeps rank, prestige and every unlock gate in its secure playerdata
 (mp/playersecuredata.def, 32,768 bytes): a map/mode/item gate tests `unlockFlagsNew[flag] >= tier`
 (client sub_4A4CA0; the map check is sub_5A8A20), and `unlockFlagsNew` is a `short[2048]` at byte
-8291 of that buffer (probed live on 3.19: `r1-mod.log` "3.19 secure fields: rank +4883, ...
+8291 of that buffer (probed live on 3.19: `r1xo.log` "3.19 secure fields: rank +4883, ...
 unlockFlagsNew +8291"). It fetches the buffer with service 8 task 2 (no arguments), which the
 backend answered with an empty success, so the buffer stayed all zero and every typical-PvP map
 row -- 120 of the 130 rows of mp/coMapList.csv carry an *empty* UNLOCK_FLAG -- was dropped from

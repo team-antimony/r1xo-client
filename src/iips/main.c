@@ -20,7 +20,7 @@
  *    DLL, so the same redirects apply there;
  *  - LoadLibrary* / GetProcAddress are watched so IIPS modules loaded later get the same treatment.
  * The game's version.dll proxy (r1-version.dll) loads it from the launcher's folder before r1xo.dll.
- * Log: r1-iips.log next to this DLL (both processes append, lines carry the pid). */
+ * Log: r1xo-iips.log next to this DLL (both processes append, lines carry the pid). */
 #define WIN32_LEAN_AND_MEAN
 #define PSAPI_VERSION 2
 #include <windows.h>
@@ -30,6 +30,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <wchar.h>
+#include "brand.h"
 
 static HMODULE g_self;
 static char g_self_path[MAX_PATH];  /* ANSI, for LoadLibraryA in IIPSHostApp */
@@ -650,7 +651,7 @@ static void install(void)
         WCHAR home[MAX_PATH], game[MAX_PATH];
         env_dir(L"R1MOD_HOME", home, self);
         env_dir(L"R1MOD_GAME_DIR", game, self);
-        _snwprintf(g_log_path, MAX_PATH, L"%lsr1-iips.log", home);
+        _snwprintf(g_log_path, MAX_PATH, L"%ls" BRAND_IIPS_LOG_FILE_W, home);
         _snwprintf(g_iips_dir, MAX_PATH, L"%lsiips\\", game);
     }
     g_log_path[MAX_PATH - 1] = g_iips_dir[MAX_PATH - 1] = 0;

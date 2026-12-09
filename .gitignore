@@ -7,7 +7,10 @@
 
 # runtime files written next to the DLL/exe when run from elsewhere
 r1-mod.ini
-r1-mod.log
+r1xo.log
+r1xo.log.old
+r1xo-iips.log
+r1xo-version.log
 r1-mod_*.txt
 r1-mod_*.bin
 playerdata_backups/

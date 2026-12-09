@@ -7,6 +7,14 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## Unreleased
+
+- Client log filenames renamed to match the `r1xo` brand: `r1xo.log` (and rotated `r1xo.log.old`),
+  `r1xo-iips.log`, and `r1xo-version.log` (replacing `r1-mod.log`, `r1-iips.log`, and `r1-version.log`;
+  `R1MOD_*` environment variables, `r1-mod_*` data files, and `r1-mod.ini` migration are unchanged).
+  (`src/common/brand.h`, `src/client/component/console.c`, `src/iips/main.c`, `src/versionproxy/main.c`,
+  `docs/CLIENT.md`)
+
 ## 0.6.0 - 2026-12-09
 
 - Retail 3.19 custom-game options (`sv_post_options`): private matches now decode the full 64-byte retail options

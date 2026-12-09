@@ -1,5 +1,5 @@
 /* ---- console ----
- * Output goes to r1-mod.log, the console window and the overlay console. Lines come from the console window
+ * Output goes to r1xo.log, the console window and the overlay console. Lines come from the console window
  * (stdin), from r1-mod_in.txt next to the DLL (only lines appended while the game runs) and from the overlay. */
 #include "std_include.h"
 #include <intrin.h>
@@ -11,7 +11,7 @@
 #include "component/overlay.h"
 
 static FILE *g_log;
-/* set once console_open_log has opened r1-mod.log and started the writer. Lines from before that (DllMain-time
+/* set once console_open_log has opened r1xo.log and started the writer. Lines from before that (DllMain-time
  * installers such as fsmod_install_319's usermaps scan) wait in the queue: the queue's lock is an SRWLOCK, which needs no
  * initialisation, so out() is safe at any time. */
 static volatile LONG g_out_ready;
@@ -19,7 +19,7 @@ static volatile LONG g_out_ready;
 /* ---- the log queue ----
  * out() formats the line, hands it to the overlay console (memory only) and copies it into a byte ring; it never
  * touches a file or the console window. The writer thread takes what is queued every LOG_TICK_MS and writes it to
- * r1-mod.log and the console window, one fflush per batch. Writing in the caller used to cost every thread that logs a
+ * r1xo.log and the console window, one fflush per batch. Writing in the caller used to cost every thread that logs a
  * file flush plus a console write (milliseconds when conhost is busy), on the game thread too.
  * When the ring is full a line is dropped and counted (cx_logstats); the writer notes how many when it catches up.
  * log_flush() writes everything queued on the calling thread at once: Com_Error, Sys_Error, __invoke_watson and the
@@ -78,7 +78,7 @@ static void enqueue(const char *s, size_t n)
     InterlockedIncrement(&g_log_lines);
 }
 
-/* everything queued to r1-mod.log and the console window; the caller holds g_io */
+/* everything queued to r1xo.log and the console window; the caller holds g_io */
 static void drain_locked(int nonblock)
 {
     int wrote = 0;
@@ -222,7 +222,7 @@ static void __cdecl cmd_cx_logstats(void)
 }
 
 /* cx_logtest <lines> [error]: <lines> numbered lines; with "error" the writer thread is paused first and Com_Error
- * (ERR_DROP) follows, whose hook flushes the log and then ends the process at once (TerminateProcess): r1-mod.log must
+ * (ERR_DROP) follows, whose hook flushes the log and then ends the process at once (TerminateProcess): r1xo.log must
  * still end with every numbered line. A test of the error-path flush for the benchmark scripts. */
 static volatile LONG g_logtest_kill;
 
@@ -270,7 +270,7 @@ void r1_home_dir(char *out, size_t size)
         slash[1] = 0;
 }
 
-/* g_dir, r1-mod.log and the output lock; first thing main_thread does */
+/* g_dir, r1xo.log and the output lock; first thing main_thread does */
 void console_open_log(void)
 {
     char path[MAX_PATH], oldpath[MAX_PATH];
@@ -278,12 +278,12 @@ void console_open_log(void)
     HANDLE th;
     r1_home_dir(g_dir, sizeof g_dir);
     r1cfg_migrate();
-    _snprintf(path, sizeof path, "%sr1-mod.log", g_dir);
+    _snprintf(path, sizeof path, "%s" BRAND_LOG_FILE, g_dir);
     path[sizeof path - 1] = 0;
     if (GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) {
         ULONGLONG sz = ((ULONGLONG)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
         if (sz >= 16ull * 1024ull * 1024ull) {
-            _snprintf(oldpath, sizeof oldpath, "%sr1-mod.log.old", g_dir);
+            _snprintf(oldpath, sizeof oldpath, "%s" BRAND_LOG_OLD_FILE, g_dir);
             oldpath[sizeof oldpath - 1] = 0;
             MoveFileExA(path, oldpath, MOVEFILE_REPLACE_EXISTING);
         }
@@ -302,7 +302,7 @@ void console_open_window(void)
 {
     char ini[MAX_PATH], env[8] = "";
     AllocConsole();
-    /* background=1 (automated tests) or R1MOD_BACKGROUND=1: the window is not shown; r1-mod.log has the same text */
+    /* background=1 (automated tests) or R1MOD_BACKGROUND=1: the window is not shown; r1xo.log has the same text */
     r1cfg_ini_path(ini, sizeof ini);
     ini[sizeof ini - 1] = 0;
     GetEnvironmentVariableA("R1MOD_BACKGROUND", env, sizeof env);
@@ -745,7 +745,7 @@ typedef char(__cdecl *GameMsg_t)(int, int, const char *, int, int, int);
 static void *g_orig_gamemsg;
 
 /* A line the game sends again and again is shown once and then counted: "(repeated N more times)" follows when
- * another line arrives, and every 500 repeats r1-mod.log names the call site, message window and stack. Seen
+ * another line arrives, and every 500 repeats r1xo.log names the call site, message window and stack. Seen
  * 2026-11-03 on mp_rust_long: the announcer subtitle "我们上吧" (UK_1mc_boost) ~950 times a second, because the
  * native server sent an entity loop sound as a C1 sound slot, which QA restarts every frame (fixed in its
  * sv_snapshot.c). Messages arrive on the game thread only. */

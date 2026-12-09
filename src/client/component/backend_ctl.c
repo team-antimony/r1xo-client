@@ -1,7 +1,7 @@
 /* ---- control channel to the local backend (backend/local_auth/control.py) ----
  * One TCP connection to 127.0.0.1:<[r1xo] backend_port, default 20812> per request: the client sends one JSON line
  * ({"op":"join",...}), the backend answers with one line per state ({"id":"j3","state":"matchkey_ok"}) until the job
- * ends. A reader thread prints every state to the console (out(): overlay console and r1-mod.log) and wakes whoever
+ * ends. A reader thread prints every state to the console (out(): overlay console and r1xo.log) and wakes whoever
  * waits on the request. When the port does not answer, callers fall back to the older files (startgame.trigger,
  * private_server.txt) and say so. Passwords are sent, never printed or logged. */
 #include "std_include.h"

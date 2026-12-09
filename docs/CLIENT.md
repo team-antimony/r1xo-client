@@ -85,10 +85,10 @@ and only the frida hooks cover it.
 ## Console
 
 A console window opens in the game process. Commands can also be appended to `r1-mod_in.txt`
-(next to the DLL; only lines appended while the game runs are executed); output goes to the window and `r1-mod.log`.
+(next to the DLL; only lines appended while the game runs are executed); output goes to the window and `r1xo.log`.
 Every whole line appended since the last look (every 200 ms) runs, in order, one line per frame on the game thread
 (a line without its newline yet waits); while no frame runs (start-up, a map load) a line runs at once. Output
-reaches `r1-mod.log` within about 100 ms (`cx_logflush` writes it at once).
+reaches `r1xo.log` within about 100 ms (`cx_logflush` writes it at once).
 
 | Command | What it does |
 |---|---|
@@ -142,11 +142,11 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_god`, `cx_noclip`, `cx_ufo` `[slot]` | host: toggle god mode, noclip or ufo for a player, yourself by default (r1xo-server's `god`/`noclip`/`ufo <slot>`, no cheats needed; on 3.19 your slot is found in the server's `status` by your `r1xo.ini` name). Both builds |
 | `cx_endgame` | host: end the match now (r1xo-server's `endgame`) |
 | `cx_frametime [reset\|dump <file>]` | drawn-frame times over the last 65536 frames (or since `reset`): average and frame rate, median, 99th and 99.9th percentile, worst, frames over twice the median (hitches), the connection state (10 = in a match), and how long the window procedure held an input message while an overlay panel was open (`input wait`). `dump` writes every sample, oldest first, one per line in ms. Timed once per frame where the overlay draws, so it covers the whole frame. The samples are also exported from `r1xo.dll` (`r1_ft_ms`, `r1_ft_n`, `r1_ft_ring`) for reading from outside the game |
-| `cx_logstats [reset]` | the log: lines given to it, the longest time a caller spent logging, the longest write of the writer thread, lines waiting, lines dropped. Lines are written to `r1-mod.log` and the console window by a thread at most every 100 ms; errors and crashes write what is waiting at once |
+| `cx_logstats [reset]` | the log: lines given to it, the longest time a caller spent logging, the longest write of the writer thread, lines waiting, lines dropped. Lines are written to `r1xo.log` and the console window by a thread at most every 100 ms; errors and crashes write what is waiting at once |
 | `cx_logflush` | write every waiting log line now |
 | `cx_pumpstats [reset]` | 3.19: time the game thread spends in its message pump per frame (`pump`), in the blocking UI lock it takes per message (`lock`), handing each key to the Scaleform UI (`ui key`), and in the game's window procedure per message class (`wp key`, `wp mouse`, `wp other`): calls, total, average, longest, and how many took over 4 / 16 ms. A diagnostic for stutter while typing and moving the mouse |
 | `cx_pumpfix [0\|1] [cap <n>]` | 3.19: the message pump runs on the render thread, which the game thread waits for each frame, and it called ShowOwnedPopups (with the IME window) for every message. With 1 (default) that call runs for IME messages as before and otherwise at most every 100 ms, and the IME window is cached per window for 100 ms. It also answers WM_NCHITTEST and WM_SETCURSOR, which Windows sends for every mouse movement, with DefWindowProc: the game's window procedure called SetThreadExecutionState and a UI handler for each of them first (about 0.1 and 0.3 ms per message). While the cursor stays inside the window WM_SETCURSOR is answered without resetting the cursor, and in a match with no console, menu or chat open WM_MOUSEMOVE does not reach the game's window procedure (the game aims from the cursor position it reads each frame, or raw input). `cap <n>` handles at most n messages per pump call and leaves the rest for the next frame (0 = no cap, default). Saved as `debug_pump_fix` / `debug_pump_cap` in `r1xo.ini` |
-| `cx_logtest <lines> [error]` | log numbered lines; with `error` (3.19) the writer thread is paused and `Com_Error` follows, whose hook writes the log and then ends the process, to check that an error leaves every line in `r1-mod.log` |
+| `cx_logtest <lines> [error]` | log numbered lines; with `error` (3.19) the writer thread is paused and `Com_Error` follows, whose hook writes the log and then ends the process, to check that an error leaves every line in `r1xo.log` |
 | `cx_console [0\|1]` | open or close the overlay console (the console key does the same); no argument toggles |
 | `cx_yawspeed [n\|off]` / `cx_pitchspeed [n\|off]` | show or set how fast `+left`/`+right` and `+lookup`/`+lookdown` turn the view, in degrees per second: dvars `965` and `966` (IW4 `cl_yawspeed`, `cl_pitchspeed`, default 140; `+speed` multiplies them by dvar `967`, 1.5). r1xo keeps the value and saves it as `camera_yaw_speed` / `camera_pitch_speed` in `r1xo.ini`; `off` hands it back to the game |
 | `cx_rcon <command>` | send a command to the game server over rcon and print its reply, e.g. `cx_rcon map mp_seatown`, `cx_rcon status`. The QA client has no rcon of its own. Server and password come from `net_rcon_address` (unset: the server last joined through `cx_match` or the browser, else `127.0.0.1:28960`) and `net_rcon_password` (default `r1modlocal`, as `tools\dev\run_native.ps1` sets) in `r1xo.ini` |
@@ -354,7 +354,7 @@ game does not have (a map, say). Zones do not go through the search paths: DB_Lo
 `client_shipRetail\<language>\`), by the global read mode. Both return the handle in eax and in dl whether it is an
 IIPS handle; the zone reader (`sub_484760`) uses IIPS or `ReadFileEx` by that byte for each zone. r1xo hooks both
 open calls (0x49ED94, 0x49EDA3): when the loaded client mod has the zone, it is opened as a file (dl = 0) whatever
-the mode is, and `r1-mod.log` says `zone <zone>.ff from <path>`. The three calls of `sub_4A0410` ("is this zone
+the mode is, and `r1xo.log` says `zone <zone>.ff from <path>`. The three calls of `sub_4A0410` ("is this zone
 installed", 0x58F535, 0x59B091, 0x5BFC56) also see the mod's zones. The loader takes a mod zone like any other:
 `IWff0100`, version 461, through its signature/encryption check (`sub_483B40`); unsigned `IWffu100` zones are
 refused, so for now a mod zone has to be a retail-format zone. The loading bar's size sum (`sub_484C10`) is
@@ -650,7 +650,7 @@ Text and spacing scale up on screens taller than 1080 pixels.
 The console shows r1xo output and the game message windows (chat, obituaries, server prints: the 7
 callers of 0x45B070 are hooked; the QA build has no Com_Printf). Lines run through the same line
 runner as the external console. A game message repeated back to back is shown once and then counted
-("(repeated N more times)" when another line arrives); every 500 repeats `r1-mod.log` gets the call site, message
+("(repeated N more times)" when another line arrives); every 500 repeats `r1xo.log` gets the call site, message
 window and a stack. That found the announcer flood of 2026-11-03: on mp_rust_long "我们上吧" (subtitle of
 `UK_1mc_boost`) ~950 times a second. Window 3 is sound subtitles: QA prints an alias' subtitle each time the sound
 starts (sub_444430, from the sound update `sub_70C660`), and it restarts an entity's loop sound every frame (cgame
@@ -805,7 +805,8 @@ pre-existing file to `*.orig` with SHA-256 verification) and launches the game n
 - In `DllMain`, `version.dll` checks `R1MOD_HOME` and the host executable name: for the game exe it loads
   `r1-iips.dll` then `r1xo.dll` from `R1MOD_HOME`; for `IIPSHostApp.exe` it loads `r1-iips.dll`; for any other
   process (e.g. `cef_process.exe`, `bugreport.exe`) it loads nothing and only forwards all 16 documented
-  `version.dll` exports to `%SystemRoot%\System32\version.dll`.
+  `version.dll` exports to `%SystemRoot%\System32\version.dll`. Attach and load status for the target client and
+  `IIPSHostApp.exe` is logged to `r1xo-version.log` in `R1MOD_HOME`.
 - `r1xo.dll`'s `DllMain` arms `tersafe_bypass.c` in-process before the packer runs, just as before.
 - No process is opened, no foreign memory is written, and no remote thread or `CREATE_SUSPENDED` hold is used.
 
@@ -829,7 +830,7 @@ What the 3.19 client needs from the machine and the backend (all live-verified 2
   `Global\` names become `Local\` (both processes run in the user's session, so they still meet), reports the
   privilege as granted, and starts IIPSHostApp with CreateProcessW under `__COMPAT_LAYER=RunAsInvoker` (no UAC
   prompt); `IIPS\version.dll` loads it into that process. An elevated run is left exactly as before. Log:
-  `r1-iips.log` in the game folder. Do not mix the two: an elevated IIPSHostApp left over from an admin run uses
+  `r1xo-iips.log` in `R1MOD_HOME` (or next to the DLL). Do not mix the two: an elevated IIPSHostApp left over from an admin run uses
   the `Global\` names, so close it before starting without admin.
 - Auth is the HTTPS JSON `POST /auth/` on 8443 (TLS 1.0, old OpenSSL ciphers); the 3.19 folder's `cacert.pem` must
   trust the backend's certificate. The reply is QA's plaintext ticket.

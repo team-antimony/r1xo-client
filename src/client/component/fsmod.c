@@ -240,7 +240,7 @@ static volatile LONG g_zones_served;
  * so usermaps\mp_foo\ holds mp_foo.ff, mp_foo_load.ff, localized_mp_foo.ff and whatever else the map's zone list names.
  * The folders are indexed once at start-up and again by `cx_usermaps rescan` (a new zone is picked up without a restart;
  * the loader asks for a zone by name every time it loads one). A client mod's own zone\ folder is looked at first. A
- * usermap zone named like a game zone replaces it, the same as a mod's does (r1-mod.log says so when it is served).
+ * usermap zone named like a game zone replaces it, the same as a mod's does (r1xo.log says so when it is served).
  *
  * Zones written by Atlas are unsigned ("IWffu100"); the loader refuses those at sub_483DB0 0x483EC1, a `jz` taken when
  * the header is not the signed magic (edi is 0 there, so the unsigned flag in eax is compared with 0). Two NOPs let it
@@ -729,7 +729,7 @@ int fsmod_apply(const char *name, int save)
     int state;
     LONG before;
     if (g_sites != g_expect) {
-        out("cx_clientmod: the file system hook is not installed (see r1-mod.log)\n");
+        out("cx_clientmod: the file system hook is not installed (see " BRAND_LOG_FILE ")\n");
         return 0;
     }
     strncpy(want, name, sizeof want - 1);
@@ -907,7 +907,7 @@ static void __cdecl cmd_cx_clientmod(void)
 {
     char ff_path[MAX_PATH * 2];
     if (g_sites != g_expect) {
-        out("cx_clientmod: the file system hook is not installed (see r1-mod.log)\n");
+        out("cx_clientmod: the file system hook is not installed (see " BRAND_LOG_FILE ")\n");
         return;
     }
     if (Cmd_Argc() < 2) {
@@ -1013,7 +1013,7 @@ static void __cdecl cmd_cx_usermaps(void)
 {
     int i;
     if (!g_319 || g_zone_sites != ZONE_SITES) {
-        out("cx_usermaps: needs the 3.19 zone hooks (see r1-mod.log)\n");
+        out("cx_usermaps: needs the 3.19 zone hooks (see " BRAND_LOG_FILE ")\n");
         return;
     }
     if (Cmd_Argc() >= 2 && !_stricmp(Cmd_Argv(1), "rescan"))
