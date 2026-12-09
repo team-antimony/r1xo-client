@@ -21,7 +21,7 @@ while ((Get-Date) -lt $end) {
   if ($active -and $r -match "connState': 0") { break }
 }
 '--- server'
-Select-String -Path "$root\backend\state\sh1x_home\main\qconsole.log" -Pattern 'Going from|dropped|lost \d+ clientCommands|clientCommand:|QA gamestate |ClientBegin|spawn' |
+Select-String -Path "$root\backend\state\r1xo_home\main\qconsole.log" -Pattern 'Going from|dropped|lost \d+ clientCommands|clientCommand:|QA gamestate |ClientBegin|spawn' |
   Select -Last 15 | % { $_.Line.Substring(0, [Math]::Min(200, $_.Line.Length)) }
 '--- client errors'
 Get-Content "$b\launch.out" | Select-String com_error | Select -Last 3 | % { $_.Line.Substring(0, [Math]::Min(220, $_.Line.Length)) }

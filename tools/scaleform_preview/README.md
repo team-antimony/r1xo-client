@@ -157,7 +157,7 @@ The HUD is `codoingame.gfx` (the frontend is `codo.gfx`). The client reads loose
 2. `<dll dir>\ui_319\scaleform\default\codoingame.gfx`
 3. the cooked `ui_mp.ff` rawfile
 
-So a patched `codoingame.gfx` is deployed by dropping it in a client mod's `ui\` (with `client_mod=<name>` in `r1-mod.ini` or `cx_clientmod <name>`) or next to `r1xo.dll` in `ui_319\`. The same applies to `codo.gfx`.
+So a patched `codoingame.gfx` is deployed by dropping it in a client mod's `ui\` (with `client_mod=<name>` in `r1xo.ini` or `cx_clientmod <name>`) or next to `r1xo.dll` in `ui_319\`. The same applies to `codo.gfx`.
 
 Workflow:
 

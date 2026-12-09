@@ -12,7 +12,7 @@ $sid = [regex]::Match($r, '"sv_serverid" is: "(\d+)').Groups[1].Value
 Add-Content "$b\r1-mod_in.txt" "cmd mr $sid 1 $Class"
 Start-Sleep 10
 '--- server'
-Select-String -Path "$root\backend\state\sh1x_home\main\qconsole.log" -Pattern 'menuresponse|spawn:|dropped|runtime error|could not|Server Shutdown' |
+Select-String -Path "$root\backend\state\r1xo_home\main\qconsole.log" -Pattern 'menuresponse|spawn:|dropped|runtime error|could not|Server Shutdown' |
   Select -Last 8 | % { $_.Line.Substring(0, [Math]::Min(170, $_.Line.Length)) }
 '--- client errors'
 Get-Content "$b\launch.out" | Select-String com_error | Select -Last 2 | % { $_.Line.Substring(0, [Math]::Min(220, $_.Line.Length)) }

@@ -67,14 +67,14 @@ if ($Build) {
     powershell -ExecutionPolicy Bypass -File "$nat\tools\BUILD-CODOL.ps1" -Jobs 8 2>&1 | Select-String -Pattern ' error|undefined reference' | ForEach-Object Line
     if (-not (Test-Path $exe)) { Copy-Item $backup $exe; 'link failed: previous server restored' } else { 'linked' }
 }
-$sh1x="$C1Install\CODOL_Server\dedicated\bin"; $install="$C1Install\CODOL_Client"
-$state="$Backend\state"; $scripts="$sh1x\home\codol_rawfiles"
+$r1xo="$C1Install\CODOL_Server\dedicated\bin"; $install="$C1Install\CODOL_Client"
+$state="$Backend\state"; $scripts="$r1xo\home\codol_rawfiles"
 # r1-server's own GSC (scripts\codol) over the base scripts, as its tools\start-server.ps1 runs them
 $native = if (Test-Path "$nat\scripts\codol") { "$nat\scripts\codol" } else { $scripts }
-if (-not $HomeDir) { $HomeDir = "$state\sh1x_home" }
+if (-not $HomeDir) { $HomeDir = "$state\r1xo_home" }
 Remove-Item "$HomeDir\codol_sessions.txt" -ErrorAction SilentlyContinue
 $master = if ($NoMaster) { '""' } else { $Master }
-Set-Location $sh1x
+Set-Location $r1xo
 $a=@('+set','codol_qaGamestateProbe','1','+set','codol_qaSnapshotProbe','1','+set','codol_qaUsermoveProbe','1',
 '+set','codol_qaTypesPath',"$state\qa_cs_types.bin",'+set','codol_qaConstChecksum','3852334052',
 '+set','codol_qaDumpSnapshots',"$root\build\qa_snapdump.txt",'+set','codol_qaWeaponKeysPath',"$data\qa_client_weapon_keys.tsv",'+set','codol_pushSecureProfile','0','+set','codol_qaNcsPath',"$data\qa_ncs.tsv",'+set','codol_qaAnimsPath',"$data\qa_player_anims.tsv",'+set','codol_qaGunBasesPath',"$data\qa_gun_bases.tsv",'+set','codol_qaPartsPath',"$data\qa_parts.tsv",'+set','codol_qaReplicatedPath',"$data\qa_replicated_dvars.tsv",'+set','codol_qaEntityTypes','1','+set','codol_qaWeaponTimesPath',"$data\qa_weapon_times.tsv",'+set','codol_qaWeaponPartsPath',"$data\qa_weapon_parts.tsv",'+set','codol_qaWeaponCamosPath',"$data\qa_weapon_camos.tsv",'+set','codol_qaWeaponDefaultsPath',"$data\qa_weapon_defaults.tsv",'+set','codol_qaHud','1','+set','codol_scriptErrorsFatal','0',
@@ -96,6 +96,6 @@ if ($ServerCfg) {
 }
 if ($JoinPassword) { $a += @('+set','r1_joinPassword',$JoinPassword) }
 $a += @('+map',$Map)
-$p = Start-Process $exe -ArgumentList $a -WorkingDirectory $sh1x -WindowStyle Hidden -PassThru `
+$p = Start-Process $exe -ArgumentList $a -WorkingDirectory $r1xo -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput "$root\build\$LogName.log" -RedirectStandardError "$root\build\$LogName.err"
 "pid=$($p.Id)"

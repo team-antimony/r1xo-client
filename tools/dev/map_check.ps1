@@ -24,11 +24,11 @@ if (-not $Maps -or $Maps.Count -eq 0) {
 }
 # a home folder of its own, seeded from the running server's (scripts the server unpacks, animtrees)
 $homeDir = "$env:TEMP\r1-mod-mapcheck\home"
-$seed = "$backend\state\sh1x_home"
+$seed = "$backend\state\r1xo_home"
 if (-not (Test-Path "$homeDir\main")) {
     New-Item -ItemType Directory -Force "$homeDir\main" | Out-Null
     foreach ($d in 'codol_animtrees', 'codol_rawfiles') { if (Test-Path "$seed\$d") { Copy-Item -Recurse "$seed\$d" $homeDir } }
-    foreach ($f in 'sh1x_svr_scripts.iwd', 'q3config_server.cfg') { if (Test-Path "$seed\main\$f") { Copy-Item "$seed\main\$f" "$homeDir\main" } }
+    foreach ($f in 'r1xo_svr_scripts.iwd', 'q3config_server.cfg') { if (Test-Path "$seed\main\$f") { Copy-Item "$seed\main\$f" "$homeDir\main" } }
 }
 $outDir = "$root\build\map_check"
 New-Item -ItemType Directory -Force $outDir | Out-Null

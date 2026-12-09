@@ -8,7 +8,7 @@ sys.path.insert(0, str(REPO / 'backend'))
 from local_auth.dtls import derive_key, record_mac, _crypt  # noqa: E402
 
 STATE = REPO / 'backend' / 'state'  # the server home run_native.ps1 uses
-line = open(STATE / 'sh1x_home' / 'codol_sessions.txt').read().split('\n')[0].split()
+line = open(STATE / 'r1xo_home' / 'codol_sessions.txt').read().split('\n')[0].split()
 key = derive_key(bytes.fromhex(line[2]), open(STATE / 'securitykey.bin', 'rb').read())
 limit = int(sys.argv[2]) if len(sys.argv) > 2 else 6
 want = sys.argv[3] if len(sys.argv) > 3 else None
