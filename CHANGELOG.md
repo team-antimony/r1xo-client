@@ -9,6 +9,11 @@ previous scheme.
 
 ## Unreleased
 
+- Launcher release discovery now queries the latest tagged GitHub Releases on `team-antimony/r1xo-client` (launcher and
+  client) and `team-antimony/r1xo-server` (server) with inline SHA-256 / `SHA256SUMS.txt` verification, falling back to
+  the Cloudflare R2 manifest if GitHub is unreachable or rate-limited (explicit `--manifest-url` / `R1XO_MANIFEST_URL`
+  overrides still target that manifest directly). (`launcher/src/releases.rs`)
+
 - Bug-report-ready client logger with rich-text console and overlay output: `r1xo.log` now rotates to `r1xo.log.old` on
   every launch, writes a structured session environment header (version, compat, OS/Wine, hardware, build, config),
   normalizes lines to `[HH:MM:SS.mmm] [LEVEL] [tag] message`, gates noisy startup diagnostics behind `cx_logverbose` /
