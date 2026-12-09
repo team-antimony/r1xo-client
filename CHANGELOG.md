@@ -7,7 +7,16 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
-## Unreleased
+## 0.6.2 - 2026-12-09
+
+- Improved FastDL, usermap syncing, and asset diagnostics: usermaps now sync against `manifest.json` SHA-256 hashes
+  instead of skipping whenever `<map>.ff` exists and trigger `FS_Restart` (`cx_usermaps rescan_fs`) so newly downloaded
+  `images/*.iwi` enter search paths; `cx_clientmod` waits deterministically for `FS_Restart` and `mod.ff` load instead
+  of a fixed sleep; missing mid-session `r1_clientMod` routes through FastDL when `r1_allowDownload` is enabled;
+  upgraded the ImGui FastDL transfer window with overall + per-file progress bars, live speed, ETA, persistent error +
+  Retry/Close controls, and working cursor visibility; added read-only `cx_zone pools [all]` for 3.19 asset pool
+  headroom inspection. (`src/client/component/fastdl.{h,c}`, `src/client/component/fsmod.c`,
+  `src/client/component/overlay.cpp`, `src/client/component/zone.c`, `src/client/game/engine_map_319.h`)
 
 - Moved the cross-platform Rust WebView launcher (`launcher/` and `.github/workflows/launcher-linux.yml`) into its own
   public repository at `https://github.com/team-antimony/r1xo-launcher` (preserving full git history) and updated
