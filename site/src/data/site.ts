@@ -39,12 +39,20 @@ export const SITE_CONFIG = {
     udpAddress: "master.imaginary.network:20810",
     httpBase: "https://master.imaginary.network",
   },
+  discord: {
+    name: "Foundry",
+    inviteCode: "WZBc688dZr",
+    serverId: "1577370590493413487",
+    inviteUrl: "https://discord.gg/WZBc688dZr",
+    widgetUrl: "https://discord.com/widget?id=1577370590493413487&theme=dark",
+  },
   urls: {
     clientRepo: "https://github.com/team-antimony/r1xo",
     clientSourceRepo: "https://github.com/team-antimony/r1xo-client",
     serverRepo: "https://github.com/team-antimony/r1xo-server",
     releases: "https://github.com/team-antimony/r1xo/releases/latest",
     issues: "https://github.com/team-antimony/r1xo/issues",
+    discord: "https://discord.gg/WZBc688dZr",
     docFile: (relPath: string): string =>
       `https://github.com/team-antimony/r1xo-client/blob/main/${relPath}`,
     serverDocFile: (relPath: string): string =>
@@ -83,7 +91,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
     icon: "gamepad",
     title: "Modern PC controls",
     description:
-      "High frame rates, lock-free raw mouse input, Xbox and PlayStation controller support with rumble, and classic weapon feel.",
+      "High frame rates, raw mouse input, Xbox and PlayStation controller support with rumble, and classic weapon feel.",
   },
   {
     icon: "sliders",

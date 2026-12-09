@@ -41,6 +41,7 @@ export const GET: APIRoute = () => {
     `- Website: ${base}/`,
     `- Downloads: ${base}/download`,
     `- Live Server Browser: ${base}/servers`,
+    `- Community (${SITE_CONFIG.discord.name} Discord): ${SITE_CONFIG.urls.discord}`,
     `- Master Server (UDP heartbeats & queries): \`${SITE_CONFIG.master.udpAddress}\``,
     `- Master Server HTTP API: \`${SITE_CONFIG.master.httpBase}/api/v1/servers\` (proxied same-origin at \`/api/servers\`)`,
     "",
