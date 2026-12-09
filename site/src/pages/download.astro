@@ -10,6 +10,8 @@ const turnstileSitekey =
 const artifacts = [
   RELEASES.launcherX64,
   RELEASES.launcherX86,
+  RELEASES.launcherLinuxX64,
+  RELEASES.launcherLinuxArm64,
   RELEASES.client,
   RELEASES.server,
 ].filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));

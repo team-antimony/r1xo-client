@@ -1,4 +1,10 @@
-export type ArtifactId = "launcher-x64" | "launcher-x86" | "client" | "server";
+export type ArtifactId =
+  | "launcher-x64"
+  | "launcher-x86"
+  | "launcher-linux-x64"
+  | "launcher-linux-arm64"
+  | "client"
+  | "server";
 
 export interface ReleaseEntry {
   id: ArtifactId;
@@ -21,6 +27,8 @@ export interface ReleaseBundle {
   date: string;
   launcherX64: ReleaseEntry;
   launcherX86: ReleaseEntry;
+  launcherLinuxX64: ReleaseEntry;
+  launcherLinuxArm64: ReleaseEntry;
   client: ReleaseEntry;
   server: ReleaseEntry;
 }
@@ -54,6 +62,32 @@ export const RELEASES: ReleaseBundle = {
     sha256: "1ea0fc7ba009679a03c7ba5980fdf35b43f2eab3367b66a416350ca17b985e70",
     notes:
       "Windows 32-bit launcher build with automatic verified client and server updates.",
+    requiresTurnstile: true,
+  },
+  launcherLinuxX64: {
+    id: "launcher-linux-x64",
+    name: "r1xo Launcher (Linux x86_64)",
+    version: "0.5.1",
+    date: "2026-12-08",
+    filename: "r1xo-launcher-0.5.1-linux-x86_64.zip",
+    sizeBytes: 2795867,
+    sizeLabel: "2.7 MB",
+    sha256: "859657286fbd8ed417b2b02554074e3cb336733438e6e748e28a160ca0d2449d",
+    notes:
+      "Native Linux x86_64 launcher (built on Ubuntu 22.04, glibc 2.35+, requires GTK3 + WebKit2GTK 4.1). Launches CoDOL 3.19 via Proton or Wine.",
+    requiresTurnstile: true,
+  },
+  launcherLinuxArm64: {
+    id: "launcher-linux-arm64",
+    name: "r1xo Launcher (Linux ARM64)",
+    version: "0.5.1",
+    date: "2026-12-08",
+    filename: "r1xo-launcher-0.5.1-linux-aarch64.zip",
+    sizeBytes: 2672762,
+    sizeLabel: "2.5 MB",
+    sha256: "9571945b12564919cc83e1b98cbe1230fad7169139f9311098a0032702c6090a",
+    notes:
+      "Native Linux ARM64 (aarch64) launcher (requires GTK3 + WebKit2GTK 4.1).",
     requiresTurnstile: true,
   },
   client: {
