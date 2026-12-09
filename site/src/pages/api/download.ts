@@ -19,19 +19,24 @@ interface ArtifactSpec {
 }
 
 const ARTIFACTS: Record<string, ArtifactSpec> = {
+  "launcher-x64": {
+    filename: "r1xo-launcher-0.5.1-windows-x86_64.zip",
+    r2Key: "launcher/0.5.1/r1xo-launcher-0.5.1-windows-x86_64.zip",
+    contentType: "application/zip",
+  },
+  "launcher-x86": {
+    filename: "r1xo-launcher-0.5.1-windows-x86.zip",
+    r2Key: "launcher/0.5.1/r1xo-launcher-0.5.1-windows-x86.zip",
+    contentType: "application/zip",
+  },
   client: {
-    filename: "r1xo-client-0.4.0.zip",
-    r2Key: "releases/0.4.0/r1xo-client-0.4.0.zip",
+    filename: "r1xo-client-0.5.1.zip",
+    r2Key: "client/0.5.1/r1xo-client-0.5.1.zip",
     contentType: "application/zip",
   },
   server: {
-    filename: "r1xo-server-0.4.0.zip",
-    r2Key: "releases/0.4.0/r1xo-server-0.4.0.zip",
-    contentType: "application/zip",
-  },
-  "client-symbols": {
-    filename: "r1xo-client-0.4.0-symbols.zip",
-    r2Key: "releases/0.4.0/r1xo-client-0.4.0-symbols.zip",
+    filename: "r1xo-server-0.5.1.zip",
+    r2Key: "server/0.5.1/r1xo-server-0.5.1.zip",
     contentType: "application/zip",
   },
 };

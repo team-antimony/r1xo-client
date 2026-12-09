@@ -7,20 +7,23 @@ import { SITE_CONFIG } from "../data/site";
 const turnstileSitekey =
   import.meta.env.PUBLIC_TURNSTILE_SITEKEY || "0x4AAAAAAGg_FUrOje8HquDS";
 
-const artifacts = [RELEASES.client, RELEASES.server, RELEASES.symbols].filter(
-  (entry): entry is NonNullable<typeof entry> => Boolean(entry)
-);
+const artifacts = [
+  RELEASES.launcherX64,
+  RELEASES.launcherX86,
+  RELEASES.client,
+  RELEASES.server,
+].filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
 ---
 
 <BaseLayout
   title="Download — r1xo"
-  description="Download r1xo v0.4.0 client and dedicated server packages for Call of Duty: Online 3.19.26.22."
+  description="Download r1xo v0.5.1 launcher, client, and dedicated server packages for Call of Duty: Online 3.19.26.22."
   activePage="download"
   canonicalPath="/download"
 >
   <PageHero
     title="Download"
-    lead={`Release v${RELEASES.client.version} (${RELEASES.channel}, ${RELEASES.client.date}) for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}).`}
+    lead={`Release v${RELEASES.version} (${RELEASES.date}) for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}).`}
     compact
   />
 

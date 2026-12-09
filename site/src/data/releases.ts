@@ -1,4 +1,4 @@
-export type ArtifactId = "client" | "server" | "client-symbols";
+export type ArtifactId = "launcher-x64" | "launcher-x86" | "client" | "server";
 
 export interface ReleaseEntry {
   id: ArtifactId;
@@ -19,53 +19,67 @@ export interface ReleaseBundle {
   tag: string;
   channel: string;
   date: string;
+  launcherX64: ReleaseEntry;
+  launcherX86: ReleaseEntry;
   client: ReleaseEntry;
   server: ReleaseEntry;
-  symbols: ReleaseEntry;
 }
 
 export const RELEASES: ReleaseBundle = {
-  version: "0.4.0",
-  tag: "v0.4.0",
-  channel: "Beta 5",
-  date: "2026-12-06",
+  version: "0.5.1",
+  tag: "v0.5.1",
+  channel: "Release",
+  date: "2026-12-08",
+  launcherX64: {
+    id: "launcher-x64",
+    name: "r1xo Launcher (Windows 64-bit)",
+    version: "0.5.1",
+    date: "2026-12-08",
+    filename: "r1xo-launcher-0.5.1-windows-x86_64.zip",
+    sizeBytes: 1985227,
+    sizeLabel: "1.9 MB",
+    sha256: "a39dfe3d08d2a0f543f41b4e4a8a1440044f8bc338e307fba38d2f2196273c99",
+    notes:
+      "Recommended for Windows 64-bit. Downloads, verifies, and updates the r1xo client and dedicated server automatically while preserving r1xo.ini, profiles, and server/userraw/.",
+    requiresTurnstile: true,
+  },
+  launcherX86: {
+    id: "launcher-x86",
+    name: "r1xo Launcher (Windows 32-bit)",
+    version: "0.5.1",
+    date: "2026-12-08",
+    filename: "r1xo-launcher-0.5.1-windows-x86.zip",
+    sizeBytes: 1709313,
+    sizeLabel: "1.6 MB",
+    sha256: "1ea0fc7ba009679a03c7ba5980fdf35b43f2eab3367b66a416350ca17b985e70",
+    notes:
+      "Windows 32-bit launcher build with automatic verified client and server updates.",
+    requiresTurnstile: true,
+  },
   client: {
     id: "client",
-    name: "r1xo Client",
-    version: "0.4.0",
-    date: "2026-12-06",
-    filename: "r1xo-client-0.4.0.zip",
-    sizeBytes: 24409065,
-    sizeLabel: "23.3 MB",
-    sha256: "a512f02c9cdb799006035df92a70e112b385b2d25a7cd268532b02137a794104",
+    name: "r1xo Client Payload",
+    version: "0.5.1",
+    date: "2026-12-08",
+    filename: "r1xo-client-0.5.1.zip",
+    sizeBytes: 26437676,
+    sizeLabel: "25.2 MB",
+    sha256: "ffabbb1df781174768b6d67e5c2491b3ad2de1db366d1579acac34d4e9c39fb6",
     notes:
-      "Drop-in client archive with launcher (r1xo.exe), mod DLLs, overlay, and embedded Python local backend. Requires your own clean retail 3.19.26.22 game install.",
+      "Standalone client mod payload (r1xo.dll, overlay, local backend, embedded Python; no launcher binary). Requires your own clean retail 3.19.26.22 game install.",
     requiresTurnstile: true,
   },
   server: {
     id: "server",
     name: "r1xo Dedicated Server",
-    version: "0.4.0",
-    date: "2026-12-06",
-    filename: "r1xo-server-0.4.0.zip",
-    sizeBytes: 13410391,
-    sizeLabel: "12.8 MB",
-    sha256: "18575156730f508b11629355f4e39f1b32bf2b2907a82fe0c832dc7c01016b05",
+    version: "0.5.1",
+    date: "2026-12-08",
+    filename: "r1xo-server-0.5.1.zip",
+    sizeBytes: 11120362,
+    sizeLabel: "10.6 MB",
+    sha256: "b5badb6242a8a806598e30533fcbab7a69c5a333605713f6a46cb7d602e13f77",
     notes:
-      "Dedicated server package (codoMP_319.exe, configs, scripts, and data layout) for Windows or Linux under Wine. Requires your own retail 3.19.26.22 game install.",
-    requiresTurnstile: true,
-  },
-  symbols: {
-    id: "client-symbols",
-    name: "Client Debug Symbols",
-    version: "0.4.0",
-    date: "2026-12-06",
-    filename: "r1xo-client-0.4.0-symbols.zip",
-    sizeBytes: 3588986,
-    sizeLabel: "3.4 MB",
-    sha256: "88c673325d47fd89b4d03c46df25a271922b27c92f066ca833d50f0995492649",
-    notes:
-      "Release PDB symbol archive for crash dump analysis and development.",
+      "100% 3.19-native dedicated server package (codoMP_319.exe, configs, clean-room scripts, userraw/scripts/) for Windows or Linux under Wine. Requires your own retail 3.19.26.22 game install.",
     requiresTurnstile: true,
   },
 };

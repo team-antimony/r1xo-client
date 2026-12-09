@@ -41,13 +41,13 @@ export const INSTALL_TABS: InstallTab[] = [
       tone: "amber",
       title: "Before You Start",
       bodyHtml:
-        'Place your own clean <strong>3.19.26.22</strong> game install in a short ASCII path outside Program Files (for example <code>C:\\Games\\codol</code>). There is no bundled game release; <a href="/download"><code>r1xo-client-0.4.0.zip</code></a> is a drop-in archive that includes embedded Python for the local backend.',
+        'Place your own clean <strong>3.19.26.22</strong> game install in a short ASCII path outside Program Files (for example <code>C:\\Games\\codol</code>). There is no bundled game release; grab <a href="/download"><code>r1xo-launcher-0.5.1-windows-x86_64.zip</code></a> (recommended) or the standalone <code>r1xo-client-0.5.1.zip</code> payload.',
     },
     steps: [
       {
         title: "Download and extract r1xo to its own folder",
         bodyHtml:
-          'Grab <code>r1xo-client-0.4.0.zip</code> from the <a href="/download">Download page</a> and extract it to its own folder. Keep <code>r1xo.exe</code> and its DLLs separate from the game folder; the launcher configures the game directory automatically.',
+          'Grab <code>r1xo-launcher-0.5.1-windows-x86_64.zip</code> from the <a href="/download">Download page</a> and extract <code>r1xo.exe</code> to its own folder. Keep it separate from the game folder; the launcher downloads client/server updates and configures your game directory automatically.',
       },
       {
         title: "Prepare the local certificate (only if needed)",
@@ -96,13 +96,13 @@ devmap mp_seatown war`,
       tone: "blue",
       title: "Server archive and requirements",
       bodyHtml:
-        'Download <code>r1xo-server-0.4.0.zip</code> from the <a href="/download">Download page</a>. It ships <code>codoMP_319.exe</code>, configs, scripts, and the required <code>data\\</code> folder. Source code and build notes live in the <a href="https://github.com/team-antimony/r1xo-server" target="_blank" rel="noopener">r1xo-server repository &#8599;</a>.',
+        'Download <code>r1xo-server-0.5.1.zip</code> from the <a href="/download">Download page</a> (or install it directly from the r1xo Launcher). It ships <code>codoMP_319.exe</code>, configs, clean-room scripts, and <code>userraw\\scripts\\</code>. Source code and build notes live in the <a href="https://github.com/team-antimony/r1xo-server" target="_blank" rel="noopener">r1xo-server repository &#8599;</a>.',
     },
     steps: [
       {
         title: "Extract the server package",
         bodyHtml:
-          "Unzip <code>r1xo-server-0.4.0.zip</code> to a short ASCII path outside Program Files (for example <code>C:\\Games\\r1xo-server</code>). To let in-game Custom Games start it automatically, extract it into the same folder as the client so <code>server\\</code> sits beside <code>client\\</code> and <code>backend\\</code>.",
+          "Unzip <code>r1xo-server-0.5.1.zip</code> to a short ASCII path outside Program Files (for example <code>C:\\Games\\r1xo-server</code>). To let in-game Custom Games start it automatically, extract it into the same folder as the client so <code>server\\</code> sits beside <code>client\\</code> and <code>backend\\</code>.",
       },
       {
         title: "Point it at your 3.19 install (Windows)",

@@ -15,8 +15,8 @@ export const SITE_CONFIG = {
   brandUpper: "R1XO",
   gameTitle: "Call of Duty: Online",
   gameTitleZh: "使命召唤OL",
-  version: "0.4.0",
-  channel: "Beta 5",
+  version: "0.5.1",
+  channel: "Release",
   compat: 1,
   supportedBuild: {
     id: "319",
