@@ -34,19 +34,19 @@ export interface ReleaseBundle {
 }
 
 export const RELEASES: ReleaseBundle = {
-  version: "0.5.1",
-  tag: "v0.5.1",
+  version: "0.5.2",
+  tag: "v0.5.2",
   channel: "Release",
   date: "2026-12-08",
   launcherX64: {
     id: "launcher-x64",
     name: "r1xo Launcher (Windows 64-bit)",
-    version: "0.5.1",
+    version: "0.5.2",
     date: "2026-12-08",
-    filename: "r1xo-launcher-0.5.1-windows-x86_64.zip",
-    sizeBytes: 1985227,
+    filename: "r1xo-launcher-0.5.2-windows-x86_64.zip",
+    sizeBytes: 2039217,
     sizeLabel: "1.9 MB",
-    sha256: "a39dfe3d08d2a0f543f41b4e4a8a1440044f8bc338e307fba38d2f2196273c99",
+    sha256: "cded370f1eeee1cff94abdef98d8f69235cd268ab2368b3afb01293c1765db23",
     notes:
       "Recommended for Windows 64-bit. Downloads, verifies, and updates the r1xo client and dedicated server automatically while preserving r1xo.ini, profiles, and server/userraw/.",
     requiresTurnstile: true,
@@ -54,12 +54,12 @@ export const RELEASES: ReleaseBundle = {
   launcherX86: {
     id: "launcher-x86",
     name: "r1xo Launcher (Windows 32-bit)",
-    version: "0.5.1",
+    version: "0.5.2",
     date: "2026-12-08",
-    filename: "r1xo-launcher-0.5.1-windows-x86.zip",
-    sizeBytes: 1709313,
-    sizeLabel: "1.6 MB",
-    sha256: "1ea0fc7ba009679a03c7ba5980fdf35b43f2eab3367b66a416350ca17b985e70",
+    filename: "r1xo-launcher-0.5.2-windows-x86.zip",
+    sizeBytes: 1749191,
+    sizeLabel: "1.7 MB",
+    sha256: "ba85e15bbf6b8f12ee4344bc1bff67659ddd4b4bf69761f9a39bd48fc377247b",
     notes:
       "Windows 32-bit launcher build with automatic verified client and server updates.",
     requiresTurnstile: true,
@@ -67,12 +67,12 @@ export const RELEASES: ReleaseBundle = {
   launcherLinuxX64: {
     id: "launcher-linux-x64",
     name: "r1xo Launcher (Linux x86_64)",
-    version: "0.5.1",
+    version: "0.5.2",
     date: "2026-12-08",
-    filename: "r1xo-launcher-0.5.1-linux-x86_64.zip",
-    sizeBytes: 2795867,
+    filename: "r1xo-launcher-0.5.2-linux-x86_64.zip",
+    sizeBytes: 2797701,
     sizeLabel: "2.7 MB",
-    sha256: "859657286fbd8ed417b2b02554074e3cb336733438e6e748e28a160ca0d2449d",
+    sha256: "b25da8c775b5c712cdca0c659ead1e478d1b0eede560cb268a9ca427b8a2f101",
     notes:
       "Native Linux x86_64 launcher (built on Ubuntu 22.04, glibc 2.35+, requires GTK3 + WebKit2GTK 4.1). Launches CoDOL 3.19 via Proton or Wine.",
     requiresTurnstile: true,
@@ -80,12 +80,12 @@ export const RELEASES: ReleaseBundle = {
   launcherLinuxArm64: {
     id: "launcher-linux-arm64",
     name: "r1xo Launcher (Linux ARM64)",
-    version: "0.5.1",
+    version: "0.5.2",
     date: "2026-12-08",
-    filename: "r1xo-launcher-0.5.1-linux-aarch64.zip",
-    sizeBytes: 2672762,
+    filename: "r1xo-launcher-0.5.2-linux-aarch64.zip",
+    sizeBytes: 2672595,
     sizeLabel: "2.5 MB",
-    sha256: "9571945b12564919cc83e1b98cbe1230fad7169139f9311098a0032702c6090a",
+    sha256: "95f643c4541e6fdb9d537b829aeb068c8ed5e780dce8bd2b6edf676c7a3ca364",
     notes:
       "Native Linux ARM64 (aarch64) launcher (requires GTK3 + WebKit2GTK 4.1).",
     requiresTurnstile: true,

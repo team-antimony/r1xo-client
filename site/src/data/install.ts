@@ -41,13 +41,13 @@ export const INSTALL_TABS: InstallTab[] = [
       tone: "amber",
       title: "Before You Start",
       bodyHtml:
-        'Place your own clean <strong>3.19.26.22</strong> game install in a short ASCII path outside Program Files (for example <code>C:\\Games\\codol</code>). There is no bundled game release; grab <a href="/download"><code>r1xo-launcher-0.5.1-windows-x86_64.zip</code></a> (recommended) or the standalone client (<code>r1xo-client-0.5.1.zip</code>).',
+        'Place your own clean <strong>3.19.26.22</strong> game install in a short ASCII path outside Program Files (for example <code>C:\\Games\\codol</code>). There is no bundled game release; grab <a href="/download"><code>r1xo-launcher-0.5.2-windows-x86_64.zip</code></a> (recommended) or the standalone client (<code>r1xo-client-0.5.1.zip</code>).',
     },
     steps: [
       {
         title: "Download and extract r1xo to its own folder",
         bodyHtml:
-          'Grab <code>r1xo-launcher-0.5.1-windows-x86_64.zip</code> from the <a href="/download">Download page</a> and extract <code>r1xo.exe</code> to its own folder. Keep it separate from the game folder; the launcher downloads client/server updates and configures your game directory automatically.',
+          'Grab <code>r1xo-launcher-0.5.2-windows-x86_64.zip</code> from the <a href="/download">Download page</a> and extract <code>r1xo.exe</code> to its own folder. Keep it separate from the game folder; the launcher downloads client/server updates and configures your game directory automatically.',
       },
       {
         title: "Prepare the local certificate (only if needed)",
