@@ -90,27 +90,27 @@
 }
 
 .badge-blue {
-  background: var(--blue-glow);
-  border: 1px solid var(--border-blue-soft);
-  color: var(--blue-hi);
+  background: rgba(47, 128, 255, 0.22);
+  border: 1px solid rgba(123, 180, 255, 0.5);
+  color: #bfdbfe;
 }
 
 .badge-emerald {
-  background: var(--emerald-soft);
-  border: 1px solid rgba(52, 211, 153, 0.32);
-  color: var(--emerald);
+  background: rgba(74, 222, 128, 0.2);
+  border: 1px solid rgba(74, 222, 128, 0.48);
+  color: #86efac;
 }
 
 .badge-amber {
-  background: var(--amber-soft);
-  border: 1px solid rgba(245, 158, 11, 0.34);
-  color: var(--amber);
+  background: rgba(251, 191, 36, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fde68a;
 }
 
 .badge-neutral {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--border);
-  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #e2e8f0;
 }
 
 /* ---- Borderless feature pillars ---- */
@@ -202,8 +202,8 @@
 
 .faq-minimal-body {
   padding: 0 0 var(--space-4);
-  font-size: 0.93rem;
-  color: var(--text-dim);
+  font-size: 0.94rem;
+  color: var(--text-body);
   line-height: 1.62;
 }
 
@@ -680,11 +680,11 @@ details:not([open])::details-content {
   justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  background: rgba(255, 255, 255, 0.025);
+  background: rgba(255, 255, 255, 0.05);
   border-bottom: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: 0.72rem;
-  color: var(--text-dim);
+  color: #cbd5e1;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -806,16 +806,17 @@ details:not([open])::details-content {
 
 .sidebar-links-label {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.72rem;
+  font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: #a8b7cc;
 }
 
 .sidebar-ext-link {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
-  color: var(--text-dim);
+  font-size: 0.8rem;
+  color: #c7d2e2;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1055,9 +1056,10 @@ details:not([open])::details-content {
   min-height: var(--target-size);
   padding: var(--space-3) var(--space-4);
   cursor: pointer;
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   font-weight: 600;
-  color: var(--blue-hi);
+  color: #93c5fd;
+  background: rgba(47, 128, 255, 0.06);
 }
 
 .context-drawer summary::-webkit-details-marker {
@@ -1253,14 +1255,14 @@ details:not([open])::details-content {
 .ref-table th {
   text-align: left;
   padding: var(--space-2) var(--space-3);
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(255, 255, 255, 0.06);
   border-bottom: 1px solid var(--border-strong);
   font-family: var(--font-mono);
-  font-size: 0.73rem;
-  font-weight: 600;
+  font-size: 0.74rem;
+  font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--text-dim);
+  color: #d1dae6;
 }
 
 .ref-table td {

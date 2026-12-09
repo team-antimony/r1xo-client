@@ -13,30 +13,30 @@
   --bg-well: #0f1014;
 
   /* Borders & Rules */
-  --border: rgba(255, 255, 255, 0.085);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --border-blue: rgba(47, 128, 255, 0.5);
-  --border-blue-soft: rgba(47, 128, 255, 0.24);
+  --border: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --border-blue: rgba(94, 160, 255, 0.62);
+  --border-blue-soft: rgba(94, 160, 255, 0.36);
 
   /* Brand & Accent */
   --blue: #2f80ff;
-  --blue-hi: #5ea0ff;
+  --blue-hi: #7bb4ff;
   --blue-dim: #1e62d0;
-  --blue-glow: rgba(47, 128, 255, 0.14);
-  --blue-glow-strong: rgba(47, 128, 255, 0.28);
+  --blue-glow: rgba(47, 128, 255, 0.18);
+  --blue-glow-strong: rgba(47, 128, 255, 0.34);
 
-  --emerald: #34d399;
-  --emerald-soft: rgba(52, 211, 153, 0.14);
-  --amber: #f59e0b;
-  --amber-soft: rgba(245, 158, 11, 0.14);
-  --red: #f87171;
-  --red-soft: rgba(248, 113, 113, 0.14);
+  --emerald: #4ade80;
+  --emerald-soft: rgba(74, 222, 128, 0.18);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.18);
+  --red: #fca5a5;
+  --red-soft: rgba(252, 165, 165, 0.18);
 
   /* Typography Colors */
   --text-strong: #ffffff;
-  --text-body: #c9d0da;
-  --text-dim: #8f98a6;
-  --text-muted: #626b78;
+  --text-body: #dce3ee;
+  --text-dim: #b2bccb;
+  --text-muted: #95a0b2;
 
   /* Font Stacks */
   --font-display: "Chakra Petch", "Bahnschrift", "Segoe UI", Arial, sans-serif;
