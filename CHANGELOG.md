@@ -9,6 +9,10 @@ previous scheme.
 
 ## Unreleased
 
+- Moved the cross-platform Rust WebView launcher (`launcher/` and `.github/workflows/launcher-linux.yml`) into its own
+  public repository at `https://github.com/team-antimony/r1xo-launcher` (preserving full git history) and updated
+  `README.md`, `docs/CLIENT.md`, and `docs/ARCHITECTURE.md` to reference the new repository.
+
 - Launcher release discovery now queries the latest tagged GitHub Releases on `team-antimony/r1xo-client` (launcher and
   client) and `team-antimony/r1xo-server` (server) with inline SHA-256 / `SHA256SUMS.txt` verification, falling back to
   the Cloudflare R2 manifest if GitHub is unreachable or rate-limited (explicit `--manifest-url` / `R1XO_MANIFEST_URL`

@@ -2,15 +2,18 @@
 
 Commands, dvars, hooks and engine behaviour for r1xo. Building and running are in the top-level README.
 
-## Launcher (`0.5.0`, `launcher/`)
+## Launcher ([team-antimony/r1xo-launcher](https://github.com/team-antimony/r1xo-launcher))
 
-`r1xo.exe` is a cross-platform native Rust + WebView (`tao` + `wry`) launcher downloaded from
-[r1xo.imaginary.network/download](https://r1xo.imaginary.network/download) (Cloudflare R2). It stages client and
+`r1xo.exe` is a cross-platform native Rust + WebView (`tao` + `wry`) launcher maintained in
+[team-antimony/r1xo-launcher](https://github.com/team-antimony/r1xo-launcher) and downloaded from
+[r1xo.imaginary.network/download](https://r1xo.imaginary.network/download) or
+[team-antimony/r1xo-launcher/releases](https://github.com/team-antimony/r1xo-launcher/releases). It stages client and
 server payloads under OS ProgramData (`C:\ProgramData\r1xo` on Windows, with `%LOCALAPPDATA%\r1xo` fallback only if
 ProgramData is non-writable; `/var/lib/r1xo` or `$XDG_DATA_HOME/r1xo` on Linux; `/Library/Application Support/r1xo`
 or `~/Library/Application Support/r1xo` on macOS):
 
-1. On startup, checks Cloudflare R2 (`https://releases.imaginary.network/channels/{release,beta}.json`, `schema: 2`)
+1. On startup, checks the latest tagged GitHub Releases on `team-antimony/r1xo-launcher`, `team-antimony/r1xo-client`,
+   and `team-antimony/r1xo-server` (falling back to Cloudflare R2 `https://releases.imaginary.network/channels/{release,beta}.json`, `schema: 2`)
    for independent **Launcher**, **Client**, and **Server** updates and fetches master metadata (`GET /health`,
    `GET /api/v1/servers`).
 2. Verifies the selected **Game Directory** (`codoMP_client_shipRetail.exe`) using pure-Rust PE32 parsing (`pelite`)

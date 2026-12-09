@@ -6,7 +6,7 @@ How the parts fit, for someone extending r1xo. For the command and hook referenc
 ## The parts
 
 ```
-r1xo.exe  (launcher/)      ProgramData staging, R2 updates, PE retail check, backend/game launch
+r1xo.exe  (r1xo-launcher)  ProgramData staging, release updates, PE retail check, backend/game launch
 r1xo.dll  (runtime patch)  patches the retail client: console, UI, rooms, joining
 backend/  (local Demonware) auth, lobby, store, rewards, friends, matchmaking, publisher files, server list master
 r1xo-server (separate repo) the native dedicated server a match runs on (codoMP_319.exe)
@@ -19,7 +19,7 @@ game's own files — you supply a clean 3.19.26.22 install (see the README).
 
 ## Start-up and join, at a glance
 
-1. `r1xo.exe` (`launcher/`, native Rust + `tao`/`wry` WebView) checks Cloudflare R2 (`channels/{release,beta}.json`)
+1. `r1xo.exe` ([team-antimony/r1xo-launcher](https://github.com/team-antimony/r1xo-launcher), native Rust + `tao`/`wry` WebView) checks the latest tagged GitHub Releases (with Cloudflare R2 fallback)
    for independent Launcher, Client, and Server updates, stages payloads under `C:\ProgramData\r1xo` (or OS
    equivalent), verifies your retail `3.19.26.22` (`1649370`) executable (rejecting unpacked binaries), starts the
    backend, installs the `version.dll` proxy (which loads `r1-iips.dll` + `r1xo.dll` in-process before the packer's

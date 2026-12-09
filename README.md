@@ -19,7 +19,7 @@ menu buttons that still have no backend (supply drops, crafting, theater, esport
 
 ## How it works
 
-`r1xo.exe` (`launcher/`, native Rust + `tao`/`wry` WebView) manages staging in `C:\ProgramData\r1xo` (or OS equivalent),
+`r1xo.exe` ([r1xo-launcher](https://github.com/team-antimony/r1xo-launcher), separate native Rust + `tao`/`wry` WebView repository) manages staging in `C:\ProgramData\r1xo` (or OS equivalent),
 fetches independent **Launcher**, **Client**, and **Server** updates, verifies your retail
 executable, prepares the game folder, and starts the backend; `r1xo.dll` patches the retail client at
 runtime; `r1-iips.dll` provides administrator-free IIPS support; `r1-version.dll` loads the mod DLLs in-process;
@@ -27,9 +27,10 @@ and `backend/` provides the local Demonware services and master. See [docs/ARCHI
 
 ## Features
 
-- **Launcher** (`r1xo.exe`, `0.5.1`): cross-platform native WebView launcher (Windows `x86_64`/`x86`, Linux
+- **Launcher** ([r1xo-launcher](https://github.com/team-antimony/r1xo-launcher)): cross-platform native WebView launcher (Windows `x86_64`/`x86`, Linux
   `x86_64`/`aarch64`, macOS `aarch64`) with zero background console window in GUI mode. Download it from
-  [r1xo.imaginary.network](https://r1xo.imaginary.network/download). On the **Play**
+  [r1xo.imaginary.network/download](https://r1xo.imaginary.network/download) or
+  [team-antimony/r1xo-launcher](https://github.com/team-antimony/r1xo-launcher/releases). On the **Play**
   screen, pick your clean retail **Game Directory** (`Browse…` + `Re-check`). **Releases** checks the release
   channel (`release` / `beta`) on startup for independent **Launcher**, **Client**, and **Server** updates.
   **Settings** exposes gameplay/network, Steam/Discord integrations, player toggles (`ui_theme`,
@@ -63,8 +64,9 @@ Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); 
 
 - Your own clean retail **Call of Duty: Online** (`3.19.26.22`, build `1649370`) installation.
 - Windows for the client (Linux via Steam Proton, Lutris or Wine works for the launcher and game).
-- For building from source: Rust 1.80+, Visual Studio 2022 (or Build Tools) C++ x86 tools, and Python 3 with
-  [uv](https://github.com/astral-sh/uv) for backend tests.
+- For building from source: Visual Studio 2022 (or Build Tools) C++ x86 tools, and Python 3 with
+  [uv](https://github.com/astral-sh/uv) for backend tests. (The native Rust launcher lives in
+  [team-antimony/r1xo-launcher](https://github.com/team-antimony/r1xo-launcher).)
 
 ## Quick start
 
@@ -78,10 +80,11 @@ Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); 
    - **Developers**:
 
    ```
-   cd launcher && cargo build --release     # Native WebView launcher -> launcher\target\release\r1xo.exe
    build.bat                                # 32-bit mod DLLs -> build\bin\Win32\Release\ (r1xo.dll, r1-iips.dll, r1-version.dll)
    build.bat debug                          # Debug mod DLLs -> build\bin\Win32\Debug\
    ```
+
+   To build the native WebView launcher from source, see [team-antimony/r1xo-launcher](https://github.com/team-antimony/r1xo-launcher#building).
 
 2. **Create the local certificate** (only when building from source without a staged `pki319`):
 
@@ -117,16 +120,10 @@ room and press Ready. See [docs/CLIENT.md](docs/CLIENT.md) for hosting and rcon.
 
 ## Building
 
-### Launcher (`launcher/`, `0.5.1`)
+### Launcher (`r1xo-launcher`)
 
-- **Prerequisites**: Rust 1.80+ and platform WebView runtime (Edge WebView2 on Windows, WebKitGTK on Linux, WKWebView on macOS).
-
-```powershell
-# Native release build (or target x86_64-pc-windows-msvc / i686-pc-windows-msvc /
-# x86_64-unknown-linux-gnu / aarch64-unknown-linux-gnu / aarch64-apple-darwin)
-cargo build --release --manifest-path launcher/Cargo.toml
-cargo test --manifest-path launcher/Cargo.toml --all-targets
-```
+The cross-platform Rust WebView launcher lives in its own public repository:
+[team-antimony/r1xo-launcher](https://github.com/team-antimony/r1xo-launcher#building).
 
 ### Client Mod DLLs (`r1xo.dll`, `r1-iips.dll`, `r1-version.dll`)
 
