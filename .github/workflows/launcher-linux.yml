@@ -31,6 +31,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install GTK3 and WebKit2GTK dependencies
         run: |
@@ -57,7 +59,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER=$(git rev-parse --short=7 HEAD)
+          TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo HEAD)
+          VER=$(git rev-parse --short=7 "$TAG")
           ZIP="r1xo-launcher-${VER}-${{ matrix.target }}.zip"
           mkdir -p dist/pkg dist/out
           cp launcher/target/release/r1xo dist/pkg/r1xo
