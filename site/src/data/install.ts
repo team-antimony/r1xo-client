@@ -96,7 +96,7 @@ devmap mp_seatown war`,
       tone: "blue",
       title: "Server archive and requirements",
       bodyHtml:
-        'Download <code>r1xo-server-0.5.1.zip</code> from the <a href="/download">Download page</a> (or install it directly from the r1xo Launcher). It ships <code>codoMP_319.exe</code>, configs, clean-room scripts, and <code>userraw\\scripts\\</code>. Source code and build notes live in the <a href="https://github.com/team-antimony/r1xo-server" target="_blank" rel="noopener">r1xo-server repository &#8599;</a>.',
+        'Download <code>r1xo-server-0.5.1.zip</code> from the <a href="/download">Download page</a> (or install it directly from the r1xo Launcher). It ships <code>codoMP_319.exe</code>, configs, and scripts. Source code and build notes live in the <a href="https://github.com/team-antimony/r1xo-server" target="_blank" rel="noopener">r1xo-server repository &#8599;</a>.',
     },
     steps: [
       {

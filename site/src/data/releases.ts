@@ -50,7 +50,7 @@ export const RELEASES: ReleaseBundle = {
     sizeLabel: "1.9 MB",
     sha256: "cded370f1eeee1cff94abdef98d8f69235cd268ab2368b3afb01293c1765db23",
     notes:
-      "Recommended for Windows 64-bit. Downloads, verifies, and updates the r1xo client and dedicated server automatically while preserving r1xo.ini, profiles, and server/userraw/.",
+      "Windows 64-bit launcher. Installs and updates the r1xo client and dedicated server automatically.",
     requiresTurnstile: true,
   },
   launcherX86: {
@@ -63,7 +63,7 @@ export const RELEASES: ReleaseBundle = {
     sizeLabel: "1.7 MB",
     sha256: "ba85e15bbf6b8f12ee4344bc1bff67659ddd4b4bf69761f9a39bd48fc377247b",
     notes:
-      "Windows 32-bit launcher build with automatic verified client and server updates.",
+      "Windows 32-bit launcher. Installs and updates the r1xo client and dedicated server automatically.",
     requiresTurnstile: true,
   },
   launcherLinuxX64: {
