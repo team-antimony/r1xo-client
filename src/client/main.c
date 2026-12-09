@@ -861,6 +861,7 @@ static DWORD WINAPI main_thread(LPVOID unused) {
                                  even a start-up error stays hidden */
 #endif
   console_open_window();
+  console_log_environment();
   crashdump_install();
   if (g_engine->build == BUILD_RETAIL_319) {
     if (!com_error_log_install_319())

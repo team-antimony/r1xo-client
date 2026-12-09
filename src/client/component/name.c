@@ -66,7 +66,7 @@ static void __cdecl cmd_cx_notutorial(void)
 {
     unsigned char *d = Dvar_FindVar("3402");
     if (!d || d[8] != 7) {
-        out("cx_notutorial: dvar 3402 not registered yet\n");
+        log_debug("name", "cx_notutorial: dvar 3402 not registered yet\n");
         return;
     }
     Dvar_SetString(d, "1");

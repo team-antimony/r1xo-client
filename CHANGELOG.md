@@ -9,6 +9,22 @@ previous scheme.
 
 ## Unreleased
 
+- Bug-report-ready client logger with rich-text console and overlay output: `r1xo.log` now rotates to `r1xo.log.old` on
+  every launch, writes a structured session environment header (version, compat, OS/Wine, hardware, build, config),
+  normalizes lines to `[HH:MM:SS.mmm] [LEVEL] [tag] message`, gates noisy startup diagnostics behind `cx_logverbose` /
+  `debug_log_verbose=1`, and renders 24-bit ANSI/VT colors in the Windows console and matching `brand_palette.h` colors
+  in the in-game ImGui overlay while keeping `r1xo.log` clean plain text. Supports `R1MOD_LOG_DIR` so launcher runs
+  write `r1xo.log` directly into `<staging>/logs/`. (`src/client/component/console.c`,
+  `src/client/component/overlay.cpp`, `src/client/component/matsort.c`, `src/client/component/tersafe_bypass.c`,
+  `src/client/component/crashdump.c`, `src/client/component/name.c`, `src/common/r1cfg.c`, `docs/CLIENT.md`)
+
+- Launcher UI polish, path/INI sanitization, process controls, and support-log bundling: added canonical `r1xo` brand
+  palette assets (`branding/r1xo/palette.json`, `palette.css`, `BRAND.md`, `src/common/brand_palette.h`), atomic
+  config/prefs writes, filename/path/INI sanitization, live client/server stop controls, persistent window sizing,
+  rich-text Activity Log drawer, `R1MOD_LOG_DIR` forwarding, and `r1xo.log`/crash-summary bundling in support log
+  exports. (`branding/r1xo/`, `src/common/brand_palette.h`, `launcher/src/`, `launcher/assets/ui/`,
+  `launcher/themes/default.toml`)
+
 - Simplified private/custom server launching: `devmap`/`host` (`rcon.c`) now auto-detects `.ps1` in
   `net_private_server=`, searches both `<parent>\start-server.ps1` and `<parent>\server\start-server.ps1`, and
   `r1xo` launcher and `custom_server.py` target `start-server.ps1` directly without `START-PRIVATE.cmd` or legacy QA

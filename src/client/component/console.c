@@ -4,11 +4,16 @@
 #include "std_include.h"
 #include <intrin.h>
 #include <limits.h>
+#include "brand_palette.h"
 #include "game/game.h"
 #include "utils/hook.h"
 #include "utils/memory.h"
 #include "component/components.h"
 #include "component/overlay.h"
+
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004u
+#endif
 
 static FILE *g_log;
 /* set once console_open_log has opened r1xo.log and started the writer. Lines from before that (DllMain-time
@@ -31,7 +36,10 @@ static unsigned g_q_head, g_q_tail; /* byte counters; used = head - tail */
 static SRWLOCK g_q_lock = SRWLOCK_INIT;
 static CRITICAL_SECTION g_io; /* one writer at a time (writer thread or log_flush); never taken by out() */
 static volatile LONG g_io_ready, g_writer_paused;
+static volatile LONG g_log_verbose, g_vt_enabled;
 static char g_io_buf[64 * 1024];
+static char g_vt_line[2048];
+static size_t g_vt_len;
 
 /* cx_logstats */
 static volatile LONG g_log_lines, g_log_written, g_log_dropped, g_log_drop_noted;
@@ -78,6 +86,157 @@ static void enqueue(const char *s, size_t n)
     InterlockedIncrement(&g_log_lines);
 }
 
+/* ---- ANSI/VT rich-text rendering for the Windows console window (writer thread only) ----
+ * r1xo.log always receives clean plain text; stdout gets 24-bit TrueColor styling from brand_palette.h
+ * when ENABLE_VIRTUAL_TERMINAL_PROCESSING is active. */
+#define RGB_R(c) ((unsigned)(((c) >> 16) & 0xFFu))
+#define RGB_G(c) ((unsigned)(((c) >> 8) & 0xFFu))
+#define RGB_B(c) ((unsigned)((c) & 0xFFu))
+
+static void emit_ansi_rgb(uint32_t rgb, int bold)
+{
+    char seq[32];
+    int n = _snprintf(seq, sizeof seq - 1, bold ? "\x1b[1;38;2;%u;%u;%um" : "\x1b[38;2;%u;%u;%um",
+                      RGB_R(rgb), RGB_G(rgb), RGB_B(rgb));
+    if (n > 0)
+        fwrite(seq, 1, (size_t)n, stdout);
+}
+
+static void emit_ansi_reset(void)
+{
+    fwrite("\x1b[0m", 1, 4, stdout);
+}
+
+static int is_digit_ch(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+/* [HH:MM:SS.mmm] [LEVEL] ... */
+static int match_structured_prefix(const char *line, size_t len)
+{
+    return len >= 23 && line[0] == '[' && is_digit_ch(line[1]) && is_digit_ch(line[2]) &&
+           line[3] == ':' && is_digit_ch(line[4]) && is_digit_ch(line[5]) &&
+           line[6] == ':' && is_digit_ch(line[7]) && is_digit_ch(line[8]) &&
+           line[9] == '.' && is_digit_ch(line[10]) && is_digit_ch(line[11]) && is_digit_ch(line[12]) &&
+           line[13] == ']' && line[14] == ' ' && line[15] == '[' && line[21] == ']';
+}
+
+static void write_console_line_vt(const char *line, size_t len)
+{
+    if (len >= 4 && line[0] == '=' && line[1] == '=' && line[2] == '=') {
+        emit_ansi_rgb(R1_RGB_BLUE_HI, 1);
+        fwrite(line, 1, len, stdout);
+        emit_ansi_reset();
+        fputc('\n', stdout);
+        return;
+    }
+    if (len >= 5 && !strncmp(line, BRAND_NAME " ", strlen(BRAND_NAME) + 1) && strstr(line, "compat ")) {
+        emit_ansi_rgb(R1_RGB_TEXT_STRONG, 1);
+        fwrite(line, 1, len, stdout);
+        emit_ansi_reset();
+        fputc('\n', stdout);
+        return;
+    }
+    if (len > 11 && line[9] == ':' && line[10] == ' ' && line[0] != '[') {
+        emit_ansi_rgb(R1_RGB_TEXT_DIM, 0);
+        fwrite(line, 1, 10, stdout);
+        emit_ansi_rgb(R1_RGB_TEXT_BODY, 0);
+        fwrite(line + 10, 1, len - 10, stdout);
+        emit_ansi_reset();
+        fputc('\n', stdout);
+        return;
+    }
+    if (match_structured_prefix(line, len)) {
+        uint32_t lvl_rgb = R1_RGB_BLUE_HI;
+        uint32_t body_rgb = R1_RGB_TEXT_BODY;
+        uint32_t tag_rgb = R1_RGB_BLUE_HI;
+        int lvl_bold = 0;
+        size_t pos = 22;
+
+        if (!memcmp(line + 16, "DEBUG", 5)) {
+            lvl_rgb = R1_RGB_TEXT_DIM;
+            tag_rgb = R1_RGB_TEXT_DIM;
+            body_rgb = R1_RGB_TEXT_DIM;
+        } else if (!memcmp(line + 16, "OK   ", 5)) {
+            lvl_rgb = R1_RGB_EMERALD;
+            lvl_bold = 1;
+        } else if (!memcmp(line + 16, "WARN ", 5)) {
+            lvl_rgb = R1_RGB_AMBER;
+            lvl_bold = 1;
+            body_rgb = R1_RGB_AMBER;
+        } else if (!memcmp(line + 16, "ERROR", 5)) {
+            lvl_rgb = R1_RGB_RED_HI;
+            lvl_bold = 1;
+            body_rgb = R1_RGB_RED_HI;
+        } else if (!memcmp(line + 16, "CMD  ", 5)) {
+            lvl_rgb = R1_RGB_AMBER;
+            body_rgb = R1_RGB_TEXT_STRONG;
+        } else if (!memcmp(line + 16, "     ", 5)) {
+            lvl_rgb = R1_RGB_TEXT_MUTED;
+            body_rgb = R1_RGB_TEXT_DIM;
+        }
+
+        /* timestamp */
+        emit_ansi_rgb(R1_RGB_TEXT_MUTED, 0);
+        fwrite(line, 1, 14, stdout);
+        fputc(' ', stdout);
+
+        /* level badge */
+        emit_ansi_rgb(lvl_rgb, lvl_bold);
+        fwrite(line + 15, 1, 7, stdout);
+
+        /* optional [tag] */
+        if (pos < len && line[pos] == ' ') {
+            fputc(' ', stdout);
+            pos++;
+        }
+        if (pos < len && line[pos] == '[') {
+            const char *rb = (const char *)memchr(line + pos, ']', len - pos);
+            if (rb && (size_t)(rb - (line + pos)) <= 20) {
+                size_t tlen = (size_t)(rb - (line + pos)) + 1;
+                emit_ansi_rgb(tag_rgb, 0);
+                fwrite(line + pos, 1, tlen, stdout);
+                pos += tlen;
+            }
+        }
+
+        /* message body */
+        if (pos < len) {
+            emit_ansi_rgb(body_rgb, 0);
+            fwrite(line + pos, 1, len - pos, stdout);
+        }
+        emit_ansi_reset();
+        fputc('\n', stdout);
+        return;
+    }
+
+    emit_ansi_rgb(R1_RGB_TEXT_BODY, 0);
+    fwrite(line, 1, len, stdout);
+    emit_ansi_reset();
+    fputc('\n', stdout);
+}
+
+static void write_stdout_chunk(const char *data, size_t n)
+{
+    size_t i;
+    if (!g_vt_enabled) {
+        fwrite(data, 1, n, stdout);
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        char c = data[i];
+        if (c == '\r')
+            continue;
+        if (c == '\n') {
+            write_console_line_vt(g_vt_line, g_vt_len);
+            g_vt_len = 0;
+        } else if (g_vt_len < sizeof g_vt_line - 1) {
+            g_vt_line[g_vt_len++] = c;
+        }
+    }
+}
+
 /* everything queued to r1xo.log and the console window; the caller holds g_io */
 static void drain_locked(int nonblock)
 {
@@ -106,7 +265,7 @@ static void drain_locked(int nonblock)
         QueryPerformanceCounter(&t0);
         if (g_log)
             fwrite(g_io_buf, 1, n, g_log);
-        fwrite(g_io_buf, 1, n, stdout);
+        write_stdout_chunk(g_io_buf, n);
         QueryPerformanceCounter(&t1);
         note_max(&g_write_max_ticks, t1.QuadPart - t0.QuadPart);
         for (i = 0; i < n; i++)
@@ -116,14 +275,18 @@ static void drain_locked(int nonblock)
     }
     dropped = g_log_dropped;
     if (dropped != g_log_drop_noted) {
-        char note[96];
-        int len = _snprintf(note, sizeof note - 1, BRAND_LOG_PREFIX "%ld log line(s) dropped (the log queue was full)\n",
-                            (long)(dropped - g_log_drop_noted));
+        char note[128];
+        SYSTEMTIME st;
+        int len;
+        GetLocalTime(&st);
+        len = _snprintf(note, sizeof note - 1,
+                        "[%02u:%02u:%02u.%03u] [WARN ] [log] %ld log line(s) dropped (the log queue was full)\n",
+                        st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, (long)(dropped - g_log_drop_noted));
         g_log_drop_noted = dropped;
         if (len > 0) {
             if (g_log)
                 fwrite(note, 1, (size_t)len, g_log);
-            fwrite(note, 1, (size_t)len, stdout);
+            write_stdout_chunk(note, (size_t)len);
             wrote = 1;
         }
     }
@@ -179,24 +342,233 @@ static void log_at_exit(void)
     }
 }
 
-void out(const char *fmt, ...)
+static const char *level_label(int level)
+{
+    switch (level) {
+    case R1_LOG_DEBUG: return "DEBUG";
+    case R1_LOG_INFO:  return "INFO ";
+    case R1_LOG_OK:    return "OK   ";
+    case R1_LOG_WARN:  return "WARN ";
+    case R1_LOG_ERROR: return "ERROR";
+    default:           return "     ";
+    }
+}
+
+static int ci_contains(const char *hay, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    if (!nlen)
+        return 1;
+    for (; *hay; hay++)
+        if (!_strnicmp(hay, needle, nlen))
+            return 1;
+    return 0;
+}
+
+static int is_tag_char(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+static void extract_tag_and_body(const char *in, char *tag_out, size_t tag_cap, const char **body_out)
+{
+    const char *p = in;
+    size_t blen = strlen(BRAND_LOG_PREFIX);
+    size_t i = 0;
+
+    if (!strncmp(p, BRAND_LOG_PREFIX, blen))
+        p += blen;
+    else if (!strncmp(p, "r1-mod: ", 8))
+        p += 8;
+
+    /* Extract an optional component tag: "<ident>: " (2..16 chars, excluding "usage:" / URLs) */
+    if ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) {
+        while (i < 16 && is_tag_char(p[i]))
+            i++;
+        if (i >= 2 && p[i] == ':' && p[i + 1] == ' ' &&
+            _strnicmp(p, "usage", 5) != 0 && _strnicmp(p, "http", 4) != 0 && _strnicmp(p, "https", 5) != 0) {
+            size_t copy = i < tag_cap - 1 ? i : tag_cap - 1;
+            size_t k;
+            for (k = 0; k < copy; k++)
+                tag_out[k] = (char)((p[k] >= 'A' && p[k] <= 'Z') ? (p[k] + ('a' - 'A')) : p[k]);
+            tag_out[copy] = 0;
+            *body_out = p + i + 2;
+            return;
+        }
+    }
+
+    _snprintf(tag_out, tag_cap - 1, "%s", BRAND_NAME);
+    tag_out[tag_cap - 1] = 0;
+    *body_out = p;
+}
+
+static int infer_level(const char *raw, const char *body)
+{
+    if (!strncmp(raw, "> ", 2) || !strncmp(raw, "  ", 2) || !strncmp(raw, "usage:", 6) || !strncmp(raw, "dvar '", 6))
+        return R1_LOG_RAW;
+    if (!strncmp(body, "EXCEPTION ", 10) || !strncmp(body, "Com_Error", 9) || !strncmp(body, "Sys_Error", 9) ||
+        !strncmp(body, "crash ", 6) || ci_contains(body, "refusing to hook") || ci_contains(body, "access fault") ||
+        ci_contains(body, " failed") || strstr(body, "FAILED"))
+        return R1_LOG_ERROR;
+    if (ci_contains(body, "not recognised") || ci_contains(body, "not recognized") || ci_contains(body, "not found") ||
+        ci_contains(body, "not patched") || ci_contains(body, "dropped (") || ci_contains(body, "not readable") ||
+        ci_contains(body, "not accepted") || ci_contains(body, "not recovering") || ci_contains(body, "mismatch") ||
+        ci_contains(body, "unavailable") || ci_contains(body, "warning"))
+        return R1_LOG_WARN;
+    if (ci_contains(body, "ready on ") || ci_contains(body, "ready: ") || ci_contains(body, "connected (") ||
+        ci_contains(body, "protection check skipped") || ci_contains(body, "stats applied (") ||
+        ci_contains(body, "onboarding skipped"))
+        return R1_LOG_OK;
+    return R1_LOG_INFO;
+}
+
+static void emit_formatted_text(int level, const char *tag, const char *text, int auto_classify)
+{
+    SYSTEMTIME st;
+    const char *p = text;
+    if (level == R1_LOG_DEBUG && !g_log_verbose)
+        return;
+    GetLocalTime(&st);
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        char line[1900], formatted[2048], inferred_tag[24];
+        const char *use_tag = tag;
+        const char *body;
+        int use_level = level;
+        int fn;
+
+        while (len > 0 && p[len - 1] == '\r')
+            len--;
+        if (len >= sizeof line)
+            len = sizeof line - 1;
+        memcpy(line, p, len);
+        line[len] = 0;
+
+        if (len > 0) {
+            if (auto_classify) {
+                extract_tag_and_body(line, inferred_tag, sizeof inferred_tag, &body);
+                use_level = infer_level(line, body);
+                use_tag = inferred_tag;
+            } else {
+                body = line;
+                if (!use_tag || !use_tag[0])
+                    use_tag = BRAND_NAME;
+            }
+
+            if (use_level == R1_LOG_RAW) {
+                if (!strncmp(line, "> ", 2))
+                    fn = _snprintf(formatted, sizeof formatted - 1, "[%02u:%02u:%02u.%03u] [CMD  ] %s\n",
+                                   st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, line);
+                else
+                    fn = _snprintf(formatted, sizeof formatted - 1, "[%02u:%02u:%02u.%03u] [     ] %s\n",
+                                   st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, line);
+            } else {
+                fn = _snprintf(formatted, sizeof formatted - 1, "[%02u:%02u:%02u.%03u] [%s] [%s] %s\n",
+                               st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+                               level_label(use_level), use_tag, body);
+            }
+            formatted[sizeof formatted - 1] = 0;
+            if (fn < 0 || fn > (int)sizeof formatted - 1)
+                fn = (int)strlen(formatted);
+            if (g_out_ready)
+                overlay_print(formatted);
+            enqueue(formatted, (size_t)fn);
+        }
+
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+}
+
+static void log_vmsg(int level, const char *tag, const char *fmt, va_list ap, int auto_classify)
 {
     char buf[2048];
-    va_list ap;
-    int n;
     LARGE_INTEGER t0, t1;
+    if (level == R1_LOG_DEBUG && !g_log_verbose)
+        return;
     QueryPerformanceCounter(&t0);
-    va_start(ap, fmt);
-    n = _vsnprintf(buf, sizeof buf - 1, fmt, ap);
-    va_end(ap);
+    _vsnprintf(buf, sizeof buf - 1, fmt, ap);
     buf[sizeof buf - 1] = 0;
-    if (n < 0 || n > (int)sizeof buf - 1)
-        n = (int)strlen(buf);
-    if (g_out_ready)
-        overlay_print(buf);
-    enqueue(buf, (size_t)n);
+    emit_formatted_text(level, tag, buf, auto_classify);
     QueryPerformanceCounter(&t1);
     note_max(&g_log_max_ticks, t1.QuadPart - t0.QuadPart);
+}
+
+int log_is_verbose(void)
+{
+    return g_log_verbose != 0;
+}
+
+void log_msg(int level, const char *tag, const char *fmt, ...)
+{
+    va_list ap;
+    if (level == R1_LOG_DEBUG && !g_log_verbose)
+        return;
+    va_start(ap, fmt);
+    log_vmsg(level, tag, fmt, ap, 0);
+    va_end(ap);
+}
+
+void log_debug(const char *tag, const char *fmt, ...)
+{
+    va_list ap;
+    if (!g_log_verbose)
+        return;
+    va_start(ap, fmt);
+    log_vmsg(R1_LOG_DEBUG, tag, fmt, ap, 0);
+    va_end(ap);
+}
+
+void log_info(const char *tag, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    log_vmsg(R1_LOG_INFO, tag, fmt, ap, 0);
+    va_end(ap);
+}
+
+void log_ok(const char *tag, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    log_vmsg(R1_LOG_OK, tag, fmt, ap, 0);
+    va_end(ap);
+}
+
+void log_warn(const char *tag, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    log_vmsg(R1_LOG_WARN, tag, fmt, ap, 0);
+    va_end(ap);
+}
+
+void log_error(const char *tag, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    log_vmsg(R1_LOG_ERROR, tag, fmt, ap, 0);
+    va_end(ap);
+}
+
+void out(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    log_vmsg(R1_LOG_INFO, NULL, fmt, ap, 1);
+    va_end(ap);
+}
+
+static void __cdecl cmd_cx_logverbose(void)
+{
+    if (Cmd_Argc() >= 2) {
+        int on = atoi(Cmd_Argv(1)) != 0;
+        InterlockedExchange(&g_log_verbose, on ? 1 : 0);
+    }
+    log_info("log", "verbose debug logging is %s (set debug_log_verbose=%d in " R1CFG_FILE " to persist)\n",
+             g_log_verbose ? "on" : "off", g_log_verbose ? 1 : 0);
 }
 
 static void __cdecl cmd_cx_logflush(void)
@@ -270,28 +642,167 @@ void r1_home_dir(char *out, size_t size)
         slash[1] = 0;
 }
 
+/* ---- bug-report session header ---- */
+typedef LONG(WINAPI *r1_rtl_get_ver_fn)(OSVERSIONINFOEXW *);
+typedef const char *(CDECL *r1_wine_ver_fn)(void);
+
+static char g_session_header[1152];
+static size_t g_session_header_len;
+static char g_log_dir[MAX_PATH];
+
+static void resolve_log_dir(char *out_dir, size_t size)
+{
+    DWORD n = GetEnvironmentVariableA("R1MOD_LOG_DIR", out_dir, (DWORD)size);
+    if (n > 0 && n < size - 2) {
+        if (out_dir[n - 1] != '\\' && out_dir[n - 1] != '/')
+            strcat(out_dir, "\\");
+        CreateDirectoryA(out_dir, NULL);
+        return;
+    }
+    _snprintf(out_dir, size - 1, "%s", g_dir);
+    out_dir[size - 1] = 0;
+}
+
+static void build_session_header(void)
+{
+    SYSTEMTIME st;
+    SYSTEM_INFO si;
+    MEMORYSTATUSEX ms;
+    BOOL wow64 = FALSE;
+    char exe[MAX_PATH] = "?", os_line[160], hw_line[128], logs_line[MAX_PATH + 32] = "";
+    const char *wine = NULL;
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    int n;
+
+    GetLocalTime(&st);
+    GetModuleFileNameA(NULL, exe, sizeof exe);
+    GetSystemInfo(&si);
+    IsWow64Process(GetCurrentProcess(), &wow64);
+
+    if (ntdll) {
+        r1_wine_ver_fn wfn = (r1_wine_ver_fn)GetProcAddress(ntdll, "wine_get_version");
+        if (wfn)
+            wine = wfn();
+    }
+
+    _snprintf(os_line, sizeof os_line - 1, "Windows (%s host)%s%s%s", wow64 ? "x64" : "x86",
+              wine ? " [Wine " : "", wine ? wine : "", wine ? "]" : "");
+    if (ntdll) {
+        r1_rtl_get_ver_fn vfn = (r1_rtl_get_ver_fn)GetProcAddress(ntdll, "RtlGetVersion");
+        if (vfn) {
+            OSVERSIONINFOEXW vi;
+            memset(&vi, 0, sizeof vi);
+            vi.dwOSVersionInfoSize = sizeof vi;
+            if (vfn(&vi) == 0)
+                _snprintf(os_line, sizeof os_line - 1, "Windows %lu.%lu.%lu (%s host)%s%s%s",
+                          (unsigned long)vi.dwMajorVersion, (unsigned long)vi.dwMinorVersion,
+                          (unsigned long)vi.dwBuildNumber, wow64 ? "x64" : "x86",
+                          wine ? " [Wine " : "", wine ? wine : "", wine ? "]" : "");
+        }
+    }
+    os_line[sizeof os_line - 1] = 0;
+
+    memset(&ms, 0, sizeof ms);
+    ms.dwLength = sizeof ms;
+    if (GlobalMemoryStatusEx(&ms))
+        _snprintf(hw_line, sizeof hw_line - 1, "%lu logical cores, %llu MB RAM",
+                  (unsigned long)si.dwNumberOfProcessors,
+                  (unsigned long long)(ms.ullTotalPhys / (1024ull * 1024ull)));
+    else
+        _snprintf(hw_line, sizeof hw_line - 1, "%lu logical cores", (unsigned long)si.dwNumberOfProcessors);
+    hw_line[sizeof hw_line - 1] = 0;
+
+    if (g_log_dir[0] && _stricmp(g_log_dir, g_dir) != 0) {
+        _snprintf(logs_line, sizeof logs_line - 1, "logs     : %s\n", g_log_dir);
+        logs_line[sizeof logs_line - 1] = 0;
+    }
+
+    n = _snprintf(g_session_header, sizeof g_session_header - 1,
+                  "========================================================================\n"
+                  BRAND_NAME " " R1_VERSION_LONG " (compat %d, channel " R1_BUILD_CHANNEL ")\n"
+                  "session  : %04u-%02u-%02u %02u:%02u:%02u (pid %lu)\n"
+                  "os       : %s\n"
+                  "hardware : %s\n"
+                  "exe      : %s\n"
+                  "home     : %s\n"
+                  "%s"
+                  "========================================================================\n",
+                  R1_COMPAT, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+                  (unsigned long)GetCurrentProcessId(), os_line, hw_line, exe, g_dir, logs_line);
+    g_session_header[sizeof g_session_header - 1] = 0;
+    g_session_header_len = (n > 0 && n < (int)sizeof g_session_header) ? (size_t)n : strlen(g_session_header);
+}
+
+static void write_session_header_to_log(void)
+{
+    build_session_header();
+    if (g_log && g_session_header_len) {
+        fwrite(g_session_header, 1, g_session_header_len, g_log);
+        fflush(g_log);
+    }
+    if (g_out_ready && g_session_header_len)
+        overlay_print(g_session_header);
+}
+
+void console_log_environment(void)
+{
+    char ini[MAX_PATH], master[128], env_master[128] = "", lang[32], ru[8] = "", env_cef[8] = "";
+    int max_fps, max_pkts, raw_in, gamepad, no_cef, dumps, rec;
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "master", R1_DEFAULT_MASTER, master, sizeof master);
+    if (GetEnvironmentVariableA("R1MOD_MASTER", env_master, sizeof env_master) > 0 && env_master[0]) {
+        _snprintf(master, sizeof master - 1, "%s", env_master);
+        master[sizeof master - 1] = 0;
+    }
+    r1cfg_get(ini, "lang", "en", lang, sizeof lang);
+    max_fps = r1cfg_int(ini, "max_fps", 250);
+    max_pkts = r1cfg_int(ini, "max_packets", 100);
+    raw_in = r1cfg_int(ini, "raw_input", 1) != 0;
+    gamepad = r1cfg_int(ini, "gamepad", 1) != 0;
+    GetEnvironmentVariableA("R1MOD_DISABLE_CEF", env_cef, sizeof env_cef);
+    no_cef = (r1cfg_int(ini, "disable_cef", 0) != 0) || env_cef[0] == '1';
+    dumps = r1cfg_int(ini, "crash_dumps", 1) != 0;
+    rec = r1cfg_int(ini, "crash_recovery", 1) != 0;
+    GetEnvironmentVariableA("R1MOD_RUNTIME_UNPACK_319", ru, sizeof ru);
+
+    log_info("env", "build=%s base=0x%08x delta=0x%x unpack=%s\n",
+             engine_build_label(), (unsigned)A(IDA_BASE), (unsigned)g_delta,
+             ru[0] == '1' ? "runtime-packed" : "unpacked");
+    log_info("env", "master=%s lang=%s fps=%d maxpackets=%d rawinput=%d gamepad=%d cef=%s dumps=%d recovery=%d verbose=%d\n",
+             master, lang, max_fps, max_pkts, raw_in, gamepad, no_cef ? "off" : "on", dumps, rec,
+             g_log_verbose ? 1 : 0);
+}
+
 /* g_dir, r1xo.log and the output lock; first thing main_thread does */
 void console_open_log(void)
 {
-    char path[MAX_PATH], oldpath[MAX_PATH];
+    char path[MAX_PATH], oldpath[MAX_PATH], ini[MAX_PATH], env[8] = "";
     WIN32_FILE_ATTRIBUTE_DATA fad;
     HANDLE th;
     r1_home_dir(g_dir, sizeof g_dir);
+    resolve_log_dir(g_log_dir, sizeof g_log_dir);
     r1cfg_migrate();
-    _snprintf(path, sizeof path, "%s" BRAND_LOG_FILE, g_dir);
+    r1cfg_ini_path(ini, sizeof ini);
+    GetEnvironmentVariableA("R1MOD_LOG_VERBOSE", env, sizeof env);
+    if (r1cfg_int(ini, "log_verbose", 0) || env[0] == '1')
+        InterlockedExchange(&g_log_verbose, 1);
+
+    /* Rotate every launch so r1xo.log always contains a single clean session for bug reports. */
+    _snprintf(path, sizeof path, "%s" BRAND_LOG_FILE, g_log_dir);
     path[sizeof path - 1] = 0;
     if (GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) {
         ULONGLONG sz = ((ULONGLONG)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
-        if (sz >= 16ull * 1024ull * 1024ull) {
-            _snprintf(oldpath, sizeof oldpath, "%s" BRAND_LOG_OLD_FILE, g_dir);
+        if (sz > 0) {
+            _snprintf(oldpath, sizeof oldpath, "%s" BRAND_LOG_OLD_FILE, g_log_dir);
             oldpath[sizeof oldpath - 1] = 0;
             MoveFileExA(path, oldpath, MOVEFILE_REPLACE_EXISTING);
         }
     }
-    g_log = fopen(path, "ab");
+    g_log = fopen(path, "wb");
     InitializeCriticalSection(&g_io);
     InterlockedExchange(&g_io_ready, 1);
     InterlockedExchange(&g_out_ready, 1);
+    write_session_header_to_log();
     atexit(log_at_exit);
     th = CreateThread(NULL, 0, log_writer_thread, NULL, 0, NULL);
     if (th)
@@ -309,10 +820,23 @@ void console_open_window(void)
     if (r1cfg_int(ini, "background", 0) || env[0] == '1')
         ShowWindow(GetConsoleWindow(), SW_HIDE);
     SetConsoleTitleA(BRAND_NAME " " R1_VERSION_LONG);
+    SetConsoleOutputCP(CP_UTF8);
     if (g_io_ready)
         EnterCriticalSection(&g_io);
     freopen("CONOUT$", "w", stdout);
     freopen("CONIN$", "r", stdin);
+    {
+        HANDLE h_out = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD out_mode = 0;
+        if (h_out && h_out != INVALID_HANDLE_VALUE && GetConsoleMode(h_out, &out_mode)) {
+            if (SetConsoleMode(h_out, out_mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+                InterlockedExchange(&g_vt_enabled, 1);
+        }
+    }
+    if (g_session_header_len) {
+        write_stdout_chunk(g_session_header, g_session_header_len);
+        fflush(stdout);
+    }
     if (g_io_ready)
         LeaveCriticalSection(&g_io);
     {
@@ -497,6 +1021,7 @@ void console_register(void)
     command_add("cx_logflush", cmd_cx_logflush);
     command_add("cx_logstats", cmd_cx_logstats);
     command_add("cx_logtest", cmd_cx_logtest);
+    command_add("cx_logverbose", cmd_cx_logverbose);
 }
 
 static void trim(char *s)

@@ -255,7 +255,7 @@ static void __cdecl on_default_asset(int type, const char *name)
 {
     char buf[160];
     int i = 0, first;
-    if (!name)
+    if (!name || !log_is_verbose())
         return;
     __try {
         for (; i < (int)sizeof buf - 1 && name[i]; i++)
@@ -265,10 +265,10 @@ static void __cdecl on_default_asset(int type, const char *name)
     buf[i] = 0;
     first = default_asset_first(type, buf);
     if (first > 0)
-        out(BRAND_LOG_PREFIX "asset not found in any loaded zone: type %d '%s' (default used)\n", type, buf);
+        log_debug("assets", "asset not found in any loaded zone: type %d '%s' (default used)\n", type, buf);
     else if (first < 0 && InterlockedIncrement(&g_default_unlogged) == 1)
-        out(BRAND_LOG_PREFIX "%d different missing assets logged; further ones are not logged (repeats so far: %ld)\n",
-            DEFAULT_LOG_MAX, (long)g_default_repeats);
+        log_debug("assets", "%d different missing assets logged; further ones are not logged (repeats so far: %ld)\n",
+                  DEFAULT_LOG_MAX, (long)g_default_repeats);
 }
 
 static __declspec(naked) void default_asset_detour(void)

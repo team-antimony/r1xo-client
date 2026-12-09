@@ -96,15 +96,15 @@ static void tersafe_apply_patch(uintptr_t ret_addr)
 
     LONG hit = InterlockedIncrement(&g_loadlib_hits);
     if (hit <= 10)
-        out("r1-mod: tersafe: LoadLibraryA hit #%ld from 0x%08x\n", (long)hit, (unsigned)ret_addr);
+        log_debug("tersafe", "LoadLibraryA hit #%ld from 0x%08x\n", (long)hit, (unsigned)ret_addr);
 
     if (InterlockedCompareExchange(&g_patched, 1, 0) != 0)
         return; /* already patched or in progress */
 
     exec_region_of(ret_addr, &clo, &chi);
     if (!clo) {
-        out("r1-mod: tersafe: LoadLibraryA caller 0x%08x is in no committed executable region; not patched\n",
-            (unsigned)ret_addr);
+        log_warn("tersafe", "LoadLibraryA caller 0x%08x is in no committed executable region; not patched\n",
+                 (unsigned)ret_addr);
         InterlockedExchange(&g_patched, 0);
         return;
     }
@@ -122,7 +122,7 @@ static void tersafe_apply_patch(uintptr_t ret_addr)
         mp = NULL;
     }
     if (!mp) {
-        if (hit <= 10) {
+        if (hit <= 10 && log_is_verbose()) {
             /* dump the bytes around the return site so an unexpected layout can be read from the log */
             uintptr_t dstart = ret_addr >= clo + 0x10 ? ret_addr - 0x10 : clo;
             const unsigned char *d = (const unsigned char *)dstart;
@@ -135,9 +135,9 @@ static void tersafe_apply_patch(uintptr_t ret_addr)
                     n += _snprintf(hex + n, sizeof hex - n, "%02x ", d[i]);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
             }
-            out("r1-mod: tersafe: protection check signature not found near 0x%08x (region 0x%08x..0x%08x); not patched\n"
-                "r1-mod: tersafe: bytes at 0x%08x: %s\n",
-                (unsigned)ret_addr, (unsigned)clo, (unsigned)chi, (unsigned)dstart, hex);
+            log_debug("tersafe", "protection check signature not found near 0x%08x (region 0x%08x..0x%08x); not patched\n",
+                      (unsigned)ret_addr, (unsigned)clo, (unsigned)chi);
+            log_debug("tersafe", "bytes at 0x%08x: %s\n", (unsigned)dstart, hex);
         }
         InterlockedExchange(&g_patched, 0);
         return;
@@ -145,7 +145,7 @@ static void tersafe_apply_patch(uintptr_t ret_addr)
 
     jz = scan + 7; /* 0F 84 rel32 */
     if (((const unsigned char *)jz)[0] != 0x0F || ((const unsigned char *)jz)[1] != 0x84) {
-        out("r1-mod: tersafe: jz not at the expected offset of 0x%08x; not patched\n", (unsigned)jz);
+        log_warn("tersafe", "jz not at the expected offset of 0x%08x; not patched\n", (unsigned)jz);
         InterlockedExchange(&g_patched, 0);
         return;
     }
@@ -163,7 +163,7 @@ static void tersafe_apply_patch(uintptr_t ret_addr)
         v = 0;
     }
     if (!v) {
-        out("r1-mod: tersafe: virtual call (FF D2) not found after the jz at 0x%08x; not patched\n", (unsigned)jz);
+        log_warn("tersafe", "virtual call (FF D2) not found after the jz at 0x%08x; not patched\n", (unsigned)jz);
         InterlockedExchange(&g_patched, 0);
         return;
     }
@@ -171,8 +171,8 @@ static void tersafe_apply_patch(uintptr_t ret_addr)
     rel = (int)(land - (jz + 5));
 
     if (!VirtualProtect((void *)jz, 6, PAGE_EXECUTE_READWRITE, &old)) {
-        out("r1-mod: tersafe: VirtualProtect at 0x%08x failed (error %lu); not patched\n", (unsigned)jz,
-            GetLastError());
+        log_error("tersafe", "VirtualProtect at 0x%08x failed (error %lu); not patched\n", (unsigned)jz,
+                  GetLastError());
         InterlockedExchange(&g_patched, 0);
         return;
     }
@@ -181,8 +181,8 @@ static void tersafe_apply_patch(uintptr_t ret_addr)
     ((unsigned char *)jz)[5] = 0x90;
     VirtualProtect((void *)jz, 6, old, &old);
     FlushInstructionCache(GetCurrentProcess(), (void *)jz, 6);
-    out("r1-mod: tersafe: protection check skipped (jz 0x%08x -> jmp 0x%08x); TerSafe/ACE not initialised\n",
-        (unsigned)jz, (unsigned)land);
+    log_ok("tersafe", "protection check skipped (jz 0x%08x -> jmp 0x%08x); TerSafe/ACE not initialised\n",
+           (unsigned)jz, (unsigned)land);
 }
 
 static void __cdecl set_mod_not_found(void)
@@ -249,17 +249,17 @@ static int hook_export(const char *dll, const char *fn, void *stub, void **tramp
     unsigned char *tr;
     DWORD old, tr_old;
     if (!p) {
-        out("r1-mod: tersafe: %s!%s not found; not hooked\n", dll, fn);
+        log_warn("tersafe", "%s!%s not found; not hooked\n", dll, fn);
         return 0;
     }
     if (memcmp(p, PROLOGUE5, sizeof PROLOGUE5) != 0) {
-        out("r1-mod: tersafe: %s!%s prologue is %02x %02x %02x %02x %02x, not the hotpatch prologue; not hooked\n",
-            dll, fn, p[0], p[1], p[2], p[3], p[4]);
+        log_warn("tersafe", "%s!%s prologue is %02x %02x %02x %02x %02x, not the hotpatch prologue; not hooked\n",
+                 dll, fn, p[0], p[1], p[2], p[3], p[4]);
         return 0;
     }
     if (is_hotpatch_pad(p - 5)) {
         if (!VirtualProtect(p - 5, 7, PAGE_EXECUTE_READWRITE, &old)) {
-            out("r1-mod: tersafe: VirtualProtect on %s pad failed (error %lu); not hooked\n", fn, GetLastError());
+            log_error("tersafe", "VirtualProtect on %s pad failed (error %lu); not hooked\n", fn, GetLastError());
             return 0;
         }
         *tramp = p + 2; /* skip `mov edi, edi` directly into `push ebp; mov ebp, esp` */
@@ -272,7 +272,7 @@ static int hook_export(const char *dll, const char *fn, void *stub, void **tramp
     }
     tr = (unsigned char *)VirtualAlloc(NULL, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!tr) {
-        out("r1-mod: tersafe: trampoline alloc for %s failed (error %lu); not hooked\n", fn, GetLastError());
+        log_error("tersafe", "trampoline alloc for %s failed (error %lu); not hooked\n", fn, GetLastError());
         return 0;
     }
     memcpy(tr, p, 5);                                        /* stolen prologue */
@@ -283,7 +283,7 @@ static int hook_export(const char *dll, const char *fn, void *stub, void **tramp
     *tramp = tr;
 
     if (!VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &old)) {
-        out("r1-mod: tersafe: VirtualProtect on %s failed (error %lu); not hooked\n", fn, GetLastError());
+        log_error("tersafe", "VirtualProtect on %s failed (error %lu); not hooked\n", fn, GetLastError());
         VirtualFree(tr, 0, MEM_RELEASE);
         *tramp = NULL;
         return 0;
@@ -304,8 +304,8 @@ int tersafe_bypass_install_319(void)
     n += hook_export("kernel32.dll", "GetModuleHandleA", (void *)getmod_stub, &g_getmod_tramp);
     n += hook_export("kernel32.dll", "LoadLibraryA", (void *)loadlib_stub, &g_loadlib_tramp);
     if (n == 2)
-        out("r1-mod: tersafe: runtime unpack bypass armed (packed 3.19 client)\n");
+        log_info("tersafe", "runtime unpack bypass armed (packed 3.19 client)\n");
     else
-        out("r1-mod: tersafe: only %d of 2 kernel32 hooks installed; the packed client may not boot\n", n);
+        log_warn("tersafe", "only %d of 2 kernel32 hooks installed; the packed client may not boot\n", n);
     return n;
 }

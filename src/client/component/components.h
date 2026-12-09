@@ -15,7 +15,23 @@ int command_engine_count(
     void); /* commands in the engine list (g_engine->cmd_head) */
 
 /* console.c: log, console window, line runner, game message mirror */
+enum r1_log_level {
+  R1_LOG_DEBUG = 0,
+  R1_LOG_INFO = 1,
+  R1_LOG_OK = 2,
+  R1_LOG_WARN = 3,
+  R1_LOG_ERROR = 4,
+  R1_LOG_RAW = 5
+};
 void out(const char *fmt, ...);
+void log_msg(int level, const char *tag, const char *fmt, ...);
+void log_debug(const char *tag, const char *fmt, ...);
+void log_info(const char *tag, const char *fmt, ...);
+void log_ok(const char *tag, const char *fmt, ...);
+void log_warn(const char *tag, const char *fmt, ...);
+void log_error(const char *tag, const char *fmt, ...);
+int log_is_verbose(void);
+void console_log_environment(void);
 void log_flush(void); /* r1xo.log and the console window up to date now, on
                          this thread (error and crash paths) */
 void ini_save(const char *key,

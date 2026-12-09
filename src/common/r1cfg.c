@@ -101,6 +101,7 @@ static const struct alias ALIASES[] = {
     /* debug_ */
     {"crash_dumps", "debug_crash_dumps", "r1-mod"},
     {"crash_recovery", "debug_crash_recovery", "r1-mod"},
+    {"log_verbose", "debug_log_verbose", "r1-mod"},
     {"path", "debug_path", "r1-mod"},
     {"path_time", "debug_path_time", "r1-mod"},
     {"path_speed", "debug_path_speed", "r1-mod"},

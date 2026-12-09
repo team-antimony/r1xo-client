@@ -160,12 +160,12 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
     if (g_dumps)
         write_files(ep, dmp, sizeof dmp, &wrote);
     why = why_no_recovery(code);
-    out(BRAND_LOG_PREFIX "crash 0x%08x at ida 0x%08x; %s%s%s\n", (unsigned)code,
-        (unsigned)((uintptr_t)ep->ExceptionRecord->ExceptionAddress - g_delta),
-        wrote ? "minidump minidumps\\" : "no minidump", wrote ? dmp : "",
-        why ? "" : "; returning to the menu");
+    log_error("crash", "crash 0x%08x at ida 0x%08x; %s%s%s\n", (unsigned)code,
+              (unsigned)((uintptr_t)ep->ExceptionRecord->ExceptionAddress - g_delta),
+              wrote ? "minidump minidumps\\" : "no minidump", wrote ? dmp : "",
+              why ? "" : "; returning to the menu");
     if (why) {
-        out(BRAND_LOG_PREFIX "not recovering (%s); the game's own crash handling follows\n", why);
+        log_error("crash", "not recovering (%s); the game's own crash handling follows\n", why);
         log_flush(); /* the writer thread may never run again */
         InterlockedExchange(&g_in_filter, 0);
         return g_prev_filter ? g_prev_filter(ep) : EXCEPTION_CONTINUE_SEARCH;
@@ -216,8 +216,8 @@ static void hook_set_filter_import_319(void)
         return;
     }
     g_import_hooked = 1;
-    out(BRAND_LOG_PREFIX "crash handler: filter import slot taken from the code (it held %s)\n",
-        held_system ? "kernel32's function" : "another address");
+    log_debug("crash", "filter import slot taken from the code (it held %s)\n",
+              held_system ? "kernel32's function" : "another address");
 }
 
 /* another module may still set a filter: take it back every 2 s, keeping theirs to fall back on */
@@ -228,7 +228,7 @@ static DWORD WINAPI keep_filter(LPVOID unused)
         LPTOP_LEVEL_EXCEPTION_FILTER was = g_real_set_filter(crash_filter);
         if (was && was != crash_filter) {
             g_prev_filter = was;
-            out(BRAND_LOG_PREFIX "another crash filter was set (0x%p); " BRAND_NAME "'s is back in front of it\n", (void *)was);
+            log_debug("crash", "another crash filter was set (0x%p); " BRAND_NAME "'s is back in front of it\n", (void *)was);
         }
         Sleep(2000);
     }

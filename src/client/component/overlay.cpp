@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cmath>
 #include "brand.h"
+#include "brand_palette.h"
 #include "r1cfg.h"
 
 #include "component/overlay.h"
@@ -157,29 +158,135 @@ static ImVec4 code_color(char c)
     }
 }
 
-static void draw_colored(const std::string &s)
+static ImVec4 rgb_vec4(uint32_t rgb, float a = 1.0f)
 {
-    ImVec4 col = code_color('7');
+    return ImVec4(((rgb >> 16) & 0xFFu) / 255.0f, ((rgb >> 8) & 0xFFu) / 255.0f, (rgb & 0xFFu) / 255.0f, a);
+}
+
+static void draw_quake_colored(const char *p, size_t len, ImVec4 base_col, bool inline_first)
+{
+    ImVec4 col = base_col;
     size_t start = 0;
     bool first = true;
-    for (size_t i = 0; i <= s.size(); ++i) {
-        bool code = i + 1 < s.size() && s[i] == '^' && s[i + 1] >= '0' && s[i + 1] <= '9';
-        if (i == s.size() || code) {
-            if (i > start || (first && i == s.size())) {
-                if (!first)
+    for (size_t i = 0; i <= len; ++i) {
+        bool code = i + 1 < len && p[i] == '^' && p[i + 1] >= '0' && p[i + 1] <= '9';
+        if (i == len || code) {
+            if (i > start || (first && i == len)) {
+                if (!first || inline_first)
                     ImGui::SameLine(0, 0);
                 ImGui::PushStyleColor(ImGuiCol_Text, col);
-                ImGui::TextUnformatted(s.c_str() + start, s.c_str() + i);
+                ImGui::TextUnformatted(p + start, p + i);
                 ImGui::PopStyleColor();
                 first = false;
             }
             if (code) {
-                col = code_color(s[i + 1]);
+                col = code_color(p[i + 1]);
                 start = i + 2;
                 ++i;
             }
         }
     }
+}
+
+static bool is_digit_char(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+static bool is_structured_log_line(const std::string &s)
+{
+    return s.size() >= 23 && s[0] == '[' && is_digit_char(s[1]) && is_digit_char(s[2]) &&
+           s[3] == ':' && is_digit_char(s[4]) && is_digit_char(s[5]) &&
+           s[6] == ':' && is_digit_char(s[7]) && is_digit_char(s[8]) &&
+           s[9] == '.' && is_digit_char(s[10]) && is_digit_char(s[11]) && is_digit_char(s[12]) &&
+           s[13] == ']' && s[14] == ' ' && s[15] == '[' && s[21] == ']';
+}
+
+static void draw_colored(const std::string &s)
+{
+    if (s.size() >= 4 && s[0] == '=' && s[1] == '=' && s[2] == '=') {
+        ImGui::PushStyleColor(ImGuiCol_Text, rgb_vec4(R1_RGB_BLUE_HI));
+        ImGui::TextUnformatted(s.c_str(), s.c_str() + s.size());
+        ImGui::PopStyleColor();
+        return;
+    }
+    if (s.size() >= 5 && s.compare(0, strlen(BRAND_NAME) + 1, BRAND_NAME " ") == 0 && s.find("compat ") != std::string::npos) {
+        ImGui::PushStyleColor(ImGuiCol_Text, rgb_vec4(R1_RGB_TEXT_STRONG));
+        ImGui::TextUnformatted(s.c_str(), s.c_str() + s.size());
+        ImGui::PopStyleColor();
+        return;
+    }
+    if (s.size() > 11 && s[9] == ':' && s[10] == ' ' && s[0] != '[') {
+        ImGui::PushStyleColor(ImGuiCol_Text, rgb_vec4(R1_RGB_TEXT_DIM));
+        ImGui::TextUnformatted(s.c_str(), s.c_str() + 10);
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0, 0);
+        ImGui::PushStyleColor(ImGuiCol_Text, rgb_vec4(R1_RGB_TEXT_BODY));
+        ImGui::TextUnformatted(s.c_str() + 10, s.c_str() + s.size());
+        ImGui::PopStyleColor();
+        return;
+    }
+    if (is_structured_log_line(s)) {
+        ImVec4 lvl_col = rgb_vec4(R1_RGB_BLUE_HI);
+        ImVec4 tag_col = rgb_vec4(R1_RGB_BLUE_HI);
+        ImVec4 body_col = rgb_vec4(R1_RGB_TEXT_BODY);
+        size_t pos = 22;
+
+        if (s.compare(16, 5, "DEBUG") == 0) {
+            lvl_col = rgb_vec4(R1_RGB_TEXT_DIM);
+            tag_col = rgb_vec4(R1_RGB_TEXT_DIM);
+            body_col = rgb_vec4(R1_RGB_TEXT_DIM);
+        } else if (s.compare(16, 5, "OK   ") == 0) {
+            lvl_col = rgb_vec4(R1_RGB_EMERALD);
+        } else if (s.compare(16, 5, "WARN ") == 0) {
+            lvl_col = rgb_vec4(R1_RGB_AMBER);
+            body_col = rgb_vec4(R1_RGB_AMBER);
+        } else if (s.compare(16, 5, "ERROR") == 0) {
+            lvl_col = rgb_vec4(R1_RGB_RED_HI);
+            body_col = rgb_vec4(R1_RGB_RED_HI);
+        } else if (s.compare(16, 5, "CMD  ") == 0) {
+            lvl_col = rgb_vec4(R1_RGB_AMBER);
+            body_col = rgb_vec4(R1_RGB_TEXT_STRONG);
+        } else if (s.compare(16, 5, "     ") == 0) {
+            lvl_col = rgb_vec4(R1_RGB_TEXT_MUTED);
+            body_col = rgb_vec4(R1_RGB_TEXT_DIM);
+        }
+
+        ImGui::PushStyleColor(ImGuiCol_Text, rgb_vec4(R1_RGB_TEXT_MUTED));
+        ImGui::TextUnformatted(s.c_str(), s.c_str() + 15);
+        ImGui::PopStyleColor();
+
+        ImGui::SameLine(0, 0);
+        ImGui::PushStyleColor(ImGuiCol_Text, lvl_col);
+        ImGui::TextUnformatted(s.c_str() + 15, s.c_str() + 22);
+        ImGui::PopStyleColor();
+
+        if (pos < s.size() && s[pos] == ' ')
+            pos++;
+        if (pos < s.size() && s[pos] == '[') {
+            size_t rb = s.find(']', pos);
+            if (rb != std::string::npos && rb - pos <= 20) {
+                ImGui::SameLine(0, 0);
+                ImGui::PushStyleColor(ImGuiCol_Text, tag_col);
+                ImGui::TextUnformatted(s.c_str() + pos - 1, s.c_str() + rb + 1);
+                ImGui::PopStyleColor();
+                pos = rb + 1;
+            }
+        }
+        if (pos < s.size())
+            draw_quake_colored(s.c_str() + pos, s.size() - pos, body_col, true);
+        return;
+    }
+
+    if (!s.empty() && s[0] == ']') {
+        ImGui::PushStyleColor(ImGuiCol_Text, rgb_vec4(R1_RGB_AMBER));
+        ImGui::TextUnformatted(s.c_str(), s.c_str() + 1);
+        ImGui::PopStyleColor();
+        draw_quake_colored(s.c_str() + 1, s.size() - 1, rgb_vec4(R1_RGB_TEXT_STRONG), true);
+        return;
+    }
+
+    draw_quake_colored(s.c_str(), s.size(), rgb_vec4(R1_RGB_TEXT_BODY), false);
 }
 
 /* ---- state shared between the window procedure, the game frame and the render thread ---- */
