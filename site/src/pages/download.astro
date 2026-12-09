@@ -7,14 +7,18 @@ import { SITE_CONFIG } from "../data/site";
 const turnstileSitekey =
   import.meta.env.PUBLIC_TURNSTILE_SITEKEY || "0x4AAAAAAGg_FUrOje8HquDS";
 
-const artifacts = [
-  RELEASES.launcherX64,
-  RELEASES.launcherX86,
-  RELEASES.launcherLinuxX64,
-  RELEASES.launcherLinuxArm64,
-  RELEASES.client,
-  RELEASES.server,
-].filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+const launcherTargets = [
+  { entry: RELEASES.launcherX64, label: "Windows 64-bit (x86_64) — Recommended" },
+  { entry: RELEASES.launcherX86, label: "Windows 32-bit (x86)" },
+  { entry: RELEASES.launcherLinuxX64, label: "Linux 64-bit (x86_64)" },
+  { entry: RELEASES.launcherLinuxArm64, label: "Linux ARM64 (aarch64)" },
+];
+
+const manualPackages = [RELEASES.server, RELEASES.client];
+const allEntries = [
+  ...launcherTargets.map((t) => t.entry),
+  ...manualPackages,
+];
 ---
 
 <BaseLayout
@@ -30,61 +34,116 @@ const artifacts = [
   />
 
   <section class="section">
-    <div class="container">
-      <div class="download-gate-box">
-        <div class="turnstile-slot">
+    <div class="container dl-stack">
+      <div id="download-turnstile" class="dl-turnstile-hidden" data-sitekey={turnstileSitekey} aria-hidden="true"></div>
+
+      <article class="dl-hero-card">
+        <div class="dl-hero-head">
           <div>
-            <p id="download-status" class="download-status" role="status" aria-live="polite">
-              Select a package below to start downloading.
+            <h2>r1xo Launcher</h2>
+            <p class="dl-hero-sub">
+              Downloads, verifies, and updates the client and dedicated server automatically.
+              Preserves <code>r1xo.ini</code>, profiles, and <code>server/userraw/</code> across updates.
             </p>
           </div>
-          <div id="download-turnstile" data-sitekey={turnstileSitekey}></div>
+          <span class="badge badge-blue">v{RELEASES.version}</span>
+        </div>
+
+        <div class="dl-hero-controls">
+          <label class="sr-only" for="launcher-platform">Platform</label>
+          <select id="launcher-platform" class="dl-select" aria-label="Select platform">
+            {
+              launcherTargets.map(({ entry, label }, idx) => (
+                <option
+                  value={entry.id}
+                  data-filename={entry.filename}
+                  data-size={entry.sizeLabel}
+                  data-note={entry.notes}
+                  selected={idx === 0}
+                >
+                  {label}
+                </option>
+              ))
+            }
+          </select>
+          <button
+            type="button"
+            id="launcher-download-btn"
+            class="btn btn-primary"
+            data-download-artifact={RELEASES.launcherX64.id}
+          >
+            Download Launcher
+          </button>
+        </div>
+
+        <div class="dl-hero-meta">
+          <span id="launcher-file-meta">
+            {RELEASES.launcherX64.filename} &middot; {RELEASES.launcherX64.sizeLabel}
+          </span>
+          <p id="download-status" class="download-status" role="status" aria-live="polite"></p>
+        </div>
+      </article>
+
+      <div class="dl-secondary-section">
+        <h3 class="dl-section-label">Standalone &amp; Server Packages</h3>
+        <div class="dl-secondary-grid">
+          {
+            manualPackages.map((item) => (
+              <article class="dl-compact-card">
+                <div class="dl-compact-top">
+                  <div>
+                    <h4>{item.name}</h4>
+                    <div class="download-meta">
+                      <span>{item.filename}</span>
+                      <span>{item.sizeLabel}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    data-download-artifact={item.id}
+                  >
+                    Download
+                  </button>
+                </div>
+                <p class="dl-compact-desc">{item.notes}</p>
+              </article>
+            ))
+          }
         </div>
       </div>
 
-      <div class="download-grid">
-        {
-          artifacts.map((item, idx) => (
-            <article class:list={["download-card", { "download-card--primary": idx === 0 }]}>
-              <div class="download-card-head">
-                <h2>{item.name}</h2>
-                <span class="badge badge-blue">v{item.version}</span>
-              </div>
-
-              <div class="download-meta">
-                <span>{item.filename}</span>
-                <span>{item.sizeLabel}</span>
-              </div>
-
-              {item.notes && <p class="download-desc">{item.notes}</p>}
-
-              {item.sha256 && (
-                <div class="download-sha" tabindex="0" aria-label={`SHA-256 for ${item.filename}`}>
-                  <strong>SHA-256</strong>
-                  <span>{item.sha256}</span>
-                </div>
-              )}
-
-              <div class="download-actions">
-                <button
-                  type="button"
-                  class:list={["btn", idx === 0 ? "btn-primary" : "btn-outline"]}
-                  data-download-artifact={item.id}
-                >
-                  Download {item.filename}
-                </button>
-              </div>
-            </article>
-          ))
-        }
-      </div>
+      <details class="dl-checksums">
+        <summary>SHA-256 Checksums (v{RELEASES.version})</summary>
+        <div class="dl-checksums-body">
+          <table class="dl-checksum-table">
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Size</th>
+                <th>SHA-256</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                allEntries.map((item) => (
+                  <tr>
+                    <td><code>{item.filename}</code></td>
+                    <td>{item.sizeLabel}</td>
+                    <td><code class="dl-hash">{item.sha256}</code></td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </details>
 
       <div class="callout">
         <div class="callout-title">Before you install</div>
         <p>
           No copyrighted game files are included. Supply your own {SITE_CONFIG.supportedBuild.label} (build {SITE_CONFIG.supportedBuild.build}) copy,
-          verify the archive SHA-256 after download, and follow the{" "}
-          <a href="/install">Install Guide</a>.
+          and follow the <a href="/install">Install Guide</a>. Linux builds require GTK3 and WebKit2GTK 4.1 and launch the game via Proton or Wine.
         </p>
       </div>
     </div>
@@ -92,5 +151,21 @@ const artifacts = [
 
   <script>
     import "../scripts/download-gate";
+
+    const select = document.getElementById("launcher-platform") as HTMLSelectElement | null;
+    const btn = document.getElementById("launcher-download-btn") as HTMLButtonElement | null;
+    const meta = document.getElementById("launcher-file-meta");
+    if (select && btn && meta) {
+      const sync = () => {
+        const opt = select.selectedOptions[0];
+        if (!opt) return;
+        btn.dataset.downloadArtifact = opt.value;
+        const fname = opt.dataset.filename ?? "";
+        const size = opt.dataset.size ?? "";
+        meta.textContent = `${fname} · ${size}`;
+      };
+      select.addEventListener("change", sync);
+      sync();
+    }
   </script>
 </BaseLayout>
