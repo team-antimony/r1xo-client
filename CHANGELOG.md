@@ -7,7 +7,7 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
-## Unreleased
+## 0.6.1 - 2026-12-09
 
 - Client log filenames renamed to match the `r1xo` brand: `r1xo.log` (and rotated `r1xo.log.old`),
   `r1xo-iips.log`, and `r1xo-version.log` (replacing `r1-mod.log`, `r1-iips.log`, and `r1-version.log`;
