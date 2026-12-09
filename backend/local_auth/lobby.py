@@ -646,7 +646,19 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 return (), []
             loaded = getattr(self, 'prepared', None) == (start['map'], start['gametype'])
             commands = mm.mmstart_commands(start, load_map=not loaded)
-            commands.extend(room_option_commands(getattr(self.server, 'custom_room_options', None)))
+            room_opts = dict(getattr(self.server, 'custom_room_options', None) or {})
+            # Retail "AI Toggle" (CreateRoomOptionsList.BOTS_ADD_ALL, sv_post_options+0x30):
+            # when On and neither Bot Count nor Bot Auto-Fill is set, fill the room with bots.
+            if (start.get('options') or {}).get('bots_add_all') and not room_opts.get('bots') and not room_opts.get('botfill'):
+                raw_cap = str(start.get('numbered', {}).get(3265, ''))
+                cap = int(raw_cap) if raw_cap.isdigit() else 12
+                room_opts['botfill'] = max(2, min(18, cap))
+            # Apply R1 room options before any trailing fast_restart so init-time dvars take effect together.
+            r1_cmds = room_option_commands(room_opts)
+            if commands and commands[-1] == 'fast_restart':
+                commands[-1:-1] = r1_cmds
+            else:
+                commands.extend(r1_cmds)
             sent = [mm.send_rcon(match, rcon_password, line) for line in commands] if match else []
             event('match_start_applied', player=player.name, host='%s:%d' % match if match else None,
                   gametype=start['gametype'], map=start['map'], timelimit=start['timelimit'],
@@ -1099,9 +1111,10 @@ def load_room_options(path):
         for key in ('cheats', 'legacy'):
             if key in raw:
                 opts[key] = 1 if int(raw[key]) else 0
-        for key in ('bots', 'botfill'):
-            if key in raw:
-                opts[key] = max(0, min(18, int(raw[key])))
+        if 'bots' in raw:
+            opts['bots'] = max(0, min(17, int(raw['bots'])))
+        if 'botfill' in raw:
+            opts['botfill'] = max(0, min(18, int(raw['botfill'])))
         if raw.get('bot_difficulty') in ('recruit', 'regular', 'hardened', 'veteran'):
             opts['bot_difficulty'] = raw['bot_difficulty']
         return opts

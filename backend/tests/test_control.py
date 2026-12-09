@@ -129,6 +129,10 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(replies[-1]['legacy'], 1)
         self.assertEqual(lobby_ns.custom_room_options['legacy'], 1)
         self.assertEqual(lobby_ns.custom_room_options['bots'], 2)
+        # bot count clamps at 17 (sv_maxclients - 1)
+        reply = self.ask({'op': 'room_options', 'bots': 25})[-1]
+        self.assertEqual(reply['bots'], 17)
+        self.assertEqual(lobby_ns.custom_room_options['bots'], 17)
         # missing (older client) leaves the server's own legacy setting alone; invalid fails cleanly
         reply = self.ask({'op': 'room_options'})[-1]
         self.assertNotIn('legacy', reply)

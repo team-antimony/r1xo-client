@@ -322,7 +322,7 @@ class ControlHandler(socketserver.StreamRequestHandler):
         if op == 'room_options' and lobby is not None:
             try:
                 cheats = 1 if int(request.get('cheats', 0)) != 0 else 0
-                bots = max(0, min(18, int(request.get('bots', 0))))
+                bots = max(0, min(17, int(request.get('bots', 0))))
                 botfill = max(0, min(18, int(request.get('botfill', 0))))
                 legacy = 1 if int(request.get('legacy', 0)) != 0 else 0
             except (TypeError, ValueError):

@@ -443,7 +443,7 @@ static void __cdecl cmd_cx_room_opts(void) {
   char json[256];
   struct ctl_req *req;
   if (Cmd_Argc() < 5) {
-    out("usage: cx_room_opts <cheats 0|1> <bots 0..18> <botfill 0..18> "
+    out("usage: cx_room_opts <cheats 0|1> <bots 0..17> <botfill 0..18> "
         "<recruit|regular|hardened|veteran> [legacy 0|1]\n");
     return;
   }
@@ -451,8 +451,8 @@ static void __cdecl cmd_cx_room_opts(void) {
   bots = atoi(Cmd_Argv(2));
   if (bots < 0)
     bots = 0;
-  if (bots > 18)
-    bots = 18;
+  if (bots > 17)
+    bots = 17;
   botfill = atoi(Cmd_Argv(3));
   if (botfill < 0)
     botfill = 0;

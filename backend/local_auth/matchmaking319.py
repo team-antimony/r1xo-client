@@ -233,12 +233,53 @@ def is_ready_on(type_id, message):
     return bool((int.from_bytes(message[:2], 'little') >> 9) & 1)
 
 
+def _parse_post_options(options):
+    """64-byte retail 3.19 sv_post_options blob -> dict of decoded fields.
+
+    Offsets verified from cod319_1649370_unpacked.exe (0x5cf771..0x5cfda0, struct base edi+0x30):
+      0x00 f32 modeTimeLimit          0x20 u16 playerMaxHealth
+      0x04 u16 modeScoreLimit         0x22 u16 playerHealthRegenTime (ms)
+      0x06 u8  modeRoundLimit         0x24 f32 playerHealthRegenRate
+      0x07 u8  modeWinLimit           0x28 u8  teamFFType
+      0x08 u8  modeRoundSwitch        0x29 u8  gameSpectateType
+      0x09 u8  modeNumLives           0x2a u8  gameAllowKillCam
+      0x0c f32 modePlayerRespawnDelay 0x2b u8  gameEnableHardcore
+      0x10 f32 modeWaveRespawnDelay   0x2c u8  gameForceUAV
+      0x14 f32 modeBombTimer          0x2d u8  gameOnlyHeadshots
+      0x18 f32 modePlantTime          0x30 u16 botsAddAll (AI Toggle)
+      0x1c f32 modeDefuseTime
+    """
+    if len(options) < 50:
+        return {}
+    return {
+        'roundlimit': options[0x06],
+        'winlimit': options[0x07],
+        'roundswitch': options[0x08],
+        'numlives': options[0x09],
+        'playerrespawndelay': struct.unpack_from('<f', options, 0x0c)[0],
+        'waverespawndelay': struct.unpack_from('<f', options, 0x10)[0],
+        'bombtimer': struct.unpack_from('<f', options, 0x14)[0],
+        'planttime': struct.unpack_from('<f', options, 0x18)[0],
+        'defusetime': struct.unpack_from('<f', options, 0x1c)[0],
+        'maxhealth': struct.unpack_from('<H', options, 0x20)[0],
+        'healthregentime_ms': struct.unpack_from('<H', options, 0x22)[0],
+        'healthregenrate': struct.unpack_from('<f', options, 0x24)[0],
+        'fftype': options[0x28],
+        'spectatetype': options[0x29],
+        'allowkillcam': bool(options[0x2a]),
+        'hardcore': bool(options[0x2b]),
+        'forceuav': bool(options[0x2c]),
+        'onlyheadshots': bool(options[0x2d]),
+        'bots_add_all': bool(struct.unpack_from('<H', options, 0x30)[0]),
+    }
+
+
 def parse_mmstart(text):
-    """`mmstart a; b c; ...` -> dict(gametype, map, timelimit (minutes), scorelimit, numbered {id: value}, raw)."""
+    """`mmstart a; b c; ...` -> dict(gametype, map, timelimit (minutes), scorelimit, options, numbered {id: value}, raw)."""
     if not text.startswith('mmstart'):
         raise ValueError('not an mmstart')
-    result = {'gametype': None, 'map': None, 'timelimit': None, 'scorelimit': None, 'numbered': {},
-              'raw': text}
+    result = {'gametype': None, 'map': None, 'timelimit': None, 'scorelimit': None, 'options': {},
+              'numbered': {}, 'raw': text}
     for part in text[len('mmstart'):].split(';'):
         words = part.split()
         if len(words) < 2:
@@ -256,6 +297,7 @@ def parse_mmstart(text):
             if len(options) >= 6:
                 result['timelimit'] = struct.unpack_from('<f', options, 0)[0]
                 result['scorelimit'] = struct.unpack_from('<H', options, 4)[0]
+                result['options'] = _parse_post_options(options)
         elif name.isdigit():
             result['numbered'][int(name)] = value
     return result
@@ -265,9 +307,12 @@ def _safe(word):
     return word if word and all(c.isalnum() or c == '_' for c in word) else None
 
 
+BOMB_MODES = ('sd', 'dd', 'sab', 'sr')
+
+
 def mmstart_commands(start, *, load_map=True):
-    """parse_mmstart() result -> server console commands that set the mode, its limits and the map (map last).
-    load_map False: the server already runs this map and mode (loaded at the search), so only the limits change."""
+    """parse_mmstart() result -> server console commands that set the mode, its limits/toggles and the map (map last).
+    load_map False: the server already runs this map and mode (loaded at the search), so only the limits/toggles change."""
     mode, map_name = _safe(start['gametype']), _safe(start['map'])
     if not mode or not map_name:
         return []
@@ -277,8 +322,47 @@ def mmstart_commands(start, *, load_map=True):
     # The room's score limit is in kills (3.19); codoMP_319's gametype scripts count points (its DM config uses
     # 1500), so "30" ended every match after about one kill (2026-11-17). Left to the server's own config until the
     # scale per mode is known.
+    opts = start.get('options') or {}
+    if opts:
+        commands.append('set g_hardcore %d' % (1 if opts.get('hardcore') else 0))
+        commands.append('set scr_game_allowkillcam %d' % (1 if opts.get('allowkillcam', True) else 0))
+        commands.append('set scr_game_forceuav %d' % (1 if opts.get('forceuav') else 0))
+        commands.append('set scr_game_onlyheadshots %d' % (1 if opts.get('onlyheadshots') else 0))
+        fftype = int(opts.get('fftype', 0))
+        if 0 <= fftype <= 4:
+            commands.append('set scr_team_fftype %d' % fftype)
+        spectate = int(opts.get('spectatetype', 1))
+        if 0 <= spectate <= 2:
+            commands.append('set scr_game_spectatetype %d' % spectate)
+        maxhealth = int(opts.get('maxhealth', 0))
+        if 1 <= maxhealth <= 999:
+            commands.append('set scr_player_maxhealth %d' % maxhealth)
+        regen_ms = int(opts.get('healthregentime_ms', 0))
+        if 0 <= regen_ms <= 60000:
+            commands.append('set scr_player_healthregentime %g' % (regen_ms / 1000.0))
+        regen_rate = opts.get('healthregenrate')
+        if regen_rate is not None and 0 <= regen_rate <= 500:
+            commands.append('set scr_player_healthregenrate %g' % regen_rate)
+        for field, lo, hi in (('roundlimit', 0, 50), ('winlimit', 0, 50), ('roundswitch', 0, 2),
+                              ('numlives', 0, 50)):
+            val = int(opts.get(field, 0))
+            if lo <= val <= hi:
+                commands.append('set scr_%s_%s %d' % (mode, field, val))
+        for field in ('playerrespawndelay', 'waverespawndelay'):
+            val = opts.get(field)
+            if val is not None and 0 <= val <= 60:
+                commands.append('set scr_%s_%s %g' % (mode, field, val))
+        if mode in BOMB_MODES:
+            for field, lo, hi in (('bombtimer', 1, 300), ('planttime', 1, 60), ('defusetime', 1, 60)):
+                val = opts.get(field)
+                if val is not None and lo <= val <= hi:
+                    commands.append('set scr_%s_%s %g' % (mode, field, val))
     if load_map:
         commands.append('map %s' % map_name)
+    elif opts:
+        # Init-time tweakables (g_hardcore, scr_player_maxhealth, scr_game_allowkillcam, etc.)
+        # are read in GSC init(); fast_restart re-runs init() without reloading the BSP.
+        commands.append('fast_restart')
     return commands
 
 

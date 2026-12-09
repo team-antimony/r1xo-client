@@ -93,8 +93,46 @@ class ServerMessageTests(unittest.TestCase):
         self.assertEqual((start['gametype'], start['map'], start['timelimit'], start['scorelimit']),
                          ('cha', 'mp_highrise', 20.0, 150))
         self.assertEqual(start['numbered'][3265], '12')
-        self.assertEqual(mm.mmstart_commands(start),
-                         ['g_gametype cha', 'scr_cha_timelimit 20', 'map mp_highrise'])
+        self.assertEqual(start['options']['maxhealth'], 100)
+        self.assertEqual(start['options']['allowkillcam'], True)
+        self.assertEqual(start['options']['hardcore'], False)
+        self.assertEqual(start['options']['bots_add_all'], False)
+        cmds = mm.mmstart_commands(start)
+        self.assertEqual(cmds[0], 'g_gametype cha')
+        self.assertEqual(cmds[1], 'scr_cha_timelimit 20')
+        self.assertIn('set g_hardcore 0', cmds)
+        self.assertIn('set scr_game_allowkillcam 1', cmds)
+        self.assertIn('set scr_player_maxhealth 100', cmds)
+        self.assertEqual(cmds[-1], 'map mp_highrise')
+
+    def test_mmstart_post_options_toggles_and_bomb_rules(self):
+        import base64
+        blob = bytearray(64)
+        struct.pack_into('<fHBBBB', blob, 0x00, 15.0, 75, 4, 2, 1, 1)
+        struct.pack_into('<fffff', blob, 0x0c, 3.0, 5.0, 45.0, 7.0, 6.0)
+        struct.pack_into('<HHf', blob, 0x20, 30, 10000, 50.0)
+        blob[0x28] = 2  # ricochet friendly fire
+        blob[0x29] = 0  # spectate disabled
+        blob[0x2a] = 0  # killcam off
+        blob[0x2b] = 1  # hardcore on
+        blob[0x2c] = 1  # force UAV on
+        blob[0x2d] = 1  # headshots only on
+        struct.pack_into('<H', blob, 0x30, 1)  # botsAddAll (AI Toggle) on
+        b64 = base64.b64encode(bytes(blob)).decode('ascii')
+        start = mm.parse_mmstart(f'mmstart 3265 10; g_gametype sd; sv_post_options {b64}; map mp_crash_tropical;')
+        self.assertTrue(start['options']['bots_add_all'])
+        cmds = mm.mmstart_commands(start, load_map=False)
+        for expected in (
+            'scr_sd_timelimit 15', 'set g_hardcore 1', 'set scr_game_allowkillcam 0',
+            'set scr_game_forceuav 1', 'set scr_game_onlyheadshots 1', 'set scr_team_fftype 2',
+            'set scr_game_spectatetype 0', 'set scr_player_maxhealth 30',
+            'set scr_player_healthregentime 10', 'set scr_player_healthregenrate 50',
+            'set scr_sd_roundlimit 4', 'set scr_sd_winlimit 2', 'set scr_sd_roundswitch 1',
+            'set scr_sd_numlives 1', 'set scr_sd_playerrespawndelay 3', 'set scr_sd_waverespawndelay 5',
+            'set scr_sd_bombtimer 45', 'set scr_sd_planttime 7', 'set scr_sd_defusetime 6',
+        ):
+            self.assertIn(expected, cmds)
+        self.assertEqual(cmds[-1], 'fast_restart')
 
     def test_mmstart_refuses_odd_names(self):
         start = mm.parse_mmstart('mmstart g_gametype dm; map mp_dome"quit')
@@ -197,8 +235,34 @@ class HandlerTests(unittest.TestCase):
         self.search()
         with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
             self.call(6, 14, ds_args(1, MMSTART))
-        self.assertEqual([c.args[2] for c in rcon.call_args_list],
-                         ['scr_cha_timelimit 20'])
+        cmds = [c.args[2] for c in rcon.call_args_list]
+        self.assertEqual(cmds[0], 'scr_cha_timelimit 20')
+        self.assertFalse(any(c.startswith('map ') for c in cmds), cmds)
+        self.assertEqual(cmds[-1], 'fast_restart')
+
+    def test_mmstart_ai_toggle_routes_to_botfill_only_when_no_r1_bots_set(self):
+        import base64
+        blob = bytearray(base64.b64decode('AACgQZYAAQEAAAAAAAAAAAAAAAAAADRCAACgQAAAoEBkAIgTAADIQgABAQAAAAECAAAAAQAAAAAAAAAAAAAAAA=='))
+        struct.pack_into('<H', blob, 0x30, 1)  # AI Toggle = On
+        mmstart_ai = MMSTART.replace(
+            'AACgQZYAAQEAAAAAAAAAAAAAAAAAADRCAACgQAAAoEBkAIgTAADIQgABAQAAAAECAAAAAQAAAAAAAAAAAAAAAA==',
+            base64.b64encode(bytes(blob)).decode('ascii'))
+        self.call(21, 1, ADVERTISE)
+        self.search()
+        # No R1 bot options set -> AI Toggle routes to scr_codol_botfill <room capacity 12>
+        self.handler.server.custom_room_options = {'bots': 0, 'botfill': 0}
+        with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            self.call(6, 14, ds_args(1, mmstart_ai))
+        cmds = [c.args[2] for c in rcon.call_args_list]
+        self.assertIn('set scr_codol_botfill 12', cmds)
+        self.assertEqual(cmds[-1], 'fast_restart')
+        # Explicit Bot Count set -> AI Toggle does not overwrite botfill
+        self.handler.server.custom_room_options = {'bots': 6, 'botfill': 0}
+        with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
+            self.call(6, 14, ds_args(1, mmstart_ai))
+        cmds = [c.args[2] for c in rcon.call_args_list]
+        self.assertIn('set scr_codol_bots 6', cmds)
+        self.assertIn('set scr_codol_botfill 0', cmds)
 
     def test_mmstart_applies_the_room_legacy_weapon_switch(self):
         self.handler.server.custom_room_options = {'legacy': 1, 'cheats': 1, 'bots': 2}
@@ -271,7 +335,8 @@ class HandlerTests(unittest.TestCase):
                 self.assertEqual(self.prepare_call.kwargs['map_command'], 'devmap')
                 with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
                     self.call(6, 14, ds_args(1, MMSTART))       # names mp_highrise / cha
-                self.assertEqual([c.args[1:] for c in rcon.call_args_list], [('secret', 'scr_war_timelimit 20')])
+                self.assertEqual(rcon.call_args_list[0].args[1:], ('secret', 'scr_war_timelimit 20'))
+                self.assertFalse(any(c.args[2].startswith('map ') for c in rcon.call_args_list))
 
     def test_private_override_file_forms(self):
         import tempfile, pathlib
@@ -389,7 +454,9 @@ class HandlerTests(unittest.TestCase):
         self.assertTrue(rcon.call_args_list)
         self.assertEqual({c.args[:2] for c in rcon.call_args_list}, {(('127.0.0.1', 28971), 'r1cfresh')})
         # its mmstart names mp_highrise / cha; the server stays on the map it was started on (no map command)
-        self.assertEqual([c.args[2] for c in rcon.call_args_list], ['scr_dm_timelimit 20'])
+        cmds = [c.args[2] for c in rcon.call_args_list]
+        self.assertEqual(cmds[0], 'scr_dm_timelimit 20')
+        self.assertFalse(any(c.startswith('map ') for c in cmds), cmds)
 
     def test_room_config_message_does_not_spawn_custom_server_before_ready(self):
         import hashlib
