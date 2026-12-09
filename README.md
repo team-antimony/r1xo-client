@@ -2,17 +2,17 @@
 
 <img src="branding/r1xo/r1xo-logo.png" alt="r1xo" width="150" align="right">
 
-r1xo is a custom client for **Call of Duty: Online 3.19.26.22** (retail, build `1649370`). It launches the retail
-client, patches the retail client at runtime, and replaces the shut-down Tencent services with a local backend so the game boots,
+r1xo is a custom client for **Call of Duty: Online** (targeting the final retail release, `3.19.26.22`, build `1649370`). It launches the retail
+client, patches it at runtime, and replaces the shut-down Tencent services with a local backend so the game boots,
 logs in, keeps its menus, unlocks, chat and stats, and plays on private or LAN servers.
 
 > [!IMPORTANT]
-> r1xo ships **no game files**. You need your own clean copy of the Call of Duty: Online 3.19.26.22 client; this
+> r1xo ships **no game files**. You supply your own clean retail Call of Duty: Online installation; this
 > repository contains no executables, zones, fastfiles or extracted assets, and does not tell you where to get
 > them. r1xo is not affiliated with, authorized, or endorsed by Activision or Tencent.
 
-**Status: 0.5.0.** Versions are SemVer 2.0.0 (`0.5.0`);
-see [CHANGELOG.md](CHANGELOG.md).
+**Status: 0.5.1.** Versions are SemVer 2.0.0 (`0.5.1`);
+see [CHANGELOG.md](CHANGELOG.md) and the [online documentation](https://r1xo.imaginary.network/docs).
 The lobby, rooms and match start, store, daily challenges, friends, chat, unlocks, stats and FastDL work. The
 menu buttons that still have no backend (supply drops, crafting, theater, esports) are hidden by default
 (`ui_hide_unsupported=1`).
@@ -20,22 +20,21 @@ menu buttons that still have no backend (supply drops, crafting, theater, esport
 ## How it works
 
 `r1xo.exe` (`launcher/`, native Rust + `tao`/`wry` WebView) manages staging in `C:\ProgramData\r1xo` (or OS equivalent),
-fetches independent **Launcher**, **Client**, and **Server** updates from Cloudflare R2, verifies your retail
-`3.19.26.22` executable, prepares the game folder, and starts the backend; `r1xo.dll` patches the retail client at
+fetches independent **Launcher**, **Client**, and **Server** updates, verifies your retail
+executable, prepares the game folder, and starts the backend; `r1xo.dll` patches the retail client at
 runtime; `r1-iips.dll` provides administrator-free IIPS support; `r1-version.dll` loads the mod DLLs in-process;
 and `backend/` provides the local Demonware services and master. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Features
 
-- **Launcher** (`r1xo.exe`, `0.5.0`): cross-platform native WebView launcher (Windows `x86_64`/`x86`, Linux
-  `x86_64`/`aarch64`, macOS `aarch64`) with zero background console window in GUI mode. Download it from the
-  [main webpage](https://r1xo.imaginary.network) (Turnstile-verified, served from Cloudflare R2). On the **Play**
-  screen, pick your clean retail `3.19.26.22` **Game Directory** (`Browse…` + `Re-check`); r1xo verifies PE build
-  `1649370` + SHA-256 and strictly rejects unpacked or modified binaries. **Releases** checks Cloudflare R2
-  (`channels/{release,beta}.json`) on startup for independent **Launcher**, **Client**, and **Server** updates.
+- **Launcher** (`r1xo.exe`, `0.5.1`): cross-platform native WebView launcher (Windows `x86_64`/`x86`, Linux
+  `x86_64`/`aarch64`, macOS `aarch64`) with zero background console window in GUI mode. Download it from
+  [r1xo.imaginary.network](https://r1xo.imaginary.network/download). On the **Play**
+  screen, pick your clean retail **Game Directory** (`Browse…` + `Re-check`). **Releases** checks the release
+  channel (`release` / `beta`) on startup for independent **Launcher**, **Client**, and **Server** updates.
   **Settings** exposes gameplay/network, Steam/Discord integrations, player toggles (`ui_theme`,
   `ui_hide_unsupported`, `client_disable_cef`, `input_raw`, `input_gamepad`), and TOML theme packs (`themes/*.toml`).
-  Staging/backend paths are controlled solely via CLI flags and environment variables (`--staging-dir`/`R1XO_STAGING_DIR`,
+  Staging/backend paths are controlled via CLI flags and environment variables (`--staging-dir`/`R1XO_STAGING_DIR`,
   `--game-dir`/`R1XO_GAME_DIR`, `--master`/`R1XO_MASTER`, `--manifest-url`/`R1XO_MANIFEST_URL`, `--no-auto-update`,
   `--wine`/`R1XO_WINE`).
 - **Console** (`` ` ``) with completion and history, and an ImGui overlay: version line, stats panel (F7), server
@@ -50,9 +49,10 @@ and `backend/` provides the local Demonware services and master. See [docs/ARCHI
   service; IW4x-style colour codes in names, chat and messages.
 - **FastDL**: servers can advertise `r1_fastdl`, and r1xo downloads missing maps/mods over HTTP(S) before
   joining, verifying SHA-256 from `manifest.json`.
-- **3.19 tools**: snapshot/prediction telemetry (`cx_snap`, `cx_wlog`, `cx_predlog`), configstring tools
-  (`cx_cs`, `cx_ncs319`), menu scene and gametype-zone replacements, Discord rich presence, controller support
-  with DualSense/DualShock USB/Bluetooth, and cheats-gated debug views (strafe HUD, collision, path trail, DevGui).
+- **Diagnostics & social**: snapshot/prediction telemetry (`cx_snap`, `cx_wlog`, `cx_predlog`), configstring tools
+  (`cx_cs`, `cx_ncs319`), menu scene and gametype-zone replacements, Discord rich presence, optional Steamworks
+  friends/presence adapter, controller support with DualSense/DualShock USB/Bluetooth, and cheats-gated debug views
+  (strafe HUD, collision, path trail, DevGui).
 - **GSC mods** on the dedicated server (`cx_mod r1dbg`, `cx_mod add <name>`); release builds ship `mods/r1dbg`.
 - **CEF off** (`client_disable_cef=1` in `r1xo.ini`): skips the retail client's embedded Chromium for a leaner process.
 
@@ -61,20 +61,20 @@ Every command, dvar and hook is documented in [docs/CLIENT.md](docs/CLIENT.md); 
 
 ## Requirements
 
-- Your own **clean Call of Duty: Online 3.19.26.22** install (the retail `codoMP_client_shipRetail.exe`).
+- Your own clean retail **Call of Duty: Online** (`3.19.26.22`, build `1649370`) installation.
 - Windows for the client (Linux via Steam Proton, Lutris or Wine works for the launcher and game).
-- Python 3 with [uv](https://github.com/astral-sh/uv) for the local backend.
-- Visual Studio 2022 or its Build Tools with the C++ x86 tools, to build from source.
+- For building from source: Rust 1.80+, Visual Studio 2022 (or Build Tools) C++ x86 tools, and Python 3 with
+  [uv](https://github.com/astral-sh/uv) for backend tests.
 
 ## Quick start
 
 1. **Download or build**:
-   - **Players**: download `r1xo-launcher-0.5.0-windows-x86_64.zip` (or `windows-x86`) from
-     [r1xo.imaginary.network/download](https://r1xo.imaginary.network/download) (Cloudflare R2), run `r1xo.exe`,
-     download **r1xo Client** in the **Releases** tab, and select your retail `3.19.26.22` **Game Directory** on the
-     **Play** tab. Standalone `r1xo-client-*.zip` mod payloads (containing no `r1xo.exe` launcher binary) are also
-     published on [team-antimony/r1xo-client](https://github.com/team-antimony/r1xo-client/releases); dedicated
-     server zips are not distributed on GitHub.
+   - **Players**: download the launcher from [r1xo.imaginary.network/download](https://r1xo.imaginary.network/download),
+     run `r1xo.exe`, install **r1xo Client** in the **Releases** tab, and select your **Game Directory** on the
+     **Play** tab. See the [Client Quick-Start Guide](https://r1xo.imaginary.network/install). Standalone
+     `r1xo-client-*.zip` payloads (without `r1xo.exe`) are also published on
+     [team-antimony/r1xo-client](https://github.com/team-antimony/r1xo-client/releases); dedicated server archives
+     are distributed via the website and launcher.
    - **Developers**:
 
    ```
@@ -112,11 +112,12 @@ room and press Ready. See [docs/CLIENT.md](docs/CLIENT.md) for hosting and rcon.
 | [docs/CLIENT.md](docs/CLIENT.md) | commands, dvars, hooks and engine behaviour |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how the components fit and start-up order |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | client/server compatibility and the `r1_compat` number |
+| [docs/STEAM.md](docs/STEAM.md) | optional 64-bit Steamworks adapter (friends, presence, lobby invites) |
 | [CHANGELOG.md](CHANGELOG.md) | user-visible changes by release |
 
 ## Building
 
-### Launcher (`launcher/`, `0.5.0`)
+### Launcher (`launcher/`, `0.5.1`)
 
 - **Prerequisites**: Rust 1.80+ and platform WebView runtime (Edge WebView2 on Windows, WebKitGTK on Linux, WKWebView on macOS).
 
