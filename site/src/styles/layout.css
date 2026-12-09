@@ -479,6 +479,7 @@
 @media (max-width: 760px) {
   :root {
     --nav-offset: 60px;
+    --target-size: 44px;
   }
   .nav-wrap {
     top: 0;
@@ -527,6 +528,11 @@
   }
   .nav-toggle {
     display: inline-flex;
+  }
+  .footer-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target-size);
   }
   .pillars-grid {
     grid-template-columns: 1fr;

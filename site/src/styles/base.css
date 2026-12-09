@@ -102,6 +102,7 @@ a:hover {
 a:focus-visible,
 button:focus-visible,
 input:focus-visible,
+select:focus-visible,
 label:focus-visible,
 summary:focus-visible,
 [tabindex]:focus-visible {
@@ -190,13 +191,34 @@ svg {
   border: 0;
 }
 
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: var(--space-4);
+  z-index: 300;
+  padding: var(--space-2) var(--space-4);
+  background: var(--blue);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 600;
+  border-radius: var(--radius-xs);
+}
+
+.skip-link:focus {
+  top: var(--space-3);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
 .mono {
   font-family: var(--font-mono);
 }
 
 .wordmark {
   font-family: var(--font-display);
-  font-weight: 900;
+  font-weight: 700;
   letter-spacing: 0.04em;
   color: #ffffff;
 }
@@ -223,8 +245,7 @@ svg {
     .section-center-head,
     .pillar,
     .faq-minimal-item,
-    .faq-item,
-    .download-card {
+    .faq-item {
       animation: reveal-in linear both;
       animation-timeline: view();
       animation-range: entry 0% entry 24%;

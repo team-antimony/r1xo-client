@@ -333,7 +333,7 @@ details:not([open])::details-content {
   min-height: 42px;
   padding: 0 var(--space-3);
   background: var(--bg-well);
-  color: var(--text);
+  color: var(--text-strong);
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
   font-family: var(--font-sans);
@@ -341,7 +341,7 @@ details:not([open])::details-content {
 }
 
 .dl-select:focus-visible {
-  outline: 2px solid var(--accent-blue);
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 
@@ -425,7 +425,7 @@ details:not([open])::details-content {
 }
 
 .dl-checksums summary:focus-visible {
-  outline: 2px solid var(--accent-blue);
+  outline: 2px solid var(--blue);
   outline-offset: -2px;
 }
 
@@ -476,23 +476,11 @@ details:not([open])::details-content {
 }
 
 .download-status[data-state="error"] {
-  color: var(--accent-red, #ef4444);
-}
-
-.download-status[data-state="error"] {
   color: var(--red);
 }
 
 .download-status[data-state="ok"] {
   color: var(--emerald);
-}
-
-.turnstile-slot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
 }
 
 .download-footnote {
@@ -848,46 +836,79 @@ details:not([open])::details-content {
   margin-top: var(--space-6);
   padding-top: var(--space-5);
   border-top: 1px solid var(--border);
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-3);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
 }
 
 .doc-pager-btn {
-  display: inline-flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 68px;
   padding: var(--space-3) var(--space-4);
-  background: var(--bg-well);
+  background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--text-strong);
   text-align: left;
-  transition: border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out);
+  transition:
+    border-color var(--t-fast) var(--ease-out),
+    background var(--t-fast) var(--ease-out);
 }
 
 .doc-pager-btn:hover {
-  border-color: var(--blue);
+  border-color: var(--border-blue);
   background: var(--bg-panel-hi);
 }
 
 .doc-pager-btn.next {
-  margin-left: auto;
+  grid-column: 2;
+  justify-content: flex-end;
   text-align: right;
 }
 
+.doc-pager-icon {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  transition: transform var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
+}
+
+.doc-pager-btn:hover .doc-pager-icon {
+  color: var(--blue-hi);
+}
+
+.doc-pager-btn.prev:hover .doc-pager-icon {
+  transform: translateX(-2px);
+}
+
+.doc-pager-btn.next:hover .doc-pager-icon {
+  transform: translateX(2px);
+}
+
+.doc-pager-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .doc-pager-label {
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 500;
   color: var(--text-dim);
 }
 
 .doc-pager-title {
-  font-size: 0.92rem;
+  font-size: 0.94rem;
   font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-pager-btn:hover .doc-pager-title {
   color: var(--blue-hi);
 }
 
@@ -1306,7 +1327,47 @@ details:not([open])::details-content {
   }
 }
 
+.step-body p,
+.callout p {
+  max-width: 72ch;
+}
+
+@media (max-width: 760px) {
+  .tab-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tab-btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: space-between;
+  }
+  .doc-nav-link,
+  .sidebar-ext-link,
+  .server-search,
+  .toggle-chip {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 640px) {
+  .doc-pager {
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+  }
+  .doc-pager-btn.next {
+    grid-column: auto;
+  }
+  .dl-hero-controls .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+
 @media (max-width: 560px) {
+  .tab-bar {
+    grid-template-columns: 1fr;
+  }
   .master-bar {
     grid-template-columns: 1fr;
     gap: var(--space-3);

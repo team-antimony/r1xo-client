@@ -129,16 +129,26 @@ const nextModule = currentIndex < DOC_MODULES.length - 1 ? DOC_MODULES[currentIn
             class="doc-pager-btn prev"
             href={currentIndex - 1 === 0 ? "/docs" : `/docs/${prevModule.id}`}
           >
-            <span class="doc-pager-label">&larr; Previous</span>
-            <span class="doc-pager-title">{prevModule.title}</span>
+            <svg class="doc-pager-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 3.5L5.5 8L10 12.5" />
+            </svg>
+            <span class="doc-pager-text">
+              <span class="doc-pager-label">Previous</span>
+              <span class="doc-pager-title">{prevModule.title}</span>
+            </span>
           </a>
         )
       }
       {
         nextModule && (
           <a class="doc-pager-btn next" href={`/docs/${nextModule.id}`}>
-            <span class="doc-pager-label">Next &rarr;</span>
-            <span class="doc-pager-title">{nextModule.title}</span>
+            <span class="doc-pager-text">
+              <span class="doc-pager-label">Next</span>
+              <span class="doc-pager-title">{nextModule.title}</span>
+            </span>
+            <svg class="doc-pager-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 3.5L10.5 8L6 12.5" />
+            </svg>
           </a>
         )
       }

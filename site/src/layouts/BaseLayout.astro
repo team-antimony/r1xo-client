@@ -24,7 +24,11 @@ const {
   hideChrome = false
 } = Astro.props;
 
-const canonicalUrl = `https://r1xo.imaginary.network${canonicalPath}`;
+const normalizedCanonical =
+  canonicalPath === "/" || canonicalPath.endsWith("/")
+    ? canonicalPath
+    : `${canonicalPath}/`;
+const canonicalUrl = `https://r1xo.imaginary.network${normalizedCanonical}`;
 ---
 
 <!doctype html>
@@ -80,6 +84,7 @@ const canonicalUrl = `https://r1xo.imaginary.network${canonicalPath}`;
     <slot name="head" />
   </head>
   <body data-page={activePage}>
+    <a class="skip-link" href="#top">Skip to main content</a>
     {!hideChrome && <Header activePage={activePage} />}
     <main id="top">
       <slot />
