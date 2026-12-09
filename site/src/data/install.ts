@@ -41,7 +41,7 @@ export const INSTALL_TABS: InstallTab[] = [
       tone: "amber",
       title: "Before You Start",
       bodyHtml:
-        'Place your own clean <strong>3.19.26.22</strong> game install in a short ASCII path outside Program Files (for example <code>C:\\Games\\codol</code>). There is no bundled game release; grab <a href="/download"><code>r1xo-launcher-0.5.1-windows-x86_64.zip</code></a> (recommended) or the standalone <code>r1xo-client-0.5.1.zip</code> payload.',
+        'Place your own clean <strong>3.19.26.22</strong> game install in a short ASCII path outside Program Files (for example <code>C:\\Games\\codol</code>). There is no bundled game release; grab <a href="/download"><code>r1xo-launcher-0.5.1-windows-x86_64.zip</code></a> (recommended) or the standalone client (<code>r1xo-client-0.5.1.zip</code>).',
     },
     steps: [
       {

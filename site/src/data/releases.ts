@@ -92,7 +92,7 @@ export const RELEASES: ReleaseBundle = {
   },
   client: {
     id: "client",
-    name: "r1xo Client Payload",
+    name: "r1xo Standalone Client",
     version: "0.5.1",
     date: "2026-12-08",
     filename: "r1xo-client-0.5.1.zip",
@@ -100,7 +100,7 @@ export const RELEASES: ReleaseBundle = {
     sizeLabel: "25.2 MB",
     sha256: "ffabbb1df781174768b6d67e5c2491b3ad2de1db366d1579acac34d4e9c39fb6",
     notes:
-      "Standalone client mod payload (r1xo.dll, overlay, local backend, embedded Python; no launcher binary). Requires your own clean retail 3.19.26.22 game install.",
+      "Standalone client package (r1xo.dll, overlay, local backend, embedded Python; no launcher binary). Requires your own clean retail 3.19.26.22 game install.",
     requiresTurnstile: true,
   },
   server: {
@@ -113,7 +113,7 @@ export const RELEASES: ReleaseBundle = {
     sizeLabel: "10.6 MB",
     sha256: "b5badb6242a8a806598e30533fcbab7a69c5a333605713f6a46cb7d602e13f77",
     notes:
-      "100% 3.19-native dedicated server package (codoMP_319.exe, configs, clean-room scripts, userraw/scripts/) for Windows or Linux under Wine. Requires your own retail 3.19.26.22 game install.",
+      "Dedicated server package (codoMP_319.exe, configs, scripts, userraw/scripts/) for Windows or Linux under Wine. Requires your own retail 3.19.26.22 game install.",
     requiresTurnstile: true,
   },
 };
