@@ -7,6 +7,14 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## Unreleased
+
+- Simplified private/custom server launching: `devmap`/`host` (`rcon.c`) now auto-detects `.ps1` in
+  `net_private_server=`, searches both `<parent>\start-server.ps1` and `<parent>\server\start-server.ps1`, and
+  `r1xo` launcher and `custom_server.py` target `start-server.ps1` directly without `START-PRIVATE.cmd` or legacy QA
+  3.3.3.3 `tools\dev\private_match.cmd` fallbacks. Retired the legacy QA 3.3.3.3 dev scripts in `tools/dev/`.
+  (`src/client/component/rcon.c`, `launcher/src/launch.rs`, `backend/local_auth/custom_server.py`)
+
 ## 0.6.1 - 2026-12-09
 
 - Client log filenames renamed to match the `r1xo` brand: `r1xo.log` (and rotated `r1xo.log.old`),

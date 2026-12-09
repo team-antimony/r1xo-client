@@ -348,11 +348,16 @@ static int reply_value(const char *reply, char *out, size_t n)
     return 1;
 }
 
-/* The server launcher `devmap` and `host` start: [r1xo] private_server= in r1xo.ini when set; else the clean
- * copy's start-server.ps1 one folder above the game (<root>\game + <root>\start-server.ps1 + <root>\server\bin\
- * codoMP_319.exe); else the repository's tools\dev\private_match.cmd next to the backend folder. kind: 0 = the
- * private_server contract (<port> <map> <gametype> <rcon> [bind] [master|-] [join password|-] [map|devmap]),
- * 1 = start-server.ps1 (named parameters). */
+/* The server launcher `devmap` and `host` start: [r1xo] private_server= in r1xo.ini when set; else
+ * start-server.ps1 or server\start-server.ps1 one folder above the game. kind: 0 = positional contract
+ * (<port> <map> <gametype> <rcon> [bind] [master|-] [join password|-] [map|devmap]),
+ * 1 = start-server.ps1 (named PowerShell parameters, auto-selected for *.ps1). */
+static int is_ps1_path(const char *path)
+{
+    size_t len = strlen(path);
+    return len >= 4 && _stricmp(path + len - 4, ".ps1") == 0;
+}
+
 static int find_server_launcher(char *out, size_t n, int *kind)
 {
     char ini[MAX_PATH], path[MAX_PATH], dir[MAX_PATH], *slash;
@@ -362,7 +367,7 @@ static int find_server_launcher(char *out, size_t n, int *kind)
     cfgpath_resolve(g_dir, path, sizeof path);
     if (path[0] && GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
         _snprintf(out, n - 1, "%s", path), out[n - 1] = 0;
-        *kind = 0;
+        *kind = is_ps1_path(path) ? 1 : 0;
         return 1;
     }
     /* g_dir ends with a backslash: its parent */
@@ -372,30 +377,17 @@ static int find_server_launcher(char *out, size_t n, int *kind)
     if (len && dir[len - 1] == '\\')
         dir[len - 1] = 0;
     if ((slash = strrchr(dir, '\\')) != NULL) {
+        static const char *const rels[] = { "start-server.ps1", "server\\start-server.ps1" };
+        size_t i;
         *slash = 0;
-        _snprintf(path, sizeof path - 1, "%s\\start-server.ps1", dir);
-        path[sizeof path - 1] = 0;
-        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
-            _snprintf(out, n - 1, "%s", path), out[n - 1] = 0;
-            *kind = 1;
-            return 1;
-        }
-    }
-    r1cfg_get(ini, "backend_dir", "", dir, sizeof dir);
-    if (!dir[0])
-        GetEnvironmentVariableA("R1MOD_BACKEND_DIR", dir, sizeof dir);
-    cfgpath_resolve(g_dir, dir, sizeof dir);
-    len = strlen(dir);
-    if (len && dir[len - 1] == '\\')
-        dir[--len] = 0;
-    if (len && (slash = strrchr(dir, '\\')) != NULL) {
-        *slash = 0;
-        _snprintf(path, sizeof path - 1, "%s\\tools\\dev\\private_match.cmd", dir);
-        path[sizeof path - 1] = 0;
-        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
-            _snprintf(out, n - 1, "%s", path), out[n - 1] = 0;
-            *kind = 0;
-            return 1;
+        for (i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
+            _snprintf(path, sizeof path - 1, "%s\\%s", dir, rels[i]);
+            path[sizeof path - 1] = 0;
+            if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+                _snprintf(out, n - 1, "%s", path), out[n - 1] = 0;
+                *kind = 1;
+                return 1;
+            }
         }
     }
     return 0;
@@ -420,8 +412,8 @@ static int start_private_server_opts(int port, const char *map, const char *type
     int kind = 0;
     r1cfg_ini_path(ini, sizeof ini);
     if (!find_server_launcher(launcher, sizeof launcher, &kind)) {
-        out("^1%s: no server launcher found: set private_server=<launcher> in r1xo.ini (a script that starts a "
-            "dedicated server on the port it is given, see tools\\dev\\private_match.cmd)\n", cheats ? "devmap" : "host");
+        out("^1%s: no server launcher found: set net_private_server=<path\\to\\start-server.ps1> in r1xo.ini\n",
+            cheats ? "devmap" : "host");
         return 0;
     }
     r1cfg_get(ini, "rcon_password", "r1modlocal", password, sizeof password);

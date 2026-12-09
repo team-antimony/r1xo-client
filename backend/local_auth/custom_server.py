@@ -472,14 +472,13 @@ class CustomGameServers:
 
 
 def find_launcher(explicit=None, game_dir=None):
-    """The launcher a custom game starts: --custom-game-launcher; else the clean copy's start-server.ps1 one folder
-    above the game folder; else this repository's tools/dev/private_match.cmd (the same order as the client's
-    `devmap`)."""
+    """The launcher a custom game starts: --custom-game-launcher; else start-server.ps1 (or server/start-server.ps1)
+    one folder above the game folder."""
     if explicit and os.path.exists(explicit):
         return explicit
     if game_dir:
-        candidate = Path(game_dir).resolve().parent / 'start-server.ps1'
-        if candidate.exists():
-            return str(candidate)
-    candidate = REPO / 'tools' / 'dev' / 'private_match.cmd'
-    return str(candidate) if candidate.exists() else None
+        parent = Path(game_dir).resolve().parent
+        for candidate in (parent / 'start-server.ps1', parent / 'server' / 'start-server.ps1'):
+            if candidate.exists():
+                return str(candidate)
+    return None
