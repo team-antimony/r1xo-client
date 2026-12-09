@@ -23,6 +23,7 @@ export interface ReleaseEntry {
 export interface ReleaseBundle {
   version: string;
   tag: string;
+  launcherVersion: string;
   channel: string;
   date: string;
   launcherX64: ReleaseEntry;
@@ -34,14 +35,15 @@ export interface ReleaseBundle {
 }
 
 export const RELEASES: ReleaseBundle = {
-  version: "0.5.2",
-  tag: "v0.5.2",
+  version: "0.5.1",
+  tag: "v0.5.1",
+  launcherVersion: "89aaa92",
   channel: "Release",
   date: "2026-12-08",
   launcherX64: {
     id: "launcher-x64",
     name: "r1xo Launcher (Windows 64-bit)",
-    version: "0.5.2",
+    version: "89aaa92",
     date: "2026-12-08",
     filename: "r1xo-launcher-0.5.2-windows-x86_64.zip",
     sizeBytes: 2039217,
@@ -54,7 +56,7 @@ export const RELEASES: ReleaseBundle = {
   launcherX86: {
     id: "launcher-x86",
     name: "r1xo Launcher (Windows 32-bit)",
-    version: "0.5.2",
+    version: "89aaa92",
     date: "2026-12-08",
     filename: "r1xo-launcher-0.5.2-windows-x86.zip",
     sizeBytes: 1749191,
@@ -67,7 +69,7 @@ export const RELEASES: ReleaseBundle = {
   launcherLinuxX64: {
     id: "launcher-linux-x64",
     name: "r1xo Launcher (Linux x86_64)",
-    version: "0.5.2",
+    version: "89aaa92",
     date: "2026-12-08",
     filename: "r1xo-launcher-0.5.2-linux-x86_64.zip",
     sizeBytes: 2797701,
@@ -80,7 +82,7 @@ export const RELEASES: ReleaseBundle = {
   launcherLinuxArm64: {
     id: "launcher-linux-arm64",
     name: "r1xo Launcher (Linux ARM64)",
-    version: "0.5.2",
+    version: "89aaa92",
     date: "2026-12-08",
     filename: "r1xo-launcher-0.5.2-linux-aarch64.zip",
     sizeBytes: 2672595,

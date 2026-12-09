@@ -23,13 +23,13 @@ const allEntries = [
 
 <BaseLayout
   title="Download — r1xo"
-  description="Download r1xo v0.5.2 launcher, standalone client, and dedicated server packages for Call of Duty: Online 3.19.26.22."
+  description="Download the r1xo launcher, standalone client, and dedicated server packages for Call of Duty: Online 3.19.26.22."
   activePage="download"
   canonicalPath="/download"
 >
   <PageHero
     title="Download"
-    lead={`Release v${RELEASES.version} (${RELEASES.date}) for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}).`}
+    lead={`Client & Server v${RELEASES.version} · Launcher ${RELEASES.launcherVersion} (${RELEASES.date}) for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}).`}
     compact
   />
 
@@ -46,7 +46,7 @@ const allEntries = [
               Preserves <code>r1xo.ini</code>, profiles, and <code>server/userraw/</code> across updates.
             </p>
           </div>
-          <span class="badge badge-blue">v{RELEASES.version}</span>
+          <span class="badge badge-blue">{RELEASES.launcherVersion}</span>
         </div>
 
         <div class="dl-hero-controls">
@@ -114,7 +114,7 @@ const allEntries = [
       </div>
 
       <details class="dl-checksums">
-        <summary>SHA-256 Checksums (v{RELEASES.version})</summary>
+        <summary>SHA-256 Checksums</summary>
         <div class="dl-checksums-body">
           <table class="dl-checksum-table">
             <thead>
