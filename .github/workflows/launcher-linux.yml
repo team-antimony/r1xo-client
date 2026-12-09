@@ -6,6 +6,12 @@ name: Build Linux Launcher
 on:
   workflow_dispatch:
   push:
+    branches:
+      - dev/r1xo-client
+      - main
+    paths:
+      - 'launcher/**'
+      - '.github/workflows/launcher-linux.yml'
     tags:
       - 'v*'
 
