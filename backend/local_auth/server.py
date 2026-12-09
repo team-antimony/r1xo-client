@@ -6,6 +6,7 @@ import os
 import ssl
 import threading
 import time
+import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from .profiles import ProfileStore
@@ -122,7 +123,9 @@ def make_server(player, *, port=443, certfile=None, event=None):
     server.event = event or (lambda *args, **kwargs: None)
     if certfile:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1
+        with warnings.catch_warnings():
+            warnings.filterwarnings('ignore', category=DeprecationWarning)
+            context.minimum_version = ssl.TLSVersion.TLSv1
         context.set_ciphers('ALL:@SECLEVEL=0')
         context.load_cert_chain(certfile)
         server.socket = context.wrap_socket(server.socket, server_side=True)
