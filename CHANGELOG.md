@@ -7,6 +7,23 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## 0.6.0 - 2026-12-09
+
+- Retail 3.19 custom-game options (`sv_post_options`): private matches now decode the full 64-byte retail options
+  blob (round/win limits, round switch, lives, respawn and wave delays, bomb/plant/defuse timers, max health, regen
+  time/rate, friendly fire, spectate, killcam, hardcore, force UAV, headshots-only, and retail AI Toggle
+  `BOTS_ADD_ALL`) and apply R1 room options before any trailing `fast_restart`. Explicit bot count is capped at 17
+  to reserve a slot for the host. (`backend/local_auth/matchmaking319.py`, `backend/local_auth/lobby.py`,
+  `backend/local_auth/control.py`, `src/client/component/scaleform.c`)
+
+- Master server access and publish controls: hosts can configure separate IP/CIDR include and exclude lists for
+  master server access and server listing publication, with live reload and example policy files under
+  `backend/deploy/master/`. (`backend/local_auth/master.py`, `backend/deploy/master/`)
+
+- Native launcher improvements: adds port-conflict detection, automatic `game_dir` scanning, support log export,
+  silenced TLS warning, `backend/pki/ca.pem` detection fix, Linux x86_64/aarch64 builds, and 7-char release tag
+  commit shorthand versioning. (`launcher/`, `.github/workflows/launcher-linux.yml`)
+
 ## 0.1.0 - 2026-12-05
 
 - Optional Steam adapter (`steam=auto` in `r1xo.ini`): when a 64-bit Steamworks SDK and an app id
