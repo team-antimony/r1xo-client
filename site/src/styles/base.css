@@ -122,8 +122,11 @@ code {
   background: rgba(47, 128, 255, 0.11);
   border: 1px solid rgba(47, 128, 255, 0.2);
   color: #dbe8ff;
-  font-size: 0.86em;
-  overflow-wrap: anywhere;
+  font-size: 0.85em;
+  overflow-wrap: break-word;
+  word-break: normal;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 kbd {

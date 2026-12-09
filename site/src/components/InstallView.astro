@@ -1,5 +1,5 @@
 ---
-import { INSTALL_GUIDES, type InstallGuide } from "../data/install";
+import type { InstallGuide } from "../data/install";
 import CodeBlock from "./CodeBlock.astro";
 
 interface Props {
@@ -9,126 +9,112 @@ interface Props {
 const { activeGuide } = Astro.props;
 ---
 
-<div class="install-shell">
-  <nav class="tab-bar" aria-label="Setup and quick-start guides">
-    {
-      INSTALL_GUIDES.map((guide) => {
-        const isActive = guide.id === activeGuide.id;
-        return (
-          <a
-            href={guide.href}
-            class:list={["tab-btn", { active: isActive }]}
-            aria-current={isActive ? "page" : undefined}
-          >
-            <span>{guide.tabLabel}</span>
-            {guide.badge && <span class="badge badge-blue">{guide.badge}</span>}
-          </a>
-        );
-      })
-    }
-  </nav>
-
-  <article class="install-panel">
-    <div class="doc-header">
-      <h2>{activeGuide.title}</h2>
-      {activeGuide.badge && <span class="badge badge-blue">{activeGuide.badge}</span>}
-    </div>
-
-    <p class="doc-lead">{activeGuide.summary}</p>
-
-    {
-      activeGuide.quick && activeGuide.quick.length > 0 && (
-        <div class="quick-strip" aria-label="At a glance">
-          {activeGuide.quick.map((item) => (
-            <span class="quick-chip">
-              <code>{item.key}</code>
-              <span>{item.label}</span>
-            </span>
-          ))}
-        </div>
-      )
-    }
-
-    {
-      activeGuide.callout && (
-        <div class:list={["callout", { "callout-amber": activeGuide.callout.tone === "amber" }]}>
-          <div class="callout-title">{activeGuide.callout.title}</div>
-          <p set:html={activeGuide.callout.bodyHtml} />
-        </div>
-      )
-    }
-
-    <ol class="step-list">
-      {
-        activeGuide.steps.map((step, stepIdx) => (
-          <li class="step-item">
-            <span class="step-num" aria-hidden="true">
-              {String(stepIdx + 1).padStart(2, "0")}
-            </span>
-            <div class="step-body">
-              <h3>{step.title}</h3>
-              <p set:html={step.bodyHtml} />
-              {step.table && (
-                <div class="table-wrap" tabindex="0" role="region" aria-label={step.table.caption}>
-                  <table class="ref-table">
-                    <thead>
-                      <tr>
-                        {step.table.headers.map((header) => (
-                          <th scope="col" set:html={header} />
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {step.table.rows.map((row) => (
-                        <tr>
-                          {row.map((cell) => (
-                            <td set:html={cell} />
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              {step.code && <CodeBlock label={step.code.label} content={step.code.content} />}
-              {step.noteHtml && <p class="doc-note" set:html={step.noteHtml} />}
-            </div>
-          </li>
-        ))
-      }
-    </ol>
-
-    {
-      activeGuide.context && (
-        <details class="context-drawer">
-          <summary>
-            <span>{activeGuide.context.title}</span>
-            <span class="drawer-caret" aria-hidden="true">
-              &#9656;
-            </span>
-          </summary>
-          <div class="context-drawer-body" set:html={activeGuide.context.bodyHtml} />
-        </details>
-      )
-    }
-
-    {
-      activeGuide.links && activeGuide.links.length > 0 && (
-        <div class="guide-links">
-          <h3>Reference &amp; Next Steps</h3>
-          <div class="guide-links-grid">
-            {activeGuide.links.map((item) => (
-              <a class="guide-link-card" href={item.href}>
-                <span class="guide-link-title">
-                  <span>{item.title}</span>
-                  <span aria-hidden="true">&rarr;</span>
-                </span>
-                <p class="guide-link-desc">{item.description}</p>
-              </a>
-            ))}
-          </div>
-        </div>
-      )
-    }
-  </article>
+<div class="doc-header">
+  <h2>{activeGuide.title}</h2>
+  {activeGuide.badge && <span class="badge badge-blue">{activeGuide.badge}</span>}
 </div>
+
+<p class="doc-lead">{activeGuide.summary}</p>
+
+{
+  activeGuide.options && activeGuide.options.length > 0 && (
+    <div class="install-options" aria-label="Installation options">
+      {activeGuide.options.map((opt) => (
+        <div class="install-option">
+          <div class="install-option-head">
+            <h3>{opt.title}</h3>
+            {opt.tag && <span class="doc-pin">{opt.tag}</span>}
+          </div>
+          <p set:html={opt.bodyHtml} />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+{
+  activeGuide.callout && (
+    <div class:list={["callout", { "callout-amber": activeGuide.callout.tone === "amber" }]}>
+      <div class="callout-title">{activeGuide.callout.title}</div>
+      <p set:html={activeGuide.callout.bodyHtml} />
+    </div>
+  )
+}
+
+<ol class="step-list">
+  {
+    activeGuide.steps.map((step, stepIdx) => (
+      <li class="step-item">
+        <span class="step-num" aria-hidden="true">
+          {String(stepIdx + 1).padStart(2, "0")}
+        </span>
+        <div class="step-body">
+          <h3>{step.title}</h3>
+          <p set:html={step.bodyHtml} />
+          {step.table && (
+            <div class="table-wrap" tabindex="0" role="region" aria-label={step.table.caption}>
+              <table class="ref-table">
+                <thead>
+                  <tr>
+                    {step.table.headers.map((header) => (
+                      <th scope="col" set:html={header} />
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {step.table.rows.map((row) => (
+                    <tr>
+                      {row.map((cell) => (
+                        <td set:html={cell} />
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {step.code && <CodeBlock label={step.code.label} content={step.code.content} />}
+          {step.noteHtml && (
+            <aside class="doc-note doc-note--info" aria-label="Note">
+              <div class="doc-note-label">Note</div>
+              <p set:html={step.noteHtml} />
+            </aside>
+          )}
+        </div>
+      </li>
+    ))
+  }
+</ol>
+
+{
+  activeGuide.context && (
+    <details class="context-drawer">
+      <summary>
+        <span>{activeGuide.context.title}</span>
+        <span class="drawer-caret" aria-hidden="true">
+          &#9656;
+        </span>
+      </summary>
+      <div class="context-drawer-body" set:html={activeGuide.context.bodyHtml} />
+    </details>
+  )
+}
+
+{
+  activeGuide.links && activeGuide.links.length > 0 && (
+    <div class="guide-links">
+      <h3>Related Documentation</h3>
+      <div class="guide-links-grid">
+        {activeGuide.links.map((item) => (
+          <a class="guide-link-card" href={item.href}>
+            <span class="guide-link-title">
+              <span>{item.title}</span>
+              <span aria-hidden="true">&rarr;</span>
+            </span>
+            <p class="guide-link-desc">{item.description}</p>
+          </a>
+        ))}
+      </div>
+    </div>
+  )
+}

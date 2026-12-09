@@ -39,6 +39,12 @@ export interface InstallContext {
   bodyHtml: string;
 }
 
+export interface InstallOption {
+  title: string;
+  tag?: string;
+  bodyHtml: string;
+}
+
 export interface InstallGuide {
   id: "client" | "server" | "linux" | "source";
   href: string;
@@ -49,6 +55,7 @@ export interface InstallGuide {
   badge?: string;
   summary: string;
   quick?: InstallQuickItem[];
+  options?: InstallOption[];
   callout?: InstallCallout;
   steps: InstallStep[];
   links?: InstallLinkItem[];
@@ -61,80 +68,65 @@ export const INSTALL_GUIDES: InstallGuide[] = [
     href: "/install",
     tabLabel: "Client Quick-Start",
     title: "Client Quick-Start (Windows)",
-    pageTitle: "Client Quick-Start — Install — r1xo",
+    pageTitle: "Client Quick-Start — Documentation — r1xo",
     pageDescription:
-      "Fast step-by-step setup for Call of Duty: Online 3.19.26.22 players using the r1xo launcher.",
+      "Fast 4-step setup for Call of Duty: Online players using the r1xo launcher.",
     badge: "Players",
     summary:
-      "Get playing in a few minutes with the r1xo Launcher. No Python install, unpacking, or administrator rights required.",
-    quick: [
-      { key: "3.19.26.22 (1649370)", label: "Required clean retail install" },
-      { key: "r1xo.exe", label: "Installs & updates client files" },
-      { key: "F6 / `", label: "Server browser / Console" },
-      { key: "No admin", label: "Runs under standard user rights" },
-    ],
+      "Get in-game in a few minutes with the r1xo Launcher — no Python install, unpacking, or administrator rights needed.",
     callout: {
       tone: "amber",
       title: "Before You Start",
       bodyHtml:
-        'You need your own clean <strong>Call of Duty: Online 3.19.26.22</strong> game folder (build <code>1649370</code>, containing <code>codoMP_client_shipRetail.exe</code>). Place it in a short English path outside Program Files — for example <code>C:\\Games\\codol</code>. Unpacked or modified executables are rejected.',
+        'You need your own clean retail <strong>Call of Duty: Online</strong> folder (<code>3.19.26.22</code>, build <code>1649370</code>). Put it in a short path outside Program Files, such as <code>C:\\Games\\codol</code>.',
     },
     steps: [
       {
-        title: "Download and extract the r1xo Launcher",
+        title: "Download and extract the launcher",
         bodyHtml:
-          'Download <code>r1xo-launcher-89aaa92-windows-x86_64.zip</code> (or the 32-bit Windows build) from the <a href="/download">Download page</a> and extract <code>r1xo.exe</code> into its own folder — keep it separate from your game folder, for example <code>C:\\Games\\r1xo-launcher</code>.',
+          'Grab the Windows launcher from the <a href="/download">Download page</a> and extract <code>r1xo.exe</code> into its own folder — keep it separate from your game folder (for example <code>C:\\Games\\r1xo</code>).',
       },
       {
-        title: "Download the client inside the launcher",
+        title: "Install the client inside the launcher",
         bodyHtml:
-          "Open <code>r1xo.exe</code>, switch to the <strong>Releases</strong> tab, and click <strong>Download</strong> on <strong>r1xo Client</strong>. If you also want in-game Custom Games or <code>devmap</code> to spin up local matches automatically, click <strong>Download</strong> on <strong>r1xo Dedicated Server</strong> there too.",
+          "Open <code>r1xo.exe</code>, go to the <strong>Releases</strong> tab, and click <strong>Download</strong> on <strong>r1xo Client</strong>. If you also want local Custom Games or <code>devmap</code>, download <strong>r1xo Dedicated Server</strong> there too.",
       },
       {
-        title: "Select your 3.19 game folder",
+        title: "Select your game folder",
         bodyHtml:
-          "Switch to the <strong>Play</strong> tab, enter your <strong>Player Name</strong>, and click <strong>Browse…</strong> next to <strong>Game Directory</strong> (or let the launcher scan common folders automatically). Confirm the badge reads <code>Verified retail 3.19.26.22 (1649370)</code>.",
-        noteHtml:
-          "Optional before launching: check <strong>Skip intro videos</strong>, pick your display resolution/mode, or open <strong>Settings</strong> to adjust English/Chinese text, menu theme, raw mouse input, gamepad support, Discord Rich Presence, and auto-updates.",
+          "Switch to the <strong>Play</strong> tab, type your <strong>Player Name</strong>, and click <strong>Browse…</strong> next to <strong>Game Directory</strong> (or let it auto-detect). Confirm the badge shows <code>Verified retail 3.19.26.22 (1649370)</code>.",
       },
       {
         title: "Launch and join a match",
         bodyHtml:
-          'Click <strong>PLAY CLIENT</strong>. In-game, press <kbd>F6</kbd> for the <strong>Server Browser</strong>, copy any server address from the <a href="/servers">Servers page</a>, press <kbd>`</kbd> to open the <strong>Console</strong>, or open <strong>Custom Game</strong> to host locally.',
-        code: {
-          label: "In-Game Console (`)",
-          content: `connect 203.0.113.10:28962
-connect 203.0.113.10:28962 mypassword
-# Start a local cheats-enabled practice match:
-devmap mp_nuked war`,
-        },
+          'Click <strong>PLAY CLIENT</strong>. In-game, press <kbd>F6</kbd> to open the <strong>Server Browser</strong>, press <kbd>`</kbd> for the console (<code>connect ip:port</code>), or open <strong>Custom Game</strong> to play locally.',
       },
     ],
     context: {
       title: "What the launcher manages automatically (updates, staging & backups)",
-      bodyHtml: `<p><strong>Staging &amp; Updates:</strong> The launcher stages client and server files, <code>r1xo.ini</code>, and saved profiles under <code>C:\\ProgramData\\r1xo</code> (falling back to <code>%LOCALAPPDATA%\\r1xo</code> if ProgramData is read-only). Checking updates in <strong>Releases</strong> (or enabling <strong>Settings &rarr; Updates &rarr; Auto-Update</strong>) updates binaries without overwriting your <code>r1xo.ini</code>, profiles, or saved loadouts.</p>
-      <p><strong>Safe Game-Folder Preparation:</strong> On launch, <code>r1xo.exe</code> starts the local backend silently, backs up stock <code>dwauth.ini</code>, <code>stun.ini</code>, <code>iips.ini</code>, <code>buildconfig.ini</code>, <code>cacert.pem</code>, and <code>version.dll</code> once as <code>*.orig</code>, and handles local TLS certificates automatically — no manual Python commands needed.</p>`,
+      bodyHtml: `<p><strong>Staging &amp; Updates:</strong> The launcher stores client/server files, <code>r1xo.ini</code>, and profiles under <code>C:\\ProgramData\\r1xo</code> (or <code>%LOCALAPPDATA%\\r1xo</code> if read-only). Updating from <strong>Releases</strong> keeps your config, profiles, and saved loadouts intact.</p>
+      <p><strong>Safe Game-Folder Setup:</strong> On launch, <code>r1xo.exe</code> starts the local backend silently, backs up stock <code>.ini</code> / <code>cacert.pem</code> / <code>version.dll</code> files once as <code>*.orig</code>, and handles local TLS certificates automatically.</p>`,
     },
     links: [
       {
         title: "Launcher, Config & Profiles",
         href: "/docs/launcher",
-        description: "All r1xo.ini keys, CLI flags, display options, and profile switching.",
+        description: "Display options, r1xo.ini settings, profiles, and auto-updates.",
       },
       {
         title: "Console, Commands & UI",
         href: "/docs/console",
-        description: "Everyday console commands, binds, chat, themes, and localization.",
+        description: "Direct connect commands, binds, chat, themes, and localization.",
       },
       {
         title: "Input, HUD & Troubleshooting",
         href: "/docs/input-hud",
-        description: "Controller/raw-mouse setup, support log export, and common error fixes.",
+        description: "Controller & raw-mouse setup, support log export, and common fixes.",
       },
       {
         title: "Read the FAQ",
         href: "/faq",
-        description: "Answers for build requirements, antivirus false positives, and Discord/Steam.",
+        description: "Build requirements, antivirus false positives, and Discord/Steam.",
       },
     ],
   },
@@ -143,24 +135,32 @@ devmap mp_nuked war`,
     href: "/install/server",
     tabLabel: "Server Host Quick-Start",
     title: "Server Host Quick-Start",
-    pageTitle: "Server Host Quick-Start — Install — r1xo",
+    pageTitle: "Server Host Quick-Start — Documentation — r1xo",
     pageDescription:
       "Concise setup for hosting a public or private r1xo dedicated server: ports, config, master server listing, and updating.",
     badge: "Hosts",
     summary:
-      "Host a dedicated 3.19.26.22 server on Windows or Linux (headless under Wine). Supply a clean 3.19 install — no Python or build tools required.",
+      "Host a dedicated Call of Duty: Online server on Windows or Linux (headless under Wine). Supply your clean game install — no Python or build tools required.",
     quick: [
       { key: "UDP 28962", label: "Default MP game port" },
       { key: "UDP 20810", label: "Master server heartbeat" },
       { key: "host.cmd / ./host.sh", label: "Windows / Linux wrappers" },
       { key: "server/userraw/scripts/", label: "Preserved custom scripts" },
     ],
-    callout: {
-      tone: "blue",
-      title: "Two ways to install the server",
-      bodyHtml:
-        '<strong>Via Launcher (recommended):</strong> Open <code>r1xo.exe</code> &rarr; <strong>Releases</strong> &rarr; Download <strong>r1xo Dedicated Server</strong> (enables one-click updates and automatic in-game Custom Games).<br><strong>Standalone package:</strong> Download <code>r1xo-server-0.5.1.zip</code> from the <a href="/download">Download page</a> and extract it to a short ASCII path such as <code>C:\\Games\\r1xo-server</code>.',
-    },
+    options: [
+      {
+        title: "Via Launcher",
+        tag: "Recommended",
+        bodyHtml:
+          "Open <code>r1xo.exe</code> &rarr; <strong>Releases</strong> &rarr; Download <strong>r1xo Dedicated Server</strong>. Handles one-click updates and automatic in-game Custom Games.",
+      },
+      {
+        title: "Standalone Archive",
+        tag: "VPS / Headless",
+        bodyHtml:
+          'Grab the server zip from the <a href="/download">Download page</a> and extract it to a short path like <code>C:\\Games\\r1xo-server</code> or <code>/opt/r1xo-server</code>.',
+      },
+    ],
     steps: [
       {
         title: "Open firewall and router ports",
@@ -194,16 +194,16 @@ devmap mp_nuked war`,
         },
       },
       {
-        title: "Point the server at your 3.19 game folder (first run)",
+        title: "Point the server at your game folder (first run)",
         bodyHtml:
-          "Run the wrapper once with <code>-GameDir</code> pointing to your retail <code>3.19.26.22</code> folder. The path is saved to <code>server\\data\\local.json</code> so later starts need no path flag.",
+          "Run the wrapper once with <code>-GameDir</code> pointing to your game folder. The path is saved to <code>server\\data\\local.json</code> so later starts need no path flag.",
         code: {
           label: "First Run (Windows & Linux)",
           content: `# Windows (cmd or PowerShell from your r1xo-server folder):
 host.cmd -GameDir "C:\\Games\\codol"
 
 # Linux (headless under Wine WoW64, no native Linux binary needed):
-./host.sh -GameDir /games/CODOL_3.19.26.22`,
+./host.sh -GameDir /games/codol`,
         },
       },
       {
@@ -276,55 +276,57 @@ map_rotate`,
     href: "/install/linux",
     tabLabel: "Linux / Proton",
     title: "Linux / Proton Setup",
-    pageTitle: "Linux & Proton Setup — Install — r1xo",
+    pageTitle: "Linux & Proton Setup — Documentation — r1xo",
     pageDescription:
-      "Run the native Linux r1xo launcher and Call of Duty: Online 3.19 through Steam Proton, Lutris, or Wine.",
+      "Run the native Linux r1xo launcher with Wine or Steam Proton in three simple steps.",
     badge: "Proton / Wine",
     summary:
-      "Run the native Linux launcher alongside Steam Proton, Lutris, or Wine — or run the Python local backend directly on the Linux host.",
+      "The native Linux launcher handles client updates, runs the local backend natively with Python 3, detects Wine or Steam Proton automatically, and sets WINEDLLOVERRIDES for you.",
     quick: [
-      { key: "GTK3 + WebKit2GTK 4.1", label: "Linux launcher runtime" },
-      { key: "~/.local/share/r1xo", label: "Default user staging dir" },
-      { key: "WINEDLLOVERRIDES=version=n,b", label: "Set automatically on launch" },
+      { key: "Linux x86_64", label: "glibc 2.35+ (GTK3 + WebKit2GTK 4.1)" },
+      { key: "Wine / Proton", label: "Auto-detected on launch" },
+      { key: "python3", label: "Runs local backend natively" },
+      { key: "~/.local/share/r1xo", label: "Default staging folder" },
     ],
     callout: {
       tone: "blue",
-      title: "Native Linux Launcher & Wine Auto-Detection",
+      title: "What you need installed",
       bodyHtml:
-        'Download the Linux launcher archive (<code>x86_64</code> or <code>aarch64</code>) from the <a href="/download">Download page</a>. It searches for Wine and Steam Proton automatically (or accepts <code>--wine</code> / <code>R1XO_WINE</code> and <code>--wineprefix</code> / <code>WINEPREFIX</code>) and sets <code>WINEDLLOVERRIDES="version=n,b"</code> before starting the retail executable.',
+        'A Linux distro (<code>x86_64</code> or <code>ARM64 / aarch64</code>, <code>glibc 2.35+</code>) with <code>GTK3</code>, <code>WebKit2GTK 4.1</code>, <code>python3</code>, and either <strong>Wine</strong> (<code>wine</code>/<code>wine64</code>) or <strong>Steam Proton</strong> installed, plus your own clean retail game folder.',
     },
     steps: [
       {
-        title: "Extract and run the Linux launcher",
+        title: "Download and launch r1xo",
         bodyHtml:
-          "Ensure <code>GTK3</code> and <code>WebKit2GTK 4.1</code> are installed for your distribution, extract the Linux launcher archive, and run <code>./r1xo</code> (or pass <code>--cli</code> for headless terminal launches). On the <strong>Releases</strong> tab, download <strong>r1xo Client</strong>.",
+          'Download the Linux launcher (<code>x86_64</code> or <code>ARM64</code>) from the <a href="/download">Download page</a>, extract it into its own folder, and run <code>./r1xo</code>. Open the <strong>Releases</strong> tab and click <strong>Download</strong> on <strong>r1xo Client</strong>.',
         code: {
           label: "bash",
-          content: `./r1xo
-# Optional CLI overrides:
-./r1xo --game-dir /games/CODOL_3.19.26.22 --wine /usr/bin/wine`,
+          content: `chmod +x r1xo
+./r1xo`,
         },
       },
       {
-        title: "Using Steam Non-Steam Game or Lutris (alternative)",
+        title: "Select your game folder and play",
         bodyHtml:
-          "If you prefer launching through Steam or Lutris, keep both your r1xo folder and your <code>3.19.26.22</code> install on a cleanly cased filesystem path and select Proton Experimental / GE-Proton or Wine. If launching outside <code>r1xo.exe</code>, add <code>WINEDLLOVERRIDES=\"version=n,b\"</code> to your launch environment.",
+          "Switch to the <strong>Play</strong> tab, enter your <strong>Player Name</strong>, and browse to your game folder. Press <strong>PLAY CLIENT</strong> — <code>./r1xo</code> starts the local backend natively via <code>python3</code>, locates Wine or Steam Proton, injects <code>WINEDLLOVERRIDES=\"version=n,b\"</code>, and launches the game.",
       },
       {
-        title: "Optional: run the Python backend natively on Linux",
+        title: "Optional: Override Wine/Proton or launch via Steam / Lutris",
         bodyHtml:
-          "Running <code>local_auth.server</code> natively on Linux avoids Python overhead inside Wine. All 3.19 local backend ports (<code>8443</code>, <code>3075</code>, <code>3074</code>, <code>8000</code>, <code>20810</code>, <code>20812</code>) are unprivileged and need no <code>setcap</code> or root. Set <code>backend_start=0</code> in <code>r1xo.ini</code> when running externally.",
+          "If auto-detection picks the wrong Wine or Proton build, pass <code>--wine</code> / <code>--wineprefix</code> (or set <code>R1XO_WINE</code> / <code>WINEPREFIX</code>). Add <code>--cli</code> for headless terminal launches.",
         code: {
           label: "bash",
-          content: `cd backend
-uv run --with cryptography python -m local_auth.server \\
-  --player YourName \\
-  --port 8443 --lobby-port 3075 --discovery-port 3074 --stun-port 8000 \\
-  --certificate ../build/pki319/pki/server.pem \\
-  --database ../build/profiles319.sqlite3`,
+          content: `./r1xo --game-dir /games/codol --wine /usr/bin/wine --wineprefix ~/.r1xo-wine`,
         },
+        noteHtml:
+          "<strong>Steam / Lutris alternative:</strong> If you prefer running the Windows <code>r1xo.exe</code> as a Non-Steam Game or in Lutris instead of the native Linux launcher, select <strong>Proton Experimental</strong> or <strong>GE-Proton</strong> and set launch options to <code>WINEDLLOVERRIDES=\"version=n,b\" %command%</code>.",
       },
     ],
+    context: {
+      title: "Technical details: staging paths and unprivileged ports",
+      bodyHtml: `<p><strong>Staging:</strong> The Linux launcher stages client payloads under <code>~/.local/share/r1xo</code> by default (override with <code>--data-dir</code> or <code>XDG_DATA_HOME</code>).</p>
+      <p><strong>Loopback ports:</strong> All local backend ports (<code>8443</code>, <code>3075</code>, <code>3074</code>, <code>8000</code>, <code>20810</code>, <code>20812</code>) bind <code>127.0.0.1</code> above 1024 and need no <code>setcap</code> or root privileges. Set <code>backend_start=0</code> in <code>r1xo.ini</code> only if you manage the backend externally.</p>`,
+    },
     links: [
       {
         title: "Server Host Quick-Start",
@@ -334,7 +336,7 @@ uv run --with cryptography python -m local_auth.server \\
       {
         title: "Launcher, Config & Profiles",
         href: "/docs/launcher",
-        description: "Linux staging directories, --wine / --wineprefix flags, and r1xo.ini keys.",
+        description: "Staging directories, --wine / --wineprefix flags, and r1xo.ini keys.",
       },
     ],
   },
@@ -343,7 +345,7 @@ uv run --with cryptography python -m local_auth.server \\
     href: "/install/source",
     tabLabel: "Build from Source",
     title: "Build from Source",
-    pageTitle: "Build from Source — Install — r1xo",
+    pageTitle: "Build from Source — Documentation — r1xo",
     pageDescription:
       "Developer build commands for the Rust launcher, 32-bit Windows mod DLLs, dedicated server, and verification tests.",
     badge: "Developer",

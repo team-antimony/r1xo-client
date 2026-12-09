@@ -76,7 +76,7 @@ export const RELEASES: ReleaseBundle = {
     sizeLabel: "2.7 MB",
     sha256: "b25da8c775b5c712cdca0c659ead1e478d1b0eede560cb268a9ca427b8a2f101",
     notes:
-      "Native Linux x86_64 launcher (built on Ubuntu 22.04, glibc 2.35+, requires GTK3 + WebKit2GTK 4.1). Launches CoDOL 3.19 via Proton or Wine.",
+      "Native Linux x86_64 launcher (built on Ubuntu 22.04, glibc 2.35+, requires GTK3 + WebKit2GTK 4.1). Launches Call of Duty: Online via Proton or Wine.",
     requiresTurnstile: true,
   },
   launcherLinuxArm64: {
@@ -102,7 +102,7 @@ export const RELEASES: ReleaseBundle = {
     sizeLabel: "25.2 MB",
     sha256: "ffabbb1df781174768b6d67e5c2491b3ad2de1db366d1579acac34d4e9c39fb6",
     notes:
-      "Standalone client package (r1xo.dll, overlay, local backend, embedded Python; no launcher binary). Requires your own clean retail 3.19.26.22 game install.",
+      "Standalone client package (r1xo.dll, overlay, local backend, embedded Python; no launcher binary). Requires your own clean retail game install.",
     requiresTurnstile: true,
   },
   server: {
@@ -115,7 +115,7 @@ export const RELEASES: ReleaseBundle = {
     sizeLabel: "10.6 MB",
     sha256: "b5badb6242a8a806598e30533fcbab7a69c5a333605713f6a46cb7d602e13f77",
     notes:
-      "Dedicated server package (codoMP_319.exe, configs, scripts, userraw/scripts/) for Windows or Linux under Wine. Requires your own retail 3.19.26.22 game install.",
+      "Dedicated server package (codoMP_319.exe, configs, scripts, userraw/scripts/) for Windows or Linux under Wine. Requires your own clean retail game install.",
     requiresTurnstile: true,
   },
 };

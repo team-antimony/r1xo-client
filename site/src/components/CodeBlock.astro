@@ -1,15 +1,61 @@
 ---
+import { Code } from "astro:components";
+import type { BuiltinLanguage } from "shiki";
+
 interface Props {
   label: string;
   content: string;
+  lang?: BuiltinLanguage | "plaintext";
 }
 
-const { label, content } = Astro.props;
+function inferLang(label: string, content: string): BuiltinLanguage | "plaintext" {
+  const lower = label.toLowerCase();
+  if (lower.includes(".gsc") || content.includes("#if R1_GSC") || content.includes("replaceFunc(")) {
+    return "c";
+  }
+  if (lower.includes("r1xo.ini") || (lower.includes(".ini") && !lower.includes("server.cfg") && !lower.includes("manifest"))) {
+    return "ini";
+  }
+  if (lower.includes("powershell") || lower.includes("msys2") || lower.includes("windows")) {
+    return "powershell";
+  }
+  if (lower.includes("json")) {
+    return "json";
+  }
+  if (
+    lower.includes("linux") ||
+    lower.includes("bash") ||
+    lower.includes("python") ||
+    lower.includes("manifest") ||
+    lower.includes("server.cfg") ||
+    lower.includes("r1xo-master") ||
+    lower.includes("cli") ||
+    lower.includes("command") ||
+    lower.includes("console") ||
+    lower.includes("rcon")
+  ) {
+    return "bash";
+  }
+  return "plaintext";
+}
+
+const { label, content, lang } = Astro.props;
+const resolvedLang = lang ?? inferLang(label, content);
 ---
 
 <div class="code-block">
   <div class="code-head">
     <span>{label}</span>
+    {resolvedLang !== "plaintext" && (
+      <span class="code-lang">{resolvedLang === "c" && label.toLowerCase().includes(".gsc") ? "GSC" : resolvedLang}</span>
+    )}
   </div>
-  <pre role="region" tabindex="0" aria-label={`${label} code snippet`}><code>{content}</code></pre>
+  <Code
+    code={content}
+    lang={resolvedLang}
+    theme="github-dark-default"
+    role="region"
+    tabindex={0}
+    aria-label={`${label} code snippet`}
+  />
 </div>

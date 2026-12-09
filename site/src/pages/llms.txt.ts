@@ -16,18 +16,19 @@ export const GET: APIRoute = () => {
     RELEASES.client,
     RELEASES.server,
   ];
+  const clientModules = DOC_MODULES.filter((m) => m.category === "client");
+  const serverModules = DOC_MODULES.filter((m) => m.category === "server");
 
   const lines: string[] = [
     `# ${SITE_CONFIG.brand}`,
     "",
-    `> Community multiplayer client and dedicated server for ${SITE_CONFIG.gameTitle} (${SITE_CONFIG.gameTitleZh}) ${SITE_CONFIG.supportedBuild.label} (retail, build ${SITE_CONFIG.supportedBuild.build}). No copyrighted game files are distributed; players and hosts must supply their own clean ${SITE_CONFIG.supportedBuild.label} installation.`,
+    `> Community multiplayer client and dedicated server for ${SITE_CONFIG.gameTitle} (${SITE_CONFIG.gameTitleZh}), targeting the final retail release (${SITE_CONFIG.supportedBuild.label}, build ${SITE_CONFIG.supportedBuild.build}). No copyrighted game files are distributed; players and hosts supply their own clean retail installation.`,
     "",
     "## Latest Published Release",
     "",
     `- Client & Server Version: \`${RELEASES.version}\` (tag \`${RELEASES.tag}\`, launcher commit \`${RELEASES.launcherVersion}\`, released \`${RELEASES.date}\`)`,
     `- Protocol compatibility: \`r1_compat = ${SITE_CONFIG.compat}\``,
-    `- Supported game build: \`${SITE_CONFIG.supportedBuild.label}\` (retail \`codoMP_client_shipRetail.exe\`, build \`${SITE_CONFIG.supportedBuild.build}\`)`,
-    `- Downloads: gated via Turnstile at ${base}/download`,
+    `- Downloads: ${base}/download`,
     "",
     `### Release Artifacts (${RELEASES.tag})`,
     "",
@@ -43,15 +44,22 @@ export const GET: APIRoute = () => {
     `- Master Server (UDP heartbeats & queries): \`${SITE_CONFIG.master.udpAddress}\``,
     `- Master Server HTTP API: \`${SITE_CONFIG.master.httpBase}/api/v1/servers\` (proxied same-origin at \`/api/servers\`)`,
     "",
-    "## Quick-Start Guides",
+    "## Documentation — Start Here",
     "",
+    `- [Documentation Overview](${base}/docs): Unified quick-start and reference index`,
     ...INSTALL_GUIDES.map((g) => `- [${g.title}](${base}${g.href}): ${g.summary}`),
     "",
-    "## Documentation",
+    "## Documentation — Client & Gameplay",
     "",
-    `- [Documentation Overview](${base}/docs): Quick-start links and full reference index`,
-    ...DOC_MODULES.map((m) => `- [${m.title}](${base}/docs/${m.id}): ${m.lead}`),
-    `- [FAQ](${base}/faq): Requirements, port forwarding, Linux/Proton, antivirus notes, and troubleshooting`,
+    ...clientModules.map((m) => `- [${m.title}](${base}/docs/${m.id}): ${m.lead}`),
+    "",
+    "## Documentation — Hosting & Modding",
+    "",
+    ...serverModules.map(
+      (m) =>
+        `- [${m.title}${m.experimental ? " (Experimental / WIP)" : ""}](${base}/docs/${m.id}): ${m.lead}`
+    ),
+    `- [FAQ](${base}/faq): Supported build, port forwarding, Linux/Proton, antivirus notes, and troubleshooting`,
     "",
     "## Source Repositories & Licenses",
     "",

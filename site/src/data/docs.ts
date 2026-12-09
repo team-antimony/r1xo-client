@@ -13,11 +13,21 @@ export interface DocCodeBlock {
   content: string;
 }
 
+export interface DocBanner {
+  tone: "info" | "caution";
+  label: string;
+  title: string;
+  bodyHtml: string;
+}
+
 export interface DocBlock {
   heading: string;
+  introHtml?: string;
   table?: DocTable;
   code?: DocCodeBlock;
   noteHtml?: string;
+  noteTone?: "info" | "tip" | "caution";
+  noteLabel?: string;
 }
 
 export interface DocContext {
@@ -30,11 +40,16 @@ export interface DocLink {
   href: string;
 }
 
+export type DocCategory = "client" | "server";
+
 export interface DocModule {
   id: string;
+  category: DocCategory;
   title: string;
   badge?: string;
+  experimental?: boolean;
   lead: string;
+  banner?: DocBanner;
   quick?: DocQuickItem[];
   guideLink?: DocLink;
   blocks: DocBlock[];
@@ -48,20 +63,21 @@ export interface RepoDoc {
 }
 
 export const REPO_DOCS: RepoDoc[] = [
-  { label: "CLIENT.md", repo: "client", path: "docs/CLIENT.md" },
-  { label: "ARCHITECTURE.md", repo: "client", path: "docs/ARCHITECTURE.md" },
-  { label: "COMPATIBILITY.md", repo: "client", path: "docs/COMPATIBILITY.md" },
-  { label: "STEAM.md", repo: "client", path: "docs/STEAM.md" },
-  { label: "Client CHANGELOG.md", repo: "client", path: "CHANGELOG.md" },
-  { label: "r1xo-server README.md", repo: "server", path: "README.md" },
-  { label: "CODOL_PORT.md", repo: "server", path: "docs/CODOL_PORT.md" },
-  { label: "README-gsc.md", repo: "server", path: "scripts/r1/README-gsc.md" },
-  { label: "Server CHANGELOG.md", repo: "server", path: "CHANGELOG.md" },
+  { label: "Client Reference", repo: "client", path: "docs/CLIENT.md" },
+  { label: "Architecture", repo: "client", path: "docs/ARCHITECTURE.md" },
+  { label: "Protocol Compat", repo: "client", path: "docs/COMPATIBILITY.md" },
+  { label: "Steam Adapter", repo: "client", path: "docs/STEAM.md" },
+  { label: "Client Changelog", repo: "client", path: "CHANGELOG.md" },
+  { label: "Server README", repo: "server", path: "README.md" },
+  { label: "Server Port Status", repo: "server", path: "docs/CODOL_PORT.md" },
+  { label: "GSC Reference", repo: "server", path: "scripts/r1/README-gsc.md" },
+  { label: "Server Changelog", repo: "server", path: "CHANGELOG.md" },
 ];
 
 export const DOC_MODULES: DocModule[] = [
   {
     id: "launcher",
+    category: "client",
     title: "Launcher, Config & Profiles",
     badge: "r1xo.exe",
     lead:
@@ -116,7 +132,7 @@ export const DOC_MODULES: DocModule[] = [
             ],
             [
               "<code>--game-dir &lt;path&gt;</code><br><code>R1XO_GAME_DIR</code>",
-              "Override your retail <code>3.19.26.22</code> game directory.",
+              "Override your Call of Duty: Online game directory.",
             ],
             [
               "<code>--staging-dir &lt;path&gt;</code><br><code>R1XO_STAGING_DIR</code>",
@@ -164,7 +180,7 @@ export const DOC_MODULES: DocModule[] = [
             ],
             [
               "<code>game_dir</code>",
-              "Path to your clean retail <code>3.19.26.22</code> folder.",
+              "Path to your clean Call of Duty: Online game folder.",
             ],
             [
               "<code>game_server</code> / <code>game_zm_server</code>",
@@ -206,6 +222,7 @@ export const DOC_MODULES: DocModule[] = [
   },
   {
     id: "console",
+    category: "client",
     title: "Console, Commands & UI",
     badge: "In-Game Overlay",
     lead:
@@ -311,10 +328,11 @@ export const DOC_MODULES: DocModule[] = [
   },
   {
     id: "servers",
+    category: "server",
     title: "Dedicated Servers & Admin",
     badge: "r1xo-server",
     lead:
-      "Launch, configure, port-forward, monitor, and administer dedicated 3.19.26.22 servers on Windows or Linux (headless under Wine), including RCON and IW4M-Admin.",
+      "Launch, configure, port-forward, monitor, and administer dedicated servers on Windows or Linux (headless under Wine), including RCON and IW4M-Admin.",
     guideLink: {
       label: "Read the Server Host Quick-Start Guide",
       href: "/install/server",
@@ -333,7 +351,7 @@ export const DOC_MODULES: DocModule[] = [
           rows: [
             [
               "<code>codoMP_319.exe +exec server.cfg</code>",
-              "Direct launch with zero wrapper flags when <code>data\\local.json</code>, <code>R1_GAME_DIR</code>, or a nearby <code>r1xo.ini</code> points to your 3.19 install. Uses <code>data\\base\\main\\server.cfg</code>.",
+              "Direct launch with zero wrapper flags when <code>data\\local.json</code>, <code>R1_GAME_DIR</code>, or a nearby <code>r1xo.ini</code> points to your game install. Uses <code>data\\base\\main\\server.cfg</code>.",
             ],
             [
               "<code>host.cmd</code> / <code>start-server.ps1</code>",
@@ -411,158 +429,234 @@ set g_disabledefcmdprefix 1    // forward !commands in chat to IW4M-Admin`,
       },
     ],
     context: {
-      title: "Under the hood: zero-config 3.19 loading, IIPS caching, and client join checks",
-      bodyHtml: `<p><strong>In-Place IIPS Decoding:</strong> <code>codoMP_319.exe</code> reads start-up zones, map zones, and streamed models directly from your <code>3.19.26.22</code> <code>IIPS\\IIPSDownload\\</code> archives, caching extracted map zones under <code>server\\data\\cache\\zones\\</code> on demand. If <code>-GameDir</code> is omitted, the server resolves <code>R1_GAME_DIR</code> &rarr; <code>data/local.json</code> &rarr; nearby <code>r1xo.ini</code> automatically.</p>
+      title: "Under the hood: zero-config game loading, IIPS caching, and client join checks",
+      bodyHtml: `<p><strong>In-Place IIPS Decoding:</strong> <code>codoMP_319.exe</code> reads start-up zones, map zones, and streamed models directly from your game's <code>IIPS\\IIPSDownload\\</code> archives, caching extracted map zones under <code>server\\data\\cache\\zones\\</code> on demand. If <code>-GameDir</code> is omitted, the server resolves <code>R1_GAME_DIR</code> &rarr; <code>data/local.json</code> &rarr; nearby <code>r1xo.ini</code> automatically.</p>
       <p><strong>Browser Preflight &amp; Match Handoff:</strong> Before joining, the client checks <code>gamename</code> (<code>CoDOL319</code>), <code>r1_compat</code>, and composed weapon indexing (<code>r1_wfirst</code> / <code>r1_ncs</code>) via <code>getinfo</code> so incompatible servers are greyed out instead of failing mid-load. The local backend then requests a match key via <code>getmatchkey</code> and hands off over <code>bdDTLS</code>.</p>`,
     },
   },
   {
     id: "master-server",
+    category: "server",
     title: "Master Server & Protocol",
     badge: "Network + ACLs",
     lead:
-      "How the master server handles heartbeats, reachability probes, and HTTP/UDP browser queries — plus how to host a standalone public master.",
+      "How the master server handles UDP heartbeats, reachability probes, access/publish policies, and HTTP/UDP browser queries — plus how to run your own standalone master.",
     quick: [
       { key: "UDP 20810", label: "Master heartbeat & query port" },
       { key: "--require-reachable", label: "Hide NAT-blocked servers" },
-      { key: "GET /api/v1/servers", label: "Read-only HTTP JSON API" },
+      { key: "127.0.0.1:20811", label: "Local HTTP JSON API" },
       { key: "r1_compat 1", label: "Client/server wire contract" },
     ],
     blocks: [
       {
         heading: "Public Master Endpoints & Reachability",
+        introHtml:
+          "Dedicated servers register over UDP using <code>sv_master1</code>, while clients query the server list from the <kbd>F6</kbd> overlay or <code>net_master</code>. The master stays stateless on disk and tracks active servers purely from live heartbeats and reachability probes.",
         table: {
           headers: ["Surface", "Details"],
           rows: [
             [
               "Default Master (UDP)",
-              "<code>master.imaginary.network:20810</code> — dedicated servers send heartbeats via <code>sv_master1</code>; clients query via <kbd>F6</kbd> or <code>net_master</code>.",
+              "<code>master.imaginary.network:20810</code> — receives server <code>heartbeat</code> / <code>infoResponse</code> packets and answers client <code>getservers</code> / <code>getreach</code> queries.",
             ],
             [
               "HTTP JSON API",
-              "<code>https://master.imaginary.network/api/v1/servers</code> and <code>/health</code> (also proxied on the <a href=\"/servers\">Servers page</a>).",
+              "<code>https://master.imaginary.network/api/v1/servers</code> and <code>/health</code> (also proxied on the <a href=\"/servers\">Servers page</a>). Locally bound to <code>127.0.0.1:20811</code> behind Caddy or nginx.",
             ],
             [
               "Reachability Probing",
-              "When <code>--require-reachable</code> is enabled, the master probes each heartbeating server from a second UDP socket. NAT-blocked servers or hosts bound to <code>127.0.0.1</code> stay hidden from <code>getservers</code> and <code>/api/v1/servers</code> (hosts can query <code>getreach &lt;port&gt;</code> to verify).",
+              "With <code>--require-reachable</code> enabled, the master probes each heartbeating server from a second UDP socket (ephemeral by default, or fixed via <code>--probe-port</code>). Servers behind closed NAT or bound to <code>127.0.0.1</code> stay hidden from <code>getservers</code> and <code>/api/v1/servers</code>. Hosts can query <code>getreach &lt;port&gt;</code> to test reachability.",
+            ],
+            [
+              "Protocol &amp; Game Filtering",
+              "Use <code>--allow-gamename CoDOL319</code> and <code>--require-compat</code> to restrict listings to compatible r1xo servers and reject stale or foreign heartbeats.",
             ],
             [
               "Client Loopback Ports",
-              "The client's local Demonware backend uses <code>127.0.0.1</code> only: Auth TLS <code>8443</code>, Lobby TCP <code>3075</code>, Discovery UDP <code>3074</code>, STUN/Content <code>8000</code>, Control TCP <code>20812</code>. Never forward these on your router.",
+              "The client's local backend binds <code>127.0.0.1</code> only: Auth TLS <code>8443</code>, Lobby TCP <code>3075</code>, Discovery UDP <code>3074</code>, STUN/Content <code>8000</code>, Control TCP <code>20812</code>. Never forward these on your router.",
             ],
           ],
         },
       },
       {
         heading: "Hosting a Standalone Master Server",
+        introHtml:
+          "<code>backend/local_auth/master.py</code> is a single-file Python 3 server using only the standard library (no pip dependencies). Deployment templates — including the systemd unit, Caddyfile, ACL examples, and <code>smoke_test.py</code> — live under <code>backend/deploy/master/</code> in <code>r1xo-client</code>.",
         code: {
-          label: "Python 3 (stdlib only — no extra packages)",
+          label: "Python 3 standalone master (matches r1xo-master.service)",
           content: `python3 -m local_auth.master \\
   --bind 0.0.0.0 --port 20810 \\
-  --require-reachable --http-port 8080 \\
+  --require-reachable --require-compat --allow-gamename CoDOL319 \\
+  --http-bind 127.0.0.1 --http-port 20811 \\
+  --deny-file /etc/r1xo-master/deny.txt \\
   --access-mode blacklist --access-exclude-file /etc/r1xo-master/access-exclude.txt \\
-  --publish-mode blacklist --publish-exclude-file /etc/r1xo-master/publish-exclude.txt`,
+  --publish-mode blacklist --publish-exclude-file /etc/r1xo-master/publish-exclude.txt
+
+# Verify remotely from another host:
+python3 smoke_test.py --master master.yourdomain.tld:20810 --http-url https://master.yourdomain.tld`,
         },
         noteHtml:
-          "Allow inbound <code>UDP 20810</code> (and optional <code>--probe-port</code> if your stateful firewall requires a fixed probe socket) plus TCP <code>80/443</code> behind Caddy/nginx for the HTTP JSON API. Deployment files (systemd unit, Caddyfile, ACL templates, and <code>smoke_test.py</code>) live under <code>backend/deploy/master/</code> in <code>r1xo-client</code>.",
+          "Allow inbound <code>UDP 20810</code> (plus <code>--probe-port</code> if your stateful firewall requires a fixed outbound/return probe port) and TCP <code>80/443</code> when reverse-proxying <code>127.0.0.1:20811</code> through Caddy or nginx.",
+        noteTone: "tip",
+        noteLabel: "Firewall & Smoke Test",
       },
       {
-        heading: "Access & Publish Allow/Exclude Lists",
+        heading: "Access, Publish & Deny Policies",
+        introHtml:
+          "Two independent ACL policies run on top of the global <code>--deny-file</code> hard block. Every list accepts one IPv4 address, CIDR block (<code>203.0.113.0/24</code>), or <code>IP:port</code> per line.",
         table: {
           headers: ["Control", "How it works"],
           rows: [
             [
-              "Access policy (<code>--access-mode</code>)",
-              "Controls which client IPs/CIDRs can query <code>getservers</code> and <code>getreach</code> (<code>whitelist</code> or <code>blacklist</code>, using <code>access-include.txt</code> / <code>access-exclude.txt</code>).",
+              "<strong>Access policy</strong><br><code>--access-mode</code>",
+              "Gates client queries (<code>getservers</code>, <code>getreach</code>). In <code>blacklist</code> mode (default) all clients can browse except excluded IPs; <code>whitelist</code> fails closed to included IPs.",
             ],
             [
-              "Publish policy (<code>--publish-mode</code>)",
-              "Controls which game server IPs, CIDRs, or <code>IP:port</code> targets can register heartbeats and appear in listings.",
+              "<strong>Publish policy</strong><br><code>--publish-mode</code>",
+              "Gates server registration (<code>heartbeat</code>, <code>infoResponse</code>, reachability probes) and visibility. The shipped <code>r1xo-master.service</code> defaults to <code>--publish-mode whitelist</code> for controlled testing — switch to <code>blacklist</code> to open public hosting.",
             ],
             [
-              "Live reload",
-              "Edit any list file or send <code>systemctl reload r1xo-master</code> — file mtimes reload within 5 seconds and disallowed servers are evicted immediately.",
+              "<strong>Global deny file</strong><br><code>--deny-file</code>",
+              "Hard-blocks matching IPs/CIDRs across both queries and server publishing regardless of allowlists.",
+            ],
+            [
+              "<strong>Zero-downtime reload</strong>",
+              "Edit any list under <code>/etc/r1xo-master/</code> or run <code>systemctl reload r1xo-master</code>. File mtimes reload within 5 seconds and newly disallowed servers are evicted immediately.",
             ],
           ],
         },
+        noteHtml:
+          "Players can point their client at a custom master without rebuilding by setting <code>master=host:20810</code> under <code>[r1xo]</code> in <code>r1xo.ini</code> (or Settings &rarr; Network). Dedicated servers override via <code>+set sv_master1 host:20810</code> or <code>-Master host:20810</code>.",
+        noteTone: "info",
+        noteLabel: "Custom Master Override",
       },
     ],
     context: {
       title: "Under the hood: r1_compat protocol contract",
-      bodyHtml: `<p>Client and server declare <code>r1_compat</code> (currently <code>1</code>; inspect with <code>cx_compat</code> in-game). Any wire-breaking change bumps <code>r1_compat</code> across both repositories so mismatched builds are flagged clearly in the server browser. Full field-level details live in <code>docs/COMPATIBILITY.md</code>.</p>`,
+      bodyHtml: `<p>Client and server declare <code>r1_compat</code> (currently <code>1</code>; inspect with <code>cx_compat</code> in-game). Any wire-breaking change bumps <code>r1_compat</code> across both repositories so mismatched builds are flagged clearly in the server browser. Full field-level details live in <a href="https://github.com/team-antimony/r1xo-client/blob/main/docs/COMPATIBILITY.md" target="_blank" rel="noopener"><code>docs/COMPATIBILITY.md</code></a>.</p>`,
     },
   },
   {
     id: "mods-fastdl",
+    category: "server",
     title: "Mods, Usermaps & FastDL",
-    badge: "Mods + HTTP Sync",
+    badge: "Experimental",
+    experimental: true,
     lead:
-      "Auto-loaded server userraw scripts, layered GSC & asset mods, unsigned custom maps, and automatic SHA-256 verified HTTP FastDL sync on join.",
+      "Server-side script mods, client asset overrides, unsigned custom maps, and pre-join HTTP FastDL syncing.",
+    banner: {
+      tone: "caution",
+      label: "Caution — Work in Progress",
+      title: "Experimental Modding & FastDL Pipeline",
+      bodyHtml:
+        "Client asset mods, unsigned usermaps, and HTTP FastDL are <strong>experimental and under active development</strong>. File formats, manifest schemas, and asset-pool limits may change between releases. Always test mods and custom maps on an isolated local server before hosting publicly.",
+    },
     quick: [
-      { key: "server/userraw/scripts/", label: "Auto-loaded server scripts" },
-      { key: "cx_mod <name>", label: "Load / stack server mods" },
-      { key: "cx_usermaps", label: "List / rescan custom maps" },
-      { key: "r1_allowDownload 1", label: "Automatic FastDL sync" },
+      { key: "server/userraw/scripts/", label: "Stable server GSC mods" },
+      { key: "cx_mod <name>", label: "Layered mod stacks (WIP)" },
+      { key: "cx_usermaps", label: "Unsigned usermaps (WIP)" },
+      { key: "r1_allowDownload 1", label: "HTTP FastDL sync (WIP)" },
     ],
     blocks: [
       {
-        heading: "Client & Server Mod Commands",
+        heading: "Current Support Status",
+        introHtml:
+          "Different parts of the modding pipeline are at different stages of maturity. Server-only GSC scripts work reliably today with zero client setup; client asset overrides, unsigned usermaps, and HTTP FastDL are still experimental.",
         table: {
-          headers: ["Command / Path", "Usage"],
+          headers: ["Layer", "Status", "How it works today"],
           rows: [
             [
-              "<code>server/userraw/scripts/</code>",
-              "Server-side custom scripts placed here load automatically via <code>codol_scriptMods</code> and are preserved across launcher updates.",
+              "<strong>Server GSC scripts</strong><br><code>server/userraw/scripts/</code>",
+              "<strong>Stable</strong>",
+              "Auto-loaded via <code>codol_scriptMods</code> and preserved across launcher updates. Runs purely on the server — players need zero downloads.",
             ],
             [
-              "<code>cx_mod &lt;name&gt;</code>",
-              "Load a mod from <code>mods\\&lt;name&gt;</code> over RCON (checks server visibility before restarting). Any <code>mod.ff</code> in the mod folder loads on the client as well.",
+              "<strong>Layered mods</strong><br><code>cx_mod</code> &amp; <code>mod.ini</code>",
+              "<strong>Experimental</strong>",
+              "Stacks multiple folders from <code>mods\\&lt;name&gt;</code> over RCON, resolves <code>requires=</code> / <code>init=</code> / <code>uses=</code> dialect checks, and restarts the map.",
             ],
             [
-              "<code>cx_mod add|remove &lt;name&gt;</code>",
-              "Stack multiple mods on top of one another (<code>cx_mod off</code> clears all).",
+              "<strong>Client asset overrides</strong><br><code>cx_clientmod</code> / <code>r1_clientMod</code>",
+              "<strong>Experimental</strong>",
+              "Hooks the client's IIPS file reader so loose <code>.iwi</code>, <code>.cfg</code>, <code>.wav</code>, <code>.mp3</code>, and streamed <code>models/</code> load from disk while retail archives stay untouched. Directory enumeration is not hooked, so assets must be opened by exact path.",
             ],
             [
-              "<code>cx_clientmod [name|off]</code>",
-              "Load or unload a client-side asset override mod (runs <code>client_off.cfg</code> on unload).",
+              "<strong>Unsigned usermaps</strong><br><code>usermaps\\&lt;map&gt;\\*.ff</code>",
+              "<strong>Experimental</strong>",
+              "Indexed by zone name with unsigned fastfiles (<code>IWffu100</code>) enabled by default (<code>mod_unsigned_zones=0</code> restores signature enforcement). Subject to engine asset-pool limits.",
             ],
             [
-              "<code>cx_usermaps [rescan]</code>",
-              "List or re-index ported custom maps in <code>&lt;game_dir&gt;\\usermaps\\&lt;map&gt;\\*.ff</code> without restarting.",
-            ],
-            [
-              "<code>cx_fastdl [status|cancel|test]</code>",
-              "Inspect or cancel an active FastDL sync (<code>r1_allowDownload 0|1</code>); <code>test &lt;url&gt; &lt;mod|usermap&gt; &lt;name&gt;</code> verifies a package URL manually.",
+              "<strong>HTTP FastDL</strong><br><code>sv_wwwDownload</code> / <code>sv_wwwBaseURL</code>",
+              "<strong>Experimental</strong>",
+              "Pre-join WinHTTP downloader that checks <code>getinfo</code> for <code>r1_fastdl</code>, <code>r1_clientMod</code>, and <code>r1_usermap</code>, validates <code>manifest.json</code> SHA-256 digests and <code>IWff</code> headers, and stages files atomically.",
             ],
           ],
         },
       },
       {
-        heading: "Layered Mod Manifest (mod.ini) & FastDL Hosting",
+        heading: "Mod, Usermap & FastDL Commands",
+        table: {
+          headers: ["Command", "Usage"],
+          rows: [
+            [
+              "<code>cx_mod [name|add|remove|off]</code>",
+              "List active server mods, load a mod (and its <code>requires=</code> chain) over RCON, stack/remove mods, or revert to stock server scripts. Verifies the server can see the folder before restarting.",
+            ],
+            [
+              "<code>cx_clientmod [name|off]</code>",
+              "Activate or unload a client-side asset mod folder (triggers <code>FS_Restart</code> + <code>vid_restart</code> in lobby and runs <code>client_off.cfg</code> on unload).",
+            ],
+            [
+              "<code>cx_usermaps [rescan]</code>",
+              "List or re-index custom maps in <code>&lt;game_dir&gt;\\usermaps\\&lt;map&gt;\\*.ff</code> (or <code>mod_usermaps_dir</code> in <code>r1xo.ini</code>) without restarting the game.",
+            ],
+            [
+              "<code>cx_fastdl [status|cancel|test]</code>",
+              "Check or abort an active download (toggle globally with <code>r1_allowDownload 0|1</code>). Use <code>cx_fastdl test &lt;url&gt; &lt;mod|usermap&gt; &lt;name&gt;</code> to verify a FastDL manifest without joining.",
+            ],
+          ],
+        },
+      },
+      {
+        heading: "Packaging a Mod & Generating a FastDL Manifest",
+        introHtml:
+          "FastDL serves plain static files over HTTP/HTTPS alongside a generated <code>manifest.json</code>. Generate manifests with <code>tools/make-fastdl-manifest.py</code> from <code>r1xo-server</code> so only allowed extensions (<code>.ff</code>, <code>.iwi</code>, <code>.cfg</code>, <code>.wav</code>, <code>.mp3</code>, <code>.txt</code>, and extensionless <code>models/&lt;name&gt;</code>) and exact SHA-256 hashes are included.",
         code: {
-          label: "mods/<name>/mod.ini & FastDL server.cfg",
-          content: `# mods/<name>/mod.ini
+          label: "Manifest generation, mod.ini & server.cfg",
+          content: `# 1. Generate FastDL manifest.json for a mod or usermap
+python tools/make-fastdl-manifest.py mods/my_mod
+python tools/make-fastdl-manifest.py usermaps/mp_custom
+
+# 2. Optional mods/<name>/mod.ini (server script layering)
 [mod]
 init=maps/mp/gametypes/_my_mod
 requires=r1dbg
 uses=ternary replacefunc
 
-# server.cfg — advertise HTTP(S) FastDL
+# 3. Upload to static web host under:
+#    https://cdn.example.com/r1xo-fastdl/mods/my_mod/manifest.json
+#    https://cdn.example.com/r1xo-fastdl/usermaps/mp_custom/manifest.json
+
+# 4. Enable in server.cfg
 set sv_wwwDownload 1
-set sv_wwwBaseURL "https://cdn.example.com/r1xo-fastdl"`,
+set sv_wwwBaseURL "https://cdn.example.com/r1xo-fastdl"
+set r1_clientMod "my_mod"`,
         },
         noteHtml:
-          "Optional <code>mods\\&lt;name&gt;\\mod.cfg</code> sends server commands before restart; <code>client_off.cfg</code> resets client dvars when the mod unloads. FastDL packages serve a <code>manifest.json</code> listing relative paths and SHA-256 digests under <code>&lt;sv_wwwBaseURL&gt;/mods/&lt;name&gt;/</code> or <code>/usermaps/&lt;map&gt;/</code>.",
+          "<strong>Known constraints:</strong> FastDL enforces a <strong>512 MB per-file</strong> and <strong>2 GB per-package</strong> cap, rejects path traversal and unlisted extensions, and requires <code>IWff0100</code> / <code>IWffu100</code> magic on <code>.ff</code> files. Optional <code>mod.cfg</code> runs server commands before restart, and <code>client_off.cfg</code> resets client dvars when a mod unloads.",
+        noteTone: "caution",
+        noteLabel: "Caution & Limits",
       },
     ],
     context: {
-      title: "Under the hood: unsigned usermaps and FastDL security limits",
-      bodyHtml: `<p><strong>Unsigned Usermaps:</strong> Place custom maps in <code>&lt;game_dir&gt;\\usermaps\\&lt;folder&gt;\\*.ff</code> (or set <code>mod_usermaps_dir</code> in <code>r1xo.ini</code>). r1xo indexes them by zone name regardless of the active client mod and allows unsigned fastfiles (<code>IWffu100</code>) by default (<code>mod_unsigned_zones=0</code> restores signature enforcement).</p>
-      <p><strong>FastDL Verification:</strong> Before entering a match with custom content, the client checks every file against path-traversal rules, enforces 512 MB per-file and 2 GB per-package limits, verifies SHA-256 hashes from <code>manifest.json</code>, and validates fastfile headers before atomic staging.</p>`,
+      title: "Under the hood: cx_zone testing and failure modes",
+      bodyHtml: `<p><strong>Script compile errors:</strong> A GSC syntax or compile error halts <code>SV_LoadLevel</code> on the server and requires a process restart. Always test mod scripts on a spare port before touching a live server.</p>
+      <p><strong>Frontend zone inspection:</strong> <code>cx_zone load &lt;name&gt;</code>, <code>cx_zone loaded &lt;name&gt;</code>, and <code>cx_zone asset &lt;type&gt; &lt;name&gt;</code> queue custom fastfiles for inspection in the frontend menu only; those zones are automatically freed when a match starts.</p>`,
     },
   },
   {
     id: "gsc-scripting",
+    category: "server",
     title: "GSC Scripting & Server Extensions",
     badge: "r1xo-server VM",
     lead:
@@ -645,6 +739,8 @@ flag_set_hook( flagname )
         },
         noteHtml:
           "<strong>Safe testing rule:</strong> A script compile error halts server level load. Always compile-test new GSC changes on a spare server port (e.g. <code>host.cmd -Port 28969</code>) before deploying to a live public server.",
+        noteTone: "caution",
+        noteLabel: "Caution",
       },
     ],
     context: {
@@ -654,6 +750,7 @@ flag_set_hook( flagname )
   },
   {
     id: "mechanics",
+    category: "client",
     title: "Movement & Legacy Mechanics",
     badge: "Server-Authoritative",
     lead:
@@ -700,7 +797,7 @@ flag_set_hook( flagname )
       {
         heading: "Legacy Weapon Switches",
         table: {
-          headers: ["Dvar", "Effect (0 = retail 3.19 default)"],
+          headers: ["Dvar", "Effect (0 = retail default)"],
           rows: [
             [
               "<code>bg_legacyTimings</code>",
@@ -724,72 +821,116 @@ flag_set_hook( flagname )
     ],
     context: {
       title: "Under the hood: prediction parity and quick-drop rules",
-      bodyHtml: `<p>The server is authoritative over player movement and weapon state while the client predicts locally. Because servers publish these switches as match variables and reset them to retail 3.19 defaults (<code>0</code>) when you disconnect, vanilla servers stay vanilla and trickshot/custom servers stay rubberband-free.</p>
+      bodyHtml: `<p>The server is authoritative over player movement and weapon state while the client predicts locally. Because servers publish these switches as match variables and reset them to retail defaults (<code>0</code>) when you disconnect, vanilla servers stay vanilla and trickshot/custom servers stay rubberband-free.</p>
       <p>With <code>bg_legacyTimings</code> or <code>bg_legacyAnims</code> active, quick-drop classification follows legacy class rules (for example, TMP, G18, and PP2000 count as SMGs rather than pistols).</p>`,
     },
   },
   {
     id: "social",
+    category: "client",
     title: "Discord & Steam Integration",
     badge: "Presence + Friends",
     lead:
-      "Built-in Discord Rich Presence over local IPC (no SDK required) and an optional Steamworks backend adapter for Steam friends, presence, and lobby joins.",
+      "Optional social adapters that stay completely out of your way when disabled: native Discord Rich Presence over local IPC pipes (zero third-party SDK) and a 64-bit Steamworks backend adapter for Steam identity, rich presence, friends list, and lobby invites.",
     quick: [
-      { key: "discord=1", label: "Enable in Settings or INI" },
+      { key: "discord=1", label: "Opt-in Discord presence" },
       { key: "discord_invite=1", label: "Party & Join buttons" },
-      { key: "steam=auto", label: "Optional Steamworks adapter" },
+      { key: "steam=auto", label: "64-bit Steamworks adapter" },
       { key: "steam_tcls=1", label: "In-game Friends panel" },
     ],
     blocks: [
       {
         heading: "Discord Rich Presence",
+        introHtml:
+          "<code>r1xo.dll</code> speaks Discord's local IPC protocol directly over <code>\\\\.\\pipe\\discord-ipc-0..9</code> with no Discord SDK shipped or loaded. It stays off by default (<code>discord=0</code>), polls every 5 seconds, sends updates only when your map, mode, or party count changes, and reconnects automatically if Discord restarts.",
         table: {
           headers: ["Feature", "Behavior &amp; settings"],
           rows: [
             [
               "Enabling Discord Presence",
-              "Turn on <strong>Discord Rich Presence</strong> under <strong>Settings &rarr; Integrations</strong> in the launcher, set <code>discord=1</code> in <code>r1xo.ini</code>, or run <code>cx_discord 1</code> in-game.",
+              "Turn on <strong>Discord Rich Presence</strong> under <strong>Settings &rarr; Integrations</strong> in the launcher, set <code>discord=1</code> in <code>r1xo.ini</code>, or toggle live in-game with <code>cx_discord 1</code> (<code>cx_discord</code> alone prints the connection state).",
             ],
             [
-              "Map Names &amp; Player Counts",
-              "Connects directly over Discord's local IPC pipe with no SDK shipped. Displays the active mode, localized map title from <code>mp/coMapList.csv</code>, and live 3.19 match player counts.",
+              "Map Names, Modes &amp; Counts",
+              "Shows <em>In the menus</em> while idle, or <em>&lt;mode&gt; on &lt;map&gt;</em> using localized map titles from <code>mp/coMapList.csv</code>, elapsed match time, and live player counts.",
             ],
             [
-              "Invites &amp; Direct Joins",
-              "Publishes <code>party</code> size and a <code>r1xo:&lt;host&gt;:&lt;port&gt;</code> join secret while connected. Accepted Discord join invites route through the standard validated join path; set <code>discord_invite=0</code> (or uncheck <strong>Party / Join invites</strong>) to disable.",
+              "Party &amp; Join Invites",
+              "Publishes party size and a <code>r1xo:&lt;host&gt;:&lt;port&gt;</code> join secret while connected to a server. Accepted Discord join invites are strictly parsed before entering the normal join queue; set <code>discord_invite=0</code> (or uncheck <strong>Party / Join invites</strong>) to hide join buttons.",
             ],
           ],
         },
       },
       {
-        heading: "Optional Steamworks Adapter",
+        heading: "Optional Steamworks Adapter (No Bridge Required)",
+        introHtml:
+          "Steam integration runs on a single dedicated worker thread inside r1xo's <strong>64-bit Python local backend</strong> — neither <code>r1xo.dll</code> nor the 32-bit game process ever loads a Valve DLL. Because the backend calls the official Steamworks C flat API directly via <code>steam_api64.dll</code>, any modern 64-bit <code>steam_api64.dll</code> built on <strong>Steamworks SDK 1.50 or newer</strong> (exporting <code>SteamAPI_ManualDispatch_*</code> and <code>SteamUser_v021+</code>) works directly with no 32-bit/64-bit bridge.",
         table: {
           headers: ["Setting / Behavior", "How it works"],
           rows: [
             [
-              "<code>steam=auto</code> / <code>steam_app_id</code>",
-              "Activates in the 64-bit Python local backend when you provide your own 64-bit <code>steam_api64.dll</code> (via <code>steam_sdk_dir</code>, <code>STEAM_SDK_DIR</code>, or staged <code>client\\steam_api64.dll</code>) and a configured App ID (e.g. <code>480</code> for dev testing). Neither <code>r1xo.dll</code> nor the game ever loads Valve DLLs.",
+              "Supplying <code>steam_api64.dll</code>",
+              "Searched in order: <code>steam_sdk_dir</code> in <code>r1xo.ini</code> &rarr; <code>$STEAM_SDK_DIR</code> &rarr; staged <code>client\\steam_api64.dll</code>. 32-bit <code>steam_api.dll</code> files are refused automatically.",
             ],
             [
-              "Identity &amp; Presence",
-              "Maps SteamID64 and persona read-only to your local profile, publishes change-only presence and a friends-only lobby, and clears presence cleanly on exit.",
+              "Compatible Game DLLs",
+              "Besides <strong>Team Fortress 2</strong> (64-bit) and <strong>WEBFISHING</strong>, many free-to-play and popular 64-bit Steam games ship a directly compatible <code>steam_api64.dll</code> (SDK 1.50+) — for example <strong>Counter-Strike 2</strong>, <strong>Dota 2</strong>, <strong>VRChat</strong>, <strong>Warframe</strong>, <strong>Lethal Company</strong>, or <strong>Stardew Valley</strong> (64-bit).",
             ],
             [
-              "Friends &amp; Lobby Joins",
-              "With <code>steam_tcls=1</code> (default), merges Steam friends into the in-game Friends panel and routes validated Steam lobby invites through the normal join pipeline.",
+              "App ID (<code>steam_app_id</code>)",
+              "No implicit App ID is assumed. Configure <code>steam_app_id</code> in <code>r1xo.ini</code> (or <code>--steam-app-id</code>); <code>480</code> (Spacewar) is accepted for development testing only when set explicitly.",
+            ],
+            [
+              "Identity, Friends &amp; Lobby Joins",
+              "Maps SteamID64 and persona read-only to your local profile, creates a friends-only lobby (up to 18 members), and — with <code>steam_tcls=1</code> (default) — unlocks the in-game Friends panel so Steam friends appear alongside local players and invites route through validated <code>connect &lt;host&gt;:&lt;port&gt;</code> lines.",
             ],
           ],
         },
+        noteHtml:
+          "Steam is strictly an optional adapter: with <code>steam=0</code>, no <code>steam_api64.dll</code>, no configured <code>steam_app_id</code>, or Steam closed, the client and backend run identically without it.",
+        noteTone: "info",
+        noteLabel: "Optional Adapter",
+      },
+      {
+        heading: "Limitations & Caveats",
+        introHtml:
+          "Both integrations deliberately avoid invasive hooks, third-party account logins, and proprietary transport layers. Keep these limits in mind:",
+        table: {
+          headers: ["Limitation", "Details"],
+          rows: [
+            [
+              "Discord desktop client required",
+              "Discord must be running locally on the desktop for IPC pipes (<code>discord-ipc-0..9</code>) to exist. Browser Discord cannot receive Rich Presence, and Linux/Proton users need a Wine-to-host Discord IPC bridge for presence inside Proton.",
+            ],
+            [
+              "No Steam cold-launch under App ID <code>480</code>",
+              "App ID <code>480</code> (Spacewar) is shared across every Steam account. Accepting a Steam invite cannot launch r1xo from cold (Steam would launch Spacewar instead) — friends must already have r1xo open. Lobby membership is never treated as trust; build, channel, owner, and <code>connect</code> syntax are all re-verified.",
+            ],
+            [
+              "No Steam P2P relay or Steam Overlay",
+              "<code>ISteamNetworkingMessages</code> (Steam P2P transport) and the in-game Steam Overlay are out of scope. Invites pass your server's normal UDP <code>host:port</code> address, so on-demand local hosts (<code>game_server=auto</code>) do not advertise a public <code>connect</code> key.",
+            ],
+            [
+              "Single-instance &amp; sandboxed Steam",
+              "Running a second Steam instance on one machine, Flatpak/Snap sandboxed Steam namespaces on Linux, and host migration are not handled by the Steam adapter.",
+            ],
+          ],
+        },
+        noteHtml:
+          "If a friend clicks Join in Discord or Steam and nothing happens, confirm both players are on the same r1xo build/channel and that the target server is reachable from the internet (not bound to <code>127.0.0.1</code>).",
+        noteTone: "tip",
+        noteLabel: "Troubleshooting Invites",
       },
     ],
     context: {
-      title: "Security & process isolation notes",
-      bodyHtml: `<p><strong>Discord IPC:</strong> Join secrets are strictly validated as <code>r1xo:&lt;host&gt;:&lt;port&gt;</code> before entering the join queue, and Discord must already be running when a friend clicks Join.</p>
-      <p><strong>Steam Boundary:</strong> Because the retail game is 32-bit and isolated from Valve libraries, Steamworks runs solely inside a dedicated worker thread in the 64-bit Python backend. Under development App ID <code>480</code> (Spacewar), friends must already have r1xo running before accepting an invite.</p>`,
+      title: "Under the hood: TCLS gate & invite validation rules",
+      bodyHtml: `<p><strong>In-game Friends panel:</strong> When Steam is active and <code>steam_tcls=1</code>, r1xo unlocks the client's Friends UI gate only after the local Demonware login completes — no TCLS service or Tencent shared memory is created. Set <code>steam_tcls=0</code> to keep the panel hidden.</p>
+      <p><strong>Strict invite validation:</strong> Discord join secrets must match <code>r1xo:&lt;host&gt;:&lt;port&gt;</code>, and Steam lobby joins verify matching <code>r1xo</code> build, <code>r1xo_channel</code>, lobby ownership, and a strict <code>connect &lt;host&gt;[:&lt;port&gt;] [password]</code> whitelist before touching the game.</p>`,
     },
   },
   {
     id: "input-hud",
+    category: "client",
     title: "Input, HUD & Troubleshooting",
     badge: "Controls + Logs",
     lead:

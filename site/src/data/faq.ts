@@ -9,19 +9,19 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: "builds",
     q: "Which game version do I need?",
     aHtml:
-      "<strong>3.19.26.22</strong> (retail, build <code>1649370</code>, <code>codoMP_client_shipRetail.exe</code>) is required. The game is also known as 使命召唤OL / 使命召唤Online. Unpacked executables and older QA or test builds are rejected by the launcher.",
+      "r1xo targets the final retail release of Call of Duty: Online before shutdown — <strong>3.19.26.22</strong> (build <code>1649370</code>, also known as 使命召唤OL / 使命召唤Online). Earlier work targeted <strong>3.3.3.3</strong>, a very similar DRM-free QA build, while r1xo focuses on the final retail release so unmodified retail copies work out of the box.",
   },
   {
     id: "game-files",
     q: "Does r1xo include game files?",
     aHtml:
-      "No. Neither the client nor the server repository distributes copyrighted game files. You must supply your own clean retail 3.19.26.22 installation.",
+      "No. Neither the client nor the server distributes game files — you supply your own clean retail Call of Duty: Online installation.",
   },
   {
     id: "quick-start",
     q: "How do I install and join a match?",
     aHtml:
-      'Download the <code>r1xo</code> launcher from the <a href="/download">Download page</a>, extract <code>r1xo.exe</code> into its own folder, install <strong>r1xo Client</strong> in the <strong>Releases</strong> tab, point <strong>Game Directory</strong> at your 3.19 folder, and press <strong>PLAY CLIENT</strong>. See the <a href="/install">Client Quick-Start Guide</a>.',
+      'Download the <code>r1xo</code> launcher from the <a href="/download">Download page</a>, extract <code>r1xo.exe</code> into its own folder, install <strong>r1xo Client</strong> in the <strong>Releases</strong> tab, point <strong>Game Directory</strong> at your game folder, and press <strong>PLAY CLIENT</strong>. See the <a href="/install">Client Quick-Start Guide</a>.',
   },
   {
     id: "hosting",
