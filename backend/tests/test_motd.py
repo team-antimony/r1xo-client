@@ -94,8 +94,10 @@ class WebNoticeTests(unittest.TestCase):
             self.assertIn(text_, page)
         self.assertIn('imagePath', web)
         # versions on the page come from the data, not from the template
-        self.assertIn('"title": "r1xo 0.1.0 — beta 1"', page)
-        self.assertIn('"Release", "r1xo 0.1.0 (beta 1)"', page)
+        from local_auth.motd import release_version
+        rel = release_version()
+        self.assertIn(f'"title": "r1xo {rel} — beta 1"', page)
+        self.assertIn(f'"Release", "r1xo {rel} (beta 1)"', page)
         self.assertIn('"channel": "Beta 1"', page)
         self.assertIn('"game": "3.19.26.22"', page)
         self.assertNotIn('{release}', page)
