@@ -3,14 +3,15 @@ interface Props {
   title: string;
   lead?: string;
   compact?: boolean;
+  narrow?: boolean;
 }
 
-const { title, lead, compact = false } = Astro.props;
+const { title, lead, compact = false, narrow = false } = Astro.props;
 ---
 
 <section class:list={["page-hero", { "page-hero--compact": compact }]}>
   <div class="page-hero-bg" aria-hidden="true"></div>
-  <div class="container page-hero-inner">
+  <div class:list={[narrow ? "container-narrow" : "container", "page-hero-inner"]}>
     <h1 class="page-title">{title}</h1>
     {lead && <p class="page-lead">{lead}</p>}
     <slot />
