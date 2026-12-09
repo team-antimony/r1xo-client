@@ -12,6 +12,7 @@ Design language:
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -20,14 +21,23 @@ from pathlib import Path
 OUT_DIR = Path(__file__).resolve().parent
 SVG_DIR = OUT_DIR / "svg"
 STEAM_DIR = OUT_DIR / "steamgrid"
+PALETTE_PATH = OUT_DIR / "palette.json"
 
-BG = "#222226"
-BG_DARK = "#19191d"
-WHITE = "#ffffff"
-BLUE = "#2f80ff"
-AMBER = "#f59e0b"
-RED = "#ef4444"
-FONT = "Arial Black"
+
+def _load_palette() -> dict:
+    if PALETTE_PATH.is_file():
+        return json.loads(PALETTE_PATH.read_text(encoding="utf-8"))
+    return {}
+
+
+_PAL = _load_palette()
+BG = _PAL.get("surfaces", {}).get("bg_panel_hi", {}).get("hex", "#222226")
+BG_DARK = _PAL.get("surfaces", {}).get("bg_panel", {}).get("hex", "#19191d")
+WHITE = _PAL.get("text", {}).get("strong", {}).get("hex", "#ffffff")
+BLUE = _PAL.get("accents", {}).get("client", {}).get("hex", "#2f80ff")
+AMBER = _PAL.get("accents", {}).get("server_release", {}).get("hex", "#f59e0b")
+RED = _PAL.get("accents", {}).get("server_debug", {}).get("hex", "#ef4444")
+FONT = _PAL.get("typography", {}).get("mark", "Arial Black")
 
 
 def find_magick() -> str:

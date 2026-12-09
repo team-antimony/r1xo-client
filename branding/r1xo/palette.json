@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "brand": {
+    "name": "r1xo",
+    "wordmark": "R1XO",
+    "subtitle": "Call of Duty Online",
+    "version": "1.0.0",
+    "identity": "IW4x-style matte charcoal surfaces, pure white geometric typography, and CoDOL electric blue accent."
+  },
+  "surfaces": {
+    "bg_void": {
+      "hex": "#0d0d11",
+      "rgb": [13, 13, 17],
+      "role": "Deepest backdrop, launcher top gradient, scroll track"
+    },
+    "bg_well": {
+      "hex": "#0f1014",
+      "rgb": [15, 16, 20],
+      "role": "Recessed input fields, code blocks, log wells"
+    },
+    "bg_base": {
+      "hex": "#111115",
+      "rgb": [17, 17, 21],
+      "role": "Primary page and window background, launcher bottom gradient"
+    },
+    "bg_surface": {
+      "hex": "#16161b",
+      "rgb": [22, 22, 27],
+      "role": "Subtle card and alternating row surface"
+    },
+    "bg_panel": {
+      "hex": "#19191d",
+      "rgb": [25, 25, 29],
+      "role": "Primary card/panel surface, SteamGrid secondary slash"
+    },
+    "bg_control": {
+      "hex": "#1d1e26",
+      "rgb": [29, 30, 38],
+      "role": "Secondary button and interactive control fill"
+    },
+    "bg_panel_hi": {
+      "hex": "#222226",
+      "rgb": [34, 34, 38],
+      "role": "Elevated panel, canonical icon/splash/banner canvas (IW4x charcoal)"
+    },
+    "bg_control_hot": {
+      "hex": "#292b36",
+      "rgb": [41, 43, 54],
+      "role": "Secondary button hover fill"
+    },
+    "bg_disabled": {
+      "hex": "#1b1b20",
+      "rgb": [27, 27, 32],
+      "role": "Disabled primary button fill"
+    },
+    "bg_select": {
+      "hex": "#232a3a",
+      "rgb": [35, 42, 58],
+      "role": "Selected row or active list item surface"
+    }
+  },
+  "borders": {
+    "subtle": {
+      "rgba": "rgba(255, 255, 255, 0.085)",
+      "solid_hex": "#343640",
+      "role": "Default hairline panel dividers and card borders"
+    },
+    "strong": {
+      "rgba": "rgba(255, 255, 255, 0.16)",
+      "solid_hex": "#686b7a",
+      "role": "Prominent container outlines and high-contrast UI borders (>= 3.0:1 on bg_void)"
+    },
+    "field": {
+      "solid_hex": "#727585",
+      "role": "Input and secondary control borders (>= 3.0:1 on bg_panel)"
+    },
+    "field_hot": {
+      "solid_hex": "#9da2b3",
+      "role": "Focused/hovered input border"
+    },
+    "blue": {
+      "rgba": "rgba(47, 128, 255, 0.5)",
+      "role": "Active/accented container border"
+    },
+    "blue_soft": {
+      "rgba": "rgba(47, 128, 255, 0.24)",
+      "role": "Subtle accent pill and badge border"
+    }
+  },
+  "accents": {
+    "client": {
+      "name": "Electric Blue",
+      "hex": "#2f80ff",
+      "rgb": [47, 128, 255],
+      "hi": "#5ea0ff",
+      "primary": "#1b6fe0",
+      "primary_hot": "#2470e8",
+      "dim": "#1556b8",
+      "glow": "rgba(47, 128, 255, 0.14)",
+      "glow_strong": "rgba(47, 128, 255, 0.28)",
+      "role": "r1xo client & launcher identity, icon '1', links, focus rings"
+    },
+    "server_release": {
+      "name": "Signal Amber",
+      "hex": "#f59e0b",
+      "rgb": [245, 158, 11],
+      "soft": "rgba(245, 158, 11, 0.14)",
+      "role": "Release dedicated server icon/frame, warning status"
+    },
+    "server_debug": {
+      "name": "Alert Red",
+      "hex": "#ef4444",
+      "rgb": [239, 68, 68],
+      "hi": "#f87171",
+      "soft": "rgba(239, 68, 68, 0.14)",
+      "role": "Debug server icon/frame, error and danger status"
+    },
+    "status_ok": {
+      "name": "Online Emerald",
+      "hex": "#34d399",
+      "rgb": [52, 211, 153],
+      "soft": "rgba(52, 211, 153, 0.14)",
+      "role": "Online, verified, healthy, and success status"
+    }
+  },
+  "text": {
+    "strong": {
+      "hex": "#ffffff",
+      "rgb": [255, 255, 255],
+      "role": "Headings, wordmark R/X/O, primary button label"
+    },
+    "body": {
+      "hex": "#c9d0da",
+      "rgb": [201, 208, 218],
+      "role": "Primary body copy and secondary labels"
+    },
+    "dim": {
+      "hex": "#8f98a6",
+      "rgb": [143, 152, 166],
+      "role": "Metadata, helper text, inactive tabs (6.02:1 on bg_panel)"
+    },
+    "muted": {
+      "hex": "#626b78",
+      "rgb": [98, 107, 120],
+      "role": "Disabled labels, placeholders, subtle captions (non-critical)"
+    }
+  },
+  "typography": {
+    "mark": "Arial Black",
+    "display": "\"Chakra Petch\", \"Bahnschrift\", \"Segoe UI\", Arial, sans-serif",
+    "sans": "\"Inter\", \"Segoe UI\", system-ui, -apple-system, sans-serif",
+    "mono": "\"JetBrains Mono\", \"Cascadia Code\", Consolas, \"Courier New\", monospace"
+  },
+  "radii": {
+    "xs": "2px",
+    "sm": "4px",
+    "md": "6px"
+  },
+  "spacing_px": {
+    "1": 4,
+    "2": 8,
+    "3": 12,
+    "4": 16,
+    "5": 20,
+    "6": 24
+  },
+  "motion": {
+    "ease_out": "cubic-bezier(0.22, 1, 0.36, 1)",
+    "fast_ms": 150,
+    "med_ms": 250
+  }
+}

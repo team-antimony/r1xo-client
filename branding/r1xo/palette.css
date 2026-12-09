@@ -1,0 +1,77 @@
+/* r1xo Official Color Palette & Design Tokens (v1.0.0)
+ * Canonical source: branding/r1xo/palette.json
+ * Identity: matte charcoal (#222226 / #19191d / #111115), pure white (#ffffff),
+ *           Client Electric Blue (#2f80ff), Release Server Amber (#f59e0b),
+ *           Debug Server Red (#ef4444), Online Emerald (#34d399). */
+
+:root {
+  /* Surfaces */
+  --r1xo-bg-void: #0d0d11;
+  --r1xo-bg-well: #0f1014;
+  --r1xo-bg-base: #111115;
+  --r1xo-bg-surface: #16161b;
+  --r1xo-bg-panel: #19191d;
+  --r1xo-bg-control: #1d1e26;
+  --r1xo-bg-panel-hi: #222226;
+  --r1xo-bg-control-hot: #292b36;
+  --r1xo-bg-disabled: #1b1b20;
+  --r1xo-bg-select: #232a3a;
+
+  /* Borders & Rules */
+  --r1xo-border: rgba(255, 255, 255, 0.085);
+  --r1xo-border-solid: #343640;
+  --r1xo-border-strong: rgba(255, 255, 255, 0.16);
+  --r1xo-border-strong-solid: #686b7a;
+  --r1xo-border-field: #727585;
+  --r1xo-border-field-hot: #9da2b3;
+  --r1xo-border-blue: rgba(47, 128, 255, 0.5);
+  --r1xo-border-blue-soft: rgba(47, 128, 255, 0.24);
+
+  /* Product & Brand Accents */
+  --r1xo-blue: #2f80ff;
+  --r1xo-blue-hi: #5ea0ff;
+  --r1xo-blue-primary: #1b6fe0;
+  --r1xo-blue-primary-hot: #2470e8;
+  --r1xo-blue-dim: #1556b8;
+  --r1xo-blue-glow: rgba(47, 128, 255, 0.14);
+  --r1xo-blue-glow-strong: rgba(47, 128, 255, 0.28);
+
+  --r1xo-amber: #f59e0b;
+  --r1xo-amber-soft: rgba(245, 158, 11, 0.14);
+
+  --r1xo-red: #ef4444;
+  --r1xo-red-hi: #f87171;
+  --r1xo-red-soft: rgba(239, 68, 68, 0.14);
+
+  --r1xo-emerald: #34d399;
+  --r1xo-emerald-soft: rgba(52, 211, 153, 0.14);
+
+  /* Typography Colors */
+  --r1xo-text-strong: #ffffff;
+  --r1xo-text-body: #c9d0da;
+  --r1xo-text-dim: #8f98a6;
+  --r1xo-text-muted: #626b78;
+
+  /* Font Stacks */
+  --r1xo-font-display: "Chakra Petch", "Bahnschrift", "Segoe UI", Arial, sans-serif;
+  --r1xo-font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --r1xo-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+
+  /* Radii */
+  --r1xo-radius-xs: 2px;
+  --r1xo-radius-sm: 4px;
+  --r1xo-radius-md: 6px;
+
+  /* Spacing (4px / 0.25rem base) */
+  --r1xo-space-1: 0.25rem;
+  --r1xo-space-2: 0.5rem;
+  --r1xo-space-3: 0.75rem;
+  --r1xo-space-4: 1rem;
+  --r1xo-space-5: 1.25rem;
+  --r1xo-space-6: 1.5rem;
+
+  /* Motion */
+  --r1xo-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --r1xo-t-fast: 150ms;
+  --r1xo-t-med: 250ms;
+}
