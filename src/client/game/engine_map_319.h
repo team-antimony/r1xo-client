@@ -122,6 +122,10 @@
 #define EA319_RES_QUEUE_LIMIT 2048       /* enqueue rejects past this, per queue */
 #define EA319_ZONE_EVENT_DONE 0x7886E60u /* u32 handle: resource queue done event */
 #define EA319_ZONE_EVENT_GATE 0x7886FB8u /* u32 handle: resource queue gate event */
+#define EA319_ASSET_TYPE_COUNT 46        /* 0..45 (physpreset .. marketplacedata) */
+#define EA319_POOL_SIZE       0xE5C110u  /* u32 g_poolSize[46] (DB_InitPools 0x49C690) */
+#define EA319_XASSET_POOL     0xE5C3F0u  /* void *DB_XAssetPool[46]; [0] = freeHead */
+#define EA319_ASSET_NAMES     0xE5C808u  /* const char *g_assetNames[46] */
 
 /* --- Direct3D 9 device state (cx_dx) --- */
 #define EA319_DX_LOST         0x11C0EE8u /* u8: device-lost flag */

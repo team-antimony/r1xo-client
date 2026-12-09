@@ -20,6 +20,9 @@ typedef struct {
 
 typedef struct {
     int                active;
+    int                failed;
+    int                can_retry;
+    int                downloaded_count;
     int                file_index;
     int                file_count;
     unsigned __int64   file_done;
@@ -27,10 +30,12 @@ typedef struct {
     unsigned __int64   total_done;
     unsigned __int64   total_bytes;
     double             speed_mbps;
+    double             eta_seconds;
     char               server_name[128];
     char               pkg_label[96];
     char               current_file[160];
     char               status_text[160];
+    char               error_text[160];
 } fastdl_status_t;
 
 typedef void (*fastdl_progress_cb)(const fastdl_status_t *st, void *ctx);
@@ -64,6 +69,10 @@ void fastdl_register(void);
 void fastdl_start(void);
 void fastdl_cancel(void);
 int  fastdl_is_active(void);
+int  fastdl_ui_visible(void);
+int  fastdl_is_allowed(void);
+void fastdl_dismiss_error(void);
+void fastdl_retry_last(void);
 void fastdl_get_status(fastdl_status_t *out);
 /* Called from match_join on 3.19 when r1_allowDownload is on. Returns 1 if FastDL took over
  * the join asynchronously (caller should not start the join directly), 0 to proceed normally. */

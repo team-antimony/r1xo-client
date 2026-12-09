@@ -511,6 +511,7 @@ int fastdl_download_http(const char *url, const char *dest_path,
         }
     }
 
+    unsigned __int64 base_total_done = st_inout ? st_inout->total_done : 0;
     if (st_inout && content_len > 0)
         st_inout->file_total = content_len;
 
@@ -556,9 +557,21 @@ int fastdl_download_http(const char *url, const char *dest_path,
         if (cb && st_inout) {
             ULONGLONG now = GetTickCount64();
             st_inout->file_done = got_total;
+            st_inout->total_done = base_total_done + got_total;
             if (now - last_cb_ms >= 50) {
                 double secs = (now > start_ms) ? ((double)(now - start_ms) / 1000.0) : 0.001;
-                st_inout->speed_mbps = ((double)got_total / (1024.0 * 1024.0)) / secs;
+                double bps = (double)got_total / secs;
+                st_inout->speed_mbps = bps / (1024.0 * 1024.0);
+                if (bps > 1.0) {
+                    unsigned __int64 rem = 0;
+                    if (st_inout->total_bytes > st_inout->total_done)
+                        rem = st_inout->total_bytes - st_inout->total_done;
+                    else if (st_inout->file_total > got_total)
+                        rem = st_inout->file_total - got_total;
+                    st_inout->eta_seconds = (double)rem / bps;
+                } else {
+                    st_inout->eta_seconds = -1.0;
+                }
                 cb(st_inout, cb_ctx);
                 last_cb_ms = now;
             }
@@ -738,6 +751,7 @@ int fastdl_sync_package(const char *base_url, int is_usermap, const char *pkg_na
             free(entries);
             return 0;
         }
+        st.downloaded_count++;
         done_bytes += (entries[i].size > 0) ? entries[i].size : st.file_done;
         st.total_done = done_bytes;
         if (cb) cb(&st, cb_ctx);
@@ -788,6 +802,24 @@ int fastdl_is_active(void)
     return InterlockedCompareExchange(&g_fdl_busy, 0, 0) != 0;
 }
 
+int fastdl_ui_visible(void)
+{
+    int vis;
+    if (fastdl_is_active())
+        return 1;
+    ensure_lock();
+    EnterCriticalSection(&g_fdl_lock);
+    vis = g_fdl_status.active || g_fdl_status.failed;
+    LeaveCriticalSection(&g_fdl_lock);
+    return vis;
+}
+
+void fastdl_dismiss_error(void)
+{
+    if (!fastdl_is_active())
+        clear_status();
+}
+
 void fastdl_get_status(fastdl_status_t *out)
 {
     if (!out)
@@ -815,6 +847,11 @@ static int allow_downloads(void)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 1;
     }
+}
+
+int fastdl_is_allowed(void)
+{
+    return allow_downloads();
 }
 
 static void info_get_key(const char *info, const char *key, char *out, size_t out_sz)
@@ -890,6 +927,21 @@ typedef struct {
     char           mode[32];
 } preflight_job_t;
 
+static preflight_job_t g_last_job;
+static int g_have_last_job;
+
+static void publish_failure(const char *server_name, const char *pkg_label, const char *err, int can_retry)
+{
+    fastdl_status_t st;
+    memset(&st, 0, sizeof(st));
+    st.failed = 1;
+    st.can_retry = can_retry;
+    _snprintf(st.server_name, sizeof(st.server_name), "%s", server_name ? server_name : "");
+    _snprintf(st.pkg_label, sizeof(st.pkg_label), "%s", pkg_label ? pkg_label : "");
+    _snprintf(st.error_text, sizeof(st.error_text), "%s", (err && err[0]) ? err : "Download failed");
+    publish_status(&st, NULL);
+}
+
 static DWORD WINAPI preflight_thread(LPVOID param)
 {
     preflight_job_t *job = (preflight_job_t *)param;
@@ -906,13 +958,9 @@ static DWORD WINAPI preflight_thread(LPVOID param)
 
         if (fastdl_valid_url(fastdl_url)) {
             if (is_um[0] == '1' && fastdl_valid_pkg_name(srv_map)) {
-                char um_ff[MAX_PATH * 2];
                 const char *um_root = fsmod_usermaps_dir();
-                if (um_root && um_root[0]) {
-                    _snprintf(um_ff, sizeof(um_ff), "%s\\%s\\%s.ff", um_root, srv_map, srv_map);
-                    if (GetFileAttributesA(um_ff) == INVALID_FILE_ATTRIBUTES)
-                        need_um = 1;
-                }
+                if (um_root && um_root[0])
+                    need_um = 1;
             }
             if (client_mod[0] && fastdl_valid_pkg_name(client_mod)) {
                 const char *mods_root = fsmod_mods_dir();
@@ -923,18 +971,27 @@ static DWORD WINAPI preflight_thread(LPVOID param)
     }
 
     if (need_um || need_mod) {
+        int um_downloaded = 0;
         InterlockedExchange(&g_fdl_cancel, 0);
         if (need_um) {
+            fastdl_status_t snap;
             out(BRAND_LOG_PREFIX "FastDL: syncing usermap '%s' from %s\n", srv_map, fastdl_url);
             if (!fastdl_sync_package(fastdl_url, 1, srv_map, fsmod_usermaps_dir(),
                                      FASTDL_DEFAULT_FILE_MB << 20, FASTDL_DEFAULT_PKG_MB << 20,
                                      &g_fdl_cancel, publish_status, NULL, host, err, sizeof(err))) {
+                char pkg[96];
+                _snprintf(pkg, sizeof(pkg), "usermaps/%s", srv_map);
                 out(BRAND_LOG_PREFIX "FastDL: usermap '%s' failed: %s\n", srv_map, err);
-                clear_status();
+                if (InterlockedCompareExchange(&g_fdl_cancel, 0, 0) != 0)
+                    clear_status();
+                else
+                    publish_failure(host, pkg, err, 1);
                 InterlockedExchange(&g_fdl_busy, 0);
                 free(job);
                 return 0;
             }
+            fastdl_get_status(&snap);
+            um_downloaded = snap.downloaded_count;
             rescan = 1;
         }
         if (need_mod) {
@@ -942,8 +999,13 @@ static DWORD WINAPI preflight_thread(LPVOID param)
             if (!fastdl_sync_package(fastdl_url, 0, client_mod, fsmod_mods_dir(),
                                      FASTDL_DEFAULT_FILE_MB << 20, FASTDL_DEFAULT_PKG_MB << 20,
                                      &g_fdl_cancel, publish_status, NULL, host, err, sizeof(err))) {
+                char pkg[96];
+                _snprintf(pkg, sizeof(pkg), "mods/%s", client_mod);
                 out(BRAND_LOG_PREFIX "FastDL: client mod '%s' failed: %s\n", client_mod, err);
-                clear_status();
+                if (InterlockedCompareExchange(&g_fdl_cancel, 0, 0) != 0)
+                    clear_status();
+                else
+                    publish_failure(host, pkg, err, 1);
                 InterlockedExchange(&g_fdl_busy, 0);
                 free(job);
                 return 0;
@@ -951,16 +1013,49 @@ static DWORD WINAPI preflight_thread(LPVOID param)
             if (_stricmp(fsmod_active(), client_mod) != 0)
                 apply_mod = 1;
         }
-        clear_status();
-        if (rescan)
-            Cbuf_AddText("cx_usermaps rescan\n");
+        if (rescan) {
+            if (um_downloaded > 0)
+                Cbuf_AddText("cx_usermaps rescan_fs\n");
+            else
+                Cbuf_AddText("cx_usermaps rescan\n");
+        }
         if (apply_mod) {
+            fastdl_status_t st;
             char cmd[128];
+            long before = fsmod_build_count();
+            int waited, need_ff = fsmod_mod_has_ff(client_mod);
+            memset(&st, 0, sizeof(st));
+            st.active = 1;
+            _snprintf(st.server_name, sizeof(st.server_name), "%s", host);
+            _snprintf(st.pkg_label, sizeof(st.pkg_label), "mods/%s", client_mod);
+            _snprintf(st.status_text, sizeof(st.status_text),
+                      need_ff ? "Activating mod & loading mod.ff..." : "Activating mod...");
+            publish_status(&st, NULL);
+
             _snprintf(cmd, sizeof(cmd), "cx_clientmod %s server\n", client_mod);
             cmd[sizeof(cmd) - 1] = '\0';
             Cbuf_AddText(cmd);
-            Sleep(2500);
+            for (waited = 0; waited < 15000 && fsmod_build_count() == before; waited += 100) {
+                if (InterlockedCompareExchange(&g_fdl_cancel, 0, 0) != 0)
+                    break;
+                Sleep(100);
+            }
+            if (need_ff) {
+                for (waited = 0; waited < 15000 && !fsmod_mod_ff_loaded(); waited += 100) {
+                    if (InterlockedCompareExchange(&g_fdl_cancel, 0, 0) != 0)
+                        break;
+                    Sleep(100);
+                }
+            }
+            if (InterlockedCompareExchange(&g_fdl_cancel, 0, 0) != 0) {
+                clear_status();
+                InterlockedExchange(&g_fdl_busy, 0);
+                free(job);
+                return 0;
+            }
+            Sleep(1500); /* allow vid_restart to settle before joining */
         }
+        clear_status();
     }
 
     InterlockedExchange(&g_fdl_busy, 0);
@@ -970,6 +1065,26 @@ static DWORD WINAPI preflight_thread(LPVOID param)
                       job->mode[0] ? job->mode : NULL);
     free(job);
     return 0;
+}
+
+void fastdl_retry_last(void)
+{
+    preflight_job_t copy;
+    if (fastdl_is_active())
+        return;
+    ensure_lock();
+    EnterCriticalSection(&g_fdl_lock);
+    if (!g_have_last_job) {
+        LeaveCriticalSection(&g_fdl_lock);
+        return;
+    }
+    copy = g_last_job;
+    LeaveCriticalSection(&g_fdl_lock);
+    clear_status();
+    fastdl_preflight_join(copy.ip, copy.port,
+                          copy.password[0] ? copy.password : NULL,
+                          copy.map[0] ? copy.map : NULL,
+                          copy.mode[0] ? copy.mode : NULL);
 }
 
 int fastdl_preflight_join(const char *ip, unsigned short port, const char *password,
@@ -983,6 +1098,7 @@ int fastdl_preflight_join(const char *ip, unsigned short port, const char *passw
         out("cx_fastdl: a download is already in progress (use `cx_fastdl cancel`)\n");
         return 1;
     }
+    clear_status();
     job = (preflight_job_t *)calloc(1, sizeof(*job));
     if (!job) {
         InterlockedExchange(&g_fdl_busy, 0);
@@ -993,6 +1109,12 @@ int fastdl_preflight_join(const char *ip, unsigned short port, const char *passw
     if (password) _snprintf(job->password, sizeof(job->password), "%s", password);
     if (map) _snprintf(job->map, sizeof(job->map), "%s", map);
     if (mode) _snprintf(job->mode, sizeof(job->mode), "%s", mode);
+
+    ensure_lock();
+    EnterCriticalSection(&g_fdl_lock);
+    g_last_job = *job;
+    g_have_last_job = 1;
+    LeaveCriticalSection(&g_fdl_lock);
 
     t = CreateThread(NULL, 0, preflight_thread, job, 0, NULL);
     if (!t) {

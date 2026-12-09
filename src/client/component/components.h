@@ -237,6 +237,9 @@ const char *
 fsmod_usermaps_dir(void);         /* root usermaps folder (<usermaps_dir>) */
 const char *fsmod_active(void);   /* active client mod name or "" */
 void fsmod_rescan_usermaps(void); /* re-index usermaps_dir after FastDL */
+long fsmod_build_count(void);     /* FS_Startup/FS_Restart counter */
+int fsmod_mod_ff_loaded(void);    /* 1 if DB_ZONE_MOD mod.ff is loaded */
+int fsmod_mod_has_ff(const char *name); /* 1 if mods/<name> ships mod.ff */
 
 /* intro.c: start-up logo videos (DllMain; -1 = not asked for, else sites
  * patched). force_319: pick the 3.19 site table before g_engine is set (the
@@ -358,6 +361,10 @@ void fastdl_register(void);
 void fastdl_start(void);
 void fastdl_cancel(void);
 int fastdl_is_active(void);
+int fastdl_ui_visible(void);
+int fastdl_is_allowed(void);
+void fastdl_dismiss_error(void);
+void fastdl_retry_last(void);
 const char *
 match_last_target(void); /* "ip port" of the last join, "" before one */
 void match_set_last_target(

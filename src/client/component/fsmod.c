@@ -901,6 +901,26 @@ void fsmod_rescan_usermaps(void)
         um_rescan(1);
 }
 
+long fsmod_build_count(void)
+{
+    return (long)InterlockedCompareExchange(&g_builds, 0, 0);
+}
+
+int fsmod_mod_ff_loaded(void)
+{
+    return mod_zone_is_loaded();
+}
+
+int fsmod_mod_has_ff(const char *name)
+{
+    char dir[MAX_PATH], ff[MAX_PATH * 2];
+    if (!name || !valid_name(name) || !g_root[0])
+        return 0;
+    _snprintf(dir, sizeof dir, "%s\\%s", g_root, name);
+    dir[sizeof dir - 1] = 0;
+    return mod_has_fastfile(dir, ff, sizeof ff);
+}
+
 /* cx_clientmod                list the mods and show the loaded one
  * cx_clientmod <name> | off   load or unload a client mod now (vid_restart) and keep it for the next start */
 static void __cdecl cmd_cx_clientmod(void)
@@ -1008,16 +1028,33 @@ static int engine_fopen_read(const char *name, int *handle)
 }
 
 /* cx_usermaps            list the usermap zones (usermaps_dir\<folder>\*.ff) and say whether unsigned zones load
- * cx_usermaps rescan     index the folders again (a zone added while the game runs) */
+ * cx_usermaps rescan     index the folders again (a zone added while the game runs)
+ * cx_usermaps rescan_fs  same, and restart FS in the lobby so newly downloaded images\ folders enter search paths */
 static void __cdecl cmd_cx_usermaps(void)
 {
-    int i;
+    int i, want_fs = 0;
     if (!g_319 || g_zone_sites != ZONE_SITES) {
         out("cx_usermaps: needs the 3.19 zone hooks (see " BRAND_LOG_FILE ")\n");
         return;
     }
-    if (Cmd_Argc() >= 2 && !_stricmp(Cmd_Argv(1), "rescan"))
+    if (Cmd_Argc() >= 2 && (!_stricmp(Cmd_Argv(1), "rescan") || !_stricmp(Cmd_Argv(1), "rescan_fs"))) {
+        want_fs = !_stricmp(Cmd_Argv(1), "rescan_fs");
         um_rescan(1);
+        if (want_fs) {
+            int state = -1;
+            __try {
+                state = *(volatile int *)va_connstate();
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                state = -1;
+            }
+            if (state == 0) {
+                __try {
+                    ((void(__cdecl *)(int, int))A(VA319_FS_RESTART))(0, 0);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                }
+            }
+        }
+    }
     out("usermaps in %s; unsigned zones %s\n", g_um_root,
         g_unsigned_patched ? "load" : g_unsigned_ok ? "are refused (check not patched)" : "are refused (unsigned_zones=0)");
     EnterCriticalSection(&g_lock);
@@ -1161,6 +1198,16 @@ void fsmod_keep(void)
     _snprintf(path, sizeof path, "%s\\%s", g_root, want);
     path[sizeof path - 1] = 0;
     if (!is_dir(path)) {
+        char ip[64];
+        unsigned short port = 0;
+        if (g_319 && fastdl_is_allowed() && !fastdl_is_active() &&
+            match_current_target(ip, sizeof ip, &port) && port) {
+            out(BRAND_LOG_PREFIX "this server uses client mod '%s' (not installed locally): disconnecting to fetch via FastDL\n",
+                want);
+            Cbuf_AddText("disconnect\n");
+            match_join(ip, port, NULL, NULL, NULL);
+            return;
+        }
         out(BRAND_LOG_PREFIX "this server uses client mod '%s', which is not in %s; playing without it\n", want, g_root);
         return;
     }

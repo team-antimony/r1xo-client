@@ -1616,7 +1616,7 @@ static bool os_cursor_visible(void)
 /* an ImGui frame is also needed, with no panel open, for the debug collision scene (collision.c) */
 static bool want_frame(void)
 {
-    return any_open() || fastdl_is_active() || (!loading() && collision_active());
+    return any_open() || fastdl_ui_visible() || (!loading() && collision_active());
 }
 
 /* debug collision (collision.c): this frame's polygons in screen pixels, on the background list so every panel is
@@ -2205,41 +2205,85 @@ static void draw_fastdl(void)
 {
     fastdl_status_t st;
     fastdl_get_status(&st);
-    if (!st.active)
+    if (!st.active && !st.failed)
         return;
     ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(480.0f, 0.0f), ImGuiCond_Always);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
-    if (ImGui::Begin("FastDL Download", NULL, flags)) {
+    if (ImGui::Begin("FastDL Transfer", NULL, flags)) {
         if (st.server_name[0])
             ImGui::TextUnformatted(st.server_name);
-        ImGui::Text("Package: %s", st.pkg_label);
-        if (st.file_count > 0)
-            ImGui::Text("File %d / %d: %s", st.file_index, st.file_count, st.current_file);
-        else
-            ImGui::Text("%s", st.status_text[0] ? st.status_text : "Preparing download...");
+        if (st.pkg_label[0])
+            ImGui::Text("Package: %s", st.pkg_label);
 
-        float frac = 0.0f;
-        if (st.file_total > 0)
-            frac = (float)((double)st.file_done / (double)st.file_total);
-        else if (st.total_bytes > 0)
-            frac = (float)((double)st.total_done / (double)st.total_bytes);
-        if (frac < 0.0f) frac = 0.0f;
-        if (frac > 1.0f) frac = 1.0f;
-        ImGui::ProgressBar(frac, ImVec2(-1.0f, 0.0f));
+        if (st.failed) {
+            ImGui::Separator();
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "Download failed: %s",
+                               st.error_text[0] ? st.error_text : "Unknown error");
+            ImGui::Spacing();
+            if (st.can_retry) {
+                if (ImGui::Button("Retry"))
+                    fastdl_retry_last();
+                ImGui::SameLine();
+            }
+            if (ImGui::Button("Close (Esc)") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+                fastdl_dismiss_error();
+        } else {
+            if (st.file_count > 0)
+                ImGui::Text("File %d / %d: %s", st.file_index, st.file_count, st.current_file);
+            else
+                ImGui::Text("%s", st.status_text[0] ? st.status_text : "Preparing download...");
 
-        double done_mb = (double)st.file_done / (1024.0 * 1024.0);
-        double tot_mb = (double)st.file_total / (1024.0 * 1024.0);
-        if (st.file_total > 0)
-            ImGui::Text("%.2f / %.2f MB (%.2f MB/s)", done_mb, tot_mb, st.speed_mbps);
-        else
-            ImGui::Text("%.2f MB (%.2f MB/s)", done_mb, st.speed_mbps);
+            float file_frac = 0.0f;
+            if (st.file_total > 0)
+                file_frac = (float)((double)st.file_done / (double)st.file_total);
+            if (file_frac < 0.0f) file_frac = 0.0f;
+            if (file_frac > 1.0f) file_frac = 1.0f;
+            ImGui::ProgressBar(file_frac, ImVec2(-1.0f, 0.0f));
 
-        if (ImGui::Button("Cancel (Esc)") || ImGui::IsKeyPressed(ImGuiKey_Escape))
-            fastdl_cancel();
+            double done_mb = (double)st.file_done / (1024.0 * 1024.0);
+            double tot_mb = (double)st.file_total / (1024.0 * 1024.0);
+            char rate_buf[64], eta_buf[32];
+            if (st.speed_mbps >= 1.0)
+                _snprintf(rate_buf, sizeof(rate_buf), "%.2f MB/s", st.speed_mbps);
+            else
+                _snprintf(rate_buf, sizeof(rate_buf), "%.0f KB/s", st.speed_mbps * 1024.0);
+            rate_buf[sizeof(rate_buf) - 1] = '\0';
+
+            if (st.eta_seconds > 0.5 && st.eta_seconds < 86400.0) {
+                int eta = (int)(st.eta_seconds + 0.5);
+                if (eta >= 60)
+                    _snprintf(eta_buf, sizeof(eta_buf), "  ETA %d:%02d", eta / 60, eta % 60);
+                else
+                    _snprintf(eta_buf, sizeof(eta_buf), "  ETA %ds", eta);
+                eta_buf[sizeof(eta_buf) - 1] = '\0';
+            } else {
+                eta_buf[0] = '\0';
+            }
+
+            if (st.file_total > 0)
+                ImGui::Text("%.2f / %.2f MB  (%s%s)", done_mb, tot_mb, rate_buf, eta_buf);
+            else
+                ImGui::Text("%.2f MB  (%s%s)", done_mb, rate_buf, eta_buf);
+
+            if (st.total_bytes > 0 && st.file_count > 1) {
+                float total_frac = (float)((double)st.total_done / (double)st.total_bytes);
+                if (total_frac < 0.0f) total_frac = 0.0f;
+                if (total_frac > 1.0f) total_frac = 1.0f;
+                ImGui::Spacing();
+                ImGui::Text("Overall: %.2f / %.2f MB",
+                            (double)st.total_done / (1024.0 * 1024.0),
+                            (double)st.total_bytes / (1024.0 * 1024.0));
+                ImGui::ProgressBar(total_frac, ImVec2(-1.0f, 0.0f));
+            }
+
+            ImGui::Spacing();
+            if (ImGui::Button("Cancel (Esc)") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+                fastdl_cancel();
+        }
     }
     ImGui::End();
 }
@@ -2267,7 +2311,7 @@ static bool build_frame(IDirect3DDevice9 *dev)
         g_imgui_hwnd = g_hwnd;
         r1_log("overlay: ImGui moved to window 0x%p\n", (void *)g_hwnd);
     }
-    ImGui::GetIO().MouseDrawCursor = any_open() && !os_cursor_visible(); /* no cursor for the collision scene alone */
+    ImGui::GetIO().MouseDrawCursor = (any_open() || fastdl_ui_visible()) && !os_cursor_visible(); /* no cursor for the collision scene alone */
     input_drain();
     ImGui_ImplDX9_NewFrame();
     ImGui_ImplWin32_NewFrame();
@@ -2286,7 +2330,7 @@ static bool build_frame(IDirect3DDevice9 *dev)
         if (g_devgui_open)
             draw_devgui();
     }
-    if (fastdl_is_active())
+    if (fastdl_ui_visible())
         draw_fastdl();
     ImGui::Render();
     return true;

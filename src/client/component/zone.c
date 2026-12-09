@@ -105,6 +105,42 @@ static void __cdecl cmd_cx_zone(void)
             pending, loaded, EA319_ZONE_LIMIT, qa, EA319_RES_QUEUE_LIMIT, qb, EA319_RES_QUEUE_LIMIT, done, gate);
         return;
     }
+    if (!strcmp(what, "pools")) {
+        int i;
+        int show_all = Cmd_Argc() >= 3 && !_stricmp(Cmd_Argv(2), "all");
+        out("cx_zone pools (3.19.26.22, %d asset types%s):\n", EA319_ASSET_TYPE_COUNT,
+            show_all ? ", all" : ", non-zero");
+        __try {
+            const unsigned *sizes = (const unsigned *)A(EA319_POOL_SIZE);
+            const void *const *pools = (const void *const *)A(EA319_XASSET_POOL);
+            const char *const *names = (const char *const *)A(EA319_ASSET_NAMES);
+            for (i = 0; i < EA319_ASSET_TYPE_COUNT; ++i) {
+                unsigned limit = sizes[i];
+                const void *pool = pools[i];
+                const char *nm = names[i] ? names[i] : "?";
+                unsigned free_cnt = 0, used = 0;
+                double pct = 0.0;
+                if (limit == 0 && !show_all)
+                    continue;
+                if (pool && limit > 0) {
+                    const void *node = *(const void *const *)pool;
+                    while (node && free_cnt < limit) {
+                        node = *(const void *const *)node;
+                        ++free_cnt;
+                    }
+                    used = limit - free_cnt;
+                    pct = (100.0 * (double)used) / (double)limit;
+                }
+                if (!show_all && used == 0)
+                    continue;
+                out("  [%2d] %-20s %5u / %5u  (%5.1f%%)  free=%u\n",
+                    i, nm, used, limit, pct, limit > used ? limit - used : 0u);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            out("cx_zone pools: read faulted (0x%08X)\n", GetExceptionCode());
+        }
+        return;
+    }
     /* debugging: cx_zone peek <hex address> [dwords]   cx_zone scanf <x> <y> <z>  (addresses of three adjacent floats) */
     if (!strcmp(what, "peek") && Cmd_Argc() >= 3) {
         const unsigned *p = (const unsigned *)(uintptr_t)strtoul(Cmd_Argv(2), NULL, 16);
@@ -141,7 +177,7 @@ static void __cdecl cmd_cx_zone(void)
         out("cx_zone scanf: %d hit(s)\n", found);
         return;
     }
-    out("usage: cx_zone status | load <name> | loaded <name> | raw <name> | asset <type> <name>\n");
+    out("usage: cx_zone status | pools [all] | load <name> | loaded <name> | raw <name> | asset <type> <name>\n");
 }
 
 void zone_register(void)
