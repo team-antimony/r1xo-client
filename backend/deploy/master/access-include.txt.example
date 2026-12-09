@@ -1,0 +1,10 @@
+# r1xo master server access INCLUDE list (clients allowed to query getservers/getreach)
+# One IPv4 address or CIDR block per line. Lines starting with # are ignored.
+# Reload live with: systemctl reload r1xo-master  (or wait up to 5 seconds for mtime auto-reload).
+#
+# In --access-mode whitelist: ONLY matching clients can query getservers (empty = deny all).
+# In --access-mode blacklist: matching entries are exempted from access-exclude.txt.
+#
+# Examples:
+# 198.51.100.20
+# 203.0.113.0/24

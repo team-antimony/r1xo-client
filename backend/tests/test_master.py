@@ -6,8 +6,9 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from local_auth.master import (OOB, DenyList, MasterServer, ServerList, TokenBuckets,
-                               build_getservers_responses, parse_getservers, parse_info,
+from local_auth.master import (OOB, AccessPolicy, AddressList, DenyList, MasterServer,
+                               ServerList, TokenBuckets, build_getservers_responses,
+                               parse_address_rule, parse_getservers, parse_info,
                                parse_request, MAX_INFO_VALUE_LEN, SERVERS_PER_PACKET)
 
 SERVER = ('203.0.113.5', 28960)
@@ -495,6 +496,172 @@ class MasterHTTPTests(unittest.TestCase):
             urllib.request.urlopen(base + '/nope', timeout=2)
         self.assertEqual(ctx.exception.code, 404)
         ctx.exception.close()
+
+
+class AccessPublishControlTests(unittest.TestCase):
+    def test_parse_address_rule_variants(self):
+        net, port = parse_address_rule('203.0.113.5')
+        self.assertEqual((str(net), port), ('203.0.113.5/32', None))
+        net, port = parse_address_rule('203.0.113.0/24')
+        self.assertEqual((str(net), port), ('203.0.113.0/24', None))
+        net, port = parse_address_rule('203.0.113.5:28962')
+        self.assertEqual((str(net), port), ('203.0.113.5/32', 28962))
+        net, port = parse_address_rule('203.0.113.0/24:28962')
+        self.assertEqual((str(net), port), ('203.0.113.0/24', 28962))
+        for bad in ('', 'not-an-ip', '203.0.113.5:0', '203.0.113.5:70000', '203.0.113.5:abc'):
+            with self.assertRaises(ValueError):
+                parse_address_rule(bad)
+
+    def test_access_policy_whitelist_and_blacklist_precedence(self):
+        wl = AccessPolicy(
+            'publish',
+            mode='whitelist',
+            include_entries=['198.51.100.0/24', '203.0.113.5:28962'],
+            exclude_entries=['198.51.100.99', '198.51.100.10:28965'],
+        )
+        self.assertTrue(wl.is_allowed(('198.51.100.10', 28962)))
+        self.assertFalse(wl.is_allowed(('198.51.100.10', 28965)))
+        self.assertFalse(wl.is_allowed(('198.51.100.99', 28962)))
+        self.assertTrue(wl.is_allowed(('203.0.113.5', 28962)))
+        self.assertFalse(wl.is_allowed(('203.0.113.5', 28963)))
+        self.assertFalse(wl.is_allowed(('192.0.2.1', 28962)))
+
+        # Empty whitelist fails closed
+        empty_wl = AccessPolicy('publish', mode='whitelist')
+        self.assertFalse(empty_wl.is_allowed(('203.0.113.5', 28962)))
+
+        # Blacklist mode: default allow, exclude denies, include exempts
+        bl = AccessPolicy(
+            'access',
+            mode='blacklist',
+            include_entries=['198.51.100.5'],
+            exclude_entries=['198.51.100.0/24'],
+        )
+        self.assertTrue(bl.is_allowed(('192.0.2.1', 5000)))
+        self.assertFalse(bl.is_allowed(('198.51.100.42', 5000)))
+        self.assertTrue(bl.is_allowed(('198.51.100.5', 5000)))
+
+        with self.assertRaises(ValueError):
+            AccessPolicy('access', mode='invalid')
+
+    def test_publish_whitelist_blocks_unapproved_servers_while_access_stays_open(self):
+        clock = Clock()
+        master = MasterServer(
+            port=0,
+            clock=clock,
+            servers=ServerList(token=tokens(), clock=clock),
+            publish_mode='whitelist',
+            publish_include=['203.0.113.5:28962', '198.51.100.0/24'],
+            publish_exclude=['198.51.100.99'],
+        )
+        self.addCleanup(master.stop)
+
+        # Unapproved IP and wrong port on approved IP are dropped
+        self.assertEqual(master.handle(OOB + b'heartbeat COD-4', ('192.0.2.9', 28962)), [])
+        self.assertEqual(master.handle(OOB + b'heartbeat COD-4', ('203.0.113.5', 28963)), [])
+        self.assertEqual(master.handle(OOB + b'heartbeat COD-4', ('198.51.100.99', 28962)), [])
+        self.assertEqual(master.dropped.get('publish_denied'), 3)
+
+        # Approved ip:port can register
+        ch = master.handle(OOB + b'heartbeat COD-4', ('203.0.113.5', 28962))[0].split()[-1].decode()
+        self.assertEqual(master.handle(info_response(ch), ('203.0.113.5', 28962)), [])
+        self.assertEqual(master.servers.live(), [('203.0.113.5', 28962)])
+
+        # Any browser can still query getservers because access_mode defaults to blacklist
+        reply = master.handle(OOB + b'getservers 6 full empty', ('192.0.2.50', 5000))[0]
+        self.assertIn(b'\\\xcb\x00\x71\x05' + (28962).to_bytes(2, 'big'), reply)
+
+    def test_access_whitelist_gates_getservers_but_allows_publisher_getreach(self):
+        clock = Clock()
+        master = MasterServer(
+            port=0,
+            clock=clock,
+            servers=ServerList(token=tokens(), clock=clock),
+            access_mode='whitelist',
+            access_include=['192.0.2.10'],
+            publish_mode='whitelist',
+            publish_include=['203.0.113.5:28962'],
+        )
+        self.addCleanup(master.stop)
+
+        # Publisher registers even though it's not in access_include
+        ch = master.handle(OOB + b'heartbeat COD-4', ('203.0.113.5', 28962))[0].split()[-1].decode()
+        master.handle(info_response(ch), ('203.0.113.5', 28962))
+
+        # Unlisted browser IP is blocked from getservers
+        self.assertEqual(master.handle(OOB + b'getservers 6 full empty', ('192.0.2.99', 5000)), [])
+        self.assertEqual(master.dropped.get('access_denied'), 1)
+
+        # Whitelisted browser IP gets the server list
+        reply = master.handle(OOB + b'getservers 6 full empty', ('192.0.2.10', 5000))[0]
+        self.assertIn(b'\\\xcb\x00\x71\x05' + (28962).to_bytes(2, 'big'), reply)
+
+        # Approved publisher can check getreach for its own allowed port, but not another port
+        reach = master.handle(OOB + b'getreach 28962', ('203.0.113.5', 55555))[0].decode('latin-1')
+        self.assertTrue(reach.endswith(' probing'))
+        self.assertEqual(master.handle(OOB + b'getreach 28963', ('203.0.113.5', 55555)), [])
+        self.assertEqual(master.dropped.get('access_denied'), 2)
+
+    def test_publish_list_reload_evicts_and_hides_server_immediately(self):
+        clock = Clock()
+        with tempfile.TemporaryDirectory() as tmp:
+            inc_path = os.path.join(tmp, 'publish-include.txt')
+            with open(inc_path, 'w', encoding='utf-8') as f:
+                f.write('203.0.113.5:28962\n203.0.113.6:28962\n')
+            master = MasterServer(
+                port=0,
+                clock=clock,
+                servers=ServerList(token=tokens(), clock=clock),
+                publish_mode='whitelist',
+                publish_include_file=inc_path,
+            )
+            self.addCleanup(master.stop)
+
+            for ip in ('203.0.113.5', '203.0.113.6'):
+                ch = master.handle(OOB + b'heartbeat COD-4', (ip, 28962))[0].split()[-1].decode()
+                master.handle(info_response(ch), (ip, 28962))
+            self.assertEqual(len(master.servers.live()), 2)
+
+            # Remove 203.0.113.6 from the file and advance clock past reload interval
+            with open(inc_path, 'w', encoding='utf-8') as f:
+                f.write('203.0.113.5:28962\n')
+            st = os.stat(inc_path)
+            os.utime(inc_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+            clock.now += 10.0
+
+            # Immediately hidden from getservers, HTTP payload, and /health
+            reply = master.handle(OOB + b'getservers 6 full empty', ('192.0.2.1', 5000))[0]
+            self.assertIn(b'\\\xcb\x00\x71\x05' + (28962).to_bytes(2, 'big'), reply)
+            self.assertNotIn(b'\\\xcb\x00\x71\x06' + (28962).to_bytes(2, 'big'), reply)
+            self.assertEqual([s['ip'] for s in master.http_servers_payload()], ['203.0.113.5'])
+            health = master.health_payload()
+            self.assertEqual(health['servers']['listed'], 1)
+            self.assertEqual(health['policy']['publish'], {'mode': 'whitelist', 'include_count': 1, 'exclude_count': 0})
+
+            # Explicit reload_lists / housekeeping evicts it from internal state
+            stats = master.reload_lists()
+            self.assertEqual(stats['evicted'], 1)
+            self.assertEqual(master.servers.live(), [('203.0.113.5', 28962)])
+
+    def test_global_denylist_overrides_include_lists(self):
+        clock = Clock()
+        with tempfile.TemporaryDirectory() as tmp:
+            deny_path = os.path.join(tmp, 'deny.txt')
+            with open(deny_path, 'w', encoding='utf-8') as f:
+                f.write('203.0.113.5:28962\n')
+            master = MasterServer(
+                port=0,
+                clock=clock,
+                deny_file=deny_path,
+                publish_mode='whitelist',
+                publish_include=['203.0.113.5'],
+            )
+            self.addCleanup(master.stop)
+
+            self.assertEqual(master.handle(OOB + b'heartbeat COD-4', ('203.0.113.5', 28962)), [])
+            self.assertEqual(master.dropped.get('denied'), 1)
+            # Different port on same IP is not denied and is in publish_include
+            self.assertTrue(master.handle(OOB + b'heartbeat COD-4', ('203.0.113.5', 28963)))
 
 
 if __name__ == '__main__':

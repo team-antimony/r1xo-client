@@ -1,0 +1,11 @@
+# r1xo master server publish EXCLUDE list (servers blocked from registering/listing)
+# One IPv4 address, CIDR block, or IP:port per line. Lines starting with # are ignored.
+# Reload live with: systemctl reload r1xo-master  (or wait up to 5 seconds for mtime auto-reload).
+#
+# In --publish-mode whitelist: carves out blocked IPs/ports from an included CIDR.
+# In --publish-mode blacklist: blocks matching servers from heartbeating/listing.
+# Newly excluded servers are immediately hidden and evicted.
+#
+# Examples:
+# 198.51.100.99
+# 203.0.113.5:28965

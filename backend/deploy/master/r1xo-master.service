@@ -16,7 +16,13 @@ ExecStart=/usr/bin/python3 /opt/r1xo-master/master.py \
     --require-reachable \
     --http-bind 127.0.0.1 \
     --http-port 20811 \
-    --deny-file /etc/r1xo-master/deny.txt
+    --deny-file /etc/r1xo-master/deny.txt \
+    --access-mode blacklist \
+    --access-include-file /etc/r1xo-master/access-include.txt \
+    --access-exclude-file /etc/r1xo-master/access-exclude.txt \
+    --publish-mode whitelist \
+    --publish-include-file /etc/r1xo-master/publish-include.txt \
+    --publish-exclude-file /etc/r1xo-master/publish-exclude.txt
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=3

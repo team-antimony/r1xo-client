@@ -1,0 +1,10 @@
+# r1xo master server access EXCLUDE list (clients blocked from querying getservers/getreach)
+# One IPv4 address or CIDR block per line. Lines starting with # are ignored.
+# Reload live with: systemctl reload r1xo-master  (or wait up to 5 seconds for mtime auto-reload).
+#
+# In --access-mode whitelist: carves out blocked IPs from an included CIDR.
+# In --access-mode blacklist: blocks matching clients from querying the server list.
+#
+# Examples:
+# 198.51.100.42
+# 203.0.113.0/24

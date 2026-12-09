@@ -21,8 +21,10 @@ with `\\EOT\\0\\0\\0`. The browser then asks each server for its map and players
 
 Because the master's replies can be larger than the requests and a request's sender can be forged,
 every source IP has its own token bucket for heartbeats and for server lists, there are global caps
-on top, a single IP can have only MAX_SERVERS_PER_IP servers listed or waiting for a challenge, and
-an optional IP/CIDR denylist (`--deny-file`, reloaded on SIGHUP or file change) blocks abusive hosts.
+on top, a single IP can have only MAX_SERVERS_PER_IP servers listed or waiting for a challenge, an
+optional IP/CIDR denylist (`--deny-file`, reloaded on SIGHUP or file change) blocks abusive hosts,
+and independent access/publish ACL policies (`--access-mode`, `--publish-mode` with include/exclude
+lists) support both whitelist and blacklist operation.
 
 An optional read-only HTTP JSON API (`--http-port`) serves `GET /api/v1/servers` and `GET /health`.
 
@@ -105,54 +107,106 @@ class TokenBuckets:
         return len(self._buckets)
 
 
-class DenyList:
-    """Reloadable IP/CIDR denylist backed by a plain text file (one entry per line, # comments)."""
+POLICY_MODES = ('blacklist', 'whitelist')
 
-    def __init__(self, path=None, log=None, clock=time.monotonic):
+
+def parse_address_rule(entry):
+    """Parse an IP, CIDR, IP:port, or CIDR:port entry -> (ip_network, port or None), or raise ValueError."""
+    text = entry.strip()
+    if not text:
+        raise ValueError('empty rule')
+    port = None
+    # Split trailing :port for IPv4 / CIDR:port or [IPv6]:port
+    if text.startswith('['):
+        end = text.find(']')
+        if end == -1:
+            raise ValueError('unclosed bracket')
+        host_part = text[1:end]
+        rest = text[end + 1:]
+        if rest:
+            if not rest.startswith(':'):
+                raise ValueError('invalid port separator')
+            port_str = rest[1:]
+            if not port_str.isdigit() or not 0 < int(port_str) < 65536:
+                raise ValueError('invalid port')
+            port = int(port_str)
+    elif text.count(':') == 1:
+        host_part, port_str = text.split(':', 1)
+        if not port_str.isdigit() or not 0 < int(port_str) < 65536:
+            raise ValueError('invalid port')
+        port = int(port_str)
+    else:
+        host_part = text
+    network = ipaddress.ip_network(host_part, strict=False)
+    return network, port
+
+
+class AddressList:
+    """Reloadable IP/CIDR/IP:port matcher backed by optional inline entries and/or a plain text file."""
+
+    def __init__(self, path=None, entries=None, log=None, clock=time.monotonic,
+                 name='acl', event_prefix='master_acl'):
         self.path = path
+        self.name = name
+        self._event_prefix = event_prefix
         self._log = log or (lambda *a, **k: None)
         self._clock = clock
         self._lock = threading.Lock()
-        self._networks = []
+        self._inline_rules = []
+        self._file_rules = []
         self._mtime_ns = None
         self._last_check = -DENY_RELOAD_INTERVAL
+        for idx, raw in enumerate(entries or (), 1):
+            text = str(raw).split('#', 1)[0].strip()
+            if not text:
+                continue
+            try:
+                self._inline_rules.append(parse_address_rule(text))
+            except ValueError:
+                self._log(f'{self._event_prefix}_invalid', list=self.name, index=idx, entry=text[:64])
         if self.path:
             self.reload()
 
     def reload(self):
         if not self.path:
-            return 0
+            with self._lock:
+                return len(self._inline_rules)
         try:
             st = os.stat(self.path)
             with open(self.path, 'r', encoding='utf-8') as f:
                 lines = f.readlines()
         except FileNotFoundError:
             with self._lock:
-                self._networks = []
+                self._file_rules = []
                 self._mtime_ns = None
                 self._last_check = self._clock()
-            self._log('master_deny_missing', path=self.path)
-            return 0
+                total = len(self._inline_rules)
+            self._log(f'{self._event_prefix}_missing', list=self.name, path=self.path)
+            return total
         except OSError as exc:
-            self._log('master_deny_error', path=self.path, reason=str(exc))
-            return len(self._networks)
+            with self._lock:
+                total = len(self._inline_rules) + len(self._file_rules)
+            self._log(f'{self._event_prefix}_error', list=self.name, path=self.path, reason=str(exc))
+            return total
 
-        networks = []
+        rules = []
         for lineno, raw in enumerate(lines, 1):
             entry = raw.split('#', 1)[0].strip()
             if not entry:
                 continue
             try:
-                networks.append(ipaddress.ip_network(entry, strict=False))
+                rules.append(parse_address_rule(entry))
             except ValueError:
-                self._log('master_deny_invalid', path=self.path, line=lineno, entry=entry[:64])
+                self._log(f'{self._event_prefix}_invalid', list=self.name, path=self.path,
+                          line=lineno, entry=entry[:64])
 
         with self._lock:
-            self._networks = networks
+            self._file_rules = rules
             self._mtime_ns = st.st_mtime_ns
             self._last_check = self._clock()
-        self._log('master_deny_loaded', path=self.path, entries=len(networks))
-        return len(networks)
+            total = len(self._inline_rules) + len(self._file_rules)
+        self._log(f'{self._event_prefix}_loaded', list=self.name, path=self.path, entries=len(rules))
+        return total
 
     def maybe_reload(self):
         if not self.path:
@@ -174,19 +228,85 @@ class DenyList:
         if mtime_ns != prev_mtime:
             self.reload()
 
-    def is_denied(self, ip_str):
-        if not self.path:
-            return False
-        self.maybe_reload()
+    def matches(self, address):
+        """Return True if `address` (ip_str or (ip_str, port)) matches any inline or file rule."""
+        if self.path:
+            self.maybe_reload()
         with self._lock:
-            networks = self._networks
-        if not networks:
+            rules = self._inline_rules + self._file_rules
+        if not rules:
             return False
+        if isinstance(address, tuple):
+            ip_str, port = address[0], address[1]
+        else:
+            ip_str, port = address, None
         try:
             addr = ipaddress.ip_address(ip_str)
         except ValueError:
             return False
-        return any(addr in net for net in networks)
+        for net, rule_port in rules:
+            if rule_port is not None and port != rule_port:
+                continue
+            if addr in net:
+                return True
+        return False
+
+    def __len__(self):
+        if self.path:
+            self.maybe_reload()
+        with self._lock:
+            return len(self._inline_rules) + len(self._file_rules)
+
+
+class DenyList(AddressList):
+    """Reloadable IP/CIDR/IP:port denylist backed by a plain text file (one entry per line, # comments)."""
+
+    def __init__(self, path=None, log=None, clock=time.monotonic):
+        super().__init__(path=path, log=log, clock=clock, name='deny', event_prefix='master_deny')
+
+    def is_denied(self, address):
+        if not self.path:
+            return False
+        return self.matches(address)
+
+
+class AccessPolicy:
+    """Whitelist or blacklist policy with reloadable include and exclude address lists.
+
+    - whitelist mode: default deny; allowed iff in `include` and not in `exclude`.
+    - blacklist mode: default allow; `exclude` denies unless explicitly exempted by `include`.
+    """
+
+    def __init__(self, name, mode='blacklist', include_entries=None, include_file=None,
+                 exclude_entries=None, exclude_file=None, log=None, clock=time.monotonic):
+        mode = (mode or 'blacklist').strip().lower()
+        if mode not in POLICY_MODES:
+            raise ValueError(f'invalid {name} mode {mode!r}; expected one of {POLICY_MODES}')
+        self.name = name
+        self.mode = mode
+        self.include = AddressList(
+            path=include_file, entries=include_entries, log=log, clock=clock, name=f'{name}_include',
+        )
+        self.exclude = AddressList(
+            path=exclude_file, entries=exclude_entries, log=log, clock=clock, name=f'{name}_exclude',
+        )
+
+    def reload(self):
+        return self.include.reload(), self.exclude.reload()
+
+    def is_allowed(self, address):
+        if self.mode == 'whitelist':
+            return self.include.matches(address) and not self.exclude.matches(address)
+        if self.include.matches(address):
+            return True
+        return not self.exclude.matches(address)
+
+    def summary(self):
+        return {
+            'mode': self.mode,
+            'include_count': len(self.include),
+            'exclude_count': len(self.exclude),
+        }
 
 
 def _sanitize_info_str(text, max_len):
@@ -305,6 +425,19 @@ class ServerList:
                         removed.append(address)
                     self._untrack(address)
             for address in [a for a, (seen, _) in self._servers.items() if now - seen > self._ttl]:
+                del self._servers[address]
+                removed.append(address)
+                self._untrack(address)
+        return removed
+
+    def remove_where(self, predicate):
+        """Remove listed servers and pending challenges matching `predicate(address)` -> removed listed addresses."""
+        removed = []
+        with self._lock:
+            for address in [a for a in self._pending if predicate(a)]:
+                del self._pending[address]
+                self._untrack(address)
+            for address in [a for a in self._servers if predicate(a)]:
                 del self._servers[address]
                 removed.append(address)
                 self._untrack(address)
@@ -431,7 +564,12 @@ class MasterServer(threading.Thread):
 
     def __init__(self, bind='127.0.0.1', port=20810, log=None, servers=None, clock=time.monotonic,
                  allow_gamenames=None, require_compat=False, require_reachable=False,
-                 probe_port=0, deny_file=None, http_bind='127.0.0.1', http_port=None):
+                 probe_port=0, deny_file=None,
+                 access_mode='blacklist', access_include=None, access_include_file=None,
+                 access_exclude=None, access_exclude_file=None,
+                 publish_mode='blacklist', publish_include=None, publish_include_file=None,
+                 publish_exclude=None, publish_exclude_file=None,
+                 http_bind='127.0.0.1', http_port=None):
         super().__init__(name='master-server', daemon=True)
         self.log = log or (lambda *a, **k: None)
         self._clock = clock
@@ -442,6 +580,18 @@ class MasterServer(threading.Thread):
             else ServerList(clock=clock, allow_gamenames=allow_gamenames, require_compat=require_compat)
         )
         self.denylist = DenyList(path=deny_file, log=self.log, clock=clock)
+        self.access_policy = AccessPolicy(
+            'access', mode=access_mode,
+            include_entries=access_include, include_file=access_include_file,
+            exclude_entries=access_exclude, exclude_file=access_exclude_file,
+            log=self.log, clock=clock,
+        )
+        self.publish_policy = AccessPolicy(
+            'publish', mode=publish_mode,
+            include_entries=publish_include, include_file=publish_include_file,
+            exclude_entries=publish_exclude, exclude_file=publish_exclude_file,
+            log=self.log, clock=clock,
+        )
         self._heartbeats = TokenBuckets(*HEARTBEAT_RATE, clock=clock)
         self._lists = TokenBuckets(*GETSERVERS_RATE, clock=clock)
         self._all_heartbeats = TokenBuckets(*GLOBAL_HEARTBEAT_RATE, clock=clock)
@@ -476,7 +626,21 @@ class MasterServer(threading.Thread):
             )
 
     def reload_denylist(self):
-        return self.denylist.reload()
+        count = self.denylist.reload()
+        self.evict_disallowed_servers()
+        return count
+
+    def reload_lists(self):
+        deny_count = self.denylist.reload()
+        access_counts = self.access_policy.reload()
+        publish_counts = self.publish_policy.reload()
+        evicted = self.evict_disallowed_servers()
+        return {
+            'deny': deny_count,
+            'access': access_counts,
+            'publish': publish_counts,
+            'evicted': len(evicted),
+        }
 
     def _drop(self, reason):
         with self._drop_lock:
@@ -487,13 +651,33 @@ class MasterServer(threading.Thread):
     def _is_listed_reachable(self, address):
         return self.reach_state(address) == 'reachable'
 
+    def _is_server_permitted(self, address):
+        return not self.denylist.is_denied(address) and self.publish_policy.is_allowed(address)
+
+    def _is_server_visible(self, address):
+        if not self._is_server_permitted(address):
+            return False
+        if self.require_reachable and not self._is_listed_reachable(address):
+            return False
+        return True
+
+    def evict_disallowed_servers(self):
+        evicted = self.servers.remove_where(lambda addr: not self._is_server_permitted(addr))
+        for address in evicted:
+            self.log('master_server_evicted', server=f'{address[0]}:{address[1]}')
+            with self._probe_lock:
+                self._probes.pop(address, None)
+        return evicted
+
     def handle(self, data, source):
         """-> datagrams to send back to `source`."""
-        if self.denylist.is_denied(source[0]):
+        if self.denylist.is_denied(source):
             return self._drop('denied')
         if len(data) > MAX_INFO_RESPONSE:
             return self._drop('oversize')
         if data.startswith(OOB + b'infoResponse'):
+            if not self.publish_policy.is_allowed(source):
+                return self._drop('publish_denied')
             return self._info_response(data, source)
         if len(data) > MAX_REQUEST:
             return self._drop('oversize')
@@ -502,6 +686,8 @@ class MasterServer(threading.Thread):
             return self._drop('malformed')
         command, args = request
         if command == 'heartbeat':
+            if not self.publish_policy.is_allowed(source):
+                return self._drop('publish_denied')
             if not self._heartbeats.allow(source[0]) or not self._all_heartbeats.allow():
                 return self._drop('heartbeat_rate')
             game = args[0] if args else ''
@@ -512,21 +698,27 @@ class MasterServer(threading.Thread):
             return [OOB + b'getinfo ' + challenge.encode('ascii')]
         if command == 'getreach':
             # the host's own reachability: (its source IP, the port it names)
-            if not self._lists.allow(source[0]) or not self._all_lists.allow():
-                return self._drop('getservers_rate')
             if not args or not args[0].isdigit() or not 0 < int(args[0]) < 65536:
+                if not self.access_policy.is_allowed(source) and not self.publish_policy.is_allowed(source):
+                    return self._drop('access_denied')
                 return self._drop('malformed')
             address = (source[0], int(args[0]))
+            if not self.access_policy.is_allowed(source) and not self.publish_policy.is_allowed(address):
+                return self._drop('access_denied')
+            if not self._lists.allow(source[0]) or not self._all_lists.allow():
+                return self._drop('getservers_rate')
             state = self.reach_state(address)
             self.log('master_getreach', server=f'{address[0]}:{address[1]}', state=state)
             return [OOB + ('reachResponse %s:%d %s' % (address[0], address[1], state)).encode('ascii')]
         if command == 'getservers':
+            if not self.access_policy.is_allowed(source):
+                return self._drop('access_denied')
             if not self._lists.allow(source[0]) or not self._all_lists.allow():
                 return self._drop('getservers_rate')
             gamename, protocol, full, empty = parse_getservers(args)
-            predicate = self._is_listed_reachable if self.require_reachable else None
             selected = self.servers.select(
-                protocol=protocol, gamename=gamename, full=full, empty=empty, predicate=predicate
+                protocol=protocol, gamename=gamename, full=full, empty=empty,
+                predicate=self._is_server_visible,
             )
             self.log('master_getservers', client=f'{source[0]}:{source[1]}', servers=len(selected))
             return build_getservers_responses(selected)
@@ -564,7 +756,7 @@ class MasterServer(threading.Thread):
 
     def probe_answer(self, data, source):
         """An infoResponse on the probe socket: the server is reachable when it echoes the probe's token."""
-        if self.denylist.is_denied(source[0]):
+        if not self._is_server_permitted(source):
             return
         if len(data) > MAX_INFO_RESPONSE or not data.startswith(OOB + b'infoResponse'):
             return
@@ -607,6 +799,8 @@ class MasterServer(threading.Thread):
         rows = []
         want_game = gamename.lower() if gamename else None
         for (ip, port), info, age in self.servers.snapshot_detailed():
+            if not self._is_server_permitted((ip, port)):
+                continue
             reach = self.reach_state((ip, port))
             if self.require_reachable and reach != 'reachable':
                 continue
@@ -642,7 +836,7 @@ class MasterServer(threading.Thread):
 
     def health_payload(self):
         """JSON-serializable diagnostics for GET /health."""
-        listed = self.servers.live()
+        listed = [a for a in self.servers.live() if self._is_server_permitted(a)]
         counts = {'reachable': 0, 'unreachable': 0, 'probing': 0, 'unknown': 0}
         for addr in listed:
             st = self.reach_state(addr)
@@ -659,10 +853,16 @@ class MasterServer(threading.Thread):
                 'probing': counts['probing'],
                 'pending_challenges': self.servers.pending_count(),
             },
+            'policy': {
+                'access': self.access_policy.summary(),
+                'publish': self.publish_policy.summary(),
+                'deny_count': len(self.denylist),
+            },
             'dropped': dropped,
         }
 
     def housekeeping(self):
+        self.evict_disallowed_servers()
         for address in self.servers.expire():
             self.log('master_server_removed', server=f'{address[0]}:{address[1]}')
             with self._probe_lock:
@@ -675,8 +875,13 @@ class MasterServer(threading.Thread):
             self._http_started = True
             self._http_thread.start()
             self.log('master_http_listening', endpoint=f'{self.http_address[0]}:{self.http_address[1]}')
-        self.log('master_listening', endpoint=f'{self.bind_address[0]}:{self.bind_address[1]}',
-                 probe_port=self.probe_address[1])
+        self.log(
+            'master_listening',
+            endpoint=f'{self.bind_address[0]}:{self.bind_address[1]}',
+            probe_port=self.probe_address[1],
+            access_mode=self.access_policy.mode,
+            publish_mode=self.publish_policy.mode,
+        )
         next_housekeeping = next_report = self._clock()
         while not self._stop.is_set():
             now = self._clock()
@@ -754,14 +959,37 @@ def main():
     parser.add_argument('--require-reachable', action='store_true',
                         help='Only list servers that passed the second-socket reachability probe')
     parser.add_argument('--deny-file', default=None,
-                        help='Path to IP/CIDR denylist file (reloaded on SIGHUP or file modification)')
+                        help='Path to global IP/CIDR/IP:port denylist file (reloaded on SIGHUP or file modification)')
+    parser.add_argument('--access-mode', choices=POLICY_MODES, default='blacklist',
+                        help='Access (getservers/getreach) ACL mode: blacklist (default) or whitelist')
+    parser.add_argument('--access-include', default='',
+                        help='Comma-separated IP/CIDR/IP:port entries for the access include list')
+    parser.add_argument('--access-include-file', default=None,
+                        help='Path to access include list file (reloaded on SIGHUP or file modification)')
+    parser.add_argument('--access-exclude', default='',
+                        help='Comma-separated IP/CIDR/IP:port entries for the access exclude list')
+    parser.add_argument('--access-exclude-file', default=None,
+                        help='Path to access exclude list file (reloaded on SIGHUP or file modification)')
+    parser.add_argument('--publish-mode', choices=POLICY_MODES, default='blacklist',
+                        help='Publish (heartbeat/listing) ACL mode: blacklist (default) or whitelist')
+    parser.add_argument('--publish-include', default='',
+                        help='Comma-separated IP/CIDR/IP:port entries for the publish include list')
+    parser.add_argument('--publish-include-file', default=None,
+                        help='Path to publish include list file (reloaded on SIGHUP or file modification)')
+    parser.add_argument('--publish-exclude', default='',
+                        help='Comma-separated IP/CIDR/IP:port entries for the publish exclude list')
+    parser.add_argument('--publish-exclude-file', default=None,
+                        help='Path to publish exclude list file (reloaded on SIGHUP or file modification)')
     parser.add_argument('--http-bind', default='127.0.0.1',
                         help='HTTP JSON API bind address (default: 127.0.0.1)')
     parser.add_argument('--http-port', type=int, default=0,
                         help='HTTP JSON API port (default: 0 = disabled)')
     args = parser.parse_args()
 
-    allow_gamenames = [g.strip() for g in args.allow_gamename.split(',') if g.strip()]
+    def _split_csv(value):
+        return [item.strip() for item in value.split(',') if item.strip()]
+
+    allow_gamenames = _split_csv(args.allow_gamename)
     http_port = args.http_port if args.http_port > 0 else None
 
     def event(kind, /, **fields):
@@ -776,6 +1004,16 @@ def main():
         require_reachable=args.require_reachable,
         probe_port=args.probe_port,
         deny_file=args.deny_file,
+        access_mode=args.access_mode,
+        access_include=_split_csv(args.access_include),
+        access_include_file=args.access_include_file,
+        access_exclude=_split_csv(args.access_exclude),
+        access_exclude_file=args.access_exclude_file,
+        publish_mode=args.publish_mode,
+        publish_include=_split_csv(args.publish_include),
+        publish_include_file=args.publish_include_file,
+        publish_exclude=_split_csv(args.publish_exclude),
+        publish_exclude_file=args.publish_exclude_file,
         http_bind=args.http_bind,
         http_port=http_port,
     )
@@ -790,7 +1028,7 @@ def main():
     signal.signal(signal.SIGINT, _handle_stop)
     if hasattr(signal, 'SIGHUP'):
         def _handle_hup(signum, frame):
-            server.reload_denylist()
+            server.reload_lists()
         signal.signal(signal.SIGHUP, _handle_hup)
 
     try:
