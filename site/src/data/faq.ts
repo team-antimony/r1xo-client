@@ -9,7 +9,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: "builds",
     q: "Which game version do I need?",
     aHtml:
-      "<strong>3.19.26.22</strong> (retail, build <code>1649370</code>) is required. The game is also known as 使命召唤OL / 使命召唤Online. Older QA or test builds are not supported.",
+      "<strong>3.19.26.22</strong> (retail, build <code>1649370</code>, <code>codoMP_client_shipRetail.exe</code>) is required. The game is also known as 使命召唤OL / 使命召唤Online. Unpacked executables and older QA or test builds are rejected by the launcher.",
   },
   {
     id: "game-files",
@@ -18,28 +18,46 @@ export const FAQ_ITEMS: FaqItem[] = [
       "No. Neither the client nor the server repository distributes copyrighted game files. You must supply your own clean retail 3.19.26.22 installation.",
   },
   {
-    id: "linux",
-    q: "Does r1xo work on Linux or Steam Deck?",
+    id: "quick-start",
+    q: "How do I install and join a match?",
     aHtml:
-      'Yes. The client runs through Proton, Lutris, or Wine, and the dedicated server (<code>r1xo-server</code>) runs headless under Wine (WoW64). See the <a href="/install">Install Guide</a> for setup steps.',
-  },
-  {
-    id: "antivirus",
-    q: "Why does my antivirus flag the client files?",
-    aHtml:
-      "Security software sometimes flags unsigned game mods as false positives. Verify the SHA-256 checksum on the <a href=\"/download\">Download page</a>, add the r1xo folder to your exclusions, or build from source with <code>build.bat</code>.",
+      'Download the <code>r1xo</code> launcher from the <a href="/download">Download page</a>, extract <code>r1xo.exe</code> into its own folder, install <strong>r1xo Client</strong> in the <strong>Releases</strong> tab, point <strong>Game Directory</strong> at your 3.19 folder, and press <strong>PLAY CLIENT</strong>. See the <a href="/install">Client Quick-Start Guide</a>.',
   },
   {
     id: "hosting",
     q: "Can I host my own matches or a dedicated server?",
     aHtml:
-      'Yes. Starting a Custom Game room in-game can automatically spin up a local match server (<code>game_server=auto</code>), or you can run a public dedicated server on Windows or Linux (Wine) and list it on the master. See <a href="/docs/servers">Servers &amp; Hosting</a>.',
+      'Yes. Installing <strong>r1xo Dedicated Server</strong> alongside the client lets in-game Custom Games and <code>devmap</code> spin up a local match server automatically (<code>game_server=auto</code>), or you can host a public dedicated server on Windows or Linux (Wine). Follow the <a href="/install/server">Server Host Quick-Start Guide</a> and <a href="/docs/servers">Dedicated Servers &amp; Admin</a>.',
+  },
+  {
+    id: "ports",
+    q: "Which ports do I need to forward to host publicly?",
+    aHtml:
+      'Forward <strong>UDP 28962</strong> (or your custom <code>net_port</code>) inbound and outbound and bind <code>0.0.0.0</code> (<code>-BindIp 0.0.0.0</code> or <code>net_ip "0.0.0.0"</code>). Allow outbound <strong>UDP 20810</strong> to <code>master.imaginary.network</code> and let its reachability probe reach your game port. Never forward the client\'s local loopback ports (<code>8443</code>, <code>3074</code>, <code>3075</code>, <code>8000</code>, <code>20812</code>). See <a href="/install/server">Server Host Quick-Start</a>.',
+  },
+  {
+    id: "linux",
+    q: "Does r1xo work on Linux or Steam Deck?",
+    aHtml:
+      'Yes. Native Linux launcher builds run the client through Proton, Lutris, or Wine, and the dedicated server runs headless under Wine (WoW64) via <code>./host.sh</code>. See <a href="/install/linux">Linux / Proton Setup</a> and the <a href="/install/server">Server Host Quick-Start</a>.',
+  },
+  {
+    id: "antivirus",
+    q: "Why does my antivirus flag the client files?",
+    aHtml:
+      'Security software sometimes flags unsigned mod DLLs (<code>r1xo.dll</code>, <code>r1-iips.dll</code>, <code>r1-version.dll</code>) as false positives. Verify the SHA-256 checksum on the <a href="/download">Download page</a>, add your r1xo staging folder to exclusions, or <a href="/install/source">build from source</a>.',
   },
   {
     id: "social",
     q: "Does r1xo support Discord Rich Presence or Steam?",
     aHtml:
-      'Yes. Discord Rich Presence works out of the box over local IPC with localized map names and live 3.19 match player counts. Optional Steamworks integration (<code>steam=auto</code>) is also supported in the local backend for Steam friends, presence, and lobby joins when you supply your own Steamworks SDK. See <a href="/docs/social">Discord &amp; Steam Integration</a>.',
+      'Yes. Enable Discord Rich Presence under <strong>Settings &rarr; Integrations</strong> (or set <code>discord=1</code> in <code>r1xo.ini</code> / <code>cx_discord 1</code> in-game) for mode, localized map titles, player counts, and join invites. Optional Steamworks integration (<code>steam=auto</code>) works in the local backend when you provide your own 64-bit Steamworks SDK and App ID. See <a href="/docs/social">Discord &amp; Steam</a>.',
+  },
+  {
+    id: "troubleshooting",
+    q: "Where do I find logs or fix LIVE_DISCONNECTED / launch errors?",
+    aHtml:
+      'Open the launcher log drawer and click <strong>Export Support Logs</strong> to bundle <code>launcher.log</code>, <code>backend.log</code>, redacted <code>r1xo.ini</code>, and server logs into <code>r1xo-support-logs.zip</code>. Client runtime logs live at <code>r1-mod.log</code> and IIPS logs at <code>r1-iips.log</code>. See <a href="/docs/input-hud">Input, HUD &amp; Troubleshooting</a>.',
   },
 ];
 

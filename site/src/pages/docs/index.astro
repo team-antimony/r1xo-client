@@ -3,25 +3,125 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 import PageHero from "../../components/PageHero.astro";
 import DocView from "../../components/DocView.astro";
 import { DOC_MODULES } from "../../data/docs";
-
-const firstModule = DOC_MODULES[0];
+import { SITE_CONFIG } from "../../data/site";
 ---
 
 <BaseLayout
   title="Documentation — r1xo"
-  description="Quick-reference commands, configuration, hosting, movement, mods, and troubleshooting for r1xo."
+  description="Quick-start guides and full reference documentation for the r1xo client, dedicated server, master network, modding, GSC scripting, and troubleshooting."
   activePage="docs"
   canonicalPath="/docs"
 >
   <PageHero
     title="Documentation"
-    lead="Commands, configuration, hosting, movement, mods, and troubleshooting."
+    lead={`Setup guides and reference for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}).`}
     compact
   />
 
   <section class="section">
     <div class="container">
-      <DocView activeModule={firstModule} />
+      <DocView>
+        <div class="doc-header">
+          <h2>Documentation Overview</h2>
+          <span class="badge badge-blue">Build {SITE_CONFIG.supportedBuild.build}</span>
+        </div>
+
+        <p class="doc-lead">
+          Start with a quick-start guide to get in-game or bring up a dedicated server, or jump directly to any reference section below.
+        </p>
+
+        <div class="doc-block">
+          <h3>Quick-Start Guides</h3>
+          <div class="doc-index-grid doc-index-grid--quick">
+            <a class="doc-index-card doc-index-card--accent" href="/install">
+              <div class="doc-index-card-head">
+                <h4>Client Quick-Start (Players)</h4>
+                <span aria-hidden="true">&rarr;</span>
+              </div>
+              <p>
+                Install <code>r1xo.exe</code>, download the client payload, select your retail 3.19.26.22 folder, and join matches.
+              </p>
+            </a>
+
+            <a class="doc-index-card doc-index-card--accent" href="/install/server">
+              <div class="doc-index-card-head">
+                <h4>Server Host Quick-Start</h4>
+                <span aria-hidden="true">&rarr;</span>
+              </div>
+              <p>
+                Forward <code>UDP 28962</code>, configure <code>server.cfg</code> or <code>host.cmd</code>/<code>./host.sh</code>, register on the master, and update safely.
+              </p>
+            </a>
+
+            <a class="doc-index-card" href="/install/linux">
+              <div class="doc-index-card-head">
+                <h4>Linux / Proton Setup</h4>
+                <span aria-hidden="true">&rarr;</span>
+              </div>
+              <p>
+                Native Linux launcher with Steam Proton, Lutris, or Wine, plus optional host Python backend.
+              </p>
+            </a>
+
+            <a class="doc-index-card" href="/install/source">
+              <div class="doc-index-card-head">
+                <h4>Build from Source</h4>
+                <span aria-hidden="true">&rarr;</span>
+              </div>
+              <p>
+                Compile the Rust launcher, MSVC 32-bit client DLLs, and MSYS2/Linux <code>codoMP_319</code> server.
+              </p>
+            </a>
+          </div>
+        </div>
+
+        <div class="doc-block">
+          <h3>Reference Documentation</h3>
+          <div class="doc-index-grid">
+            {
+              DOC_MODULES.map((mod) => (
+                <a class="doc-index-card" href={`/docs/${mod.id}`}>
+                  <div class="doc-index-card-head">
+                    <h4>{mod.title}</h4>
+                    <span aria-hidden="true">&rarr;</span>
+                  </div>
+                  <p>{mod.lead}</p>
+                  {mod.quick && mod.quick.length > 0 && (
+                    <div class="doc-index-keys">
+                      {mod.quick.slice(0, 3).map((item) => (
+                        <code>{item.key}</code>
+                      ))}
+                    </div>
+                  )}
+                </a>
+              ))
+            }
+          </div>
+        </div>
+
+        <nav class="doc-pager" aria-label="Documentation pagination">
+          <a class="doc-pager-btn next" href={`/docs/${DOC_MODULES[0].id}`}>
+            <span class="doc-pager-text">
+              <span class="doc-pager-label">Start reading</span>
+              <span class="doc-pager-title">{DOC_MODULES[0].title}</span>
+            </span>
+            <svg
+              class="doc-pager-icon"
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M6 3.5L10.5 8L6 12.5" />
+            </svg>
+          </a>
+        </nav>
+      </DocView>
     </div>
   </section>
 </BaseLayout>

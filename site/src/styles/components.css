@@ -438,6 +438,7 @@ details:not([open])::details-content {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .dl-checksum-table th,
@@ -489,8 +490,8 @@ details:not([open])::details-content {
   margin: var(--space-3) 0 0;
 }
 
-/* ---- Install Tabs (pure CSS radio-switched, 0 JS) ---- */
-.install-tabs {
+/* ---- Install & Quick-Start Guides (route-linked tabs, 0 JS) ---- */
+.install-shell {
   position: relative;
 }
 
@@ -516,7 +517,7 @@ details:not([open])::details-content {
   font-family: var(--font-sans);
   font-size: 0.88rem;
   font-weight: 600;
-  cursor: pointer;
+  overflow-wrap: normal;
   transition:
     background var(--t-fast) var(--ease-out),
     border-color var(--t-fast) var(--ease-out),
@@ -528,55 +529,18 @@ details:not([open])::details-content {
   color: var(--text-strong);
 }
 
-.install-panel {
-  display: none;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: clamp(1rem, 2.5vw, 1.75rem);
-  min-width: 0;
-}
-
-#install-tab-0:checked ~ .tab-bar label[for="install-tab-0"],
-#install-tab-1:checked ~ .tab-bar label[for="install-tab-1"],
-#install-tab-2:checked ~ .tab-bar label[for="install-tab-2"],
-#install-tab-3:checked ~ .tab-bar label[for="install-tab-3"] {
+.tab-btn.active {
   background: var(--blue-glow);
   border-color: var(--blue);
   color: #ffffff;
 }
 
-#install-tab-0:focus-visible ~ .tab-bar label[for="install-tab-0"],
-#install-tab-1:focus-visible ~ .tab-bar label[for="install-tab-1"],
-#install-tab-2:focus-visible ~ .tab-bar label[for="install-tab-2"],
-#install-tab-3:focus-visible ~ .tab-bar label[for="install-tab-3"] {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
-}
-
-#install-tab-0:checked ~ .install-panels .install-panel[data-tab-index="0"],
-#install-tab-1:checked ~ .install-panels .install-panel[data-tab-index="1"],
-#install-tab-2:checked ~ .install-panels .install-panel[data-tab-index="2"],
-#install-tab-3:checked ~ .install-panels .install-panel[data-tab-index="3"] {
-  display: block;
-}
-
-.install-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
-  padding-bottom: var(--space-4);
-  margin-bottom: var(--space-5);
-  border-bottom: 1px solid var(--border);
-}
-
-.install-summary p {
-  color: var(--text-dim);
-  font-size: 0.94rem;
-  max-width: 68ch;
-  margin: 0;
+.install-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  min-width: 0;
 }
 
 .step-list {
@@ -607,6 +571,7 @@ details:not([open])::details-content {
   font-family: var(--font-mono);
   font-size: 0.84rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .step-body {
@@ -628,6 +593,73 @@ details:not([open])::details-content {
 
 .step-body p:last-child {
   margin-bottom: 0;
+}
+
+.step-body .table-wrap {
+  margin-top: var(--space-3);
+}
+
+.guide-links {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border);
+}
+
+.guide-links h3 {
+  font-family: var(--font-sans);
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--text-strong);
+  margin-bottom: var(--space-3);
+}
+
+.guide-links-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.guide-link-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-well);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  color: var(--text-body);
+  min-width: 0;
+  overflow-wrap: normal;
+  transition:
+    border-color var(--t-fast) var(--ease-out),
+    background var(--t-fast) var(--ease-out);
+}
+
+.guide-link-card:hover {
+  border-color: var(--border-blue);
+  background: var(--bg-panel-hi);
+  color: var(--text-strong);
+}
+
+.guide-link-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.guide-link-card:hover .guide-link-title {
+  color: var(--blue-hi);
+}
+
+.guide-link-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--text-dim);
 }
 
 /* ---- Code Blocks ---- */
@@ -756,6 +788,86 @@ details:not([open])::details-content {
   color: var(--text-body);
   line-height: 1.6;
   margin-bottom: var(--space-4);
+}
+
+.doc-guide-callout {
+  margin: 0 0 var(--space-4);
+}
+
+.doc-guide-callout .text-cta {
+  margin-top: 0;
+}
+
+.doc-index-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.doc-index-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--bg-well);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  color: var(--text-body);
+  min-width: 0;
+  overflow-wrap: normal;
+  transition:
+    border-color var(--t-fast) var(--ease-out),
+    background var(--t-fast) var(--ease-out);
+}
+
+.doc-index-card--accent {
+  border-left: 3px solid var(--blue);
+}
+
+.doc-index-card:hover {
+  border-color: var(--border-blue);
+  background: var(--bg-panel-hi);
+  color: var(--text-strong);
+}
+
+.doc-index-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-strong);
+}
+
+.doc-index-card-head h4 {
+  font-family: var(--font-sans);
+  font-size: 0.96rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text-strong);
+}
+
+.doc-index-card:hover .doc-index-card-head,
+.doc-index-card:hover .doc-index-card-head h4 {
+  color: var(--blue-hi);
+}
+
+.doc-index-card p {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.52;
+  color: var(--text-dim);
+}
+
+.doc-index-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: auto;
+  padding-top: var(--space-1);
+}
+
+.doc-index-keys code {
+  font-size: 0.74rem;
 }
 
 .quick-strip {
@@ -926,6 +1038,7 @@ details:not([open])::details-content {
 
 .doc-note {
   margin-top: var(--space-3);
+  margin-bottom: 0;
   font-size: 0.9rem;
   color: var(--text-dim);
 }
@@ -1351,12 +1464,17 @@ details:not([open])::details-content {
 }
 
 @media (max-width: 640px) {
-  .doc-pager {
+  .doc-pager,
+  .guide-links-grid,
+  .doc-index-grid {
     grid-template-columns: 1fr;
     gap: var(--space-3);
   }
   .doc-pager-btn.next {
     grid-column: auto;
+  }
+  .ref-table td:first-child {
+    white-space: normal;
   }
   .dl-hero-controls .btn {
     width: 100%;

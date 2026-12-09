@@ -1,0 +1,28 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import PageHero from "../../components/PageHero.astro";
+import InstallView from "../../components/InstallView.astro";
+import { INSTALL_GUIDES } from "../../data/install";
+import { SITE_CONFIG } from "../../data/site";
+
+const guide = INSTALL_GUIDES[0];
+---
+
+<BaseLayout
+  title={guide.pageTitle}
+  description={guide.pageDescription}
+  activePage="install"
+  canonicalPath="/install"
+>
+  <PageHero
+    title="Install & Quick-Start"
+    lead={`Setup guides for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}). Choose players, server hosts, Linux, or source builds below.`}
+    compact
+  />
+
+  <section class="section">
+    <div class="container">
+      <InstallView activeGuide={guide} />
+    </div>
+  </section>
+</BaseLayout>

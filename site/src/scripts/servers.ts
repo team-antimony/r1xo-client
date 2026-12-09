@@ -345,16 +345,16 @@ export function initServersView(): void {
       .join("");
 
     tableMount.innerHTML = `
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Live server list">
         <table class="ref-table server-table">
           <thead>
             <tr>
-              <th><button type="button" class="sort-btn" data-sort="hostname">Server${sortArrow("hostname")}</button></th>
-              <th><button type="button" class="sort-btn" data-sort="mapname">Map${sortArrow("mapname")}</button></th>
-              <th><button type="button" class="sort-btn" data-sort="gametype">Mode${sortArrow("gametype")}</button></th>
-              <th><button type="button" class="sort-btn" data-sort="humans">Players${sortArrow("humans")}</button></th>
-              <th>Address</th>
-              <th style="text-align: right;">Join</th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="hostname">Server${sortArrow("hostname")}</button></th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="mapname">Map${sortArrow("mapname")}</button></th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="gametype">Mode${sortArrow("gametype")}</button></th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="humans">Players${sortArrow("humans")}</button></th>
+              <th scope="col">Address</th>
+              <th scope="col" style="text-align: right;">Join</th>
             </tr>
           </thead>
           <tbody>${bodyHtml}</tbody>

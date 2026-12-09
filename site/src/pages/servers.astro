@@ -97,7 +97,9 @@ import { SITE_CONFIG } from "../data/site";
         </div>
 
         <div class="connect-card">
-          <p class="connect-caption">Announce a dedicated server</p>
+          <p class="connect-caption">
+            Announce a dedicated server (<a href="/install/server">Host Quick-Start</a>)
+          </p>
           <CodeBlock
             label="Dedicated Server — Heartbeat"
             content={`+set sv_master1 ${SITE_CONFIG.master.udpAddress}`}

@@ -4,23 +4,38 @@ import { SITE_CONFIG } from "../data/site";
 import CodeBlock from "./CodeBlock.astro";
 
 interface Props {
-  activeModule: DocModule;
+  activeModule?: DocModule;
 }
 
 const { activeModule } = Astro.props;
-const currentIndex = DOC_MODULES.findIndex((m) => m.id === activeModule.id);
+const isOverview = !activeModule;
+const currentIndex = activeModule
+  ? DOC_MODULES.findIndex((m) => m.id === activeModule.id)
+  : -1;
 const prevModule = currentIndex > 0 ? DOC_MODULES[currentIndex - 1] : null;
-const nextModule = currentIndex < DOC_MODULES.length - 1 ? DOC_MODULES[currentIndex + 1] : null;
+const nextModule =
+  currentIndex >= 0 && currentIndex < DOC_MODULES.length - 1
+    ? DOC_MODULES[currentIndex + 1]
+    : null;
 ---
 
 <div class="docs-shell">
   <aside class="docs-sidebar" aria-label="Documentation sections">
     <nav aria-label="Documentation modules">
       <ul class="doc-nav">
+        <li>
+          <a
+            class:list={["doc-nav-link", { active: isOverview }]}
+            href="/docs"
+            aria-current={isOverview ? "page" : undefined}
+          >
+            <span>Overview</span>
+          </a>
+        </li>
         {
-          DOC_MODULES.map((mod, idx) => {
-            const href = idx === 0 ? "/docs" : `/docs/${mod.id}`;
-            const isActive = mod.id === activeModule.id;
+          DOC_MODULES.map((mod) => {
+            const href = `/docs/${mod.id}`;
+            const isActive = activeModule?.id === mod.id;
             return (
               <li>
                 <a
@@ -38,120 +53,187 @@ const nextModule = currentIndex < DOC_MODULES.length - 1 ? DOC_MODULES[currentIn
     </nav>
 
     <div class="sidebar-links">
+      <div class="sidebar-links-label">Quick-Start Guides</div>
+      <a class="sidebar-ext-link" href="/install">
+        <span>Client Quick-Start</span>
+        <span aria-hidden="true">&rarr;</span>
+      </a>
+      <a class="sidebar-ext-link" href="/install/server">
+        <span>Server Host Quick-Start</span>
+        <span aria-hidden="true">&rarr;</span>
+      </a>
+      <a class="sidebar-ext-link" href="/install/linux">
+        <span>Linux / Proton</span>
+        <span aria-hidden="true">&rarr;</span>
+      </a>
+      <a class="sidebar-ext-link" href="/install/source">
+        <span>Build from Source</span>
+        <span aria-hidden="true">&rarr;</span>
+      </a>
+    </div>
+
+    <div class="sidebar-links">
       <div class="sidebar-links-label">Repository Docs</div>
       {
-        REPO_DOCS.map((doc) => (
-          <a
-            class="sidebar-ext-link"
-            href={SITE_CONFIG.urls.docFile(doc.path)}
-            target="_blank"
-            rel="noopener"
-          >
-            <span>{doc.label}</span>
-            <span aria-hidden="true">&#8599;</span>
-          </a>
-        ))
+        REPO_DOCS.map((doc) => {
+          const href =
+            doc.repo === "server"
+              ? SITE_CONFIG.urls.serverDocFile(doc.path)
+              : SITE_CONFIG.urls.docFile(doc.path);
+          return (
+            <a class="sidebar-ext-link" href={href} target="_blank" rel="noopener">
+              <span>{doc.label}</span>
+              <span aria-hidden="true">&#8599;</span>
+            </a>
+          );
+        })
       }
     </div>
   </aside>
 
   <article class="docs-content">
-    <div class="doc-header">
-      <h2>{activeModule.title}</h2>
-      {activeModule.badge && <span class="badge badge-blue">{activeModule.badge}</span>}
-    </div>
-
-    <p class="doc-lead">{activeModule.lead}</p>
-
     {
-      activeModule.quick && activeModule.quick.length > 0 && (
-        <div class="quick-strip" aria-label="Quick reference">
-          {activeModule.quick.map((item) => (
-            <span class="quick-chip">
-              <code>{item.key}</code>
-              <span>{item.label}</span>
-            </span>
-          ))}
-        </div>
-      )
-    }
+      activeModule ? (
+        <>
+          <div class="doc-header">
+            <h2>{activeModule.title}</h2>
+            {activeModule.badge && <span class="badge badge-blue">{activeModule.badge}</span>}
+          </div>
 
-    {
-      activeModule.blocks.map((block) => (
-        <div class="doc-block">
-          <h3>{block.heading}</h3>
-          {block.table && (
-            <div class="table-wrap" tabindex="0" role="region" aria-label={block.heading}>
-              <table class="ref-table">
-                <thead>
-                  <tr>
-                    {block.table.headers.map((header) => (
-                      <th set:html={header} />
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {block.table.rows.map((row) => (
-                    <tr>
-                      {row.map((cell) => (
-                        <td set:html={cell} />
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <p class="doc-lead">{activeModule.lead}</p>
+
+          {activeModule.guideLink && (
+            <p class="doc-guide-callout">
+              <a class="text-cta" href={activeModule.guideLink.href}>
+                {activeModule.guideLink.label} &rarr;
+              </a>
+            </p>
+          )}
+
+          {activeModule.quick && activeModule.quick.length > 0 && (
+            <div class="quick-strip" aria-label="Quick reference">
+              {activeModule.quick.map((item) => (
+                <span class="quick-chip">
+                  <code>{item.key}</code>
+                  <span>{item.label}</span>
+                </span>
+              ))}
             </div>
           )}
-          {block.code && <CodeBlock label={block.code.label} content={block.code.content} />}
-          {block.noteHtml && <p class="doc-note" set:html={block.noteHtml} />}
-        </div>
-      ))
-    }
 
-    {
-      activeModule.context && (
-        <details class="context-drawer">
-          <summary>
-            <span>{activeModule.context.title}</span>
-            <span class="drawer-caret" aria-hidden="true">
-              &#9656;
-            </span>
-          </summary>
-          <div class="context-drawer-body" set:html={activeModule.context.bodyHtml} />
-        </details>
+          {activeModule.blocks.map((block) => (
+            <div class="doc-block">
+              <h3>{block.heading}</h3>
+              {block.table && (
+                <div class="table-wrap" tabindex="0" role="region" aria-label={block.heading}>
+                  <table class="ref-table">
+                    <thead>
+                      <tr>
+                        {block.table.headers.map((header) => (
+                          <th scope="col" set:html={header} />
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {block.table.rows.map((row) => (
+                        <tr>
+                          {row.map((cell) => (
+                            <td set:html={cell} />
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {block.code && <CodeBlock label={block.code.label} content={block.code.content} />}
+              {block.noteHtml && <p class="doc-note" set:html={block.noteHtml} />}
+            </div>
+          ))}
+
+          {activeModule.context && (
+            <details class="context-drawer">
+              <summary>
+                <span>{activeModule.context.title}</span>
+                <span class="drawer-caret" aria-hidden="true">
+                  &#9656;
+                </span>
+              </summary>
+              <div class="context-drawer-body" set:html={activeModule.context.bodyHtml} />
+            </details>
+          )}
+
+          <nav class="doc-pager" aria-label="Documentation pagination">
+            {prevModule ? (
+              <a class="doc-pager-btn prev" href={`/docs/${prevModule.id}`}>
+                <svg
+                  class="doc-pager-icon"
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10 3.5L5.5 8L10 12.5" />
+                </svg>
+                <span class="doc-pager-text">
+                  <span class="doc-pager-label">Previous</span>
+                  <span class="doc-pager-title">{prevModule.title}</span>
+                </span>
+              </a>
+            ) : (
+              <a class="doc-pager-btn prev" href="/docs">
+                <svg
+                  class="doc-pager-icon"
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10 3.5L5.5 8L10 12.5" />
+                </svg>
+                <span class="doc-pager-text">
+                  <span class="doc-pager-label">Back to</span>
+                  <span class="doc-pager-title">Documentation Overview</span>
+                </span>
+              </a>
+            )}
+            {nextModule && (
+              <a class="doc-pager-btn next" href={`/docs/${nextModule.id}`}>
+                <span class="doc-pager-text">
+                  <span class="doc-pager-label">Next</span>
+                  <span class="doc-pager-title">{nextModule.title}</span>
+                </span>
+                <svg
+                  class="doc-pager-icon"
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M6 3.5L10.5 8L6 12.5" />
+                </svg>
+              </a>
+            )}
+          </nav>
+        </>
+      ) : (
+        <slot />
       )
     }
-
-    <nav class="doc-pager" aria-label="Documentation pagination">
-      {
-        prevModule && (
-          <a
-            class="doc-pager-btn prev"
-            href={currentIndex - 1 === 0 ? "/docs" : `/docs/${prevModule.id}`}
-          >
-            <svg class="doc-pager-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M10 3.5L5.5 8L10 12.5" />
-            </svg>
-            <span class="doc-pager-text">
-              <span class="doc-pager-label">Previous</span>
-              <span class="doc-pager-title">{prevModule.title}</span>
-            </span>
-          </a>
-        )
-      }
-      {
-        nextModule && (
-          <a class="doc-pager-btn next" href={`/docs/${nextModule.id}`}>
-            <span class="doc-pager-text">
-              <span class="doc-pager-label">Next</span>
-              <span class="doc-pager-title">{nextModule.title}</span>
-            </span>
-            <svg class="doc-pager-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M6 3.5L10.5 8L6 12.5" />
-            </svg>
-          </a>
-        )
-      }
-    </nav>
   </article>
 </div>

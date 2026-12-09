@@ -1,0 +1,40 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import PageHero from "../../components/PageHero.astro";
+import InstallView from "../../components/InstallView.astro";
+import { INSTALL_GUIDES, type InstallGuide } from "../../data/install";
+import { SITE_CONFIG } from "../../data/site";
+
+export function getStaticPaths() {
+  return INSTALL_GUIDES.map((guide) => ({
+    params: { id: guide.id },
+    props: { guide },
+  }));
+}
+
+interface Props {
+  guide: InstallGuide;
+}
+
+const { guide } = Astro.props;
+const canonical = guide.id === "client" ? "/install" : `/install/${guide.id}`;
+---
+
+<BaseLayout
+  title={guide.pageTitle}
+  description={guide.pageDescription}
+  activePage="install"
+  canonicalPath={canonical}
+>
+  <PageHero
+    title="Install & Quick-Start"
+    lead={`Setup guides for ${SITE_CONFIG.supportedBuild.label} (build ${SITE_CONFIG.supportedBuild.build}). Choose players, server hosts, Linux, or source builds below.`}
+    compact
+  />
+
+  <section class="section">
+    <div class="container">
+      <InstallView activeGuide={guide} />
+    </div>
+  </section>
+</BaseLayout>

@@ -47,6 +47,8 @@ export const SITE_CONFIG = {
     issues: "https://github.com/team-antimony/r1xo/issues",
     docFile: (relPath: string): string =>
       `https://github.com/team-antimony/r1xo-client/blob/main/${relPath}`,
+    serverDocFile: (relPath: string): string =>
+      `https://github.com/team-antimony/r1xo-server/blob/main/${relPath}`,
   },
 } as const;
 
