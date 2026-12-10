@@ -9,6 +9,18 @@ previous scheme.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-09
+
+- Shipped 3.19 Scaleform UI patches out-of-the-box via runtime-applied BPS1 binary deltas: `scaleform.c` now checks
+  `<mod>\ui\<path>.bps` and `<home>\ui_319\<path>.bps` when no loose `.gfx` override exists, patches the player's own
+  fastfile `Scaleform::MemoryFile` in memory with CRC-32 verification (failing soft to untouched retail on mismatch),
+  and packages `ui_319/scaleform/default/{codo,codoingame}.gfx.bps` (79 KB / 2.2 KB, zero retail `.gfx` binaries in git)
+  via `tools/data/make_gfx_bps.py` and `.github/workflows/build.yml`. (`src/client/component/scaleform.c`,
+  `tools/data/make_gfx_bps.py`, `ui_319/scaleform/default/*.bps`, `.github/workflows/build.yml`)
+
+- Dynamic MOTD version and release notes: `backend/local_auth` now reads the installed version metadata and
+  `CHANGELOG.md` instead of hard-coded release copy. (`backend/local_auth/`)
+
 - Unified satellite client logs (`r1xo-version.log`, `r1xo-iips.log`, and `backend.log`) on the structured
   `[HH:MM:SS.mmm] [LEVEL] [tag] message` format: `r1-version.dll` and `r1-iips.dll` now honor `R1MOD_LOG_DIR`, rotate
   per launch, and gate per-DLL/rename chatter behind `R1MOD_LOG_VERBOSE=1`; `backend/local_auth/server.py` keeps full
