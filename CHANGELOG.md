@@ -9,6 +9,13 @@ previous scheme.
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-10
+
+- Packaging: CI now builds and publishes `r1xo-client-<version>.zip` directly (with bundled portable Python 3.14 +
+  `cryptography`, `client/*.dll`, `backend/local_auth`, `ui_319` BPS1 patches, `mods/r1dbg`, and `CHANGELOG.md`)
+  instead of a separate `r1xo.zip`, matching `r1xo-launcher` out-of-the-box. (`.github/workflows/build.yml`)
+- Version alignment release matching `r1xo-server` `0.7.2`.
+
 ## 0.7.1 - 2026-12-10
 
 - Version alignment release matching `r1xo-server` `0.7.1` (3.19 CaC attachments, underbarrels, Marathon unlimited
