@@ -64,8 +64,9 @@ typedef void *(__fastcall *memfile_fn)(void *self, void *edx, const char *name,
 struct loose_file {
   char path[128];
   char source[MAX_PATH];
-  unsigned char *data; /* NULL: no loose copy */
+  unsigned char *data; /* NULL: no loose or patched copy */
   int size;
+  int checked_bps; /* 1 after .bps lookup/apply has been attempted */
 };
 
 static open_fn g_orig_open;
@@ -77,6 +78,205 @@ static int g_installed;
 static int g_debug_tools_ini;
 static int g_debug_tools_patched;
 static char g_ui_home[MAX_PATH];
+
+/* ---- Clean-room BPS1 (Beat Patch System) runtime applier ----
+ * Lets releases ship compact binary deltas (<home>\ui_319\<path>.bps) with
+ * zero copyrighted retail .gfx bytes in git. Applied in memory against the
+ * player's own fastfile rawfile returned by FileOpener::OpenFile. */
+static unsigned bps_crc32(const unsigned char *buf, size_t len) {
+  unsigned crc = 0xFFFFFFFFu;
+  size_t i;
+  int b;
+  for (i = 0; i < len; i++) {
+    crc ^= buf[i];
+    for (b = 0; b < 8; b++)
+      crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+  }
+  return ~crc;
+}
+
+static unsigned bps_u32(const unsigned char *p) {
+  return (unsigned)p[0] | ((unsigned)p[1] << 8) | ((unsigned)p[2] << 16) |
+         ((unsigned)p[3] << 24);
+}
+
+static int bps_varint(const unsigned char *p, size_t end, size_t *pos,
+                      size_t *out_val) {
+  size_t data = 0, shift = 1;
+  while (*pos < end) {
+    unsigned char x = p[(*pos)++];
+    data += (size_t)(x & 0x7Fu) * shift;
+    if (x & 0x80u) {
+      *out_val = data;
+      return 1;
+    }
+    if (shift > ((size_t)-1 >> 7))
+      return 0;
+    shift <<= 7;
+    data += shift;
+  }
+  return 0;
+}
+
+static unsigned char *bps_apply(const unsigned char *src, size_t src_avail,
+                                const unsigned char *patch, size_t patch_len,
+                                size_t *out_size) {
+  size_t pos = 4, end, src_len = 0, dst_len = 0, meta_len = 0;
+  size_t out_off = 0, src_rel = 0, dst_rel = 0;
+  unsigned src_crc, dst_crc, patch_crc;
+  unsigned char *dst;
+  if (patch_len < 16 || memcmp(patch, "BPS1", 4) != 0)
+    return NULL;
+  end = patch_len - 12;
+  src_crc = bps_u32(patch + end);
+  dst_crc = bps_u32(patch + end + 4);
+  patch_crc = bps_u32(patch + end + 8);
+  if (bps_crc32(patch, patch_len - 4) != patch_crc)
+    return NULL;
+  if (!bps_varint(patch, end, &pos, &src_len) ||
+      !bps_varint(patch, end, &pos, &dst_len) ||
+      !bps_varint(patch, end, &pos, &meta_len))
+    return NULL;
+  if (meta_len > end - pos)
+    return NULL;
+  pos += meta_len;
+  if (src_avail < src_len || src_avail > src_len + 1 || dst_len == 0 ||
+      dst_len > 64u * 1024u * 1024u)
+    return NULL;
+  if (bps_crc32(src, src_len) != src_crc)
+    return NULL;
+  dst = (unsigned char *)malloc(dst_len + 1);
+  if (!dst)
+    return NULL;
+  while (pos < end) {
+    size_t cmd = 0, len, raw = 0, i;
+    unsigned act;
+    if (!bps_varint(patch, end, &pos, &cmd))
+      goto fail;
+    act = (unsigned)(cmd & 3u);
+    len = (cmd >> 2) + 1;
+    if (len > dst_len - out_off)
+      goto fail;
+    if (act == 0) { /* SourceRead */
+      if (out_off + len > src_len)
+        goto fail;
+      memcpy(dst + out_off, src + out_off, len);
+      out_off += len;
+    } else if (act == 1) { /* TargetRead */
+      if (len > end - pos)
+        goto fail;
+      memcpy(dst + out_off, patch + pos, len);
+      pos += len;
+      out_off += len;
+    } else if (act == 2) { /* SourceCopy */
+      size_t mag;
+      if (!bps_varint(patch, end, &pos, &raw))
+        goto fail;
+      mag = raw >> 1;
+      if (raw & 1u) {
+        if (mag > src_rel)
+          goto fail;
+        src_rel -= mag;
+      } else {
+        if (mag > src_len - src_rel)
+          goto fail;
+        src_rel += mag;
+      }
+      if (len > src_len - src_rel)
+        goto fail;
+      memcpy(dst + out_off, src + src_rel, len);
+      src_rel += len;
+      out_off += len;
+    } else { /* TargetCopy */
+      size_t mag;
+      if (!bps_varint(patch, end, &pos, &raw))
+        goto fail;
+      mag = raw >> 1;
+      if (raw & 1u) {
+        if (mag > dst_rel)
+          goto fail;
+        dst_rel -= mag;
+      } else {
+        if (mag > out_off - dst_rel)
+          goto fail;
+        dst_rel += mag;
+      }
+      if (dst_rel >= out_off)
+        goto fail;
+      for (i = 0; i < len; i++)
+        dst[out_off++] = dst[dst_rel++];
+    }
+  }
+  if (out_off != dst_len || bps_crc32(dst, dst_len) != dst_crc)
+    goto fail;
+  dst[dst_len] = 0;
+  *out_size = dst_len;
+  return dst;
+fail:
+  free(dst);
+  return NULL;
+}
+
+static unsigned char *read_disk_file(const char *path, size_t *out_len) {
+  FILE *fp = fopen(path, "rb");
+  long sz;
+  unsigned char *buf;
+  if (!fp)
+    return NULL;
+  fseek(fp, 0, SEEK_END);
+  sz = ftell(fp);
+  fseek(fp, 0, SEEK_SET);
+  if (sz <= 0 || sz > 64 * 1024 * 1024) {
+    fclose(fp);
+    return NULL;
+  }
+  buf = (unsigned char *)malloc((size_t)sz);
+  if (!buf || fread(buf, 1, (size_t)sz, fp) != (size_t)sz) {
+    free(buf);
+    fclose(fp);
+    return NULL;
+  }
+  fclose(fp);
+  *out_len = (size_t)sz;
+  return buf;
+}
+
+static const char *ui_home(void);
+static const char *ui_subdir(void);
+
+static unsigned char *find_bps_patch(const char *rel_path, char *out_disk,
+                                     size_t out_disk_sz, size_t *out_len) {
+  char disk[MAX_PATH], *p;
+  const char *home;
+  unsigned char *buf = NULL;
+  if (strstr(rel_path, ".."))
+    return NULL;
+  if (fsmod_dir() &&
+      _snprintf(disk, sizeof disk, "%s\\ui\\%s.bps", fsmod_dir(), rel_path) >
+          0) {
+    disk[sizeof disk - 1] = 0;
+    for (p = disk; *p; p++)
+      if (*p == '/')
+        *p = '\\';
+    buf = read_disk_file(disk, out_len);
+  }
+  if (!buf) {
+    home = ui_home();
+    if (!home[0] || _snprintf(disk, sizeof disk, "%s%s\\%s.bps", home,
+                              ui_subdir(), rel_path) < 0)
+      return NULL;
+    disk[sizeof disk - 1] = 0;
+    for (p = disk; *p; p++)
+      if (*p == '/')
+        *p = '\\';
+    buf = read_disk_file(disk, out_len);
+  }
+  if (buf && out_disk && out_disk_sz) {
+    _snprintf(out_disk, out_disk_sz, "%s", disk);
+    out_disk[out_disk_sz - 1] = 0;
+  }
+  return buf;
+}
 
 static const char *ui_home(void) {
   if (g_dir[0])
@@ -154,19 +354,60 @@ static void *__fastcall open_hook(void *self, void *edx, const char *path,
   void *heap, *file;
   unsigned heap_va = g_is_319 ? VA319_GFX_HEAP : VA_GFX_HEAP;
   unsigned ctor_va = g_is_319 ? VA319_MEMFILE_CTOR : VA_MEMFILE_CTOR;
+  int need_bps = 0;
   if (!path)
     return g_orig_open(self, edx, path, flags, mode);
   EnterCriticalSection(&g_lock);
   f = loose_lookup(path);
+  if (f && !f->data && !f->checked_bps && g_is_319) {
+    f->checked_bps = 1;
+    need_bps = 1;
+  }
   LeaveCriticalSection(&g_lock);
-  if (!f || !f->data)
-    return g_orig_open(self, edx, path, flags, mode);
-  heap = *(void **)A(heap_va);
-  file = (*(alloc_fn *)(*(unsigned char **)heap + 0x28))(heap, NULL,
-                                                         MEMFILE_SIZE, 0);
-  if (!file)
-    return NULL;
-  return ((memfile_fn)A(ctor_va))(file, NULL, path, f->data, f->size);
+  if (f && f->data) {
+    heap = *(void **)A(heap_va);
+    file = (*(alloc_fn *)(*(unsigned char **)heap + 0x28))(heap, NULL,
+                                                           MEMFILE_SIZE, 0);
+    if (!file)
+      return NULL;
+    return ((memfile_fn)A(ctor_va))(file, NULL, path, f->data, f->size);
+  }
+  file = g_orig_open(self, edx, path, flags, mode);
+  if (need_bps && file) {
+    char disk[MAX_PATH];
+    size_t patch_len = 0, dst_len = 0;
+    unsigned char *patch = find_bps_patch(path, disk, sizeof disk, &patch_len);
+    if (patch) {
+      /* Scaleform::MemoryFile (sub_4F6FB0, 0x1C bytes):
+       *   +0x0C (dword[3]) = const unsigned char *data
+       *   +0x10 (dword[4]) = int size */
+      const unsigned char *src = ((const unsigned char **)file)[3];
+      int src_size = ((int *)file)[4];
+      unsigned char *patched =
+          (src && src_size > 0)
+              ? bps_apply(src, (size_t)src_size, patch, patch_len, &dst_len)
+              : NULL;
+      free(patch);
+      if (patched) {
+        EnterCriticalSection(&g_lock);
+        f->data = patched;
+        f->size = (int)dst_len;
+        _snprintf(f->source, sizeof f->source, "%s", disk);
+        f->source[sizeof f->source - 1] = 0;
+        LeaveCriticalSection(&g_lock);
+        ((unsigned char **)file)[3] = patched;
+        ((int *)file)[4] = (int)dst_len;
+        out(BRAND_LOG_PREFIX
+            "UI file %s patched from %s (%d -> %u bytes)\n",
+            path, disk, src_size, (unsigned)dst_len);
+      } else {
+        out(BRAND_LOG_PREFIX
+            "UI patch %s did not match retail %s (%d bytes); using retail\n",
+            disk, path, src_size);
+      }
+    }
+  }
+  return file;
 }
 
 static int install_opener(unsigned slot_va, unsigned orig_va) {

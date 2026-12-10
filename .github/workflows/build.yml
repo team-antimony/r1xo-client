@@ -77,6 +77,7 @@ jobs:
           Copy-Item -Recurse mods/r1dbg "$out/mods/r1dbg"
           Copy-Item -Recurse backend "$out/backend"
           Copy-Item -Recurse tools/data "$out/tools/data"
+          if (Test-Path ui_319) { Copy-Item -Recurse ui_319 "$out/ui_319" }
           Get-ChildItem $out -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
           Remove-Item -Recurse -Force "$out/backend/tests"
           Compress-Archive -Path "$out/*" -DestinationPath dist/r1xo.zip
