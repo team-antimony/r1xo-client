@@ -86,8 +86,8 @@ ON_DEMAND = 'on demand'
 # Note: r1xo.ini [r1xo] is the schema-1 registry; old r1-mod.ini / [r1-mod] / [launcher] names stay readable
 # for one release. Data file names (r1-mod_binds.txt, r1_english.txt, r1_draw*) are unchanged.
 PRODUCT = 'r1xo'
-CHANNEL = 'Beta 1'
-DEFAULT_RELEASE = '0.1.0'
+CHANNEL = 'Release'
+DEFAULT_RELEASE = '0.6.2'
 
 
 def debug_rows(*, player, client_version, game_server, version, server_info, now):
@@ -175,21 +175,20 @@ PAGE_DATA = re.compile(r'/\*R1_DATA\*/.*?/\*R1_END\*/', re.S)
 PAGE_TEXT = {
     'greeting': 'Welcome, ',
     'intro': 'You are running Call of Duty Online {game} on {product} {release} ({channel_lower}) over a local '
-             'backend. Expect rough edges and report anything that breaks.',
+             'backend. Use the quick-help menu on the right for console commands, overlays, and hosting tips.',
     'boot_sub': 'CALL OF DUTY ONLINE  ·  {channel_upper}',
     'info': 'Session & Build',
     'news': 'Release Notes',
     'tips': 'Quick Help',
 }
 
-# Release notes: first beta release, describing what is in it rather than a history.
+# Fallback release notes when CHANGELOG.md is not present alongside the backend.
 NEWS = (
-    {'title': '{product} {release} — {channel_lower}', 'when': '', 'new': True,
-     'body': 'First {channel_lower} build of {product} for CoD Online {game}: local Demonware backend with playlists, '
-             'on-demand custom game hosting and daily challenges; server browser `F6`, non-destructive stats '
-             'panel `F7`, DevGui `F8` and overlay console `~`; native Xbox & PlayStation controller support '
-             'with synthesized rumble; raw mouse input, 100 Hz packet rate, MW2 legacy weapon switches, custom & '
-             'English localization, usermaps, and layered client/server mods.'},
+    {'title': '{product} {release}', 'when': '', 'new': True,
+     'body': '{product} for CoD Online {game}: local Demonware backend with playlists, on-demand custom game hosting, '
+             'and daily challenges; server browser `F6`, non-destructive stats panel `F7`, DevGui `F8`, and overlay '
+             'console `~`; native Xbox & PlayStation controller support with rumble, raw mouse input, 100 Hz packet '
+             'rate, FastDL usermaps, layered mods, Discord Rich Presence, and optional Steam integration.'},
 )
 
 # Categorised collapsible quick-help menus (each renders as an accordion section with its own nested scroll pane).
@@ -311,31 +310,107 @@ def server_status(game_server, server_info):
 
 
 VERSION_H = REPO / 'src' / 'common' / 'version.h'
+CHANGELOG_MD = REPO / 'CHANGELOG.md'
+INSTALLED_JSON = REPO.parent / 'metadata' / 'installed.json'
 GAME_BUILD = GAME_BUILDS[220][1]      # kept for callers that predate game_build()
 
 
-def release_version(path=VERSION_H):
-    """The base SemVer (MAJOR.MINOR.PATCH) from src/common/version.h, or DEFAULT_RELEASE in packaged builds
-    without source headers. The exact build (its -dev/-ptb suffix and counter) is the client's banner."""
+def _version_from_installed_json(path=INSTALLED_JSON):
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    ver = (data.get('client') or {}).get('version') if isinstance(data, dict) else None
+    if isinstance(ver, str) and re.match(r'^\d+\.\d+\.\d+', ver.strip()):
+        return ver.strip().lstrip('v')
+    return None
+
+
+def _version_from_changelog(path=CHANGELOG_MD):
     try:
         text = Path(path).read_text(encoding='utf-8')
     except OSError:
-        return DEFAULT_RELEASE
-    parts = []
-    for key in ('MAJOR', 'MINOR', 'PATCH'):
-        match = re.search(r'#define\s+R1_VERSION_%s\s+(\d+)' % key, text)
-        if not match:
-            return DEFAULT_RELEASE
-        parts.append(match.group(1))
-    return '.'.join(parts)
+        return None
+    m = re.search(r'^##\s+v?(\d+\.\d+\.\d+)\b', text, re.M)
+    return m.group(1) if m else None
 
 
-def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0, news=NEWS, tips=TIPS,
+def release_version(path=VERSION_H, *, installed_json=INSTALLED_JSON, changelog=CHANGELOG_MD):
+    """Resolve the SemVer release version from:
+    1. src/common/version.h (source checkouts)
+    2. <staging>/metadata/installed.json (launcher-managed installs)
+    3. CHANGELOG.md (packaged releases)
+    4. DEFAULT_RELEASE fallback.
+    """
+    try:
+        text = Path(path).read_text(encoding='utf-8')
+    except OSError:
+        text = None
+    if text:
+        parts = []
+        for key in ('MAJOR', 'MINOR', 'PATCH'):
+            match = re.search(r'#define\s+R1_VERSION_%s\s+(\d+)' % key, text)
+            if not match:
+                parts = []
+                break
+            parts.append(match.group(1))
+        if parts:
+            return '.'.join(parts)
+    if path == VERSION_H:
+        for candidate in (_version_from_installed_json(installed_json), _version_from_changelog(changelog)):
+            if candidate:
+                return candidate
+    return DEFAULT_RELEASE
+
+
+def changelog_news(path=CHANGELOG_MD, *, limit=3):
+    """Parse the newest `limit` versioned sections from CHANGELOG.md into MOTD news cards."""
+    try:
+        text = Path(path).read_text(encoding='utf-8')
+    except OSError:
+        return None
+    sections = list(re.finditer(r'^##\s+v?(\d+\.\d+\.\d+)(?:\s*[-—–]\s*([^\r\n]+))?\s*$', text, re.M))
+    if not sections:
+        return None
+    items = []
+    for idx, match in enumerate(sections[:limit]):
+        ver = match.group(1).strip()
+        when = (match.group(2) or '').strip()
+        start = match.end()
+        end = sections[idx + 1].start() if idx + 1 < len(sections) else len(text)
+        block = text[start:end].strip()
+        bullets = []
+        for raw_line in block.splitlines():
+            line = raw_line.strip()
+            if line.startswith('- '):
+                bullets.append(line[2:].strip())
+            elif line and bullets and not line.startswith('#'):
+                bullets[-1] = bullets[-1] + ' ' + line
+        # Keep each card concise for the in-game panel; strip trailing file-path citations in parens.
+        cleaned = []
+        for b in bullets[:4]:
+            b = re.sub(r'\s*\((?:`[^`]+`(?:,\s*)?)+\)\s*$', '', b).strip()
+            cleaned.append(b)
+        body = ' · '.join(cleaned) if cleaned else ('Updated to %s %s.' % (PRODUCT, ver))
+        if len(body) > 520:
+            body = body[:517].rstrip() + '...'
+        items.append({
+            'title': '%s %s' % (PRODUCT, ver),
+            'when': when,
+            'new': idx == 0,
+            'body': body,
+        })
+    return tuple(items) if items else None
+
+
+def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0, news=None, tips=TIPS,
                  menus=HELP_MENUS, release=None, client_version=220, channel=CHANNEL):
     """The welcome page (motd_page.html, written for the panel's Chromium 49) filled with this session. Every
     version, build and channel string on the page comes from here (none is written in the HTML)."""
     server = server_status(game_server, server_info)
     release = release or release_version()
+    if news is None:
+        news = changelog_news() or NEWS
     game_short, game_long = game_build(client_version)
     fields = {'release': release, 'channel': channel, 'channel_lower': channel.lower(),
               'channel_upper': channel.upper(), 'game': game_short, 'product': PRODUCT}

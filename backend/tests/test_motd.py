@@ -96,9 +96,9 @@ class WebNoticeTests(unittest.TestCase):
         # versions on the page come from the data, not from the template
         from local_auth.motd import release_version
         rel = release_version()
-        self.assertIn(f'"title": "r1xo {rel} — beta 1"', page)
-        self.assertIn(f'"Release", "r1xo {rel} (beta 1)"', page)
-        self.assertIn('"channel": "Beta 1"', page)
+        self.assertIn(f'"title": "r1xo {rel}"', page)
+        self.assertIn(f'"Release", "r1xo {rel} (release)"', page)
+        self.assertIn('"channel": "Release"', page)
         self.assertIn('"game": "3.19.26.22"', page)
         self.assertNotIn('{release}', page)
         self.assertNotIn('Welcome to r1-mod', page)
@@ -107,11 +107,18 @@ class WebNoticeTests(unittest.TestCase):
         self.assertIn('the `Controller` tab works anywhere', page)
 
     def test_packaged_build_without_git_or_version_header_stays_clean(self):
-        from local_auth.motd import DEFAULT_RELEASE, release_version, welcome_page
+        from local_auth.motd import DEFAULT_RELEASE, changelog_news, release_version, welcome_page
         self.assertEqual(release_version(Path('/nonexistent/version.h')), DEFAULT_RELEASE)
         page = welcome_page(name='tester', version='unknown')
         self.assertIn('"Source", "packaged release"', page)
         self.assertNotIn('"Source", "unknown"', page)
+        with tempfile.TemporaryDirectory() as tmp:
+            cl = Path(tmp) / 'CHANGELOG.md'
+            cl.write_text('## 0.9.1 - 2026-12-10\n\n- Fixed MOTD version detection.\n', encoding='utf-8')
+            cards = changelog_news(cl)
+            self.assertEqual(cards[0]['title'], 'r1xo 0.9.1')
+            self.assertEqual(cards[0]['when'], '2026-12-10')
+            self.assertIn('Fixed MOTD version detection.', cards[0]['body'])
 
     def test_release_version_comes_from_version_h(self):
         import re as _re
