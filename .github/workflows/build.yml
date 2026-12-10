@@ -68,24 +68,45 @@ jobs:
         if: matrix.configuration == 'Release'
         shell: pwsh
         run: |
-          $out = 'dist/r1xo'
+          $ver = if ('${{ github.ref }}' -like 'refs/tags/v*') {
+            '${{ github.ref }}'.Substring('refs/tags/v'.Length)
+          } else {
+            $vh = Get-Content src/common/version.h -Raw
+            $maj = ([regex]::Match($vh, 'R1_VERSION_MAJOR\s+(\d+)')).Groups[1].Value
+            $min = ([regex]::Match($vh, 'R1_VERSION_MINOR\s+(\d+)')).Groups[1].Value
+            $pat = ([regex]::Match($vh, 'R1_VERSION_PATCH\s+(\d+)')).Groups[1].Value
+            "$maj.$min.$pat"
+          }
+          $out = 'dist/r1xo-client'
           $sym = 'dist/symbols'
-          New-Item -ItemType Directory -Force $out, "$out/tools", "$out/mods", $sym | Out-Null
+          New-Item -ItemType Directory -Force "$out/client", "$out/backend", "$out/tools", "$out/mods", $sym | Out-Null
           Copy-Item build/bin/Win32/Release/r1xo.dll, build/bin/Win32/Release/r1xo.exe,
-                    build/bin/Win32/Release/r1-iips.dll, build/bin/Win32/Release/r1-version.dll $out
+                    build/bin/Win32/Release/r1-iips.dll, build/bin/Win32/Release/r1-version.dll "$out/client"
           Copy-Item README.md, LICENSE, NOTICE.md, CHANGELOG.md $out
           Copy-Item -Recurse mods/r1dbg "$out/mods/r1dbg"
-          Copy-Item -Recurse backend "$out/backend"
+          Copy-Item -Recurse backend/local_auth "$out/backend/local_auth"
           Copy-Item -Recurse tools/data "$out/tools/data"
           if (Test-Path ui_319) { Copy-Item -Recurse ui_319 "$out/ui_319" }
           Get-ChildItem $out -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
-          Remove-Item -Recurse -Force "$out/backend/tests"
-          Compress-Archive -Path "$out/*" -DestinationPath dist/r1xo.zip
+
+          # Bundle portable Python 3.14 + cryptography for backend/local_auth (matches r1xo-launcher layout)
+          uv python install 3.14
+          $pyBin = (uv python find 3.14).Trim()
+          $pyRoot = Split-Path -Parent $pyBin
+          robocopy $pyRoot "$out/python" /E /R:1 /W:1 /NP /NFL /NDL /NJH /NJS `
+            /XD "$pyRoot\include" "$pyRoot\Lib\test" "$pyRoot\Lib\idlelib" "$pyRoot\Lib\tkinter" "$pyRoot\Lib\turtledemo" "$pyRoot\tcl" `
+            /XF '*.pyc' '*.pdb' | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "robocopy python failed ($LASTEXITCODE)" }
+          if (Test-Path "$out/python/Lib/EXTERNALLY-MANAGED") { Remove-Item "$out/python/Lib/EXTERNALLY-MANAGED" -Force }
+          uv pip install --link-mode copy --python "$out/python/python.exe" --target "$out/python/Lib/site-packages" cryptography
+          Get-ChildItem "$out/python" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
+
+          Compress-Archive -Path $out -DestinationPath "dist/r1xo-client-$ver.zip"
           foreach ($pdb in 'r1xo.pdb', 'r1-iips.pdb') {
             if (Test-Path "build/bin/Win32/Release/$pdb") { Copy-Item "build/bin/Win32/Release/$pdb" $sym }
           }
           if (Get-ChildItem $sym -File) { Compress-Archive -Path "$sym/*" -DestinationPath dist/r1xo-symbols.zip }
-          $sums = foreach ($f in Get-ChildItem dist -File -Filter *.zip) {
+          $sums = foreach ($f in Get-ChildItem dist -File -Filter *.zip | Sort-Object Name) {
             '{0}  {1}' -f (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $f.Name
           }
           Set-Content dist/SHA256SUMS.txt -Value $sums -Encoding ASCII
@@ -94,7 +115,9 @@ jobs:
         if: matrix.configuration == 'Release'
         with:
           name: r1xo-package
-          path: dist/*
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
 
   release:
     needs: build
@@ -112,6 +135,6 @@ jobs:
           draft: true
           generate_release_notes: true
           files: |
-            r1xo.zip
+            r1xo-client-*.zip
             r1xo-symbols.zip
             SHA256SUMS.txt
