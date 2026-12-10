@@ -9,6 +9,12 @@ previous scheme.
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-10
+
+- Version alignment release matching `r1xo-server` `0.7.1` (3.19 CaC attachments, underbarrels, Marathon unlimited
+  sprint, Nova Gas / Flashbang / Sentry / Killhouse minimap fixes). Includes all `0.7.0` changes below (BPS1
+  in-memory Scaleform UI patches, dynamic MOTD version/notes, unified structured client logs).
+
 ## 0.7.0 - 2026-12-09
 
 - Shipped 3.19 Scaleform UI patches out-of-the-box via runtime-applied BPS1 binary deltas: `scaleform.c` now checks
