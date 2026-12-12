@@ -230,6 +230,7 @@ class CustomGameServers:
         self.in_search = 0
         self._watch = None
         self._stopping = threading.Event()
+        self.warm_hold = False       # started by warm(): idle with no room yet, exempt from the idle stop
 
     # the address rooms are sent to; 127.0.0.1 even when it listens on 0.0.0.0 (the host joins locally)
     @property
@@ -298,19 +299,47 @@ class CustomGameServers:
                         on_it = bool(current and current.get('mapname') == mm.level_map(map_name) and
                                      current.get('g_gametype') == mode and
                                      bool(getattr(self, 'cheats', False)) == bool(cheats))
-                        if on_it and count == 0:
+                        # An empty server on the same match class can load the room's map over rcon: the process keeps
+                        # its one-time tables (a cold start is ~17 s, a map change ~3.5 s). Coop / survival need their
+                        # own zone set and a changed cheats setting needs a restart, so those start fresh.
+                        same_class = (mode in mm.COOP_CATEGORY_MODES) == (str((current or {}).get('g_gametype')) in mm.COOP_CATEGORY_MODES)
+                        can_reload = (bool(current) and count == 0 and same_class and
+                                      bool(getattr(self, 'cheats', False)) == bool(cheats))
+                        if (on_it or can_reload) and count == 0:
                             state = mm.prepare_server(self.addr, self.password, map_name, mode, status=self.status,
                                                       rcon=self.rcon, clock=self.clock, sleep=self.sleep,
                                                       map_command='devmap' if cheats else 'map')
-                            if state == 'restarted':
+                            if state in ('restarted', 'loaded'):
                                 self.busy_at = self.clock()
-                                self.event('custom_server_reused', host='%s:%d' % self.addr, map=map_name, mode=mode)
+                                self.warm_hold = False
+                                self.running = (map_name, mode)
+                                self.event('custom_server_reused' if state == 'restarted' else 'custom_server_reloaded',
+                                           host='%s:%d' % self.addr, map=map_name, mode=mode)
                                 return self.addr, self.password, 'reused'
                         self._stop_locked('next match on %s %s' % (map_name, mode))
                 self._start_locked(map_name, mode, cheats=cheats)
                 return self.addr, self.password, 'started'
             finally:
                 self.in_search -= 1
+
+    def warm(self, map_name='mp_nuked', mode='war'):
+        """Start the server on a default map before any room asks for one, so the room's map is a ~3.5 s rcon map change
+        instead of a ~17 s cold start. It stays up while the game is connected (the idle stop is skipped until a room
+        takes it) and stops with the orphan check. No-op when a server already runs or the port is taken. -> True if
+        it started."""
+        if not (mm._safe(map_name) and mm._safe(mode)):
+            return False
+        with self.lock:
+            if self.proc is not None:
+                return False
+            try:
+                self._start_locked(map_name, mode)
+            except RuntimeError as exc:
+                self.event('custom_server_warm_failed', reason=str(exc))
+                return False
+            self.warm_hold = True
+            self.event('custom_server_warm', host='%s:%d' % self.addr, map=map_name, mode=mode)
+            return True
 
     def _start_locked(self, map_name, mode, cheats=False):
         if not self.launcher or not os.path.exists(self.launcher):
@@ -375,6 +404,7 @@ class CustomGameServers:
                 pass
         self.proc = self.job = None
         self.running = None
+        self.warm_hold = False
         self._missed_polls = 0
         self.password = ''
 
@@ -400,6 +430,7 @@ class CustomGameServers:
         elif self.proc is not None and self.proc.poll() is None:
             self.proc.kill()
         self.event('custom_server_stopped', host='%s:%d' % self.addr, reason=reason)
+        self.warm_hold = False
         self.proc = self.job = None
         self.running = None
         self._missed_polls = 0
@@ -449,7 +480,7 @@ class CustomGameServers:
                     return
             else:
                 self.gone_at = None
-            if now - self.busy_at >= self.idle:
+            if now - self.busy_at >= self.idle and not self.warm_hold:
                 self._stop_locked('idle: no players for %d s' % self.idle)
 
     def _watch_start(self):

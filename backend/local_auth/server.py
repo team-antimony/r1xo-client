@@ -278,6 +278,9 @@ def main():
                         help='--game-server auto: address it listens on (a VPN address or 0.0.0.0 lets friends join)')
     parser.add_argument('--custom-game-idle', type=float, default=300.0,
                         help='--game-server auto: seconds with no players before the server stops')
+    parser.add_argument('--custom-game-warm', choices=('on', 'off'), default='on',
+                        help='--game-server auto: start the server on a default map once the game connects, so a room '
+                        'start is a map change (~3.5 s) instead of a cold start (~17 s); off = start on demand only')
     parser.add_argument('--custom-game-dir', default=None,
                         help='--game-server auto: the 3.19 game folder; a map with no r1-mod_ncs319_<map>.tsv there '
                              'gets one before its first match (tools/r319/gen_map_ncs319.py)')
@@ -390,6 +393,17 @@ def main():
                     launcher, port=args.custom_game_port, bind=args.custom_game_bind, idle=args.custom_game_idle,
                     game_dir=args.custom_game_dir, zone_dirs=zones, atlas=args.atlas, event=event,
                     connected=lambda: lobby.active is not None)
+                if args.custom_game_warm == 'on':
+                    def warm_when_game_connects(custom=lobby.custom_games):
+                        was_connected = False
+                        while True:
+                            time.sleep(1.0)
+                            is_connected = lobby.active is not None
+                            if is_connected and not was_connected:
+                                custom.warm()
+                            was_connected = is_connected
+
+                    threading.Thread(target=warm_when_game_connects, daemon=True).start()
                 event('custom_games_on_demand', launcher=launcher, port=args.custom_game_port,
                       bind=args.custom_game_bind, idle=args.custom_game_idle, game_dir=args.custom_game_dir,
                       atlas=args.atlas)

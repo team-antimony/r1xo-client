@@ -39,6 +39,9 @@ class World:
         self.spawned = []
         self.rcon_lines = []
         self.connected = True
+        self.reload = 1                # seconds an rcon map change takes
+        self.pending_mode = None
+        self.maps_loaded = []
 
     def spawn(self, command):
         self.spawned.append(command)
@@ -55,6 +58,13 @@ class World:
         self.rcon_lines.append((password, line))
         if line == 'quit':
             self.server = None
+        elif line.startswith('g_gametype '):
+            self.pending_mode = line.split()[1]
+        elif line.split()[0] in ('map', 'devmap'):
+            # a map change: the running server stops answering, then answers on the new map (no cold boot)
+            self.maps_loaded.append(line)
+            self.server = None
+            self.booting = (self.now + self.reload, {'mapname': line.split()[1], 'g_gametype': self.pending_mode})
         return True
 
     def sleep(self, seconds):
@@ -95,13 +105,34 @@ class CustomGameServerTests(unittest.TestCase):
         self.assertEqual((state, again, len(self.world.spawned)), ('reused', first, 1))
         self.assertIn((first, 'map_restart'), self.world.rcon_lines)
 
-    def test_other_map_starts_fresh(self):
+    def test_other_map_empty_server_loads_it_over_rcon(self):
         _, first, _ = self.m.ensure('mp_nuked', 'war')
+        _, second, state = self.m.ensure('mp_raid', 'dm')
+        self.assertEqual((state, len(self.world.spawned)), ('reused', 1))    # no second process
+        self.assertEqual(second, first)
+        self.assertEqual(self.world.maps_loaded, ['map mp_raid'])
+        self.assertNotIn((first, 'quit'), self.world.rcon_lines)
+        self.assertEqual(self.world.server, {'mapname': 'mp_raid', 'g_gametype': 'dm'})
+        self.assertIn('custom_server_reloaded', self.names())
+
+    def test_other_map_with_players_starts_fresh(self):
+        _, first, _ = self.m.ensure('mp_nuked', 'war')
+        self.world.players = 1
         _, second, state = self.m.ensure('mp_raid', 'dm')
         self.assertEqual((state, len(self.world.spawned)), ('started', 2))
         self.assertNotEqual(first, second)                      # a new rcon password per server
         self.assertIn((first, 'quit'), self.world.rcon_lines)
         self.assertEqual(self.world.server['mapname'], 'mp_raid')
+
+    def test_coop_class_change_starts_fresh(self):
+        self.m.ensure('mp_nuked', 'war')
+        _, _, state = self.m.ensure('mp_nuked', 'survival')
+        self.assertEqual((state, len(self.world.spawned)), ('started', 2))
+
+    def test_cheats_change_starts_fresh(self):
+        self.m.ensure('mp_nuked', 'war')
+        _, _, state = self.m.ensure('mp_raid', 'dm', cheats=True)
+        self.assertEqual((state, len(self.world.spawned)), ('started', 2))
 
     def test_players_on_it_mean_a_fresh_server(self):
         self.m.ensure('mp_nuked', 'war')
@@ -209,8 +240,32 @@ class CustomGameServerTests(unittest.TestCase):
         self.assertEqual(dvars, {'mapname': 'mp_nuked', 'g_gametype': 'war'})
         self.assertEqual(count, 2)
 
-    def test_no_prewarm_before_ensure(self):
-        self.assertFalse(hasattr(self.m, 'prewarm'))
+    def test_nothing_starts_before_ensure_or_warm(self):
+        self.assertEqual(self.world.spawned, [])
+
+    def test_warm_starts_a_default_map_and_a_room_reuses_it(self):
+        self.assertTrue(self.m.warm())
+        self.assertEqual(len(self.world.spawned), 1)
+        self.assertFalse(self.m.warm())                        # already running: no second process
+        _, password, state = self.m.ensure('mp_raid', 'dm')
+        self.assertEqual((state, len(self.world.spawned)), ('reused', 1))
+        self.assertEqual(self.world.server['mapname'], 'mp_raid')
+        self.assertEqual(self.m.password, password)
+        self.assertFalse(self.m.warm_hold)
+
+    def test_warm_server_is_not_stopped_for_idleness(self):
+        self.m.warm()
+        self.world.now += self.m.idle + 60
+        self.m.check()
+        self.assertIsNotNone(self.world.server)
+        self.world.connected = False                           # but it stops once the game is gone
+        self.m.check()
+        self.world.now += self.m.orphan + 1
+        self.m.check()
+        self.assertIsNone(self.world.server)
+
+    def test_warm_refuses_unsafe_names(self):
+        self.assertFalse(self.m.warm('mp_nuked; rm', 'war'))
         self.assertEqual(self.world.spawned, [])
 
     def test_start_fails_fast_when_job_exits(self):
