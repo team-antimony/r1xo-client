@@ -1,5 +1,5 @@
 # Build r1xo.dll and r1xo.exe (Release and Debug), run the backend tests, and package the Release build with
-# the backend. A tag v* (e.g. v1.0.0) also makes a DRAFT release with the zip; a maintainer publishes it.
+# the backend. A tag v* (e.g. v0.8.0) publishes the GitHub Release directly with notes from CHANGELOG.md.
 name: Build
 
 on:
@@ -68,14 +68,19 @@ jobs:
         if: matrix.configuration == 'Release'
         shell: pwsh
         run: |
+          $vh = Get-Content src/common/version.h -Raw
+          $maj = ([regex]::Match($vh, 'R1_VERSION_MAJOR\s+(\d+)')).Groups[1].Value
+          $min = ([regex]::Match($vh, 'R1_VERSION_MINOR\s+(\d+)')).Groups[1].Value
+          $pat = ([regex]::Match($vh, 'R1_VERSION_PATCH\s+(\d+)')).Groups[1].Value
+          $hdrVer = "$maj.$min.$pat"
           $ver = if ('${{ github.ref }}' -like 'refs/tags/v*') {
-            '${{ github.ref }}'.Substring('refs/tags/v'.Length)
+            $tagVer = '${{ github.ref }}'.Substring('refs/tags/v'.Length)
+            if ($tagVer -ne $hdrVer) {
+              throw "Tag v$tagVer does not match version.h '$hdrVer'"
+            }
+            $tagVer
           } else {
-            $vh = Get-Content src/common/version.h -Raw
-            $maj = ([regex]::Match($vh, 'R1_VERSION_MAJOR\s+(\d+)')).Groups[1].Value
-            $min = ([regex]::Match($vh, 'R1_VERSION_MINOR\s+(\d+)')).Groups[1].Value
-            $pat = ([regex]::Match($vh, 'R1_VERSION_PATCH\s+(\d+)')).Groups[1].Value
-            "$maj.$min.$pat"
+            $hdrVer
           }
           $out = 'dist/r1xo-client'
           $sym = 'dist/symbols'
@@ -120,21 +125,45 @@ jobs:
             dist/SHA256SUMS.txt
 
   release:
-    needs: build
+    needs: [guidelines, build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: r1xo-package
+          path: dist
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${GITHUB_REF#refs/tags/v}"
+          python3 - "$VER" <<'PY'
+          import re, sys, pathlib
+          ver = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8") if pathlib.Path("CHANGELOG.md").is_file() else ""
+          pat = re.compile(rf"^##\s+{re.escape(ver)}(?:\s+-\s+\d{{4}}-\d{{2}}-\d{{2}})?\s*$", re.M)
+          m = pat.search(text)
+          body = ""
+          if m:
+              rest = text[m.end():]
+              nxt = re.search(r"^##\s+", rest, re.M)
+              body = (rest[:nxt.start()] if nxt else rest).strip()
+          pathlib.Path("RELEASE_NOTES.md").write_text((body + "\n") if body else f"r1xo Client {ver}\n", encoding="utf-8")
+          PY
 
       - uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          name: r1xo Client ${{ github.ref_name }}
+          body_path: RELEASE_NOTES.md
+          draft: false
           generate_release_notes: true
           files: |
-            r1xo-client-*.zip
-            r1xo-symbols.zip
-            SHA256SUMS.txt
+            dist/r1xo-client-*.zip
+            dist/r1xo-symbols.zip
+            dist/SHA256SUMS.txt
