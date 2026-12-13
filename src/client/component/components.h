@@ -42,7 +42,7 @@ int log_error_test_armed(
     void); /* cx_logtest <n> error is under way: the Com_Error hook ends the
               process after its flush */
 void console_open_log(void);
-/* the folder r1xo.ini, r1xo.log, the data files and r1_english*.txt live
+/* the folder r1xo.ini, r1xo.log, the data files and r1xo-english.txt live
  * in, with a trailing backslash: the launcher's folder (R1MOD_HOME, set when it
  * injects a staged copy of the DLL), else the DLL's own. Callable from DllMain,
  * before console_open_log sets g_dir. */
@@ -440,7 +440,7 @@ const char **localize_slot(const char *key);
 /* localize.c: the same slot on whichever build g_engine names (QA or 3.19) */
 const char **localize_entry_slot(const char *key);
 void localize_register(
-    void); /* localize.c: r1_english.txt over the game's Chinese strings */
+    void); /* localize.c: r1xo-english.txt + custom_localization.txt over the game's Chinese strings */
 void localize_keep(void); /* timescale guard: queue a re-apply when the
                              connection state changes */
 int localize_install_319(

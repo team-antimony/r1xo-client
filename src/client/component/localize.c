@@ -1,23 +1,24 @@
-/* ---- an English text file over the game's Chinese strings, both builds ----
+/* ---- standard English localization & user-supplied overrides, both builds ----
  * The client's text is LocalizeEntry assets (type 27: {value, name}) from its
  * Chinese localized_*.ff zones; menus ask for "@KEY", the Scaleform UI for
- * "@SF_UI_...". r1-mod ships no game text. A player can put r1_english.txt in
- * the client mod's folder or next to r1xo.dll (on 3.19 r1_english_319.txt is
- * read first when it is there): one string per line, KEY<TAB>text with \n, \t
- * and \\ as escapes, '#' starting a comment line. Each string found in memory
- * gets the file's text (value pointer swapped to r1-mod's own copy; the game's
- * own pointer is kept so it can be put back). New zones bring new strings (a
- * map's gametype zones), so the file is applied at start and again on the game
- * thread each time the connection state changes; a string already showing the
- * file's text is left alone.
+ * "@SF_UI_...". r1xo ships r1xo-english.txt as its standard official English
+ * localization next to r1xo.dll (or in the client mod's folder, falling back to
+ * legacy r1_english_319.txt / r1_english.txt when absent): one string per line,
+ * KEY<TAB>text with \n, \t and \\ as escapes, '#' starting a comment line. Each
+ * string found in memory gets the file's text (value pointer swapped to r1xo's
+ * own copy; the game's own pointer is kept so it can be put back). New zones
+ * bring new strings (a map's gametype zones), so the file is applied at start
+ * and again on the game thread each time the connection state changes; a string
+ * already showing the file's text is left alone.
  *
- * localization=<file>;<file>;<folder> in r1xo.ini (the launcher's "Text
- * files" field, default custom_localization.txt, read when it is there) names
- * more files in the same form, read in that order after the English one; an
+ * text_files=<file>;<file>;<folder> in r1xo.ini (the launcher's "Localization
+ * files" field, default custom_localization.txt, read when present) names
+ * user-supplied override files or third-party language packs (e.g. Spanish or
+ * French) in the same form, read in that order after r1xo-english.txt; an
  * empty value reads none; a folder gives every *.txt in it by name. A path is
  * absolute or relative to the client mod's folder, then the DLL's. For a key in
- * more than one file the last file wins, so a small file of fixes or another
- * language can sit over r1_english.txt (or be used without it).
+ * more than one file the last file wins, so user-made changes or another
+ * language pack sit cleanly over r1xo-english.txt (or can be used without it).
  *
  * english=0 in r1xo.ini (the launcher's "Custom text" box) leaves the game's
  * own text; cx_loc on / off switch at any time and save the choice. It covers
@@ -43,6 +44,7 @@
 #include "utils/hook.h"
 #include <ctype.h>
 
+#define LOC_FILE_OFFICIAL BRAND_ENGLISH_FILE
 #define LOC_FILE "r1_english.txt"
 #define LOC_FILE_319 "r1_english_319.txt"
 #define LOC_CUSTOM_DEFAULT                                                     \
@@ -336,7 +338,8 @@ static int loc_load(void) {
   char list[sizeof g_custom], *tok, *next;
   loc_free();
   g_nfiles = 0;
-  if (is_319())
+  f = open_file(LOC_FILE_OFFICIAL);
+  if (!f && is_319())
     f = open_file(LOC_FILE_319);
   if (!f)
     f = open_file(LOC_FILE);
@@ -714,11 +717,11 @@ static void loc_dump(const char *path, int all) {
       path, all ? "" : " (those your files have no line for)");
 }
 
-/* the files read at the last load: "r1_english.txt" or "3 files" */
+/* the files read at the last load: "r1xo-english.txt" or "2 files" */
 static const char *files_summary(void) {
   static char s[MAX_PATH + 32];
   if (!g_nfiles)
-    return "(no " LOC_FILE " and no localization= files)";
+    return "(no " LOC_FILE_OFFICIAL " and no localization= files)";
   if (g_nfiles == 1)
     return g_files[0].path;
   _snprintf(s, sizeof s, "%d files (cx_loc files)", g_nfiles);
@@ -965,7 +968,7 @@ void localize_register(void) {
     loc_read_config();
     loc_load();
   } else if (fsmod_dir()) {
-    /* A client mod may supply its own r1_english(_319).txt / custom files. */
+    /* A client mod may supply its own r1xo-english.txt / custom files. */
     loc_load();
   }
   if (g_on && g_loc_n)

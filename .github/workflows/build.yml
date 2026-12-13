@@ -69,7 +69,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ENGLISH_LOC_RELEASE: v0.5.0
+          ENGLISH_LOC_RELEASE: v0.7.4
           ENGLISH_LOC_SHA256: 736b151eb1abbde56c7f1b4188c11f9349b10cc2f3c9a8c00fb67627c6c26edb
         run: |
           $ErrorActionPreference = 'Stop'
@@ -99,17 +99,20 @@ jobs:
           if (Test-Path ui_319) { Copy-Item -Recurse ui_319 "$out/client/ui_319" }
           if (Test-Path data/319/rumble319.tsv) { Copy-Item data/319/rumble319.tsv "$out/client/r1-mod_rumble319.tsv" }
 
-          # Fetch, SHA-256-verify, and lint full 3.19 English localization (kept out of git)
+          # Fetch, SHA-256-verify, and lint official 3.19 English localization (client/r1xo-english.txt, kept out of git)
           New-Item -ItemType Directory -Force dist/seed | Out-Null
           gh release download $env:ENGLISH_LOC_RELEASE -R ${{ github.repository }} -p 'r1xo-client-*.zip' -D dist/seed
           $seedZip = (Get-ChildItem dist/seed -Filter 'r1xo-client-*.zip' | Select-Object -First 1).FullName
           if (-not $seedZip) { throw "Could not download seed client zip from $env:ENGLISH_LOC_RELEASE" }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $locTarget = Join-Path $PWD "$out/client/r1_english_319.txt"
+          $locTarget = Join-Path $PWD "$out/client/r1xo-english.txt"
           $za = [IO.Compression.ZipFile]::OpenRead($seedZip)
           try {
-            $entry = $za.Entries | Where-Object { $_.FullName -like '*/r1_english_319.txt' -or $_.FullName -eq 'r1_english_319.txt' } | Select-Object -First 1
-            if (-not $entry) { throw "r1_english_319.txt not found inside $seedZip" }
+            $entry = $za.Entries | Where-Object {
+              $_.FullName -like '*/r1xo-english.txt' -or $_.FullName -eq 'r1xo-english.txt' -or
+              $_.FullName -like '*/r1_english_319.txt' -or $_.FullName -eq 'r1_english_319.txt'
+            } | Select-Object -First 1
+            if (-not $entry) { throw "English localization not found inside $seedZip" }
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $locTarget, $true)
           } finally {
             $za.Dispose()
@@ -117,7 +120,7 @@ jobs:
           Remove-Item -Recurse -Force dist/seed
           $locHash = (Get-FileHash $locTarget -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($locHash -ne $env:ENGLISH_LOC_SHA256) {
-            throw "r1_english_319.txt SHA-256 mismatch: expected $($env:ENGLISH_LOC_SHA256), got $locHash"
+            throw "r1xo-english.txt SHA-256 mismatch: expected $($env:ENGLISH_LOC_SHA256), got $locHash"
           }
           python tools/check_localization.py $locTarget --min-entries 22000 --forbid-cjk
           if ($LASTEXITCODE -ne 0) { throw 'check_localization.py failed' }
@@ -139,9 +142,9 @@ jobs:
           Compress-Archive -Path $out -DestinationPath "dist/r1xo-client-$ver.zip"
           $zaOut = [IO.Compression.ZipFile]::OpenRead((Join-Path $PWD "dist/r1xo-client-$ver.zip"))
           try {
-            $locZipEntry = $zaOut.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq 'r1xo-client/client/r1_english_319.txt' } | Select-Object -First 1
+            $locZipEntry = $zaOut.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq 'r1xo-client/client/r1xo-english.txt' } | Select-Object -First 1
             if (-not $locZipEntry -or $locZipEntry.Length -lt 1500000) {
-              throw 'Release gate failed: r1xo-client/client/r1_english_319.txt missing or truncated in release zip'
+              throw 'Release gate failed: r1xo-client/client/r1xo-english.txt missing or truncated in release zip'
             }
           } finally {
             $zaOut.Dispose()

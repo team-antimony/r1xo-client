@@ -9,6 +9,12 @@ previous scheme.
 
 ## Unreleased
 
+- Changed (Localization): Renamed the standard shipped English localization file to `r1xo-english.txt`
+  (`BRAND_ENGLISH_FILE`, read first by `localize.c` with fallback to legacy `r1_english_319.txt` / `r1_english.txt`
+  for older setups and mods). `custom_localization.txt` remains unshipped and reserved as the default filename for
+  user-supplied overrides or third-party language packs layered on top of `r1xo-english.txt`.
+  (`src/common/brand.h`, `src/client/component/localize.c`, `.github/workflows/build.yml`)
+
 ## 0.7.4 - 2026-12-13
 
 - Fixed (Localization & Scaleform packaging): Bundled the full 3.19 English localization (`client/r1_english_319.txt`,

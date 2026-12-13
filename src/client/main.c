@@ -679,7 +679,7 @@ static DWORD run_retail_319(void) {
   turn_speed_register();
   fps_register();
   textcolor_register();
-  localize_register(); /* r1_english(_319).txt; text_english= in r1xo.ini, cx_loc
+  localize_register(); /* r1xo-english.txt; text_english= in r1xo.ini, cx_loc
                           on / off */
   crashdump_register();
   hudinfo_register();

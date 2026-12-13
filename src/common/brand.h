@@ -17,6 +17,7 @@
 #define BRAND_LOG_OLD_FILE     BRAND_LOG_FILE ".old"
 #define BRAND_IIPS_LOG_FILE_W  L"r1xo-iips.log"
 #define BRAND_VERSION_LOG_FILE BRAND_NAME "-version.log"
+#define BRAND_ENGLISH_FILE     BRAND_NAME "-english.txt"
 #define BRAND_LAUNCHER_TITLE  BRAND_NAME " launcher"
 #define BRAND_GAME_TITLE_W    L"r1xo - Call of Duty Online"
 #define BRAND_BANNER_PREFIX   BRAND_NAME " MP"

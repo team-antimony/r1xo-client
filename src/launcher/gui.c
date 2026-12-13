@@ -143,9 +143,9 @@ static struct field g_fields[NFIELDS] = {
     {SECTION, "game_skip_intro", "1", "Skip intro videos", F_CHECK, B_NONE, -1, VIEW_MAIN},
     {SECTION, "launcher_close_on_launch", "0", "Close after launch", F_CHECK, B_NONE, -1, VIEW_MAIN},
     {SECTION, "backend_start", "1", "Start bundled backend", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
-    /* r1_english.txt and the text_files over the game's Chinese text (component\localize.c; cx_loc on|off) */
+    /* r1xo-english.txt and user text_files over the game's Chinese text (component\localize.c; cx_loc on|off) */
     {SECTION, "text_english", "1", "English text overlay", F_CHECK, B_NONE, -1, VIEW_SETTINGS},
-    /* more KEY<TAB>text files or folders, ';' between them, read after r1_english.txt (cx_loc files) */
+    /* user-supplied KEY<TAB>text files or folders, ';' between them, read after r1xo-english.txt (cx_loc files) */
     {SECTION, "text_files", "custom_localization.txt", "Localization files", F_TEXT, B_TXT, -1, VIEW_SETTINGS},
 };
 

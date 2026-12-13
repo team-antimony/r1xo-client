@@ -42,7 +42,7 @@ static const struct { const char *name, *args, *desc; } g_command_usage[] = {
     {"cx_inspect", "state  |  stop", "play the held gun's inspect animation (QA's inspect key does the same), with Modern Warfare Remastered's rules"},
     {"cx_join_cancel", "", "stop a join that is still waiting for its room, preload or start"},
     {"cx_loadout", "<1-5> <primary|secondary> <weapon> [attachment ...]  |  akimbo", "show the current operator's five classes, or set one weapon of a class and its attachments by name (cx_load..."},
-    {"cx_loc", "on  |  off  |  reload  |  apply  |  <KEY>  |  files [<list>|default|none]  |  dump <file> [all]  |  playlists [on|off]", "your own translation of the game's text from r1_english.txt (KEY<TAB>text, \\n escapes, # comments"},
+    {"cx_loc", "on  |  off  |  reload  |  apply  |  <KEY>  |  files [<list>|default|none]  |  dump <file> [all]  |  playlists [on|off]", "English localization from r1xo-english.txt and user overrides from custom_localization.txt (KEY<TAB>text, \\n escapes, # comments)"},
     {"cx_logflush", "", "write every waiting log line now"},
     {"cx_logstats", "[reset]", "the log: lines given to it, the longest time a caller spent logging, the longest write of the writer thread..."},
     {"cx_logtest", "<lines> [error]", "log numbered lines"},

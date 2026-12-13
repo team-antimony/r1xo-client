@@ -1,4 +1,4 @@
-"""Validate an r1xo localization file (r1_english_319.txt / custom_localization.txt)
+"""Validate an r1xo localization file (r1xo-english.txt / custom_localization.txt)
 against localize.c's exact runtime parser and placeholder rules.
 
 Checks:
@@ -44,7 +44,7 @@ def c_unescape(text: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("path", type=pathlib.Path, help="Path to r1_english_319.txt")
+    ap.add_argument("path", type=pathlib.Path, help="Path to r1xo-english.txt")
     ap.add_argument("--min-entries", type=int, default=20000, help="Minimum required entry count")
     ap.add_argument("--allow-duplicates", action="store_true", help="Allow duplicate keys (last wins)")
     ap.add_argument("--forbid-cjk", action="store_true", help="Fail if any value still contains CJK characters")

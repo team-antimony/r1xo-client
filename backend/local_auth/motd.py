@@ -252,7 +252,7 @@ HELP_MENUS = (
         'badge': 'Config',
         'open': False,
         'items': (
-            'Text overrides: `cx_loc on` / `cx_loc off` switches `r1_english_319.txt` / `r1_english.txt` and `custom_localization.txt`',
+            'Text overrides: `cx_loc on` / `cx_loc off` toggles shipped `r1xo-english.txt` and optional user `custom_localization.txt`',
             'Manage text files with `cx_loc files` (list or set `;`-separated files) and `cx_loc reload` after editing',
             'Command binds: `cx_bind <key> <command>` saves to `r1-mod_binds.txt` (`cx_binds` lists, `cx_unbind <key>` removes; active in matches)',
             'Console `bind <key> <action>` persists across restarts in `r1-mod_gamebinds.txt` (`cx_bindforget <key|all>` releases)',
