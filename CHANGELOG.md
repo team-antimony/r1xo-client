@@ -9,6 +9,16 @@ previous scheme.
 
 ## Unreleased
 
+## 0.7.4 - 2026-12-13
+
+- Fixed (Localization & Scaleform packaging): Bundled the full 3.19 English localization (`client/r1_english_319.txt`,
+  22,900 entries covering 20,848/20,848 retail 3.19 `LocalizeEntry` strings with zero `&&1..&&9` placeholder skips)
+  back into every `r1xo-client-<version>.zip` release after `v0.6.1`–`v0.7.2` omitted it, gated CI builds with
+  `tools/check_localization.py`, and moved `ui_319/` Scaleform BPS1 patches under `client/ui_319/` to match
+  `R1MOD_HOME`. (`.github/workflows/build.yml`, `tools/check_localization.py`)
+- Packaging & CI: Tagged `v*` releases now assert `src/common/version.h` matches the tag and publish directly to
+  GitHub Releases from `CHANGELOG.md`, aligned with `r1xo-launcher` `0.7.4` and `r1xo-server` `0.7.4`.
+
 ## 0.7.2 - 2026-12-10
 
 - Packaging: CI now builds and publishes `r1xo-client-<version>.zip` directly (with bundled portable Python 3.14 +
