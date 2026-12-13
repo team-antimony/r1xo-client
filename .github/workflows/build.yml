@@ -67,7 +67,12 @@ jobs:
       - name: Package
         if: matrix.configuration == 'Release'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ENGLISH_LOC_RELEASE: v0.5.0
+          ENGLISH_LOC_SHA256: 736b151eb1abbde56c7f1b4188c11f9349b10cc2f3c9a8c00fb67627c6c26edb
         run: |
+          $ErrorActionPreference = 'Stop'
           $vh = Get-Content src/common/version.h -Raw
           $maj = ([regex]::Match($vh, 'R1_VERSION_MAJOR\s+(\d+)')).Groups[1].Value
           $min = ([regex]::Match($vh, 'R1_VERSION_MINOR\s+(\d+)')).Groups[1].Value
@@ -91,7 +96,32 @@ jobs:
           Copy-Item -Recurse mods/r1dbg "$out/mods/r1dbg"
           Copy-Item -Recurse backend/local_auth "$out/backend/local_auth"
           Copy-Item -Recurse tools/data "$out/tools/data"
-          if (Test-Path ui_319) { Copy-Item -Recurse ui_319 "$out/ui_319" }
+          if (Test-Path ui_319) { Copy-Item -Recurse ui_319 "$out/client/ui_319" }
+          if (Test-Path data/319/rumble319.tsv) { Copy-Item data/319/rumble319.tsv "$out/client/r1-mod_rumble319.tsv" }
+
+          # Fetch, SHA-256-verify, and lint full 3.19 English localization (kept out of git)
+          New-Item -ItemType Directory -Force dist/seed | Out-Null
+          gh release download $env:ENGLISH_LOC_RELEASE -R ${{ github.repository }} -p 'r1xo-client-*.zip' -D dist/seed
+          $seedZip = (Get-ChildItem dist/seed -Filter 'r1xo-client-*.zip' | Select-Object -First 1).FullName
+          if (-not $seedZip) { throw "Could not download seed client zip from $env:ENGLISH_LOC_RELEASE" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $locTarget = Join-Path $PWD "$out/client/r1_english_319.txt"
+          $za = [IO.Compression.ZipFile]::OpenRead($seedZip)
+          try {
+            $entry = $za.Entries | Where-Object { $_.FullName -like '*/r1_english_319.txt' -or $_.FullName -eq 'r1_english_319.txt' } | Select-Object -First 1
+            if (-not $entry) { throw "r1_english_319.txt not found inside $seedZip" }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $locTarget, $true)
+          } finally {
+            $za.Dispose()
+          }
+          Remove-Item -Recurse -Force dist/seed
+          $locHash = (Get-FileHash $locTarget -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($locHash -ne $env:ENGLISH_LOC_SHA256) {
+            throw "r1_english_319.txt SHA-256 mismatch: expected $($env:ENGLISH_LOC_SHA256), got $locHash"
+          }
+          python tools/check_localization.py $locTarget --min-entries 22000 --forbid-cjk
+          if ($LASTEXITCODE -ne 0) { throw 'check_localization.py failed' }
+
           Get-ChildItem $out -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 
           # Bundle portable Python 3.14 + cryptography for backend/local_auth (matches r1xo-launcher layout)
@@ -107,6 +137,15 @@ jobs:
           Get-ChildItem "$out/python" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 
           Compress-Archive -Path $out -DestinationPath "dist/r1xo-client-$ver.zip"
+          $zaOut = [IO.Compression.ZipFile]::OpenRead((Join-Path $PWD "dist/r1xo-client-$ver.zip"))
+          try {
+            $locZipEntry = $zaOut.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq 'r1xo-client/client/r1_english_319.txt' } | Select-Object -First 1
+            if (-not $locZipEntry -or $locZipEntry.Length -lt 1500000) {
+              throw 'Release gate failed: r1xo-client/client/r1_english_319.txt missing or truncated in release zip'
+            }
+          } finally {
+            $zaOut.Dispose()
+          }
           foreach ($pdb in 'r1xo.pdb', 'r1-iips.pdb') {
             if (Test-Path "build/bin/Win32/Release/$pdb") { Copy-Item "build/bin/Win32/Release/$pdb" $sym }
           }
