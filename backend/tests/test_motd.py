@@ -151,17 +151,21 @@ class WebNoticeTests(unittest.TestCase):
         self.assertEqual(strip_color_codes('^1'), 'player')
         with tempfile.TemporaryDirectory() as tmp:
             cl = Path(tmp) / 'CHANGELOG.md'
+            long_line = 'Bundled the full 3.19 English localization (22,900 entries covering every retail string with zero placeholder skips) back into every client release.'
             cl.write_text(
                 '## 0.9.1 - 2026-12-10\n\n'
-                '- **MOTD**: Fixed version detection (`backend/local_auth/motd.py`).\n'
-                '- Added clean help tabs.\n',
+                '- **MOTD**: ' + long_line + ' (`backend/local_auth/motd.py`).\n'
+                '- Added clean help tabs.\n\n'
+                '## 0.9.0 - 2026-12-09\n\n'
+                '- Previous release note.\n',
                 encoding='utf-8',
             )
             cards = changelog_news(cl)
-            self.assertEqual(len(cards), 1)
+            self.assertEqual(len(cards), 2)
             self.assertEqual(cards[0]['title'], 'r1xo 0.9.1')
             self.assertEqual(cards[0]['when'], '2026-12-10')
-            self.assertEqual(cards[0]['bullets'][0], 'MOTD: Fixed version detection.')
+            self.assertEqual(cards[0]['bullets'][0], 'MOTD: ' + long_line)
+            self.assertNotIn('...', cards[0]['bullets'][0])
             self.assertIn('Added clean help tabs.', cards[0]['bullets'])
 
     def test_template_enforces_wrapping_and_chromium49_safety(self):

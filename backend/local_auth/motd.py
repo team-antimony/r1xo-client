@@ -201,12 +201,13 @@ NEWS = (
     },
 )
 
-# Concise player-facing help tabs (single scroll area on the right column, no nested scrollboxes).
+# Concise player-facing help sections (all shown in one scroll pane by default, with tab filters).
 HELP_MENUS = (
     {
         'id': 'controls',
         'title': 'Controls',
         'badge': 'Hotkeys',
+        'compact': True,
         'open': True,
         'rows': (
             ('~', 'Open the {product} console (`Shift + ~` for full height)'),
@@ -220,6 +221,7 @@ HELP_MENUS = (
         'id': 'matches',
         'title': 'Matches',
         'badge': 'Multiplayer',
+        'compact': False,
         'open': False,
         'rows': (
             ('Room Menu', 'Start a local Custom Game (map, mode, bots, and cheats in Advanced Options)'),
@@ -234,10 +236,12 @@ HELP_MENUS = (
         'id': 'setup',
         'title': 'Setup',
         'badge': 'Config',
+        'compact': False,
         'open': False,
         'rows': (
             ('Controller', 'Xbox & PlayStation (`DualSense`, `DS4`) work natively; configure in `F8`'),
-            ('Raw Mouse', 'On by default (`cx_rawinput 1` / `0` to toggle)'),
+            ('Raw Mouse', 'Enabled by default (`cx_rawinput 1` / `0` to toggle)'),
+            ('Display & FOV', 'Adjust field of view with `cg_fov` and FPS cap with `com_maxfps`'),
             ('Localization', 'Ships `r1xo-english.txt`; place overrides or other languages in `custom_localization.txt`'),
             ('Mods & Maps', 'Use `cx_mod <name>` for server GSC mods, `cx_clientmod` for client mods, or `usermaps/`'),
             ('Console Help', 'Type `help` or `cmdlist [filter]` in console for all commands'),
@@ -347,8 +351,8 @@ def release_version(path=VERSION_H, *, installed_json=INSTALLED_JSON, changelog=
     return DEFAULT_RELEASE
 
 
-def changelog_news(path=CHANGELOG_MD, *, limit=1):
-    """Parse the newest `limit` versioned sections from CHANGELOG.md into concise MOTD release highlights."""
+def changelog_news(path=CHANGELOG_MD, *, limit=3):
+    """Parse the newest `limit` versioned sections from CHANGELOG.md into MOTD release highlights."""
     try:
         text = Path(path).read_text(encoding='utf-8')
     except OSError:
@@ -372,11 +376,11 @@ def changelog_news(path=CHANGELOG_MD, *, limit=1):
                 bullets[-1] = bullets[-1] + ' ' + line
         cleaned = []
         for b in bullets[:4]:
-            # Strip trailing parenthetical file/commit citations and bold markdown markers for clean player prose.
+            # Strip trailing parenthetical file/commit citations and bold markdown markers; let CSS wrap full text.
             b = re.sub(r'\s*\((?:`[^`]+`(?:,\s*)?)+\)(\.?)\s*$', r'\1', b).strip()
+            if b.endswith('..') and not b.endswith('...'):
+                b = b[:-1]
             b = b.replace('**', '')
-            if len(b) > 130:
-                b = b[:127].rstrip(' ,;:.') + '...'
             if b:
                 cleaned.append(b)
         body = ' · '.join(cleaned) if cleaned else ('Updated to %s %s.' % (PRODUCT, ver))
@@ -432,6 +436,7 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
                 'id': m.get('id', 'sec'),
                 'title': fill(m['title'], fields),
                 'badge': fill(m.get('badge', ''), fields),
+                'compact': bool(m.get('compact', False)),
                 'open': bool(m.get('open', False)),
                 'rows': filled_rows,
             })
