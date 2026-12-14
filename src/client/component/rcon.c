@@ -18,6 +18,7 @@
  * in order afterwards, so a command sent after a map change can wait that long. */
 static char g_password_override[64]; /* a private server reachable beyond this PC gets its own random password */
 static char g_target_override[64]; /* set by `devmap` while a private match server is in use: rcon goes there */
+static char g_ctl_target[64]; /* last owned custom-game server proxied via backend control.py */
 
 /* where rcon goes and with which password: rcon_address, else a private server in use, else the server last joined, else
  * 127.0.0.1:28960; the password from rcon_password, default r1modlocal (what run_native.ps1 sets) */
@@ -29,6 +30,8 @@ static void rcon_resolve(char *target, size_t target_size, char *password, size_
     r1cfg_get(ini, "rcon_address", "", target, target_size);
     if (g_target_override[0])
         _snprintf(target, target_size - 1, "%s", g_target_override);
+    else if (!target[0] && g_ctl_target[0])
+        _snprintf(target, target_size - 1, "%s", g_ctl_target);
     if (!target[0]) {
         const char *last = match_last_target(), *sp = strchr(last, ' ');
         if (last[0] && sp)
@@ -53,12 +56,12 @@ void rcon_target_info(char *target, size_t target_size, int *is_local, int *defa
     if (is_local)
         *is_local = parse_target(target, &ip, &port) && (ip & 0xFF) == 127;
     if (default_password)
-        *default_password = !strcmp(password, "r1modlocal");
+        *default_password = !g_ctl_target[0] && !strcmp(password, "r1modlocal");
 }
 
 static int rcon_send(const char *line, char *reply, size_t reply_size, ULONGLONG first_wait_ms, int quiet)
 {
-    char target[128], password[64], buf[4096];
+    char ini[MAX_PATH], explicit_addr[128], target[128], password[64], buf[4096];
     struct sockaddr_in to;
     unsigned ip;
     unsigned short port;
@@ -69,6 +72,28 @@ static int rcon_send(const char *line, char *reply, size_t reply_size, ULONGLONG
     int sent, got = 0;
     if (reply && reply_size)
         reply[0] = 0;
+    r1cfg_ini_path(ini, sizeof ini);
+    r1cfg_get(ini, "rcon_address", "", explicit_addr, sizeof explicit_addr);
+    if (!explicit_addr[0] && !g_target_override[0]) {
+        char ctl_buf[8192], ctl_addr[64];
+        char *dst = (reply && reply_size) ? reply : ctl_buf;
+        size_t dst_size = (reply && reply_size) ? reply_size : sizeof ctl_buf;
+        int ctl_rc = ctl_rcon(line, first_wait_ms, dst, dst_size, ctl_addr, sizeof ctl_addr);
+        if (ctl_rc >= 0) {
+            _snprintf(g_ctl_target, sizeof g_ctl_target - 1, "%s", ctl_addr);
+            g_ctl_target[sizeof g_ctl_target - 1] = 0;
+            if (ctl_rc == 1) {
+                if (!(reply && reply_size) && ctl_buf[0])
+                    out("%s%s", ctl_buf, ctl_buf[strlen(ctl_buf) - 1] == '\n' ? "" : "\n");
+                return 1;
+            }
+            if (!quiet)
+                out("cx_rcon: no reply from %s (is the server running, is rcon_password right?)\n",
+                    ctl_addr[0] ? ctl_addr : "custom server");
+            return 0;
+        }
+        g_ctl_target[0] = 0;
+    }
     rcon_resolve(target, sizeof target, password, sizeof password);
     if (!parse_target(target, &ip, &port)) {
         out("cx_rcon: bad rcon_address \"%s\" in r1xo.ini\n", target);
@@ -173,13 +198,31 @@ static void rcon_async(const char *line)
         CloseHandle(t);
 }
 
+static void strip_color_codes(char *dst, size_t n, const char *src)
+{
+    size_t o = 0;
+    if (!n)
+        return;
+    while (src && *src && o + 1 < n) {
+        if (src[0] == '^' && src[1] && src[1] != '^') {
+            src += 2;
+            continue;
+        }
+        if (src[0] == '^' && src[1] == '^')
+            src++;
+        dst[o++] = *src++;
+    }
+    dst[o] = 0;
+}
+
 /* 3.19: the slot of the status row that carries this player's name (r1xo.ini name=, which r1-mod gives the game);
  * blocking (an rcon round trip), so only from a worker thread. -1 when not found. */
 static int own_slot_from_status(void)
 {
-    char ini[MAX_PATH], name[64], reply[8192], *line, *next;
+    char ini[MAX_PATH], name[64], clean[64], reply[8192], *line, *next;
     r1cfg_ini_path(ini, sizeof ini);
     r1cfg_get(ini, "name", "", name, sizeof name);
+    strip_color_codes(clean, sizeof clean, name);
     if (!name[0] || !rcon_exec("status", reply, sizeof reply))
         return -1;
     for (line = reply; line && *line; line = next) {
@@ -189,7 +232,7 @@ static int own_slot_from_status(void)
             *next++ = 0;
         while (*p == ' ')
             p++;
-        if (isdigit((unsigned char)*p) && strstr(line, name))
+        if (isdigit((unsigned char)*p) && (strstr(line, name) || (clean[0] && strstr(line, clean))))
             return atoi(p);
     }
     return -1;

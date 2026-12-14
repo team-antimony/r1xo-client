@@ -322,6 +322,8 @@ int ctl_wait(struct ctl_req *r, const char *wanted, DWORD timeout_ms,
 void ctl_id(struct ctl_req *r, char *id, size_t n);
 void ctl_close(struct ctl_req *r);
 int ctl_simple(const char *op, const char *id); /* "start" / "cancel" a job */
+int ctl_rcon(const char *cmd, ULONGLONG wait_ms, char *reply, size_t reply_size,
+             char *target_out, size_t target_size);
 void backend_ctl_register(void);
 
 /* entlog.c: cx_entlog <entity> [seconds], 3.19 drawn vs snapshot position per

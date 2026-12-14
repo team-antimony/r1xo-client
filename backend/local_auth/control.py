@@ -344,6 +344,20 @@ class ControlHandler(socketserver.StreamRequestHandler):
                               target='%s:%d' % target, applied=applied, **opts)
                 return self.send(dict(opts, state='set', target='%s:%d' % target, applied=applied))
             return self.send(dict(opts, state='set'))
+        if op == 'rcon' and lobby is not None:
+            cmd = request.get('cmd')
+            if not (isinstance(cmd, str) and 0 < len(cmd) <= 1024 and '\n' not in cmd and '\r' not in cmd):
+                return self.send({'state': 'failed', 'reason': 'bad rcon command'})
+            try:
+                wait_ms = max(100, min(45000, int(request.get('wait_ms', 3000))))
+            except (TypeError, ValueError):
+                wait_ms = 3000
+            target, password = _owned_rcon_target(lobby)
+            if not target or not password:
+                return self.send({'state': 'no_owned_server'})
+            got, reply_text = _exec_rcon_udp(target, password, cmd, wait_ms)
+            control.event('control_rcon', target='%s:%d' % target, cmd=cmd.split(' ', 1)[0], got=got)
+            return self.send({'state': 'ok', 'target': '%s:%d' % target, 'got': got, 'reply': reply_text})
         if op not in ('join', 'host_private', 'custom_game') or lobby is None:
             return self.send({'state': 'failed', 'reason': 'unknown op' if lobby else 'no lobby in this backend'})
         job = control.jobs.new(op)
@@ -385,6 +399,67 @@ class ControlHandler(socketserver.StreamRequestHandler):
 class ControlServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = False
     daemon_threads = True
+
+
+def _owned_rcon_target(lobby):
+    """Return ((host, port), rcon_password) for an owned private / custom-game server, or (None, '').
+
+    When the player's active lobby session is connected to a non-owned external server, returns (None, '') even if an
+    idle warm custom-game worker is running locally, so cx_rcon continues targeting the external server.
+    """
+    from .lobby import custom_games, rcon_password_for
+    lock = getattr(lobby, 'private_lock', None)
+    record = getattr(lobby, 'private_record', None)
+    if lock is not None:
+        with lock:
+            record = dict(record) if record else None
+    custom = custom_games(lobby)
+    handler = active_handler(lobby)
+    match_server = getattr(handler, 'match_server', None) if handler is not None else None
+    if match_server is not None:
+        m_addr = tuple(match_server)
+        if custom is not None and custom.owns(m_addr) and getattr(custom, 'password', ''):
+            return m_addr, custom.password
+        if record and tuple(record['server']) == m_addr and record.get('password'):
+            return m_addr, record['password']
+        return None, ''
+    if record and record.get('active') and record.get('password'):
+        return tuple(record['server']), record['password']
+    if custom is not None and callable(getattr(custom, 'alive', None)) and custom.alive():
+        addr = getattr(custom, 'addr', None)
+        if addr:
+            target = tuple(addr)
+            return target, rcon_password_for(lobby, target)
+    return None, ''
+
+
+def _exec_rcon_udp(target, password, command, wait_ms=3000):
+    """Send one UDP rcon command and collect 'print\\n' reply datagrams -> (got_reply, text)."""
+    chunks = []
+    got = False
+    payload = b'\xff\xff\xff\xff' + ('rcon %s %s\n' % (password, command)).encode('utf-8')
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(0.25)
+            sock.sendto(payload, tuple(target))
+            deadline = time.monotonic() + (wait_ms / 1000.0)
+            while time.monotonic() < deadline:
+                try:
+                    data, _ = sock.recvfrom(4096)
+                except socket.timeout:
+                    if got:
+                        break
+                    continue
+                if len(data) > 4 and data[:4] == b'\xff\xff\xff\xff':
+                    body = data[4:]
+                    if body.startswith(b'print\n'):
+                        body = body[6:]
+                    chunks.append(body.decode('utf-8', 'replace'))
+                    got = True
+                    deadline = time.monotonic() + 0.3
+    except OSError:
+        return False, ''
+    return got, ''.join(chunks)
 
 
 def _apply_room_options(lobby, opts):

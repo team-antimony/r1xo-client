@@ -311,6 +311,112 @@ int ctl_simple(const char *op, const char *id)
     return strstr(reply, !strcmp(op, "start") ? "\"started\"" : "\"cancelled\"") != NULL;
 }
 
+/* Unescapes a JSON string field while preserving real newlines and tabs (unlike json_value, which flattens \n for
+ * single-line console state messages). */
+static int json_text_value(const char *line, const char *key, char *out, size_t n)
+{
+    char pattern[48];
+    const char *p;
+    size_t o = 0;
+    if (!out || !n)
+        return 0;
+    out[0] = 0;
+    _snprintf(pattern, sizeof pattern - 1, "\"%s\": ", key);
+    pattern[sizeof pattern - 1] = 0;
+    p = strstr(line, pattern);
+    if (!p)
+        return 0;
+    p += strlen(pattern);
+    if (*p != '"')
+        return 0;
+    for (p++; *p && *p != '"' && o + 1 < n; p++) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            if (*p == 'n')
+                out[o++] = '\n';
+            else if (*p == 'r')
+                out[o++] = '\r';
+            else if (*p == 't')
+                out[o++] = '\t';
+            else if (*p == 'u') {
+                unsigned code = 0;
+                if (strlen(p) >= 5 && sscanf(p + 1, "%4x", &code) == 1 && code > 0 && code < 128)
+                    out[o++] = (char)code;
+                else
+                    out[o++] = '?';
+                p += strlen(p) >= 5 ? 4 : strlen(p) - 1;
+            } else
+                out[o++] = *p;
+            continue;
+        }
+        out[o++] = *p;
+    }
+    out[o] = 0;
+    return 1;
+}
+
+/* Proxies one rcon command through the local backend when an owned custom-game server is active (custom_server.py
+ * generates a per-session random password that is never written to r1xo.ini). Returns:
+ *  -1 = control channel unavailable or no owned custom server is active (caller should send direct UDP rcon)
+ *   1 = owned server answered (reply written to reply[0..reply_size-1])
+ *   0 = owned server is active (target_out set) but did not answer within wait_ms */
+int ctl_rcon(const char *cmd, ULONGLONG wait_ms, char *reply, size_t reply_size,
+             char *target_out, size_t target_size)
+{
+    enum { RAW_MAX = 32768 };
+    char esc[1200], req[1400], state[32], *raw;
+    SOCKET s;
+    DWORD timeout;
+    int n, got = 0;
+    if (reply && reply_size)
+        reply[0] = 0;
+    if (target_out && target_size)
+        target_out[0] = 0;
+    if (!cmd || !*cmd)
+        return -1;
+    s = ctl_connect(250);
+    if (s == INVALID_SOCKET)
+        return -1;
+    raw = (char *)malloc(RAW_MAX);
+    if (!raw) {
+        closesocket(s);
+        return -1;
+    }
+    ctl_json_str(esc, sizeof esc, cmd);
+    _snprintf(req, sizeof req - 1, "{\"op\": \"rcon\", \"cmd\": \"%s\", \"wait_ms\": %llu}\n",
+              esc, (unsigned long long)wait_ms);
+    req[sizeof req - 1] = 0;
+    timeout = (DWORD)(wait_ms > 45000 ? 48000 : wait_ms + 2500);
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+    if (send(s, req, (int)strlen(req), 0) != (int)strlen(req)) {
+        closesocket(s);
+        free(raw);
+        return -1;
+    }
+    while (got < RAW_MAX - 1 && (n = recv(s, raw + got, RAW_MAX - 1 - got, 0)) > 0) {
+        got += n;
+        raw[got] = 0;
+        if (strchr(raw, '\n'))
+            break;
+    }
+    closesocket(s);
+    raw[got > 0 ? got : 0] = 0;
+    if (!json_value(raw, "state", state, sizeof state) || strcmp(state, "ok") != 0) {
+        free(raw);
+        return -1;
+    }
+    if (target_out && target_size)
+        json_value(raw, "target", target_out, target_size);
+    if (strstr(raw, "\"got\": true") == NULL) {
+        free(raw);
+        return 0;
+    }
+    if (reply && reply_size)
+        json_text_value(raw, "reply", reply, reply_size);
+    free(raw);
+    return 1;
+}
+
 /* cx_backend: is the control channel there? */
 static void __cdecl cmd_cx_backend(void)
 {

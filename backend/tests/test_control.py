@@ -442,3 +442,85 @@ class PrivateRecordLifetimeTests(unittest.TestCase):
                                                  'mode': 'war'}, timeout=0.1)
         self.assertEqual(job.state, 'failed')
         self.assertFalse(lobby_ns.private_record['active'])
+
+
+class OwnedRconProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.bind(('127.0.0.1', 0))
+        self.udp_addr = self.udp.getsockname()
+        self.addCleanup(self.udp.close)
+        self.received = []
+
+    def _serve_udp_once(self, *replies):
+        def worker():
+            try:
+                data, peer = self.udp.recvfrom(4096)
+                self.received.append(data)
+                for chunk in replies:
+                    self.udp.sendto(chunk, peer)
+            except OSError:
+                pass
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        return t
+
+    def _start_control(self, lobby_ns):
+        server = control.make_control_server(lobby_ns, port=0)
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        return server.server_address[1]
+
+    def test_proxies_rcon_to_owned_custom_server_without_leaking_password(self):
+        secret_pw = 's3cr3t_custom_pw'
+        custom = types.SimpleNamespace(
+            addr=self.udp_addr,
+            password=secret_pw,
+            alive=lambda: True,
+            owns=lambda a: tuple(a) == self.udp_addr,
+        )
+        handler = FakeHandler()
+        handler.match_server = self.udp_addr
+        lobby_ns = fake_lobby(handler)
+        lobby_ns.custom_games = custom
+        lobby_ns.rcon_password = 'fallback_unused'
+        port = self._start_control(lobby_ns)
+
+        t = self._serve_udp_once(
+            b'\xff\xff\xff\xffprint\nendgame: the match ends on the next script frame\n'
+        )
+        replies = control.request(port, {'op': 'rcon', 'cmd': 'endgame', 'wait_ms': 1000})
+        t.join(2)
+
+        self.assertEqual(len(replies), 1)
+        self.assertEqual(replies[0]['state'], 'ok')
+        self.assertTrue(replies[0]['got'])
+        self.assertEqual(replies[0]['target'], '%s:%d' % self.udp_addr)
+        self.assertIn('endgame: the match ends', replies[0]['reply'])
+        self.assertNotIn(secret_pw, json.dumps(replies))
+        self.assertNotIn(secret_pw, json.dumps(lobby_ns.events))
+        self.assertEqual(self.received, [('\xff\xff\xff\xffrcon %s endgame\n' % secret_pw).encode('latin-1')])
+
+    def test_skips_idle_warm_worker_when_connected_to_external_server(self):
+        custom = types.SimpleNamespace(
+            addr=self.udp_addr,
+            password='warm_worker_pw',
+            alive=lambda: True,
+            owns=lambda a: tuple(a) == self.udp_addr,
+        )
+        handler = FakeHandler()
+        handler.match_server = ('203.0.113.10', 28962)
+        lobby_ns = fake_lobby(handler)
+        lobby_ns.custom_games = custom
+        port = self._start_control(lobby_ns)
+
+        replies = control.request(port, {'op': 'rcon', 'cmd': 'status'})
+        self.assertEqual(replies, [{'state': 'no_owned_server'}])
+
+    def test_rejects_multiline_or_empty_rcon_commands(self):
+        lobby_ns = fake_lobby(FakeHandler())
+        port = self._start_control(lobby_ns)
+        for bad in ('', 'status\nquit', 'status\rquit', 'x' * 2000, None):
+            replies = control.request(port, {'op': 'rcon', 'cmd': bad})
+            self.assertEqual(replies[0]['state'], 'failed', bad)
