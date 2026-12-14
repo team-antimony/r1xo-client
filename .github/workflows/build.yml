@@ -98,8 +98,8 @@ jobs:
           if (Test-Path ui_319) { Copy-Item -Recurse ui_319 "$out/client/ui_319" }
           if (Test-Path data/319/rumble319.tsv) { Copy-Item data/319/rumble319.tsv "$out/client/r1-mod_rumble319.tsv" }
 
-          $pkgReadme = @"
-          # r1xo-client $ver (Call of Duty: Online 3.19.26.22)
+          $pkgReadme = (@'
+          # r1xo-client __VER__ (Call of Duty: Online 3.19.26.22)
 
           > **Pre-release disclaimer:** r1xo is unfinished software under active development, provided "as is" without
           > warranty. Features, network compatibility, and local profile formats may be incomplete or change between
@@ -121,10 +121,10 @@ jobs:
 
           - Official English localization is included at `client/r1xo-english.txt`.
           - Optional user-supplied overrides or third-party language packs can be placed at
-            `client/custom_localization.txt` (preserved across updates).
+             `client/custom_localization.txt` (preserved across updates).
 
           See `NOTICE.md` for third-party attributions and `LICENSE` (`GPL-3.0`) for licensing terms.
-          "@ -replace '(?m)^          ', ''
+          '@ -replace '(?m)^          ', '').Replace('__VER__', $ver)
           Set-Content "$out/README.md" -Value $pkgReadme -Encoding UTF8
 
           # Fetch, SHA-256-verify, and lint official 3.19 English localization (client/r1xo-english.txt, kept out of git)
