@@ -11,11 +11,11 @@ logs in, keeps its menus, unlocks, chat and stats, and plays on private or LAN s
 > repository contains no executables, zones, fastfiles or extracted assets, and does not tell you where to get
 > them. r1xo is not affiliated with, authorized, or endorsed by Activision or Tencent.
 
-**Status: 0.5.1.** Versions are SemVer 2.0.0 (`0.5.1`);
-see [CHANGELOG.md](CHANGELOG.md) and the [online documentation](https://r1xo.imaginary.network/docs).
-The lobby, rooms and match start, store, daily challenges, friends, chat, unlocks, stats and FastDL work. The
-menu buttons that still have no backend (supply drops, crafting, theater, esports) are hidden by default
-(`ui_hide_unsupported=1`).
+**Pre-release status:** `r1xo` is unfinished pre-release software under active development. Releases follow unified
+SemVer `0.x.y`; see [CHANGELOG.md](CHANGELOG.md), [GitHub Releases](https://github.com/team-antimony/r1xo-client/releases),
+and the [online documentation](https://r1xo.imaginary.network/docs). The lobby, rooms and match start, store, daily
+challenges, friends, chat, unlocks, stats and FastDL work; menu entries that have no backend (supply drops, crafting,
+theater, esports) are hidden by default (`ui_hide_unsupported=1`).
 
 ## How it works
 
@@ -141,7 +141,7 @@ generate.bat              REM Write build\r1-mod.sln for Visual Studio
   while another copy is loaded), `build.bat deploy [folder]` (Release + copy into a game folder).
 - **Tests**: `cd backend && uv run --with cryptography python -m unittest discover -s tests -v`.
 - **CI**: `.github/workflows/build.yml` builds Release and Debug, runs the backend tests, checks the compatibility
-  number (`tools/check_compat.py`) and packages the release; a `v*` tag opens a draft release.
+  number (`tools/check_compat.py`) and packages the release; a `vX.Y.Z` tag publishes a GitHub Release with `SHA256SUMS.txt`.
 - **Hooks and commands**: [docs/CLIENT.md](docs/CLIENT.md) is the reference; new engine offsets go in the address
   tables with a comment naming the observation.
 

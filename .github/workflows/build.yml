@@ -89,15 +89,43 @@ jobs:
           }
           $out = 'dist/r1xo-client'
           $sym = 'dist/symbols'
-          New-Item -ItemType Directory -Force "$out/client", "$out/backend", "$out/tools", "$out/mods", $sym | Out-Null
-          Copy-Item build/bin/Win32/Release/r1xo.dll, build/bin/Win32/Release/r1xo.exe,
+          New-Item -ItemType Directory -Force "$out/client", "$out/backend", "$out/mods", $sym | Out-Null
+          Copy-Item build/bin/Win32/Release/r1xo.dll,
                     build/bin/Win32/Release/r1-iips.dll, build/bin/Win32/Release/r1-version.dll "$out/client"
-          Copy-Item README.md, LICENSE, NOTICE.md, CHANGELOG.md $out
+          Copy-Item LICENSE, NOTICE.md, CHANGELOG.md $out
           Copy-Item -Recurse mods/r1dbg "$out/mods/r1dbg"
           Copy-Item -Recurse backend/local_auth "$out/backend/local_auth"
-          Copy-Item -Recurse tools/data "$out/tools/data"
           if (Test-Path ui_319) { Copy-Item -Recurse ui_319 "$out/client/ui_319" }
           if (Test-Path data/319/rumble319.tsv) { Copy-Item data/319/rumble319.tsv "$out/client/r1-mod_rumble319.tsv" }
+
+          $pkgReadme = @"
+          # r1xo-client $ver (Call of Duty: Online 3.19.26.22)
+
+          > **Pre-release disclaimer:** r1xo is unfinished software under active development, provided "as is" without
+          > warranty. Features, network compatibility, and local profile formats may be incomplete or change between
+          > releases.
+
+          This archive contains the **r1xo Client** runtime payload (`client/`, `backend/local_auth/`, `mods/r1dbg/`,
+          and the embedded `python/` runtime for local services). It contains **no retail game files** and is not
+          affiliated with, authorized, or endorsed by Activision or Tencent.
+
+          ## Usage
+
+          1. Download **r1xo Launcher** (`r1xo.exe` / `r1xo`) from https://r1xo.imaginary.network/download or
+             https://github.com/team-antimony/r1xo-launcher/releases.
+          2. Normally the launcher downloads, verifies, and stages this archive automatically via its **Releases** tab.
+          3. Select your own local **Call of Duty: Online 3.19.26.22** (build `1649370`) directory on the **Play** tab
+             and click **Play Client**.
+
+          ## Localization
+
+          - Official English localization is included at `client/r1xo-english.txt`.
+          - Optional user-supplied overrides or third-party language packs can be placed at
+            `client/custom_localization.txt` (preserved across updates).
+
+          See `NOTICE.md` for third-party attributions and `LICENSE` (`GPL-3.0`) for licensing terms.
+          "@ -replace '(?m)^          ', ''
+          Set-Content "$out/README.md" -Value $pkgReadme -Encoding UTF8
 
           # Fetch, SHA-256-verify, and lint official 3.19 English localization (client/r1xo-english.txt, kept out of git)
           New-Item -ItemType Directory -Force dist/seed | Out-Null
