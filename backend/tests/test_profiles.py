@@ -103,6 +103,28 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(ProfileStore(db).get_or_create('yuzu', 'cafe').user_id, 4242)
             self.assertEqual(store.get_or_create('Renamed', 'cafe').user_id, 4242)
 
+    def test_merges_legacy_build_profiles319_sqlite3_into_backend_data_db(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy_db = root / 'build' / 'profiles319.sqlite3'
+            legacy_db.parent.mkdir(parents=True)
+            with sqlite3.connect(legacy_db) as conn:
+                conn.execute('CREATE TABLE profiles (account TEXT PRIMARY KEY, name TEXT NOT NULL, '
+                             'user_id INTEGER UNIQUE NOT NULL, auth_key BLOB NOT NULL)')
+                conn.execute('INSERT INTO profiles VALUES (?, ?, ?, ?)',
+                             ('31af3413829affb4', '^:root', 0x09b1ba516d50b626, b'r' * 24))
+            conn.close()
+
+            modern_db = root / 'backend' / 'data' / 'profiles.sqlite3'
+            # Even if modern_db already exists with another row, the legacy account is imported cleanly.
+            existing = ProfileStore(modern_db).get_or_create('^1rootedplayer')
+            reopened = ProfileStore(modern_db)
+            imported = reopened.get_or_create('^5root', '31af3413829affb4', adopt_name='^:root')
+            self.assertEqual(imported.user_id, 0x09b1ba516d50b626)
+            self.assertEqual(imported.name, '^5root')
+            self.assertEqual(reopened.get_or_create('^1rootedplayer').user_id, existing.user_id)
+
 
 if __name__ == '__main__':
     unittest.main()

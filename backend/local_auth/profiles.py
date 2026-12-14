@@ -76,12 +76,43 @@ class ProfileStore:
                     conn.execute("INSERT OR IGNORE INTO profiles SELECT ? || name, name, user_id, auth_key "
                                  "FROM profiles_by_name", (_NAME_KEY,))
                     conn.execute('DROP TABLE profiles_by_name')
+                self._import_legacy_siblings(conn)
             if persistent:
                 self._conn = conn
                 conn = None
         finally:
             if conn is not None:
                 conn.close()
+
+    def _import_legacy_siblings(self, conn):
+        """Merge missing account rows from legacy ../build/profiles319.sqlite3 databases when opening
+        backend/data/profiles.sqlite3, so profiles imported from the old C launcher keep their user_id and classes."""
+        resolved = self.path.resolve()
+        if resolved.name != 'profiles.sqlite3' or resolved.parent.name != 'data':
+            return
+        backend_dir = resolved.parent.parent
+        candidates = (
+            backend_dir.parent / 'build' / 'profiles319.sqlite3',
+            backend_dir.parent.parent / 'build' / 'profiles319.sqlite3',
+        )
+        for cand in candidates:
+            if not cand.is_file() or cand.resolve() == resolved:
+                continue
+            try:
+                with closing(sqlite3.connect(f'file:{cand}?mode=ro', uri=True)) as src:
+                    cols = [r[1] for r in src.execute('PRAGMA table_info(profiles)')]
+                    if 'account' in cols:
+                        rows = src.execute('SELECT account, name, user_id, auth_key FROM profiles').fetchall()
+                    elif 'name' in cols:
+                        rows = [(_NAME_KEY + n, n, uid, key)
+                                for n, uid, key in src.execute('SELECT name, user_id, auth_key FROM profiles')]
+                    else:
+                        rows = []
+                for row in rows:
+                    conn.execute('INSERT OR IGNORE INTO profiles (account, name, user_id, auth_key) VALUES (?, ?, ?, ?)',
+                                 row)
+            except sqlite3.Error:
+                continue
 
     @contextmanager
     def _use_conn(self):
