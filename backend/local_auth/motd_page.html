@@ -153,12 +153,13 @@ h1 .name { color: var(--blue); text-shadow: 0 0 18px rgba(47, 128, 255, 0.35); }
 
 /* Cards */
 .card {
+  flex: 0 0 auto;
   background: var(--panel); border: 1px solid var(--line); border-radius: 3px;
   padding: 0.72rem 0.92rem; display: flex; flex-direction: column;
   min-width: 0; min-height: 0; overflow: hidden;
 }
 .card + .card { margin-top: 0.72rem; }
-.card.grow { flex: 1; }
+.card.grow { flex: 1 1 0; }
 
 .sec-head {
   flex: none; display: flex; align-items: center; justify-content: space-between;
@@ -284,7 +285,7 @@ h1 .name { color: var(--blue); text-shadow: 0 0 18px rgba(47, 128, 255, 0.35); }
 .help-row + .help-row { border-top: 1px solid rgba(255, 255, 255, 0.045); }
 .help-row:first-child { padding-top: 0.12rem; }
 .help-key-col {
-  flex: none; width: 9.4rem; max-width: 44%; padding-right: 0.68rem; min-width: 0;
+  flex: none; width: 10.6rem; max-width: 46%; padding-right: 0.68rem; min-width: 0;
 }
 .help-group.compact .help-key-col { width: 4.8rem; max-width: 28%; }
 .help-key {
