@@ -83,11 +83,17 @@ def _uptime(seconds):
 ON_DEMAND = 'on demand'
 
 # User-facing branding (matches src/common/brand.h BRAND_NAME = "r1xo").
-# Note: r1xo.ini [r1xo] is the schema-1 registry; old r1-mod.ini / [r1-mod] / [launcher] names stay readable
-# for one release. Data file names (r1-mod_binds.txt, r1_english.txt, r1_draw*) are unchanged.
 PRODUCT = 'r1xo'
-CHANNEL = 'Release'
-DEFAULT_RELEASE = '0.6.2'
+CHANNEL = 'Pre-release'
+DEFAULT_RELEASE = '0.7.4'
+
+_COLOR_CODE_RE = re.compile(r'\^[^^]')
+
+
+def strip_color_codes(text):
+    """Remove Quake/IW ^0..^K colour codes for clean HTML display."""
+    cleaned = _COLOR_CODE_RE.sub('', str(text or '')).replace('^^', '^').strip()
+    return cleaned or 'player'
 
 
 def debug_rows(*, player, client_version, game_server, version, server_info, now):
@@ -171,110 +177,76 @@ PAGE_DATA = re.compile(r'/\*R1_DATA\*/.*?/\*R1_END\*/', re.S)
 
 # The welcome page's text. Every string below may use {release} (R1_VERSION from version.h), {channel}, {game}
 # (the requesting client's game version) and {product}; welcome_page() fills them, so nothing here names a version.
-# `x` in a tip or note is drawn as a key cap. A section with no entries is not shown.
 PAGE_TEXT = {
     'greeting': 'Welcome, ',
-    'intro': 'You are running Call of Duty Online {game} on {product} {release} ({channel_lower}) over a local '
-             'backend. Use the quick-help menu on the right for console commands, overlays, and hosting tips.',
-    'boot_sub': 'CALL OF DUTY ONLINE  ·  {channel_upper}',
-    'info': 'Session & Build',
-    'news': 'Release Notes',
+    'intro': 'Call of Duty: Online {game} on {product} {release} — unfinished pre-release software under active development.',
+    'play': 'How to Play',
+    'news': "What's New",
     'tips': 'Quick Help',
+    'disclaimer': 'Pre-release build — expect bugs and changes between versions. Full docs at r1xo.imaginary.network/docs',
 }
 
 # Fallback release notes when CHANGELOG.md is not present alongside the backend.
 NEWS = (
-    {'title': '{product} {release}', 'when': '', 'new': True,
-     'body': '{product} for CoD Online {game}: local Demonware backend with playlists, on-demand custom game hosting, '
-             'and daily challenges; server browser `F6`, non-destructive stats panel `F7`, DevGui `F8`, and overlay '
-             'console `~`; native Xbox & PlayStation controller support with rumble, raw mouse input, 100 Hz packet '
-             'rate, FastDL usermaps, layered mods, Discord Rich Presence, and optional Steam integration.'},
+    {
+        'title': '{product} {release}',
+        'when': '',
+        'new': True,
+        'bullets': (
+            'Browse community servers with `F6` or host local Custom Games from the room menu.',
+            'Native Xbox & PlayStation controller support, raw mouse input, and in-game `F7` stats / `F8` settings.',
+            'Official English localization (`r1xo-english.txt`) with optional `custom_localization.txt` overrides.',
+        ),
+        'body': 'Browse community servers with `F6`, host local Custom Games, and customize input/mods via `F7`/`F8`.',
+    },
 )
 
-# Categorised collapsible quick-help menus (each renders as an accordion section with its own nested scroll pane).
+# Concise player-facing help tabs (single scroll area on the right column, no nested scrollboxes).
 HELP_MENUS = (
     {
-        'id': 'overlays',
-        'title': 'Overlays, Panels & Console',
+        'id': 'controls',
+        'title': 'Controls',
         'badge': 'Hotkeys',
         'open': True,
-        'items': (
-            'Press `~` (the key left of `1`) to open the {product} console; `Shift` + `~` opens the full-height console',
-            'Press `F6` (or type `cx_browser`) to open the in-game server browser',
-            'Press `F7` (or type `cx_statspanel`) to edit rank, prestige, weapon XP and unlock flags non-destructively',
-            'Press `F8` (or type `cx_devgui`) for the DevGui: the `Controller` tab works anywhere; `Lighting`, '
-            '`Sun and time`, `Collision` and `Path` work in the lobby or on servers with `sv_cheats 1`',
-            'Use `dvar <name>` to inspect a dvar\'s range and default, or `cmdlist [filter]` to search commands',
+        'rows': (
+            ('~', 'Open the {product} console (`Shift + ~` for full height)'),
+            ('F6', 'Open the community server browser'),
+            ('F7', 'Open the rank, prestige, and unlock panel'),
+            ('F8', 'Open DevGui (`Controller` works anywhere; visual aids need `sv_cheats 1`)'),
+            ('T / Y', 'In-match All / Team chat (`cx_chatbox 1` switches to Scaleform chat)'),
         ),
     },
     {
-        'id': 'servers',
-        'title': 'Joining & Hosting Matches',
+        'id': 'matches',
+        'title': 'Matches',
         'badge': 'Multiplayer',
         'open': False,
-        'items': (
-            'Join directly with `connect <ip[:port]> [password]` (default port `28960`; e.g. `connect 127.0.0.1:28962`)',
-            'Type `devmap <map> [gametype]` to launch a local private match with `sv_cheats 1` (run again to switch map/mode)',
-            'Type `host <map> [gametype] [public] [password]` to host a standard match (cheats off); `public` lists it on the master',
-            'Type `cx_stopserver` to stop the server started by `devmap` or `host` (also stops automatically on exit)',
-            'Host RCON shortcuts: `cx_god`, `cx_noclip`, `cx_ufo`, `cx_devmap <map> [mode]`, `cx_endgame`, and `cx_rcon <cmd>`',
+        'rows': (
+            ('Room Menu', 'Start a local Custom Game (map, mode, bots, and cheats in Advanced Options)'),
+            ('connect <ip:port>', 'Join a dedicated or LAN server directly (default port `28960`)'),
+            ('devmap <map> [mode]', 'Start a local private match with cheats enabled'),
+            ('host <map> [mode]', 'Host a local match (add `public` to list on the master server)'),
+            ('cx_endgame', 'End the current local/hosted match cleanly with final killcam'),
+            ('disconnect', 'Leave the current match and return to the lobby'),
         ),
     },
     {
-        'id': 'input',
-        'title': 'Controller & Mouse Input',
-        'badge': 'Input',
-        'open': False,
-        'items': (
-            'Xbox (XInput) and PlayStation (`DualSense`, `DualShock 4` via USB/Bluetooth) pads work natively (`cx_gpad 0` / `1`)',
-            'Open `F8` -> `Controller` for a live pad viewer, deadzones, response curves, and button binds (`cx_gpadbind`)',
-            'Button hints: `cx_gpadset prompts <0-3>` (`1` auto by last input, `2` Xbox, `3` PlayStation, `0` off)',
-            'Rumble: `cx_gpadset rumble <0..1>` sets strength; `cx_gpad rumble` fires a test pulse in menus or matches',
-            'Raw mouse input is on by default (`cx_rawinput 1` / `0`) to bypass Windows pointer speed and acceleration',
-            'Turn speeds: `cx_yawspeed <deg/s>` and `cx_pitchspeed <deg/s>` set `+left`/`+right` rates (`off` resets)',
-        ),
-    },
-    {
-        'id': 'mods',
-        'title': 'Mods & Custom Maps',
-        'badge': 'Modding',
-        'open': False,
-        'items': (
-            'Server GSC mods: `cx_mod` lists `mods\\`; `cx_mod <name>` loads over RCON, `cx_mod add <name>` layers another, `cx_mod off` clears',
-            'Client mods: `cx_clientmod <name>` loads `mods\\<name>` (`images`, `models`, `sound`, `ui`) in the lobby; `cx_clientmod off` unloads',
-            'Included GSC mod: `cx_mod r1dbg` loads the asset & weapon test tools (`cx_rcon set r1dbg <cmd>` for weapons, models, animations & dummies)',
-            'Usermaps: place fastfiles in `usermaps\\<map_name>\\*.ff`, check with `cx_usermaps` (`cx_usermaps rescan`), then `devmap <map_name>`',
-        ),
-    },
-    {
-        'id': 'loc_binds',
-        'title': 'Language, Chat & Keybinds',
+        'id': 'setup',
+        'title': 'Setup',
         'badge': 'Config',
         'open': False,
-        'items': (
-            'Text overrides: `cx_loc on` / `cx_loc off` toggles shipped `r1xo-english.txt` and optional user `custom_localization.txt`',
-            'Manage text files with `cx_loc files` (list or set `;`-separated files) and `cx_loc reload` after editing',
-            'Command binds: `cx_bind <key> <command>` saves to `r1-mod_binds.txt` (`cx_binds` lists, `cx_unbind <key>` removes; active in matches)',
-            'Console `bind <key> <action>` persists across restarts in `r1-mod_gamebinds.txt` (`cx_bindforget <key|all>` releases)',
-            'Match chat: `T` / `Y` open the classic IW chat line (`cx_chatbox 1` uses Scaleform chat; `cx_emoji` lists `:emoji:` codes)',
-        ),
-    },
-    {
-        'id': 'hud',
-        'title': 'HUD Telemetry & Practice Aids',
-        'badge': 'HUD & Cheats',
-        'open': False,
-        'items': (
-            'FPS & frame times: `r1_drawFps <0-4>` (`4` = verbose min/max, hitches & `ms/frame`); `cx_fps <cap|off>` sets `com_maxfps` (up to `1000`)',
-            'Network & packet rate: `r1_drawNet <0-4>` (`cx_drawping`) shows ping/jitter/loss; `cx_packets <15-100|off>` sets `cl_maxpackets`',
-            'Speed, camera & placement: `r1_drawSpeed <0-2>`, `r1_drawCamera <0-3>` (`cx_camera` copies coords), `r1_hudInfoCorner <0-5>`',
-            'Cheats-only aids (`sv_cheats 1`): `cx_thirdperson 1`, `cx_cgaz <1-2>` (strafe HUD), `r1_drawCollision 1`, and `r1_drawPath 1`',
+        'rows': (
+            ('Controller', 'Xbox & PlayStation (`DualSense`, `DS4`) work natively; configure in `F8`'),
+            ('Raw Mouse', 'On by default (`cx_rawinput 1` / `0` to toggle)'),
+            ('Localization', 'Ships `r1xo-english.txt`; place overrides or other languages in `custom_localization.txt`'),
+            ('Mods & Maps', 'Use `cx_mod <name>` for server GSC mods, `cx_clientmod` for client mods, or `usermaps/`'),
+            ('Console Help', 'Type `help` or `cmdlist [filter]` in console for all commands'),
         ),
     },
 )
 
-# Flat tips list derived from HELP_MENUS (kept for callers/tests that inspect R1.tips or pass custom tips=).
-TIPS = tuple(item for menu in HELP_MENUS for item in menu['items'])
+# Backwards-compatible flat tips list derived from HELP_MENUS.
+TIPS = tuple('%s — %s' % (k, v) for menu in HELP_MENUS for k, v in menu['rows'])
 
 # Game build by the client's protocol (lobby client_version); anything else is shown by its protocol number.
 GAME_BUILDS = {220: ('3.19.26.22', '3.19.26.22 (build 1649370)')}
@@ -296,17 +268,29 @@ def fill(text, fields):
 
 
 def server_status(game_server, server_info):
-    """-> {'state': online|offline|none, 'text', 'detail'} for the page's status chip."""
+    """-> {'state': ready|online|offline|none, 'text', 'detail'} for the Custom Games play-mode row."""
     if game_server is None:
-        return {'state': 'none', 'text': 'not set', 'detail': ''}
+        return {
+            'state': 'none',
+            'text': 'Server not configured',
+            'detail': 'Install r1xo Server in the launcher to host local Custom Games.',
+        }
     if game_server == ON_DEMAND:
-        return {'state': 'online', 'text': 'on demand', 'detail': 'custom games start their own server'}
+        return {
+            'state': 'ready',
+            'text': 'Local hosting ready',
+            'detail': 'Create a room in-game to start a local Custom Game.',
+        }
     if server_info is None:
-        return {'state': 'offline', 'text': 'offline', 'detail': '%s:%d' % game_server}
+        return {
+            'state': 'offline',
+            'text': 'Custom target offline',
+            'detail': '%s:%d is not answering.' % game_server,
+        }
     detail = ' · '.join(x for x in (server_info.get('hostname', ''), server_info.get('mapname', ''),
                                     '%s/%s' % (server_info['clients'], server_info.get('sv_maxclients', '?'))
                                     if 'clients' in server_info else '') if x)
-    return {'state': 'online', 'text': 'online', 'detail': detail}
+    return {'state': 'online', 'text': 'Custom target online', 'detail': detail or ('%s:%d' % game_server)}
 
 
 VERSION_H = REPO / 'src' / 'common' / 'version.h'
@@ -363,8 +347,8 @@ def release_version(path=VERSION_H, *, installed_json=INSTALLED_JSON, changelog=
     return DEFAULT_RELEASE
 
 
-def changelog_news(path=CHANGELOG_MD, *, limit=3):
-    """Parse the newest `limit` versioned sections from CHANGELOG.md into MOTD news cards."""
+def changelog_news(path=CHANGELOG_MD, *, limit=1):
+    """Parse the newest `limit` versioned sections from CHANGELOG.md into concise MOTD release highlights."""
     try:
         text = Path(path).read_text(encoding='utf-8')
     except OSError:
@@ -386,18 +370,21 @@ def changelog_news(path=CHANGELOG_MD, *, limit=3):
                 bullets.append(line[2:].strip())
             elif line and bullets and not line.startswith('#'):
                 bullets[-1] = bullets[-1] + ' ' + line
-        # Keep each card concise for the in-game panel; strip trailing file-path citations in parens.
         cleaned = []
         for b in bullets[:4]:
-            b = re.sub(r'\s*\((?:`[^`]+`(?:,\s*)?)+\)\s*$', '', b).strip()
-            cleaned.append(b)
+            # Strip trailing parenthetical file/commit citations and bold markdown markers for clean player prose.
+            b = re.sub(r'\s*\((?:`[^`]+`(?:,\s*)?)+\)(\.?)\s*$', r'\1', b).strip()
+            b = b.replace('**', '')
+            if len(b) > 130:
+                b = b[:127].rstrip(' ,;:.') + '...'
+            if b:
+                cleaned.append(b)
         body = ' · '.join(cleaned) if cleaned else ('Updated to %s %s.' % (PRODUCT, ver))
-        if len(body) > 520:
-            body = body[:517].rstrip() + '...'
         items.append({
             'title': '%s %s' % (PRODUCT, ver),
             'when': when,
             'new': idx == 0,
+            'bullets': tuple(cleaned) if cleaned else ('Updated to %s %s.' % (PRODUCT, ver),),
             'body': body,
         })
     return tuple(items) if items else None
@@ -405,8 +392,7 @@ def changelog_news(path=CHANGELOG_MD, *, limit=3):
 
 def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0, news=None, tips=TIPS,
                  menus=HELP_MENUS, release=None, client_version=220, channel=CHANNEL):
-    """The welcome page (motd_page.html, written for the panel's Chromium 49) filled with this session. Every
-    version, build and channel string on the page comes from here (none is written in the HTML)."""
+    """The welcome page (motd_page.html, written for Chromium 49) filled with player-facing session info."""
     server = server_status(game_server, server_info)
     release = release or release_version()
     if news is None:
@@ -414,32 +400,65 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
     game_short, game_long = game_build(client_version)
     fields = {'release': release, 'channel': channel, 'channel_lower': channel.lower(),
               'channel_upper': channel.upper(), 'game': game_short, 'product': PRODUCT}
-    source_row = ['Source', 'packaged release' if version == 'unknown' else version]
-    info = [['Release', '%s %s (%s)' % (PRODUCT, release, channel.lower())],
-            source_row,
-            ['Game build', game_long],
-            ['Uptime', ''],               # filled and kept ticking by the page from data.uptime
-            ['Server', server['text'] + (' · ' + server['detail'] if server['detail'] else '')]]
-    filled_menus = [
+    play_modes = [
         {
-            'id': m.get('id', 'sec'),
-            'title': fill(m['title'], fields),
-            'badge': fill(m.get('badge', ''), fields),
-            'open': bool(m.get('open', False)),
-            'items': [fill(item, fields) for item in m.get('items', ())],
-        }
-        for m in (menus or ()) if m.get('items')
+            'key': 'F6',
+            'title': 'Community Servers',
+            'detail': 'Open the server browser to find and join public dedicated servers.',
+            'state': 'ready',
+        },
+        {
+            'key': 'Room',
+            'title': 'Custom Games — ' + server['text'],
+            'detail': server['detail'],
+            'state': server['state'],
+        },
+        {
+            'key': '~',
+            'title': 'Console & Direct Connect',
+            'detail': 'Press `~` and type `connect <ip:port>` to join any LAN or dedicated server.',
+            'state': 'ready',
+        },
     ]
-    source_foot = 'packaged' if version == 'unknown' else version
-    data = {'name': name, 'server': server, 'info': info, 'uptime': int(uptime),
-            'product': PRODUCT, 'release': release, 'channel': channel, 'game': game_short,
-            'text': {k: fill(v, fields) for k, v in PAGE_TEXT.items()},
-            'news': [dict(n, title=fill(n['title'], fields), body=fill(n.get('body', ''), fields),
-                          when=fill(n.get('when', ''), fields)) for n in news],
-            'menus': filled_menus,
-            'tips': [fill(t, fields) for t in tips],
-            'build': '%s %s %s  ·  %s  ·  CoD Online %s' % (PRODUCT, release, channel.lower(), source_foot,
-                                                            game_long)}
+    filled_menus = []
+    for m in (menus or ()):
+        rows = m.get('rows')
+        if rows:
+            filled_rows = [{'key': fill(k, fields), 'text': fill(v, fields)} for k, v in rows]
+        else:
+            filled_rows = [{'key': '', 'text': fill(item, fields)} for item in m.get('items', ())]
+        if filled_rows:
+            filled_menus.append({
+                'id': m.get('id', 'sec'),
+                'title': fill(m['title'], fields),
+                'badge': fill(m.get('badge', ''), fields),
+                'open': bool(m.get('open', False)),
+                'rows': filled_rows,
+            })
+    filled_news = []
+    for n in news:
+        raw_bullets = n.get('bullets') or ([n['body']] if n.get('body') else [])
+        filled_news.append({
+            'title': fill(n['title'], fields),
+            'when': fill(n.get('when', ''), fields),
+            'new': bool(n.get('new', False)),
+            'bullets': [fill(b, fields) for b in raw_bullets],
+            'body': fill(n.get('body', ''), fields),
+        })
+    data = {
+        'name': strip_color_codes(name),
+        'server': server,
+        'play_modes': play_modes,
+        'product': PRODUCT,
+        'release': release,
+        'channel': channel,
+        'game': game_short,
+        'text': {k: fill(v, fields) for k, v in PAGE_TEXT.items()},
+        'news': filled_news,
+        'menus': filled_menus,
+        'tips': [fill(t, fields) for t in tips],
+        'build': '%s %s  ·  CoD Online %s' % (PRODUCT, release, game_short),
+    }
     # JSON inside <script>: escape "<" so a value can never close the script element
     blob = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     html = PAGE_TEMPLATE.read_text(encoding='utf-8')

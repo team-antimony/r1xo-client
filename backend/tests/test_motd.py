@@ -74,9 +74,18 @@ class MotdTests(unittest.TestCase):
 
 
 class WebNoticeTests(unittest.TestCase):
+    @staticmethod
+    def _extract_payload(page):
+        import json as _json
+        import re as _re
+        m = _re.search(r'var R1 = (\{.*?\});', page, _re.S)
+        assert m, 'R1 JSON payload not found in welcome page'
+        return _json.loads(m.group(1))
+
     def test_welcome_page_is_published_and_opened_by_a_format_2_notice(self):
         published = {}
-        data = debug_motd(player=PLAYER, client_version=220, game_server=None, now=1800000000,
+        colored_player = SimpleNamespace(name='^5tester', user_id=1234)
+        data = debug_motd(player=colored_player, client_version=220, game_server=None, now=1800000000,
                           version='main@abc1234', content_url='http://127.0.0.1:8000',
                           publish=lambda path, body: published.update({path: body}))
         ini = parse_ini(data)
@@ -89,36 +98,80 @@ class WebNoticeTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(web['message']).decode(), 'http://127.0.0.1:8000/r1xo/welcome/1234')
         page = published['/r1xo/welcome/1234']
         self.assertNotIn('/*R1_DATA*/', page)
-        for text_ in ('"name": "tester"', '"Release"', '"Game build", "3.19.26.22 (build 1649370)"',
-                      '"Source", "main@abc1234"', '"Uptime"', '"menus": ['):
-            self.assertIn(text_, page)
         self.assertIn('imagePath', web)
-        # versions on the page come from the data, not from the template
+
+        payload = self._extract_payload(page)
+        self.assertEqual(payload['name'], 'tester')
+        self.assertEqual(payload['channel'], 'Pre-release')
+        self.assertEqual(payload['game'], '3.19.26.22')
+        # Debug telemetry rows and fake boot splash are removed from the player-facing welcome page.
+        self.assertNotIn('info', payload)
+        self.assertNotIn('uptime', payload)
+        self.assertNotIn('main@abc1234', page)
+        self.assertNotIn('id="boot"', page)
+
         from local_auth.motd import release_version
         rel = release_version()
-        self.assertIn(f'"title": "r1xo {rel}"', page)
-        self.assertIn(f'"Release", "r1xo {rel} (release)"', page)
-        self.assertIn('"channel": "Release"', page)
-        self.assertIn('"game": "3.19.26.22"', page)
+        self.assertEqual(payload['release'], rel)
+        self.assertIn(f'r1xo {rel}', payload['text']['intro'])
         self.assertNotIn('{release}', page)
         self.assertNotIn('Welcome to r1-mod', page)
-        # console key and accurate DevGui controller note are present in quick-help menus
-        self.assertIn('Press `~` (the key left of `1`) to open the r1xo console', page)
-        self.assertIn('the `Controller` tab works anywhere', page)
+
+        # Play modes accurately describe Community Servers, Custom Games, and Console/Direct Connect.
+        mode_keys = [m['key'] for m in payload['play_modes']]
+        self.assertEqual(mode_keys, ['F6', 'Room', '~'])
+        self.assertEqual(payload['play_modes'][1]['state'], 'none')
+
+        # Three concise help tabs with structured key/description rows.
+        tab_ids = [m['id'] for m in payload['menus']]
+        self.assertEqual(tab_ids, ['controls', 'matches', 'setup'])
+        for m in payload['menus']:
+            self.assertTrue(m['rows'])
+            self.assertTrue(all('key' in r and 'text' in r for r in m['rows']))
+        self.assertIn('Controller', page)
+        self.assertIn('r1xo-english.txt', page)
+
+    def test_server_status_reflects_custom_game_readiness(self):
+        from local_auth.motd import ON_DEMAND, server_status
+        self.assertEqual(server_status(None, None)['state'], 'none')
+        self.assertIn('not configured', server_status(None, None)['text'].lower())
+        ready = server_status(ON_DEMAND, None)
+        self.assertEqual(ready['state'], 'ready')
+        self.assertIn('Local hosting ready', ready['text'])
+        offline = server_status(('127.0.0.1', 28960), None)
+        self.assertEqual(offline['state'], 'offline')
+        online = server_status(('127.0.0.1', 28960), {'hostname': 'test', 'mapname': 'mp_crash', 'clients': '2', 'sv_maxclients': '18'})
+        self.assertEqual(online['state'], 'online')
+        self.assertIn('mp_crash', online['detail'])
 
     def test_packaged_build_without_git_or_version_header_stays_clean(self):
-        from local_auth.motd import DEFAULT_RELEASE, changelog_news, release_version, welcome_page
+        from local_auth.motd import DEFAULT_RELEASE, changelog_news, release_version, strip_color_codes
         self.assertEqual(release_version(Path('/nonexistent/version.h')), DEFAULT_RELEASE)
-        page = welcome_page(name='tester', version='unknown')
-        self.assertIn('"Source", "packaged release"', page)
-        self.assertNotIn('"Source", "unknown"', page)
+        self.assertEqual(strip_color_codes('^5root^7'), 'root')
+        self.assertEqual(strip_color_codes('^1'), 'player')
         with tempfile.TemporaryDirectory() as tmp:
             cl = Path(tmp) / 'CHANGELOG.md'
-            cl.write_text('## 0.9.1 - 2026-12-10\n\n- Fixed MOTD version detection.\n', encoding='utf-8')
+            cl.write_text(
+                '## 0.9.1 - 2026-12-10\n\n'
+                '- **MOTD**: Fixed version detection (`backend/local_auth/motd.py`).\n'
+                '- Added clean help tabs.\n',
+                encoding='utf-8',
+            )
             cards = changelog_news(cl)
+            self.assertEqual(len(cards), 1)
             self.assertEqual(cards[0]['title'], 'r1xo 0.9.1')
             self.assertEqual(cards[0]['when'], '2026-12-10')
-            self.assertIn('Fixed MOTD version detection.', cards[0]['body'])
+            self.assertEqual(cards[0]['bullets'][0], 'MOTD: Fixed version detection.')
+            self.assertIn('Added clean help tabs.', cards[0]['bullets'])
+
+    def test_template_enforces_wrapping_and_chromium49_safety(self):
+        from local_auth.motd import PAGE_TEMPLATE
+        html = PAGE_TEMPLATE.read_text(encoding='utf-8')
+        self.assertIn('overflow-wrap: break-word', html)
+        self.assertIn('word-break: break-word', html)
+        self.assertIn('overflow-x: hidden', html)
+        self.assertNotIn('display: grid', html)
+        self.assertNotIn('id="boot"', html)
 
     def test_release_version_comes_from_version_h(self):
         import re as _re
