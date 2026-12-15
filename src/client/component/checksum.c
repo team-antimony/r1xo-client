@@ -1746,6 +1746,16 @@ void scorebar_frame_319(int connstate)
 #define EA319_COMPOSED_NORMAL 0x59B59Cu     /* after the original jnz */
 #define EA319_COMPOSED_RESUME 0x59B688u
 #define EA319_WEAPON_DEFS 0x1988B50u
+#define EA319_CL_GETCS 0x514880u
+#define EA319_CS_WEAPONS_BASE 5960u
+#define EA319_CS_WEAPONS_MAX 0x6A4u         /* 1700 weapon CS slots (sub_453760 / sub_60FD80) */
+#define EA319_WEAPON_TABLE_CAP 2048
+#define EA319_WDEF_OFF_INVENTORY_TYPE 1428  /* 3 = WEAPINVENTORY_ALTMODE */
+#define EA319_WDEF_OFF_AMMO_INDEX 2028      /* sub_42EC80 */
+#define EA319_WDEF_OFF_CLIP_INDEX 2036      /* sub_42EE90 / sub_42EF60 */
+#define EA319_WDEF_OFF_SHARED_AMMO_CAP 2052 /* sub_42ED80 */
+#define EA319_WDEF_OFF_ALT_WEAPON_IDX 3720  /* sub_42EF60 */
+#define EA319_WDEF_OFF_SHARE_PARENT_CLIP 3866 /* sub_42EF60 byte flag */
 #define EA319_COMPOSED_NAME 0x59B56Fu       /* mov esi,eax; mov al,[esi]; test al,al */
 #define EA319_COMPOSED_NAME_RESUME 0x59B575u /* the original jz after test al,al */
 #define EA319_SPAWNED_GRENADES 0x58F3B9u     /* mov ecx, dword_1988B50[ecx*4] */
@@ -1760,53 +1770,147 @@ void scorebar_frame_319(int connstate)
 #define EA319_EMPTY_CS3 0x44ED42u       /* mov esi,[ebp-0xB4] */
 #define EA319_EMPTY_CS3_STRING 0x44ED71u
 #define EA319_EMPTY_CS3_NEXT 0x44ED9Cu
+
+typedef struct {
+    unsigned char *def;
+    int last_slot;
+} composed_remap_slot319_t;
+
+static composed_remap_slot319_t g_composed_slots319[256];
+static unsigned g_composed_slots319_n;
+static uintptr_t g_composed_normal319;
+
+static const char *get_cs319(unsigned cs_idx)
+{
+    uintptr_t fn = A(EA319_CL_GETCS);
+    const char *res = NULL;
+    __asm {
+        push esi
+        mov esi, cs_idx
+        xor ecx, ecx
+        call fn
+        mov res, eax
+        pop esi
+    }
+    return res;
+}
+
+static int track_composed_slot319(unsigned char *def, int alloc_slot, int new_slot)
+{
+    unsigned i;
+    int prev = alloc_slot;
+    for (i = 0; i < g_composed_slots319_n; i++) {
+        if (g_composed_slots319[i].def == def) {
+            prev = g_composed_slots319[i].last_slot;
+            g_composed_slots319[i].last_slot = new_slot;
+            return prev;
+        }
+    }
+    if (g_composed_slots319_n < 256u) {
+        g_composed_slots319[g_composed_slots319_n].def = def;
+        g_composed_slots319[g_composed_slots319_n].last_slot = new_slot;
+        g_composed_slots319_n++;
+    }
+    return prev;
+}
+
+static void remap_self_field319(unsigned char *def, unsigned off, int a, int b, int target)
+{
+    int cur = *(int *)(def + off);
+    if (cur == a || cur == b)
+        *(int *)(def + off) = target;
+}
+
+static void __cdecl remap_composed_mismatch_319(int alloc_slot, int cs_slot)
+{
+    unsigned char **defs;
+    unsigned char *def;
+    const char *name;
+    int prev_parent, alt_idx;
+
+    if (cs_slot <= 0 || cs_slot >= EA319_WEAPON_TABLE_CAP)
+        return;
+
+    __try {
+        defs = (unsigned char **)A(EA319_WEAPON_DEFS);
+        def = (alloc_slot > 0 && alloc_slot < EA319_WEAPON_TABLE_CAP) ? defs[alloc_slot] : NULL;
+        if (!def) {
+            defs[cs_slot] = defs[1];
+            return;
+        }
+        defs[cs_slot] = def;
+
+        name = *(const char *const *)def;
+        if (!name || name[0] != '*')
+            return;
+
+        prev_parent = track_composed_slot319(def, alloc_slot, cs_slot);
+        remap_self_field319(def, EA319_WDEF_OFF_AMMO_INDEX, alloc_slot, prev_parent, cs_slot);
+        remap_self_field319(def, EA319_WDEF_OFF_CLIP_INDEX, alloc_slot, prev_parent, cs_slot);
+        remap_self_field319(def, EA319_WDEF_OFF_SHARED_AMMO_CAP, alloc_slot, prev_parent, cs_slot);
+
+        /* When a composed primary/secondary has an attached alt-mode weapon (inv == 3),
+         * the server places the alt slot at cs_slot + 1 with an empty configstring.
+         * Remap defs[cs_slot + 1] and update parent/alt cross-links and clip/ammo indices
+         * so Match 2+ reload and ADS prediction stay in sync with server snapshots. */
+        alt_idx = *(int *)(def + EA319_WDEF_OFF_ALT_WEAPON_IDX);
+        if (*(int *)(def + EA319_WDEF_OFF_INVENTORY_TYPE) != 3 &&
+            alt_idx > 0 && alt_idx < EA319_WEAPON_TABLE_CAP &&
+            cs_slot + 1 < (int)EA319_CS_WEAPONS_MAX) {
+            unsigned char *alt_def = defs[alt_idx];
+            if (alt_def && *(int *)(alt_def + EA319_WDEF_OFF_INVENTORY_TYPE) == 3) {
+                const char *next_cs = get_cs319(EA319_CS_WEAPONS_BASE + (unsigned)(cs_slot + 1));
+                if (!next_cs || !next_cs[0]) {
+                    int alt_cs = cs_slot + 1;
+                    int prev_alt = track_composed_slot319(alt_def, alt_idx, alt_cs);
+                    defs[alt_cs] = alt_def;
+                    *(int *)(def + EA319_WDEF_OFF_ALT_WEAPON_IDX) = alt_cs;
+
+                    remap_self_field319(alt_def, EA319_WDEF_OFF_AMMO_INDEX, alloc_slot, prev_parent, cs_slot);
+                    remap_self_field319(alt_def, EA319_WDEF_OFF_AMMO_INDEX, alt_idx, prev_alt, alt_cs);
+                    remap_self_field319(alt_def, EA319_WDEF_OFF_CLIP_INDEX, alloc_slot, prev_parent, cs_slot);
+                    remap_self_field319(alt_def, EA319_WDEF_OFF_CLIP_INDEX, alt_idx, prev_alt, alt_cs);
+                    remap_self_field319(alt_def, EA319_WDEF_OFF_SHARED_AMMO_CAP, alloc_slot, prev_parent, cs_slot);
+                    remap_self_field319(alt_def, EA319_WDEF_OFF_SHARED_AMMO_CAP, alt_idx, prev_alt, alt_cs);
+                    remap_self_field319(alt_def, EA319_WDEF_OFF_ALT_WEAPON_IDX, alloc_slot, prev_parent, cs_slot);
+                    if (alt_def[EA319_WDEF_OFF_SHARE_PARENT_CLIP] != 0)
+                        *(int *)(alt_def + EA319_WDEF_OFF_CLIP_INDEX) = *(int *)(def + EA319_WDEF_OFF_CLIP_INDEX);
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+static __declspec(naked) void composed_mismatch_319_hook(void)
+{
+    __asm {
+        cmp eax, edi
+        je done
+        pushad
+        push edi
+        push eax
+        call remap_composed_mismatch_319
+        add esp, 8
+        popad
+    done:
+        jmp g_composed_normal319
+    }
+}
+
 static int patch_composed_mismatch_319(void)
 {
     unsigned char *site = (unsigned char *)A(EA319_COMPOSED_MISMATCH);
-    unsigned char *cave;
     unsigned char code[6];
     DWORD old;
-    size_t n = 0;
     if (site[0] != 0x0F || site[1] != 0x85)
         return 0;
-    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!cave)
-        return 0;
-    cave[n++] = 0x39; /* cmp eax, edi */
-    cave[n++] = 0xF8;
-    cave[n++] = 0x75; /* jne remap (+5, past the normal-path jmp) */
-    cave[n++] = 0x05;
-    cave[n++] = 0xE9; /* jmp s_181 normal path */
-    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_COMPOSED_NORMAL) - ((uintptr_t)cave + n + 4));
-    n += 4;
-    cave[n++] = 0xBA; /* mov edx, offset dword_1988B50 */
-    *(unsigned *)(cave + n) = (unsigned)(uintptr_t)A(EA319_WEAPON_DEFS);
-    n += 4;
-    cave[n++] = 0x8B; /* mov ecx, [edx+eax*4] */
-    cave[n++] = 0x0C;
-    cave[n++] = 0x82;
-    cave[n++] = 0x85; /* test ecx, ecx */
-    cave[n++] = 0xC9;
-    cave[n++] = 0x75; /* jne copy (+3, past the default-weapon load) */
-    cave[n++] = 0x03;
-    cave[n++] = 0x8B; /* mov ecx, [edx+4] (defaultweapon_mp) */
-    cave[n++] = 0x4A;
-    cave[n++] = 0x04;
-    cave[n++] = 0x89; /* mov [edx+edi*4], ecx */
-    cave[n++] = 0x0C;
-    cave[n++] = 0xBA;
-    cave[n++] = 0xE9; /* jmp s_181 return */
-    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_COMPOSED_RESUME) - ((uintptr_t)cave + n + 4));
-    n += 4;
-    VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
-    FlushInstructionCache(GetCurrentProcess(), cave, n);
-    code[0] = 0xE9; /* jmp cave; an equal index falls through to 0x59b59c */
-    *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
+    g_composed_normal319 = A(EA319_COMPOSED_NORMAL);
+    code[0] = 0xE9; /* jmp composed_mismatch_319_hook; returns to EA319_COMPOSED_NORMAL */
+    *(int *)(code + 1) = (int)((uintptr_t)composed_mismatch_319_hook - ((uintptr_t)site + 5));
     code[5] = 0x90;
-    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
-        VirtualFree(cave, 0, MEM_RELEASE);
+    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old))
         return 0;
-    }
     memcpy(site, code, sizeof code);
     VirtualProtect(site, sizeof code, old, &old);
     FlushInstructionCache(GetCurrentProcess(), site, sizeof code);
