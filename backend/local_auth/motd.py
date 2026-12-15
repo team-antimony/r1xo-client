@@ -14,11 +14,16 @@ notice: the panel opens the message as a URL, served by local_auth.content.
 """
 import base64
 import json
+import os
 import re
 import socket
 import subprocess
+import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 MOTD_NAME = 'MOTD.info'
 MOTD_FORMAT = 1
@@ -395,7 +400,7 @@ def changelog_news(path=CHANGELOG_MD, *, limit=3):
 
 
 def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0, news=None, tips=TIPS,
-                 menus=HELP_MENUS, release=None, client_version=220, channel=CHANNEL):
+                 menus=HELP_MENUS, release=None, client_version=220, channel=CHANNEL, notice=None):
     """The welcome page (motd_page.html, written for Chromium 49) filled with player-facing session info."""
     server = server_status(game_server, server_info)
     release = release or release_version()
@@ -459,6 +464,7 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
         'channel': channel,
         'game': game_short,
         'text': {k: fill(v, fields) for k, v in PAGE_TEXT.items()},
+        'notice': notice,
         'news': filled_news,
         'menus': filled_menus,
         'tips': [fill(t, fields) for t in tips],
@@ -472,14 +478,283 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
 
 BROADCAST_NAME = 'broadcast.info'
 BROADCAST_SECONDS = 3600
+MAX_BROADCAST_BYTES = 2047
+
+NOTICE_URL_ENV = 'R1MOD_NOTICE_URL'
+NOTICE_URL_ALIAS_ENV = 'R1XO_NOTICE_URL'
+MAX_REMOTE_NOTICE_BYTES = 8192
+NOTICE_CACHE_TTL = 300.0
+NOTICE_FETCH_TIMEOUT = 2.0
+MAX_NOTICE_TIMEOUT = 3.0
+ALLOWED_NOTICE_SCHEMES = ('http', 'https')
+_CTL_LINE_RE = re.compile(r'[\r\n\x00-\x1f\x7f]+')
+_CTL_BODY_RE = re.compile(r'[\x00-\x09\x0b-\x1f\x7f]+')
+
+
+def _truncate_utf8(text, max_bytes):
+    return text.encode('utf-8')[:max_bytes].decode('utf-8', 'ignore')
+
+
+def _clean_line(text):
+    return _CTL_LINE_RE.sub(' ', str(text)).strip()
+
+
+def _clean_body(text):
+    normalized = str(text).replace('\r\n', '\n').replace('\r', '\n')
+    return _CTL_BODY_RE.sub('', normalized).strip()
+
+
+def configured_notice_url():
+    """Return the opt-in remote notice URL from the environment, or None when unset."""
+    raw = os.environ.get(NOTICE_URL_ENV) or os.environ.get(NOTICE_URL_ALIAS_ENV) or ''
+    url = raw.strip()
+    return url or None
+
+
+def validate_notice_url(url):
+    """Validate that `url` uses http:// or https:// with a host; raise ValueError otherwise."""
+    if not isinstance(url, str):
+        raise ValueError('notice URL must be a string')
+    cleaned = url.strip()
+    if not cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        raise ValueError('invalid notice URL')
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in ALLOWED_NOTICE_SCHEMES:
+        raise ValueError('unsupported notice URL scheme: %r' % (parsed.scheme,))
+    if not parsed.netloc or not parsed.hostname:
+        raise ValueError('notice URL missing host')
+    return cleaned
+
+
+def parse_remote_notices(raw, *, max_bytes=MAX_REMOTE_NOTICE_BYTES):
+    """Parse and validate a bounded remote notice JSON payload -> {'broadcast': ..., 'motd': ...}."""
+    cap = min(max(int(max_bytes), 1), MAX_REMOTE_NOTICE_BYTES)
+    if isinstance(raw, (bytes, bytearray)):
+        if len(raw) > cap:
+            raise ValueError('remote notice payload exceeds %d bytes' % cap)
+        text = bytes(raw).decode('utf-8')
+    elif isinstance(raw, str):
+        if len(raw.encode('utf-8')) > cap:
+            raise ValueError('remote notice payload exceeds %d bytes' % cap)
+        text = raw
+    else:
+        raise ValueError('remote notice payload must be bytes or str')
+
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError('remote notice payload must be a JSON object')
+
+    broadcast = None
+    raw_b = data.get('broadcast')
+    if isinstance(raw_b, str):
+        b_text = _clean_line(raw_b)
+        if b_text:
+            broadcast = {'text': b_text, 'priority': 1, 'seconds': BROADCAST_SECONDS}
+    elif isinstance(raw_b, dict):
+        b_val = raw_b.get('text') if 'text' in raw_b else raw_b.get('message')
+        if b_val is not None and not isinstance(b_val, str):
+            raise ValueError('broadcast text must be a string')
+        priority = raw_b.get('priority', 1)
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            raise ValueError('broadcast priority must be an integer')
+        seconds = raw_b.get('seconds', BROADCAST_SECONDS)
+        if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0:
+            raise ValueError('broadcast seconds must be a positive integer')
+        b_text = _clean_line(b_val or '')
+        if b_text:
+            broadcast = {'text': b_text, 'priority': priority, 'seconds': min(seconds, 86400 * 7)}
+    elif raw_b is not None:
+        raise ValueError('broadcast field must be a string or object')
+
+    motd_notice = None
+    raw_m = data['motd'] if 'motd' in data else data.get('notice')
+    if isinstance(raw_m, str):
+        m_body = _truncate_utf8(_clean_body(raw_m), MAX_MESSAGE)
+        if m_body:
+            motd_notice = {'title': 'Notice', 'body': m_body, 'level': 'info'}
+    elif isinstance(raw_m, dict):
+        m_title = raw_m.get('title') if 'title' in raw_m else raw_m.get('caption')
+        if 'body' in raw_m:
+            m_body = raw_m.get('body')
+        elif 'message' in raw_m:
+            m_body = raw_m.get('message')
+        else:
+            m_body = raw_m.get('text')
+        m_level = raw_m.get('level', 'info')
+        if m_title is not None and not isinstance(m_title, str):
+            raise ValueError('motd title must be a string')
+        if m_body is not None and not isinstance(m_body, str):
+            raise ValueError('motd body must be a string')
+        if not isinstance(m_level, str):
+            raise ValueError('motd level must be a string')
+        title = _clean_line(m_title or '')[:120]
+        body = _truncate_utf8(_clean_body(m_body or ''), MAX_MESSAGE)
+        level = 'warn' if m_level.strip().lower() in ('warn', 'warning', 'alert') else 'info'
+        if title or body:
+            motd_notice = {'title': title, 'body': body, 'level': level}
+    elif raw_m is not None:
+        raise ValueError('motd field must be a string or object')
+
+    return {'broadcast': broadcast, 'motd': motd_notice}
+
+
+def fetch_remote_notices(url, *, timeout=NOTICE_FETCH_TIMEOUT, max_bytes=MAX_REMOTE_NOTICE_BYTES):
+    """Fetch, size-check, and parse remote notices over http(s) with bounded timeout and payload cap."""
+    clean_url = validate_notice_url(url)
+    bounded_timeout = min(max(float(timeout), 0.1), MAX_NOTICE_TIMEOUT)
+    cap = min(max(int(max_bytes), 1), MAX_REMOTE_NOTICE_BYTES)
+    req = urllib.request.Request(
+        clean_url,
+        headers={'Accept': 'application/json', 'User-Agent': '%s-backend' % PRODUCT},
+    )
+    with urllib.request.urlopen(req, timeout=bounded_timeout) as resp:
+        final_url = resp.geturl() if hasattr(resp, 'geturl') else None
+        if isinstance(final_url, str) and final_url:
+            validate_notice_url(final_url)
+        headers = getattr(resp, 'headers', None)
+        content_length = headers.get('Content-Length') if headers is not None else None
+        if content_length is not None:
+            try:
+                declared = int(content_length)
+            except (TypeError, ValueError):
+                declared = None
+            if declared is not None and declared > cap:
+                raise ValueError('remote notice Content-Length exceeds %d bytes' % cap)
+        raw = resp.read(cap + 1)
+    if len(raw) > cap:
+        raise ValueError('remote notice payload exceeds %d bytes' % cap)
+    return parse_remote_notices(raw, max_bytes=cap)
+
+
+class RemoteNoticeCache:
+    """Thread-safe, non-blocking TTL cache for remote broadcast/MOTD notices.
+
+    Per-request reads never block on the network: a cold or expired cache immediately returns the current
+    cached value (or None for local fallback) and kicks off at most one background daemon fetch.
+    """
+
+    def __init__(self, *, fetcher=fetch_remote_notices, ttl=NOTICE_CACHE_TTL,
+                 timeout=NOTICE_FETCH_TIMEOUT, max_bytes=MAX_REMOTE_NOTICE_BYTES,
+                 clock=time.monotonic):
+        self._fetcher = fetcher
+        self._ttl = max(0.0, float(ttl))
+        self._timeout = min(max(float(timeout), 0.1), MAX_NOTICE_TIMEOUT)
+        self._max_bytes = min(max(int(max_bytes), 1), MAX_REMOTE_NOTICE_BYTES)
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._url = None
+        self._notices = None
+        self._fetched_at = None
+        self._refreshing = False
+        self._worker = None
+
+    def clear(self):
+        with self._lock:
+            self._url = None
+            self._notices = None
+            self._fetched_at = None
+            self._refreshing = False
+            self._worker = None
+
+    def _start_refresh_locked(self, url):
+        self._refreshing = True
+        worker = threading.Thread(
+            target=self._run_fetch,
+            args=(url,),
+            name='r1xo-notice-fetch',
+            daemon=True,
+        )
+        self._worker = worker
+        worker.start()
+
+    def _run_fetch(self, url):
+        result = None
+        try:
+            result = self._fetcher(url, timeout=self._timeout, max_bytes=self._max_bytes)
+        except Exception:
+            result = None
+        finally:
+            finished_at = self._clock()
+            with self._lock:
+                if self._url == url:
+                    self._notices = result
+                    self._fetched_at = finished_at
+                self._refreshing = False
+
+    def get(self, url, *, ttl=None):
+        """Return cached remote notices immediately, scheduling a background refresh if cold or expired."""
+        if not url:
+            return None
+        try:
+            clean_url = validate_notice_url(url)
+        except ValueError:
+            return None
+        effective_ttl = self._ttl if ttl is None else max(0.0, float(ttl))
+        now_ts = self._clock()
+        with self._lock:
+            if clean_url != self._url:
+                self._url = clean_url
+                self._notices = None
+                self._fetched_at = None
+            fresh = (self._fetched_at is not None) and ((now_ts - self._fetched_at) < effective_ttl)
+            cached = self._notices
+            if not fresh and not self._refreshing:
+                self._start_refresh_locked(clean_url)
+            return cached
+
+    def warm(self, url):
+        """Kick off a background fetch without blocking if `url` is valid and cold."""
+        if not url:
+            return False
+        try:
+            clean_url = validate_notice_url(url)
+        except ValueError:
+            return False
+        with self._lock:
+            if clean_url != self._url:
+                self._url = clean_url
+                self._notices = None
+                self._fetched_at = None
+            if self._fetched_at is None and not self._refreshing:
+                self._start_refresh_locked(clean_url)
+                return True
+        return False
+
+    def wait(self, timeout=MAX_NOTICE_TIMEOUT):
+        """Wait for any in-flight background fetch to complete."""
+        with self._lock:
+            worker = self._worker
+        if worker is not None and worker.is_alive():
+            worker.join(timeout)
+        return worker is None or not worker.is_alive()
+
+
+_REMOTE_CACHE = RemoteNoticeCache()
+
+
+def warm_remote_notices(*, notice_url=None, remote_cache=None):
+    """Pre-warm the remote notice cache in the background when a valid notice URL is configured."""
+    url = configured_notice_url() if notice_url is None else notice_url
+    cache = _REMOTE_CACHE if remote_cache is None else remote_cache
+    return cache.warm(url)
+
+
+def _get_remote_notices(*, notice_url=None, remote_cache=None):
+    url = configured_notice_url() if notice_url is None else notice_url
+    if not url:
+        return None
+    cache = _REMOTE_CACHE if remote_cache is None else remote_cache
+    return cache.get(url)
 
 
 def build_broadcast(text, *, now=None, priority=1, seconds=BROADCAST_SECONDS):
     """broadcast.info (parser sub_72E2D0): `<MSG P=<priority>,T=<unix time it runs out> />text`, at most 2047 bytes;
     the client passes text, time and priority to the menu's cppSetServerMessage."""
     now = int(time.time() if now is None else now)
-    data = ('<MSG P=%d,T=%d />%s\n' % (priority, now + seconds, text)).encode('utf-8')
-    return data[:2047]
+    prefix = ('<MSG P=%d,T=%d />' % (priority, now + seconds)).encode('utf-8')
+    max_body = max(0, MAX_BROADCAST_BYTES - len(prefix) - 1)
+    body = _truncate_utf8(str(text), max_body).encode('utf-8')
+    return (prefix + body + b'\n')[:MAX_BROADCAST_BYTES]
 
 
 # The red notice at the top centre of the 3.19 screen. It used to repeat the version, which the client's own
@@ -490,13 +765,24 @@ BROADCAST_TEXT = (
 )
 
 
-def debug_broadcast(*, now=None, version=None):
-    """broadcast.info for the 3.19 client: the beta notice (version is accepted and unused)."""
+def debug_broadcast(*, now=None, version=None, text=None, notice_url=None, remote_cache=None):
+    """broadcast.info for the 3.19 client: cached remote notice if configured and available, else local fallback."""
+    if text is not None:
+        return build_broadcast(text, now=now)
+    remote = _get_remote_notices(notice_url=notice_url, remote_cache=remote_cache)
+    b = (remote or {}).get('broadcast')
+    if b and b.get('text'):
+        return build_broadcast(
+            b['text'],
+            now=now,
+            priority=b.get('priority', 1),
+            seconds=b.get('seconds', BROADCAST_SECONDS),
+        )
     return build_broadcast(BROADCAST_TEXT, now=now)
 
 
 def debug_motd(*, player, client_version, game_server, now=None, query=query_server_info, version=None,
-               content_url=None, publish=None):
+               content_url=None, publish=None, notice_url=None, remote_cache=None):
     """The r1xo notice: the welcome page in the panel's web view (format 2) when the content server runs, else the
     build information as plain text (format 0)."""
     now = int(time.time() if now is None else now)
@@ -504,6 +790,8 @@ def debug_motd(*, player, client_version, game_server, now=None, query=query_ser
     version = version or repo_version()
     rows = debug_rows(player=player, client_version=client_version, game_server=game_server,
                       version=version, server_info=info, now=now)
+    remote = _get_remote_notices(notice_url=notice_url, remote_cache=remote_cache)
+    remote_motd = (remote or {}).get('motd')
     notices = []
     base = content_url if content_url is not None else CONTENT_URL
     if base:
@@ -511,11 +799,19 @@ def debug_motd(*, player, client_version, game_server, now=None, query=query_ser
             from .content import publish
         path = '/%s/welcome/%s' % (PRODUCT, player.user_id)
         publish(path, welcome_page(name=player.name, version=version, game_server=game_server, server_info=info,
-                                   uptime=now - STARTED, client_version=client_version))
+                                   uptime=now - STARTED, client_version=client_version, notice=remote_motd))
         notices.append(notice(base.rstrip('/') + path, caption='Welcome to ' + PRODUCT, notice_id=1, now=now,
                               fmt=FORMAT_WEB))
     else:
         # no page server (--content-port 0 or the port was taken): the same information as plain text
-        notices.append(notice(plain_text(rows), caption=PRODUCT + ' build info', notice_id=2, now=now,
-                              fmt=FORMAT_TEXT))
+        body = plain_text(rows)
+        caption = PRODUCT + ' build info'
+        if remote_motd:
+            banner = ('[%s]\n%s' % (remote_motd['title'], remote_motd['body'])
+                      if remote_motd.get('title') and remote_motd.get('body')
+                      else (remote_motd.get('body') or remote_motd.get('title')))
+            body = '%s\n\n%s' % (banner, body)
+            if remote_motd.get('title'):
+                caption = remote_motd['title']
+        notices.append(notice(body, caption=caption, notice_id=2, now=now, fmt=FORMAT_TEXT))
     return build_notices(notices, now=now)

@@ -354,8 +354,9 @@ def main():
     server = make_server(player, port=args.port, certfile=str(args.certificate), event=event)
     lobby = lobby_thread = stun = discovery = master = content = control = steam = None
     try:
+        from . import motd
+        motd.warm_remote_notices()
         if args.content_port:
-            from . import motd
             from .content import make_content_server
             try:
                 content = make_content_server(args.content_port, event=event)

@@ -222,3 +222,259 @@ class ProbeTests(unittest.TestCase):
             server.server_close()
         reports = [f for kind, f in events if kind == 'web_probe_report']
         self.assertEqual(reports[0]['results'], {'userAgent': 'X', 'JSON': 'true'})
+
+
+class RemoteNoticeTests(unittest.TestCase):
+    @staticmethod
+    def _serve_notice(handler_fn):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class NoticeHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                status, headers, body = handler_fn(self.path)
+                try:
+                    self.send_response(status)
+                    for key, value in headers.items():
+                        self.send_header(key, value)
+                    self.end_headers()
+                    if body:
+                        self.wfile.write(body)
+                except OSError:
+                    pass
+
+        class QuietHTTPServer(ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                pass
+
+        server = QuietHTTPServer(('127.0.0.1', 0), NoticeHandler)
+        server.daemon_threads = True
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, thread, 'http://127.0.0.1:%d/notices.json' % server.server_address[1]
+
+    def test_unset_url_uses_local_fallback_with_zero_network_calls(self):
+        import os
+        from unittest import mock
+        from local_auth import motd
+
+        called = []
+        cache = motd.RemoteNoticeCache(fetcher=lambda *a, **kw: called.append(a))
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('R1MOD_NOTICE_URL', None)
+            os.environ.pop('R1XO_NOTICE_URL', None)
+            b_data = motd.debug_broadcast(now=1800000000, remote_cache=cache)
+            published = {}
+            m_data = motd.debug_motd(
+                player=PLAYER, client_version=220, game_server=None, now=1800000000,
+                query=lambda _: None, version='main@abc1234',
+                content_url='http://127.0.0.1:8000',
+                publish=lambda path, body: published.update({path: body}),
+                remote_cache=cache,
+            )
+        self.assertEqual(called, [])
+        self.assertEqual(b_data, motd.build_broadcast(motd.BROADCAST_TEXT, now=1800000000))
+        payload = WebNoticeTests._extract_payload(published['/r1xo/welcome/1234'])
+        self.assertIsNone(payload['notice'])
+        self.assertEqual(parse_ini(m_data)['notice0']['format'], '2')
+
+    def test_valid_remote_payload_overrides_broadcast_and_motd_banner(self):
+        import json as _json
+        import os
+        from unittest import mock
+        from local_auth import motd
+
+        body = _json.dumps({
+            'broadcast': 'Maintenance at 18:00 UTC\nExpect a brief restart.',
+            'motd': {'title': 'Scheduled Maintenance', 'body': 'Use `F6` for servers.', 'level': 'warn'},
+        }).encode('utf-8')
+        server, thread, url = self._serve_notice(
+            lambda _path: (200, {'Content-Type': 'application/json', 'Content-Length': str(len(body))}, body)
+        )
+        cache = motd.RemoteNoticeCache(ttl=300)
+        try:
+            with mock.patch.dict(os.environ, {'R1MOD_NOTICE_URL': url}):
+                # Cold cache returns local fallback immediately without blocking.
+                cold_b = motd.debug_broadcast(now=1800000000, remote_cache=cache)
+                self.assertIn(motd.BROADCAST_TEXT.encode('utf-8'), cold_b)
+                self.assertTrue(cache.wait(3.0))
+
+                # Warm cache serves remote broadcast and MOTD banner (web + plain-text fallback).
+                warm_b = motd.debug_broadcast(now=1800000000, remote_cache=cache)
+                self.assertTrue(warm_b.startswith(b'<MSG P=1,T=1800003600 />'))
+                self.assertTrue(warm_b.endswith(b'Maintenance at 18:00 UTC Expect a brief restart.\n'))
+                self.assertLessEqual(len(warm_b), motd.MAX_BROADCAST_BYTES)
+
+                published = {}
+                motd.debug_motd(
+                    player=PLAYER, client_version=220, game_server=None, now=1800000000,
+                    query=lambda _: None, version='main@abc1234',
+                    content_url='http://127.0.0.1:8000',
+                    publish=lambda path, html: published.update({path: html}),
+                    remote_cache=cache,
+                )
+                page = published['/r1xo/welcome/1234']
+                payload = WebNoticeTests._extract_payload(page)
+                self.assertEqual(payload['notice'], {
+                    'title': 'Scheduled Maintenance',
+                    'body': 'Use `F6` for servers.',
+                    'level': 'warn',
+                })
+                self.assertIn('id="notice-banner"', page)
+
+                # Plain-text MOTD fallback (no content server) includes the remote banner too.
+                text_ini = parse_ini(motd.debug_motd(
+                    player=PLAYER, client_version=220, game_server=None, now=1800000000,
+                    query=lambda _: None, version='main@abc1234',
+                    content_url='', remote_cache=cache,
+                ))
+                self.assertEqual(base64.b64decode(text_ini['notice0']['caption']).decode(), 'Scheduled Maintenance')
+                text_msg = base64.b64decode(text_ini['notice0']['message']).decode()
+                self.assertTrue(text_msg.startswith('[Scheduled Maintenance]\nUse `F6` for servers.'))
+                self.assertIn('build: main@abc1234', text_msg)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(3)
+
+    def test_remote_broadcast_strictly_bounded_to_2047_bytes(self):
+        from local_auth import motd
+
+        cache = motd.RemoteNoticeCache(
+            fetcher=lambda _url, **_kw: {
+                'broadcast': {'text': '界' * 1500, 'priority': 2, 'seconds': 120},
+                'motd': None,
+            }
+        )
+        cache.get('https://example.invalid/notice.json')
+        self.assertTrue(cache.wait(2.0))
+        data = motd.debug_broadcast(now=1800000000, notice_url='https://example.invalid/notice.json',
+                                    remote_cache=cache)
+        self.assertLessEqual(len(data), 2047)
+        self.assertTrue(data.startswith(b'<MSG P=2,T=1800000120 />'))
+        self.assertTrue(data.endswith(b'\n'))
+        data.decode('utf-8')  # must remain valid UTF-8
+
+    def test_cache_hit_within_ttl_and_refresh_on_expiry(self):
+        from local_auth import motd
+
+        now_clock = [1000.0]
+        fetches = []
+
+        def fake_fetch(url, **_kw):
+            fetches.append((url, now_clock[0]))
+            return {'broadcast': {'text': 'Notice #%d' % len(fetches), 'priority': 1, 'seconds': 3600},
+                    'motd': None}
+
+        cache = motd.RemoteNoticeCache(fetcher=fake_fetch, ttl=60.0, clock=lambda: now_clock[0])
+        url = 'https://notices.example/r1xo.json'
+
+        # Cold -> local fallback + background fetch #1
+        first = motd.debug_broadcast(now=1800000000, notice_url=url, remote_cache=cache)
+        self.assertIn(motd.BROADCAST_TEXT.encode('utf-8'), first)
+        self.assertTrue(cache.wait(2.0))
+        self.assertEqual(len(fetches), 1)
+
+        # Within TTL -> cache hit, no re-fetch
+        now_clock[0] = 1059.0
+        second = motd.debug_broadcast(now=1800000000, notice_url=url, remote_cache=cache)
+        self.assertTrue(second.endswith(b'Notice #1\n'))
+        self.assertEqual(len(fetches), 1)
+
+        # Past TTL -> returns immediately and triggers background refresh #2
+        now_clock[0] = 1061.0
+        third = motd.debug_broadcast(now=1800000000, notice_url=url, remote_cache=cache)
+        self.assertTrue(third.endswith(b'Notice #1\n'))
+        self.assertTrue(cache.wait(2.0))
+        self.assertEqual(len(fetches), 2)
+
+        fourth = motd.debug_broadcast(now=1800000000, notice_url=url, remote_cache=cache)
+        self.assertTrue(fourth.endswith(b'Notice #2\n'))
+
+    def test_network_error_and_timeout_do_not_block_and_fall_back(self):
+        import threading
+        import time
+        from local_auth import motd
+
+        release = threading.Event()
+
+        def slow_handler(_path):
+            release.wait(1.5)
+            return (500, {'Content-Type': 'text/plain'}, b'error')
+
+        server, thread, url = self._serve_notice(slow_handler)
+        cache = motd.RemoteNoticeCache(timeout=0.2, ttl=60.0)
+        try:
+            t0 = time.monotonic()
+            b_data = motd.debug_broadcast(now=1800000000, notice_url=url, remote_cache=cache)
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 0.5)
+            self.assertEqual(b_data, motd.build_broadcast(motd.BROADCAST_TEXT, now=1800000000))
+            self.assertTrue(cache.wait(3.0))
+            # After failed fetch, still falls back cleanly without raising.
+            self.assertEqual(
+                motd.debug_broadcast(now=1800000000, notice_url=url, remote_cache=cache),
+                motd.build_broadcast(motd.BROADCAST_TEXT, now=1800000000),
+            )
+        finally:
+            release.set()
+            server.shutdown()
+            server.server_close()
+            thread.join(3)
+
+        # Connection refused / URLError also fails soft.
+        err_cache = motd.RemoteNoticeCache(timeout=0.3)
+        err_cache.get('http://127.0.0.1:1/unreachable.json')
+        self.assertTrue(err_cache.wait(2.0))
+        self.assertEqual(
+            motd.debug_broadcast(now=1800000000, notice_url='http://127.0.0.1:1/unreachable.json',
+                                 remote_cache=err_cache),
+            motd.build_broadcast(motd.BROADCAST_TEXT, now=1800000000),
+        )
+
+    def test_rejects_bad_scheme_oversize_and_malformed_json(self):
+        from local_auth import motd
+
+        # Bad schemes rejected before any fetch is attempted.
+        called = []
+        scheme_cache = motd.RemoteNoticeCache(fetcher=lambda *a, **kw: called.append(a))
+        for bad_url in ('file:///etc/passwd', 'ftp://example.com/n.json', 'javascript:alert(1)', 'http:///nohost'):
+            with self.subTest(bad_url=bad_url):
+                self.assertIsNone(scheme_cache.get(bad_url))
+                self.assertEqual(
+                    motd.debug_broadcast(now=1800000000, notice_url=bad_url, remote_cache=scheme_cache),
+                    motd.build_broadcast(motd.BROADCAST_TEXT, now=1800000000),
+                )
+        self.assertEqual(called, [])
+
+        # Oversize (both via Content-Length and via body > 8192 bytes) and malformed JSON rejected over HTTP.
+        oversize = b'{"broadcast": "' + (b'a' * 9000) + b'"}'
+        routes = {
+            '/oversize-cl': (200, {'Content-Type': 'application/json', 'Content-Length': str(len(oversize))}, oversize),
+            '/oversize-stream': (200, {'Content-Type': 'application/json'}, oversize),
+            '/malformed': (200, {'Content-Type': 'application/json'}, b'{not-json'),
+            '/non-object': (200, {'Content-Type': 'application/json'}, b'["list"]'),
+            '/bad-types': (200, {'Content-Type': 'application/json'}, b'{"broadcast": 123}'),
+        }
+        server, thread, base_url = self._serve_notice(lambda path: routes[path])
+        origin = base_url.rsplit('/', 1)[0]
+        try:
+            for path in routes:
+                with self.subTest(path=path):
+                    url = origin + path
+                    with self.assertRaises(ValueError):
+                        motd.fetch_remote_notices(url, timeout=1.0)
+                    cache = motd.RemoteNoticeCache(timeout=1.0)
+                    motd.debug_broadcast(now=1800000000, notice_url=url, remote_cache=cache)
+                    self.assertTrue(cache.wait(2.0))
+                    self.assertEqual(
+                        motd.debug_broadcast(now=1800000000, notice_url=url, remote_cache=cache),
+                        motd.build_broadcast(motd.BROADCAST_TEXT, now=1800000000),
+                    )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(3)
