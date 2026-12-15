@@ -1746,16 +1746,27 @@ void scorebar_frame_319(int connstate)
 #define EA319_COMPOSED_NORMAL 0x59B59Cu     /* after the original jnz */
 #define EA319_COMPOSED_RESUME 0x59B688u
 #define EA319_WEAPON_DEFS 0x1988B50u
+#define EA319_WEAPON_COUNT 0x827F738u       /* dword_827F738: highest registered weapon index */
+#define EA319_WEAPON_LOOKUP_CACHE 0x827F73Cu /* dword_827F73C: 1-entry cache in sub_42F2F0 */
+#define EA319_COMPOSED_COUNT 0x1988634u     /* dword_1988634: composed weapon count (zeroed by sub_42F160) */
 #define EA319_CL_GETCS 0x514880u
 #define EA319_CS_WEAPONS_BASE 5960u
 #define EA319_CS_WEAPONS_MAX 0x6A4u         /* 1700 weapon CS slots (sub_453760 / sub_60FD80) */
 #define EA319_WEAPON_TABLE_CAP 2048
+#define EA319_WDEF_SIZE 0x101Cu
 #define EA319_WDEF_OFF_INVENTORY_TYPE 1428  /* 3 = WEAPINVENTORY_ALTMODE */
+#define EA319_WDEF_OFF_NO_CLIP 2020
 #define EA319_WDEF_OFF_AMMO_INDEX 2028      /* sub_42EC80 */
 #define EA319_WDEF_OFF_CLIP_INDEX 2036      /* sub_42EE90 / sub_42EF60 */
+#define EA319_WDEF_OFF_AMMO_NAME 2048
 #define EA319_WDEF_OFF_SHARED_AMMO_CAP 2052 /* sub_42ED80 */
+#define EA319_WDEF_OFF_ALT_NAME 3716
 #define EA319_WDEF_OFF_ALT_WEAPON_IDX 3720  /* sub_42EF60 */
+#define EA319_WDEF_OFF_KILLCAM_NAME 3736
 #define EA319_WDEF_OFF_SHARE_PARENT_CLIP 3866 /* sub_42EF60 byte flag */
+#define EA319_WDEF_OFF_EXTRA_NAME0 3880
+#define EA319_WDEF_OFF_EXTRA_NAME1 3884
+#define EA319_WDEF_OFF_EXTRA_NAME2 3888
 #define EA319_COMPOSED_NAME 0x59B56Fu       /* mov esi,eax; mov al,[esi]; test al,al */
 #define EA319_COMPOSED_NAME_RESUME 0x59B575u /* the original jz after test al,al */
 #define EA319_SPAWNED_GRENADES 0x58F3B9u     /* mov ecx, dword_1988B50[ecx*4] */
@@ -1782,7 +1793,31 @@ typedef struct {
 
 static composed_remap_slot319_t g_composed_slots319[256];
 static unsigned g_composed_slots319_n;
+static unsigned g_last_composed_count319;
+static unsigned char g_dummy_wdef319[EA319_WDEF_SIZE];
+static int g_dummy_wdef319_ready;
 static uintptr_t g_composed_normal319;
+
+static unsigned char *get_dummy_wdef319(unsigned char **defs)
+{
+    static const char empty_str[] = "";
+    if (!g_dummy_wdef319_ready && defs && defs[0]) {
+        memcpy(g_dummy_wdef319, defs[0], sizeof(g_dummy_wdef319));
+        *(const char **)(g_dummy_wdef319 + 0) = empty_str;
+        *(const char **)(g_dummy_wdef319 + EA319_WDEF_OFF_AMMO_NAME) = empty_str;
+        *(const char **)(g_dummy_wdef319 + EA319_WDEF_OFF_ALT_NAME) = empty_str;
+        *(const char **)(g_dummy_wdef319 + EA319_WDEF_OFF_KILLCAM_NAME) = empty_str;
+        *(const char **)(g_dummy_wdef319 + EA319_WDEF_OFF_EXTRA_NAME0) = empty_str;
+        *(const char **)(g_dummy_wdef319 + EA319_WDEF_OFF_EXTRA_NAME1) = empty_str;
+        *(const char **)(g_dummy_wdef319 + EA319_WDEF_OFF_EXTRA_NAME2) = empty_str;
+        g_dummy_wdef319[EA319_WDEF_OFF_NO_CLIP] = 1;
+        g_dummy_wdef319[3792] = 0;
+        g_dummy_wdef319[3793] = 0;
+        g_dummy_wdef319[3794] = 0;
+        g_dummy_wdef319_ready = 1;
+    }
+    return g_dummy_wdef319_ready ? g_dummy_wdef319 : defs[0];
+}
 
 static const char *get_cs319(unsigned cs_idx)
 {
@@ -1825,30 +1860,96 @@ static void remap_self_field319(unsigned char *def, unsigned off, int a, int b, 
         *(int *)(def + off) = target;
 }
 
+static void remap_alt_field319(unsigned char *def, unsigned off,
+                               int p_a, int p_b, int p_target,
+                               int a_a, int a_b, int a_target)
+{
+    int cur = *(int *)(def + off);
+    if (cur == p_a || cur == p_b)
+        *(int *)(def + off) = p_target;
+    else if (cur == a_a || cur == a_b)
+        *(int *)(def + off) = a_target;
+}
+
 static void __cdecl remap_composed_mismatch_319(int alloc_slot, int cs_slot)
 {
     unsigned char **defs;
     unsigned char *def;
+    unsigned char *alt_def = NULL;
+    unsigned char *dummy;
     const char *name;
-    int prev_parent, alt_idx;
+    int prev_parent, alt_idx = 0, alt_cs = 0, prev_alt = 0;
+    int has_alt = 0, moved = 0, target_max;
+    unsigned composed_count, cur_count;
 
     if (cs_slot <= 0 || cs_slot >= EA319_WEAPON_TABLE_CAP)
         return;
 
     __try {
+        composed_count = *(volatile unsigned *)A(EA319_COMPOSED_COUNT);
+        if (composed_count < g_last_composed_count319)
+            g_composed_slots319_n = 0;
+        g_last_composed_count319 = composed_count;
+
         defs = (unsigned char **)A(EA319_WEAPON_DEFS);
         def = (alloc_slot > 0 && alloc_slot < EA319_WEAPON_TABLE_CAP) ? defs[alloc_slot] : NULL;
         if (!def) {
             defs[cs_slot] = defs[1];
             return;
         }
-        defs[cs_slot] = def;
 
         name = *(const char *const *)def;
-        if (!name || name[0] != '*')
+        if (!name || name[0] != '*') {
+            defs[cs_slot] = def;
             return;
+        }
+
+        /* Read alt_def BEFORE modifying defs[] so alloc_slot == cs_slot - 1
+         * (where sub_42EF60 placed alt_def at cs_slot) never self-clobbers. */
+        alt_idx = *(int *)(def + EA319_WDEF_OFF_ALT_WEAPON_IDX);
+        if (*(int *)(def + EA319_WDEF_OFF_INVENTORY_TYPE) != 3 &&
+            alt_idx > 0 && alt_idx < EA319_WEAPON_TABLE_CAP &&
+            cs_slot + 1 < (int)EA319_CS_WEAPONS_MAX) {
+            unsigned char *cand = defs[alt_idx];
+            if (cand && *(int *)(cand + EA319_WDEF_OFF_INVENTORY_TYPE) == 3) {
+                const char *next_cs = get_cs319(EA319_CS_WEAPONS_BASE + (unsigned)(cs_slot + 1));
+                if (!next_cs || !next_cs[0]) {
+                    alt_def = cand;
+                    alt_cs = cs_slot + 1;
+                    has_alt = 1;
+                }
+            }
+        }
 
         prev_parent = track_composed_slot319(def, alloc_slot, cs_slot);
+        if (has_alt)
+            prev_alt = track_composed_slot319(alt_def, alt_idx, alt_cs);
+
+        /* Clear stale source slots to our scratch dummy (not defs[0], which
+         * sub_42F240 would mutate) BEFORE writing target slots. */
+        dummy = get_dummy_wdef319(defs);
+        if (alloc_slot != cs_slot && defs[alloc_slot] == def) {
+            defs[alloc_slot] = dummy;
+            moved = 1;
+        }
+        if (prev_parent > 0 && prev_parent < EA319_WEAPON_TABLE_CAP &&
+            prev_parent != cs_slot && defs[prev_parent] == def) {
+            defs[prev_parent] = dummy;
+            moved = 1;
+        }
+        if (has_alt) {
+            if (alt_idx != alt_cs && defs[alt_idx] == alt_def) {
+                defs[alt_idx] = dummy;
+                moved = 1;
+            }
+            if (prev_alt > 0 && prev_alt < EA319_WEAPON_TABLE_CAP &&
+                prev_alt != alt_cs && defs[prev_alt] == alt_def) {
+                defs[prev_alt] = dummy;
+                moved = 1;
+            }
+        }
+
+        defs[cs_slot] = def;
         remap_self_field319(def, EA319_WDEF_OFF_AMMO_INDEX, alloc_slot, prev_parent, cs_slot);
         remap_self_field319(def, EA319_WDEF_OFF_CLIP_INDEX, alloc_slot, prev_parent, cs_slot);
         remap_self_field319(def, EA319_WDEF_OFF_SHARED_AMMO_CAP, alloc_slot, prev_parent, cs_slot);
@@ -1857,30 +1958,47 @@ static void __cdecl remap_composed_mismatch_319(int alloc_slot, int cs_slot)
          * the server places the alt slot at cs_slot + 1 with an empty configstring.
          * Remap defs[cs_slot + 1] and update parent/alt cross-links and clip/ammo indices
          * so Match 2+ reload and ADS prediction stay in sync with server snapshots. */
-        alt_idx = *(int *)(def + EA319_WDEF_OFF_ALT_WEAPON_IDX);
-        if (*(int *)(def + EA319_WDEF_OFF_INVENTORY_TYPE) != 3 &&
-            alt_idx > 0 && alt_idx < EA319_WEAPON_TABLE_CAP &&
-            cs_slot + 1 < (int)EA319_CS_WEAPONS_MAX) {
-            unsigned char *alt_def = defs[alt_idx];
-            if (alt_def && *(int *)(alt_def + EA319_WDEF_OFF_INVENTORY_TYPE) == 3) {
-                const char *next_cs = get_cs319(EA319_CS_WEAPONS_BASE + (unsigned)(cs_slot + 1));
-                if (!next_cs || !next_cs[0]) {
-                    int alt_cs = cs_slot + 1;
-                    int prev_alt = track_composed_slot319(alt_def, alt_idx, alt_cs);
-                    defs[alt_cs] = alt_def;
-                    *(int *)(def + EA319_WDEF_OFF_ALT_WEAPON_IDX) = alt_cs;
+        if (has_alt) {
+            defs[alt_cs] = alt_def;
+            *(int *)(def + EA319_WDEF_OFF_ALT_WEAPON_IDX) = alt_cs;
 
-                    remap_self_field319(alt_def, EA319_WDEF_OFF_AMMO_INDEX, alloc_slot, prev_parent, cs_slot);
-                    remap_self_field319(alt_def, EA319_WDEF_OFF_AMMO_INDEX, alt_idx, prev_alt, alt_cs);
-                    remap_self_field319(alt_def, EA319_WDEF_OFF_CLIP_INDEX, alloc_slot, prev_parent, cs_slot);
-                    remap_self_field319(alt_def, EA319_WDEF_OFF_CLIP_INDEX, alt_idx, prev_alt, alt_cs);
-                    remap_self_field319(alt_def, EA319_WDEF_OFF_SHARED_AMMO_CAP, alloc_slot, prev_parent, cs_slot);
-                    remap_self_field319(alt_def, EA319_WDEF_OFF_SHARED_AMMO_CAP, alt_idx, prev_alt, alt_cs);
-                    *(int *)(alt_def + EA319_WDEF_OFF_ALT_WEAPON_IDX) = cs_slot;
-                    if (alt_def[EA319_WDEF_OFF_SHARE_PARENT_CLIP] != 0)
-                        *(int *)(alt_def + EA319_WDEF_OFF_CLIP_INDEX) = *(int *)(def + EA319_WDEF_OFF_CLIP_INDEX);
-                }
+            remap_alt_field319(alt_def, EA319_WDEF_OFF_AMMO_INDEX,
+                               alloc_slot, prev_parent, cs_slot,
+                               alt_idx, prev_alt, alt_cs);
+            remap_alt_field319(alt_def, EA319_WDEF_OFF_CLIP_INDEX,
+                               alloc_slot, prev_parent, cs_slot,
+                               alt_idx, prev_alt, alt_cs);
+            remap_alt_field319(alt_def, EA319_WDEF_OFF_SHARED_AMMO_CAP,
+                               alloc_slot, prev_parent, cs_slot,
+                               alt_idx, prev_alt, alt_cs);
+            *(int *)(alt_def + EA319_WDEF_OFF_ALT_WEAPON_IDX) = cs_slot;
+            if (alt_def[EA319_WDEF_OFF_SHARE_PARENT_CLIP] != 0)
+                *(int *)(alt_def + EA319_WDEF_OFF_CLIP_INDEX) = *(int *)(def + EA319_WDEF_OFF_CLIP_INDEX);
+        }
+
+        if (moved || alloc_slot != cs_slot || (has_alt && alt_idx != alt_cs))
+            *(unsigned *)A(EA319_WEAPON_LOOKUP_CACHE) = 0;
+
+        target_max = has_alt ? alt_cs : cs_slot;
+        cur_count = *(unsigned *)A(EA319_WEAPON_COUNT);
+        if ((unsigned)target_max > cur_count) {
+            int i;
+            for (i = 1; i <= target_max; ++i) {
+                if (!defs[i])
+                    defs[i] = dummy;
             }
+            *(unsigned *)A(EA319_WEAPON_COUNT) = (unsigned)target_max;
+        }
+
+        if (alloc_slot != cs_slot || (has_alt && alt_idx != alt_cs)) {
+            if (has_alt)
+                out(BRAND_LOG_PREFIX "3.19 composed remap: %s slot %d->%d alt %d->%d (max %u)\n",
+                    name, alloc_slot, cs_slot, alt_idx, alt_cs,
+                    *(unsigned *)A(EA319_WEAPON_COUNT));
+            else
+                out(BRAND_LOG_PREFIX "3.19 composed remap: %s slot %d->%d (max %u)\n",
+                    name, alloc_slot, cs_slot,
+                    *(unsigned *)A(EA319_WEAPON_COUNT));
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
