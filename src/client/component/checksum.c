@@ -1761,6 +1761,10 @@ void scorebar_frame_319(int connstate)
 #define EA319_SPAWNED_GRENADES 0x58F3B9u     /* mov ecx, dword_1988B50[ecx*4] */
 #define EA319_SPAWNED_GRENADES_RESUME 0x58F3C0u /* mov esi, [ecx] */
 #define EA319_SPAWNED_GRENADES_RETURN 0x58F742u /* function epilogue */
+#define EA319_GLASS_APPLY_LOAD 0x447760u     /* mov ecx, ds:dword_30003E8 (sub_447720) */
+#define EA319_GLASS_APPLY_RESUME 0x447766u   /* xor esi, esi */
+#define EA319_GLASS_APPLY_RETURN 0x447886u   /* function epilogue (pop edi; pop esi; pop ebx; ...) */
+#define EA319_GLASS_PIECE_PLACES 0x30003E8u  /* fxWorld.glassSys.piecePlaces (NULL on 0-glass maps) */
 #define EA319_EMPTY_CS 0x44E012u        /* mov eax,[ebp-0xA0] */
 #define EA319_EMPTY_CS_STRING 0x44E046u /* mov cl,[eax] */
 #define EA319_EMPTY_CS_NEXT 0x44E062u   /* next configstring iteration */
@@ -1872,7 +1876,7 @@ static void __cdecl remap_composed_mismatch_319(int alloc_slot, int cs_slot)
                     remap_self_field319(alt_def, EA319_WDEF_OFF_CLIP_INDEX, alt_idx, prev_alt, alt_cs);
                     remap_self_field319(alt_def, EA319_WDEF_OFF_SHARED_AMMO_CAP, alloc_slot, prev_parent, cs_slot);
                     remap_self_field319(alt_def, EA319_WDEF_OFF_SHARED_AMMO_CAP, alt_idx, prev_alt, alt_cs);
-                    remap_self_field319(alt_def, EA319_WDEF_OFF_ALT_WEAPON_IDX, alloc_slot, prev_parent, cs_slot);
+                    *(int *)(alt_def + EA319_WDEF_OFF_ALT_WEAPON_IDX) = cs_slot;
                     if (alt_def[EA319_WDEF_OFF_SHARE_PARENT_CLIP] != 0)
                         *(int *)(alt_def + EA319_WDEF_OFF_CLIP_INDEX) = *(int *)(def + EA319_WDEF_OFF_CLIP_INDEX);
                 }
@@ -1885,15 +1889,12 @@ static void __cdecl remap_composed_mismatch_319(int alloc_slot, int cs_slot)
 static __declspec(naked) void composed_mismatch_319_hook(void)
 {
     __asm {
-        cmp eax, edi
-        je done
         pushad
         push edi
         push eax
         call remap_composed_mismatch_319
         add esp, 8
         popad
-    done:
         jmp g_composed_normal319
     }
 }
@@ -2000,6 +2001,52 @@ static int patch_spawned_grenades_319(void)
     *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
     code[5] = 0x90;
     code[6] = 0x90;
+    if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        VirtualFree(cave, 0, MEM_RELEASE);
+        return 0;
+    }
+    memcpy(site, code, sizeof code);
+    VirtualProtect(site, sizeof code, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, sizeof code);
+    return 1;
+}
+
+/* sub_447720 (CG_Glass_ApplyUpdate, build 1649370) loads fxWorld.glassSys.piecePlaces
+ * from dword_30003E8 without a NULL check and adds 0x60. On maps with 0 glass pieces
+ * (e.g. mp_killhouse_sh after a map with broken glass), a stale state==2 byte in
+ * unk_1C1061E dereferences 0x00000164 at 0x0044781D. Return cleanly when piecePlaces
+ * is NULL. */
+static int patch_glass_apply_null_319(void)
+{
+    unsigned char *site = (unsigned char *)A(EA319_GLASS_APPLY_LOAD);
+    unsigned expected_addr = (unsigned)(uintptr_t)A(EA319_GLASS_PIECE_PLACES);
+    unsigned char *cave;
+    unsigned char code[6];
+    DWORD old;
+    size_t n = 0;
+    if (site[0] != 0x8B || site[1] != 0x0D || *(unsigned *)(site + 2) != expected_addr)
+        return 0;
+    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave)
+        return 0;
+    cave[n++] = 0x8B; /* mov ecx, dword ptr [EA319_GLASS_PIECE_PLACES] */
+    cave[n++] = 0x0D;
+    *(unsigned *)(cave + n) = expected_addr;
+    n += 4;
+    cave[n++] = 0x85; /* test ecx, ecx */
+    cave[n++] = 0xC9;
+    cave[n++] = 0x0F; /* jz EA319_GLASS_APPLY_RETURN */
+    cave[n++] = 0x84;
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_GLASS_APPLY_RETURN) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    cave[n++] = 0xE9; /* jmp EA319_GLASS_APPLY_RESUME */
+    *(int *)(cave + n) = (int)((uintptr_t)A(EA319_GLASS_APPLY_RESUME) - ((uintptr_t)cave + n + 4));
+    n += 4;
+    VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), cave, n);
+    code[0] = 0xE9; /* jmp cave */
+    *(int *)(code + 1) = (int)((uintptr_t)cave - ((uintptr_t)site + 5));
+    code[5] = 0x90; /* nop */
     if (!VirtualProtect(site, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
         VirtualFree(cave, 0, MEM_RELEASE);
         return 0;
@@ -2261,6 +2308,10 @@ void checksum_install_319(void)
         out(BRAND_LOG_PREFIX "3.19 spawned-grenade weapon site not recognised; a missing definition can still crash CG_Init\n");
     else
         out(BRAND_LOG_PREFIX "3.19 spawned-grenade weapon guard installed; a missing definition is skipped\n");
+    if (!patch_glass_apply_null_319())
+        out(BRAND_LOG_PREFIX "3.19 glass apply site not recognised; 0-glass maps can still crash on stale glass state\n");
+    else
+        out(BRAND_LOG_PREFIX "3.19 glass apply NULL guard installed (skips CG_Glass_ApplyUpdate when piecePlaces is NULL)\n");
     if (!patch_empty_configstring_319())
         out(BRAND_LOG_PREFIX "3.19 empty net-const configstring site not recognised; an unset value can still crash CG_Init\n");
     else
