@@ -1749,6 +1749,12 @@ void scorebar_frame_319(int connstate)
 #define EA319_WEAPON_COUNT 0x827F738u       /* dword_827F738: highest registered weapon index */
 #define EA319_WEAPON_LOOKUP_CACHE 0x827F73Cu /* dword_827F73C: 1-entry cache in sub_42F2F0 */
 #define EA319_COMPOSED_COUNT 0x1988634u     /* dword_1988634: composed weapon count (zeroed by sub_42F160) */
+#define EA319_CG_WEAPONS_TABLE 0x1C1D188u   /* dword_1C1D188[8] XOR-decoded global pointer table */
+#define EA319_CG_WEAPONS_INDEX 0x82C3B64u   /* dword_82C3B64: cg_weaponsArray slot in dword_1C1D188 */
+#define EA319_CG_WEAPONS_XOR   0x7A634997u  /* XOR mask for cg_weaponsArray base */
+#define EA319_CG_WEAPON_STRIDE 268u         /* sizeof(cg_weaponsArray[i]) in 3.19 (1700 * 268 = 0x6F3B0) */
+#define EA319_CG_WEAP_ANIM_CACHE 0x1C166E8u /* unk_1C166E8: per-weapon viewmodel animtree cache (1700 * 16 = 0x6A40) */
+#define EA319_CG_WEAP_ANIM_STRIDE 16u       /* sizeof(unk_1C166E8[i]) in 3.19 */
 #define EA319_CL_GETCS 0x514880u
 #define EA319_CS_WEAPONS_BASE 5960u
 #define EA319_CS_WEAPONS_MAX 0x6A4u         /* 1700 weapon CS slots (sub_453760 / sub_60FD80) */
@@ -1871,6 +1877,26 @@ static void remap_alt_field319(unsigned char *def, unsigned off,
         *(int *)(def + off) = a_target;
 }
 
+static void clear_cg_weapon_cache_319(int slot)
+{
+    unsigned idx, raw;
+    uintptr_t base;
+
+    if (slot <= 0 || slot >= (int)EA319_CS_WEAPONS_MAX)
+        return;
+    idx = *(volatile unsigned *)A(EA319_CG_WEAPONS_INDEX);
+    if (idx >= 8u)
+        return;
+    raw = ((volatile unsigned *)A(EA319_CG_WEAPONS_TABLE))[idx];
+    if (!raw)
+        return;
+    base = (uintptr_t)(raw ^ EA319_CG_WEAPONS_XOR);
+    if (base < 0x10000u)
+        return;
+    memset((void *)(base + (uintptr_t)slot * EA319_CG_WEAPON_STRIDE), 0, EA319_CG_WEAPON_STRIDE);
+    memset((void *)(A(EA319_CG_WEAP_ANIM_CACHE) + (uintptr_t)slot * EA319_CG_WEAP_ANIM_STRIDE), 0, EA319_CG_WEAP_ANIM_STRIDE);
+}
+
 static void __cdecl remap_composed_mismatch_319(int alloc_slot, int cs_slot)
 {
     unsigned char **defs;
@@ -1894,7 +1920,8 @@ static void __cdecl remap_composed_mismatch_319(int alloc_slot, int cs_slot)
         defs = (unsigned char **)A(EA319_WEAPON_DEFS);
         def = (alloc_slot > 0 && alloc_slot < EA319_WEAPON_TABLE_CAP) ? defs[alloc_slot] : NULL;
         if (!def) {
-            defs[cs_slot] = defs[1];
+            if (!defs[cs_slot])
+                defs[cs_slot] = defs[1];
             return;
         }
 
@@ -1976,8 +2003,13 @@ static void __cdecl remap_composed_mismatch_319(int alloc_slot, int cs_slot)
                 *(int *)(alt_def + EA319_WDEF_OFF_CLIP_INDEX) = *(int *)(def + EA319_WDEF_OFF_CLIP_INDEX);
         }
 
-        if (moved || alloc_slot != cs_slot || (has_alt && alt_idx != alt_cs))
+        if (moved || alloc_slot != cs_slot || (has_alt && alt_idx != alt_cs)) {
             *(unsigned *)A(EA319_WEAPON_LOOKUP_CACHE) = 0;
+            if (alloc_slot != cs_slot)
+                clear_cg_weapon_cache_319(cs_slot);
+            if (has_alt && alt_idx != alt_cs)
+                clear_cg_weapon_cache_319(alt_cs);
+        }
 
         target_max = has_alt ? alt_cs : cs_slot;
         cur_count = *(unsigned *)A(EA319_WEAPON_COUNT);
@@ -2063,7 +2095,9 @@ static int patch_composed_null_319(void)
     cave[n++] = 0xF0;
     cave[n++] = 0x8A; /* mov al, [esi] */
     cave[n++] = 0x06;
-    cave[n++] = 0xE9; /* jmp the original test al, al / jz */
+    cave[n++] = 0x84; /* test al, al */
+    cave[n++] = 0xC0;
+    cave[n++] = 0xE9; /* jmp the original jz at EA319_COMPOSED_NAME_RESUME */
     *(int *)(cave + n) = (int)((uintptr_t)A(EA319_COMPOSED_NAME_RESUME) - ((uintptr_t)cave + n + 4));
     n += 4;
     VirtualProtect(cave, n, PAGE_EXECUTE_READ, &old);
