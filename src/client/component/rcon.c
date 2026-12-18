@@ -588,13 +588,28 @@ static int devmap_preload(const char *map, const char *mode)
     return rcon_preload_keep(map, mode);
 }
 
+/* Match retail 3.19 sub_484370 gametype zone names so preload wait does not
+ * spin 30s waiting for common_gametype_mp on zarena/zm/coop/dmz joins. */
+static const char *gametype_zone_for_mode(const char *mode, const char *map)
+{
+    if (!mode) return "common_gametype_mp";
+    if (!strcmp(mode, "zm")) return "common_gametype_zm";
+    if (!strcmp(mode, "zarena")) return "common_gametype_zombie_arena";
+    if (!strcmp(mode, "survival")) return "common_gametype_survival";
+    if (!strcmp(mode, "coop"))
+        return (map && !strncmp(map, "coop_survival", 13))
+            ? "common_gametype_survival" : "common_gametype_coop";
+    if (!strcmp(mode, "dmz") || !strcmp(mode, "tdmz")) return "common_gametype_dmz";
+    return "common_gametype_mp";
+}
+
 /* Also used by cx_match (server browser joins): preload, wait for the zones, and keep the preload through the join's
  * gamestate. Call from a worker thread. */
 int rcon_preload_keep(const char *map, const char *mode)
 {
     char line[160];
     _snprintf(g_devmap_map, sizeof g_devmap_map - 1, "%s", map);
-    const char *gt = !strcmp(mode, "zm") ? "common_gametype_zm" : "common_gametype_mp";
+    const char *gt = gametype_zone_for_mode(mode, map);
     ULONGLONG until;
     _snprintf(line, sizeof line - 1, "preloadmap %s %s\n", map, mode);
     line[sizeof line - 1] = 0;
