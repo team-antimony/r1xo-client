@@ -22,8 +22,8 @@
 
 /* The base version: the release these builds lead to. */
 #define R1_VERSION_MAJOR 0
-#define R1_VERSION_MINOR 7
-#define R1_VERSION_PATCH 4
+#define R1_VERSION_MINOR 8
+#define R1_VERSION_PATCH 0
 
 #define R1_VERSION_STR_(x) #x
 #define R1_VERSION_STR(x) R1_VERSION_STR_(x)

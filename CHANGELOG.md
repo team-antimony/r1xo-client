@@ -7,13 +7,30 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
-## Unreleased
+## 0.8.0 - 2026-12-17
 
-- Changed (Localization): Renamed the standard shipped English localization file to `r1xo-english.txt`
+- Fixed (Weapons & stability): Resolved composed alt-fire weapon slot collisions, reload/remap clobbering, and
+  zone-reload mismatches on transforming and underbarrel weapons (such as Freedom, Destroyer, and attached grenade
+  launchers/shotguns) by preserving the composed null guard flags and clearing the weapon cache on remap; guarded null
+  glass piece arrays to prevent crashes on zero-glass maps such as `mp_killhouse_sh`.
+  (`src/client/component/checksum.c`)
+- Added (Private matches & RCON): Added warm private-match server worker support (reloading maps over RCON instead of
+  restarting the server process), expanded private-match bot options up to 18 slots, and added an owned custom-game
+  RCON proxy (`cx_endgame`, `cx_god`, `cx_noclip`, `cx_ufo`, `cx_devmap`, `cx_rcon`, `cx_mod`) over the local control
+  channel. (`backend/local_auth/custom_server.py`, `backend/local_auth/control.py`, `src/client/component/backend_ctl.c`,
+  `src/client/component/rcon.c`)
+- Changed (Welcome / MOTD & notices): Redesigned the in-game welcome/MOTD page for Chromium 49 with safe layout
+  wrapping, quick-help defaults, live What's New notes loaded from `CHANGELOG.md`, Quake color stripping, and opt-in
+  cached remote MOTD/broadcast notices (`R1MOD_NOTICE_URL` / `R1XO_NOTICE_URL`). (`backend/local_auth/motd.py`,
+  `backend/local_auth/motd_page.html`)
+- Fixed (Profiles): Automatically merges legacy `build/profiles319.sqlite3` accounts into `ProfileStore` on startup so
+  older local progression carries over cleanly. (`backend/local_auth/profiles.py`)
+- Changed (Localization & packaging): Renamed the standard shipped English localization file to `r1xo-english.txt`
   (`BRAND_ENGLISH_FILE`, read first by `localize.c` with fallback to legacy `r1_english_319.txt` / `r1_english.txt`
-  for older setups and mods). `custom_localization.txt` remains unshipped and reserved as the default filename for
-  user-supplied overrides or third-party language packs layered on top of `r1xo-english.txt`.
-  (`src/common/brand.h`, `src/client/component/localize.c`, `.github/workflows/build.yml`)
+  for older setups and mods). `custom_localization.txt` remains unshipped and reserved for user-supplied overrides or
+  third-party language packs layered on top of `r1xo-english.txt`. Trimmed client release zips and updated `NOTICE.md`
+  with a pre-release disclaimer.
+  (`src/common/brand.h`, `src/client/component/localize.c`, `.github/workflows/build.yml`, `NOTICE.md`)
 
 ## 0.7.4 - 2026-12-13
 
