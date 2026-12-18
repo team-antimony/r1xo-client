@@ -9,6 +9,7 @@
 #include "utils/hook.h"
 #include "utils/memory.h"
 #include "component/components.h"
+#include "component/log_format.h"
 #include "component/overlay.h"
 
 #ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
@@ -129,21 +130,6 @@ static void vt_write_line(char *dst, size_t n)
         fwrite(dst, 1, n, stdout);
 }
 
-static int is_digit_ch(char c)
-{
-    return c >= '0' && c <= '9';
-}
-
-/* [HH:MM:SS.mmm] [LEVEL] ... */
-static int match_structured_prefix(const char *line, size_t len)
-{
-    return len >= 23 && line[0] == '[' && is_digit_ch(line[1]) && is_digit_ch(line[2]) &&
-           line[3] == ':' && is_digit_ch(line[4]) && is_digit_ch(line[5]) &&
-           line[6] == ':' && is_digit_ch(line[7]) && is_digit_ch(line[8]) &&
-           line[9] == '.' && is_digit_ch(line[10]) && is_digit_ch(line[11]) && is_digit_ch(line[12]) &&
-           line[13] == ']' && line[14] == ' ' && line[15] == '[' && line[21] == ']';
-}
-
 static void write_console_line_vt(const char *line, size_t len)
 {
     char buf[VT_LINE_CAP];
@@ -175,34 +161,43 @@ static void write_console_line_vt(const char *line, size_t len)
         vt_write_line(buf, n);
         return;
     }
-    if (match_structured_prefix(line, len)) {
+    r1_log_parsed parsed;
+    if (r1_log_parse(line, len, &parsed)) {
         uint32_t lvl_rgb = R1_RGB_BLUE_HI;
         uint32_t body_rgb = R1_RGB_TEXT_BODY;
         uint32_t tag_rgb = R1_RGB_BLUE_HI;
         int lvl_bold = 0;
-        size_t pos = 22;
 
-        if (!memcmp(line + 16, "DEBUG", 5)) {
+        switch (parsed.level) {
+        case R1_LOG_DEBUG:
             lvl_rgb = R1_RGB_TEXT_DIM;
             tag_rgb = R1_RGB_TEXT_DIM;
             body_rgb = R1_RGB_TEXT_DIM;
-        } else if (!memcmp(line + 16, "OK   ", 5)) {
+            break;
+        case R1_LOG_OK:
             lvl_rgb = R1_RGB_EMERALD;
             lvl_bold = 1;
-        } else if (!memcmp(line + 16, "WARN ", 5)) {
+            break;
+        case R1_LOG_WARN:
             lvl_rgb = R1_RGB_AMBER;
             lvl_bold = 1;
             body_rgb = R1_RGB_AMBER;
-        } else if (!memcmp(line + 16, "ERROR", 5)) {
+            break;
+        case R1_LOG_ERROR:
             lvl_rgb = R1_RGB_RED_HI;
             lvl_bold = 1;
             body_rgb = R1_RGB_RED_HI;
-        } else if (!memcmp(line + 16, "CMD  ", 5)) {
+            break;
+        case R1_LOG_CMD:
             lvl_rgb = R1_RGB_AMBER;
             body_rgb = R1_RGB_TEXT_STRONG;
-        } else if (!memcmp(line + 16, "     ", 5)) {
+            break;
+        case R1_LOG_RAW:
             lvl_rgb = R1_RGB_TEXT_MUTED;
             body_rgb = R1_RGB_TEXT_DIM;
+            break;
+        default:
+            break;
         }
 
         /* timestamp */
@@ -212,27 +207,20 @@ static void write_console_line_vt(const char *line, size_t len)
 
         /* level badge */
         n = vt_rgb(buf, n, lvl_rgb, lvl_bold);
-        n = vt_put(buf, n, line + 15, 7);
+        n = vt_put(buf, n, line + parsed.level_offset, parsed.level_len);
 
-        /* optional [tag] */
-        if (pos < len && line[pos] == ' ') {
-            n = vt_put(buf, n, " ", 1);
-            pos++;
-        }
-        if (pos < len && line[pos] == '[') {
-            const char *rb = (const char *)memchr(line + pos, ']', len - pos);
-            if (rb && (size_t)(rb - (line + pos)) <= 20) {
-                size_t tlen = (size_t)(rb - (line + pos)) + 1;
-                n = vt_rgb(buf, n, tag_rgb, 0);
-                n = vt_put(buf, n, line + pos, tlen);
-                pos += tlen;
-            }
+        /* optional [tag]; keep the single separating space before it */
+        if (parsed.tag_len) {
+            if (parsed.tag_offset > 0 && line[parsed.tag_offset - 1] == ' ')
+                n = vt_put(buf, n, " ", 1);
+            n = vt_rgb(buf, n, tag_rgb, 0);
+            n = vt_put(buf, n, line + parsed.tag_offset, parsed.tag_len);
         }
 
-        /* message body */
-        if (pos < len) {
+        /* message body (includes the separator space after a tag) */
+        if (parsed.body_offset < len) {
             n = vt_rgb(buf, n, body_rgb, 0);
-            n = vt_put(buf, n, line + pos, len - pos);
+            n = vt_put(buf, n, line + parsed.body_offset, len - parsed.body_offset);
         }
         n = vt_reset(buf, n);
         n = vt_put(buf, n, "\n", 1);
@@ -372,87 +360,6 @@ static void log_at_exit(void)
     }
 }
 
-static const char *level_label(int level)
-{
-    switch (level) {
-    case R1_LOG_DEBUG: return "DEBUG";
-    case R1_LOG_INFO:  return "INFO ";
-    case R1_LOG_OK:    return "OK   ";
-    case R1_LOG_WARN:  return "WARN ";
-    case R1_LOG_ERROR: return "ERROR";
-    default:           return "     ";
-    }
-}
-
-static int is_tag_char(char c)
-{
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
-}
-
-static void extract_tag_and_body(const char *in, char *tag_out, size_t tag_cap, const char **body_out)
-{
-    const char *p = in;
-    size_t blen = strlen(BRAND_LOG_PREFIX);
-    size_t i = 0;
-
-    if (!strncmp(p, BRAND_LOG_PREFIX, blen))
-        p += blen;
-    else if (!strncmp(p, "r1-mod: ", 8))
-        p += 8;
-
-    /* Extract an optional component tag: "<ident>: " (2..16 chars, excluding "usage:" / URLs) */
-    if ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) {
-        while (i < 16 && is_tag_char(p[i]))
-            i++;
-        if (i >= 2 && p[i] == ':' && p[i + 1] == ' ' &&
-            _strnicmp(p, "usage", 5) != 0 && _strnicmp(p, "http", 4) != 0 && _strnicmp(p, "https", 5) != 0) {
-            size_t copy = i < tag_cap - 1 ? i : tag_cap - 1;
-            size_t k;
-            for (k = 0; k < copy; k++)
-                tag_out[k] = (char)((p[k] >= 'A' && p[k] <= 'Z') ? (p[k] + ('a' - 'A')) : p[k]);
-            tag_out[copy] = 0;
-            *body_out = p + i + 2;
-            return;
-        }
-    }
-
-    _snprintf(tag_out, tag_cap - 1, "%s", BRAND_NAME);
-    tag_out[tag_cap - 1] = 0;
-    *body_out = p;
-}
-
-/* Lowercase the body once and let strstr walk it, instead of running ~25
- * case-insensitive substring scans over the same line. */
-static int infer_level(const char *raw, const char *body)
-{
-    char low[1900];
-    size_t i, n;
-    if (!strncmp(raw, "> ", 2) || !strncmp(raw, "  ", 2) || !strncmp(raw, "usage:", 6) || !strncmp(raw, "dvar '", 6))
-        return R1_LOG_RAW;
-    n = strlen(body);
-    if (n >= sizeof low)
-        n = sizeof low - 1;
-    for (i = 0; i < n; i++) {
-        char c = body[i];
-        low[i] = (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
-    }
-    low[n] = 0;
-    if (!strncmp(body, "EXCEPTION ", 10) || !strncmp(body, "Com_Error", 9) || !strncmp(body, "Sys_Error", 9) ||
-        !strncmp(body, "crash ", 6) || strstr(low, "refusing to hook") || strstr(low, "access fault") ||
-        strstr(low, "failed"))
-        return R1_LOG_ERROR;
-    if (strstr(low, "not recognised") || strstr(low, "not recognized") || strstr(low, "not found") ||
-        strstr(low, "not patched") || strstr(low, "dropped (") || strstr(low, "not readable") ||
-        strstr(low, "not accepted") || strstr(low, "not recovering") || strstr(low, "mismatch") ||
-        strstr(low, "unavailable") || strstr(low, "warning"))
-        return R1_LOG_WARN;
-    if (strstr(low, "ready on ") || strstr(low, "ready: ") || strstr(low, "connected (") ||
-        strstr(low, "protection check skipped") || strstr(low, "stats applied (") ||
-        strstr(low, "onboarding skipped"))
-        return R1_LOG_OK;
-    return R1_LOG_INFO;
-}
-
 static void emit_formatted_text(int level, const char *tag, const char *text, int auto_classify)
 {
     SYSTEMTIME st;
@@ -478,8 +385,8 @@ static void emit_formatted_text(int level, const char *tag, const char *text, in
 
         if (len > 0) {
             if (auto_classify) {
-                extract_tag_and_body(line, inferred_tag, sizeof inferred_tag, &body);
-                use_level = infer_level(line, body);
+                r1_log_extract_tag_and_body(line, inferred_tag, sizeof inferred_tag, &body);
+                use_level = r1_log_infer_level(line, body);
                 use_tag = inferred_tag;
             } else {
                 body = line;
@@ -487,21 +394,12 @@ static void emit_formatted_text(int level, const char *tag, const char *text, in
                     use_tag = BRAND_NAME;
             }
 
-            if (use_level == R1_LOG_RAW) {
-                if (!strncmp(line, "> ", 2))
-                    fn = _snprintf(formatted, sizeof formatted - 1, "[%02u:%02u:%02u.%03u] [CMD  ] %s\n",
-                                   st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, line);
-                else
-                    fn = _snprintf(formatted, sizeof formatted - 1, "[%02u:%02u:%02u.%03u] [     ] %s\n",
-                                   st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, line);
-            } else {
-                fn = _snprintf(formatted, sizeof formatted - 1, "[%02u:%02u:%02u.%03u] [%s] [%s] %s\n",
-                               st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
-                               level_label(use_level), use_tag, body);
-            }
-            formatted[sizeof formatted - 1] = 0;
-            if (fn < 0 || fn > (int)sizeof formatted - 1)
-                fn = (int)strlen(formatted);
+            if (use_level == R1_LOG_RAW)
+                fn = r1_log_format_raw(formatted, sizeof formatted, st.wHour, st.wMinute, st.wSecond,
+                                       st.wMilliseconds, line);
+            else
+                fn = r1_log_format_line(formatted, sizeof formatted, st.wHour, st.wMinute, st.wSecond,
+                                        st.wMilliseconds, use_level, use_tag, body);
             if (g_out_ready)
                 overlay_print(formatted);
             enqueue(formatted, (size_t)fn);

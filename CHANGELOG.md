@@ -13,6 +13,11 @@ previous scheme.
   field values that contain spaces, and keep the console writer to one write per styled line; the overlay console
   caps an unterminated partial line instead of letting it grow. Built, not yet run in a match.
   (`backend/local_auth/server.py`, `src/client/component/console.c`, `src/client/component/overlay.cpp`)
+- Changed (Logging): The structured line parser/formatter/severity rules moved into a portable
+  `component/log_format` module shared by `console.c` and `overlay.cpp`; the overlay now keeps the separator space
+  before untagged (`CMD`/raw) bodies. Covered by a standalone C test and `tools/logging_rig.py`, which feeds
+  client, server and backend samples through the launcher drawer parser.
+  (`src/client/component/log_format.c`, `src/client/component/log_format.h`, `tests/test_log_format.c`)
 
 ## 0.8.0 - 2026-12-17
 
