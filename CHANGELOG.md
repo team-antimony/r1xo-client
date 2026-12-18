@@ -7,6 +7,18 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## Unreleased
+
+- Changed (Logging): Backend console events now classify `rejected` / `denied` / `invalid` events as `WARN`, quote
+  field values that contain spaces, and keep the console writer to one write per styled line; the overlay console
+  caps an unterminated partial line instead of letting it grow. Built, not yet run in a match.
+  (`backend/local_auth/server.py`, `src/client/component/console.c`, `src/client/component/overlay.cpp`)
+- Changed (Logging): The structured line parser/formatter/severity rules moved into a portable
+  `component/log_format` module shared by `console.c` and `overlay.cpp`; the overlay now keeps the separator space
+  before untagged (`CMD`/raw) bodies. Covered by a standalone C test and `tools/logging_rig.py`, which feeds
+  client, server and backend samples through the launcher drawer parser.
+  (`src/client/component/log_format.c`, `src/client/component/log_format.h`, `tests/test_log_format.c`)
+
 ## 0.8.0 - 2026-12-17
 
 - Fixed (Weapons & stability): Resolved composed alt-fire weapon slot collisions, reload/remap clobbering, and

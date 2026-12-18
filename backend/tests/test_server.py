@@ -7,9 +7,10 @@ import unittest
 from pathlib import Path
 from local_auth.profiles import ProfileStore
 try:
-    from local_auth.server import make_server
+    from local_auth.server import format_console_event, make_server
 except ImportError:
     make_server = None
+    format_console_event = None
 
 
 class ServerTests(unittest.TestCase):
@@ -101,6 +102,25 @@ class ServerTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join(3)
+
+
+class ConsoleEventTests(unittest.TestCase):
+    def test_levels_redaction_and_quoting(self):
+        self.assertIsNotNone(format_console_event)
+        line = format_console_event('auth_rejected', {'reason': 'bad request', 'password': 'secret'},
+                                    verbose=False)
+        self.assertRegex(line, r'^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[WARN \] \[backend\] auth_rejected ')
+        self.assertIn('reason="bad request"', line)
+        self.assertIn('password=<redacted>', line)
+        self.assertNotIn('secret', line)
+        self.assertIn('[ERROR]', format_console_event('backend_failed', {}, verbose=False))
+        self.assertIn('[OK   ]', format_console_event('lobby_listening', {'endpoint': '127.0.0.1:3074'},
+                                                     verbose=False))
+
+    def test_noisy_events_are_hidden_unless_verbose(self):
+        self.assertIsNotNone(format_console_event)
+        self.assertIsNone(format_console_event('lobby_data_verified', {}, verbose=False))
+        self.assertIsNotNone(format_console_event('lobby_data_verified', {}, verbose=True))
 
 
 if __name__ == '__main__':

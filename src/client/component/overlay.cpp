@@ -42,6 +42,7 @@
 #include "brand.h"
 #include "brand_palette.h"
 #include "r1cfg.h"
+#include "component/log_format.h"
 
 #include "component/overlay.h"
 #include "imgui.h"
@@ -74,6 +75,9 @@ struct Lock {
     CRITICAL_SECTION cs;
     Lock() { InitializeCriticalSection(&cs); }
 };
+/* A line without a newline (a malformed print or a very long game message) must not
+ * grow without bound while the console is open. */
+static const size_t MAX_PARTIAL = 16384;
 static Lock g_lines, g_imgui, g_browser;
 static std::deque<std::string> g_line_list;  /* UTF-8, colour codes (^0..^9) kept */
 static std::string g_line_partial;
@@ -120,7 +124,7 @@ extern "C" void overlay_print(const char *text)
         if (c == '\n') {
             g_line_list.push_back(g_line_partial);
             g_line_partial.clear();
-        } else if (c != '\r') {
+        } else if (c != '\r' && g_line_partial.size() < MAX_PARTIAL) {
             g_line_partial += c;
         }
     }
@@ -188,20 +192,6 @@ static void draw_quake_colored(const char *p, size_t len, ImVec4 base_col, bool 
     }
 }
 
-static bool is_digit_char(char c)
-{
-    return c >= '0' && c <= '9';
-}
-
-static bool is_structured_log_line(const std::string &s)
-{
-    return s.size() >= 23 && s[0] == '[' && is_digit_char(s[1]) && is_digit_char(s[2]) &&
-           s[3] == ':' && is_digit_char(s[4]) && is_digit_char(s[5]) &&
-           s[6] == ':' && is_digit_char(s[7]) && is_digit_char(s[8]) &&
-           s[9] == '.' && is_digit_char(s[10]) && is_digit_char(s[11]) && is_digit_char(s[12]) &&
-           s[13] == ']' && s[14] == ' ' && s[15] == '[' && s[21] == ']';
-}
-
 static void draw_colored(const std::string &s)
 {
     if (s.size() >= 4 && s[0] == '=' && s[1] == '=' && s[2] == '=') {
@@ -226,30 +216,39 @@ static void draw_colored(const std::string &s)
         ImGui::PopStyleColor();
         return;
     }
-    if (is_structured_log_line(s)) {
+    r1_log_parsed parsed;
+    if (r1_log_parse(s.c_str(), s.size(), &parsed)) {
         ImVec4 lvl_col = rgb_vec4(R1_RGB_BLUE_HI);
         ImVec4 tag_col = rgb_vec4(R1_RGB_BLUE_HI);
         ImVec4 body_col = rgb_vec4(R1_RGB_TEXT_BODY);
-        size_t pos = 22;
 
-        if (s.compare(16, 5, "DEBUG") == 0) {
+        switch (parsed.level) {
+        case R1_LOG_DEBUG:
             lvl_col = rgb_vec4(R1_RGB_TEXT_DIM);
             tag_col = rgb_vec4(R1_RGB_TEXT_DIM);
             body_col = rgb_vec4(R1_RGB_TEXT_DIM);
-        } else if (s.compare(16, 5, "OK   ") == 0) {
+            break;
+        case R1_LOG_OK:
             lvl_col = rgb_vec4(R1_RGB_EMERALD);
-        } else if (s.compare(16, 5, "WARN ") == 0) {
+            break;
+        case R1_LOG_WARN:
             lvl_col = rgb_vec4(R1_RGB_AMBER);
             body_col = rgb_vec4(R1_RGB_AMBER);
-        } else if (s.compare(16, 5, "ERROR") == 0) {
+            break;
+        case R1_LOG_ERROR:
             lvl_col = rgb_vec4(R1_RGB_RED_HI);
             body_col = rgb_vec4(R1_RGB_RED_HI);
-        } else if (s.compare(16, 5, "CMD  ") == 0) {
+            break;
+        case R1_LOG_CMD:
             lvl_col = rgb_vec4(R1_RGB_AMBER);
             body_col = rgb_vec4(R1_RGB_TEXT_STRONG);
-        } else if (s.compare(16, 5, "     ") == 0) {
+            break;
+        case R1_LOG_RAW:
             lvl_col = rgb_vec4(R1_RGB_TEXT_MUTED);
             body_col = rgb_vec4(R1_RGB_TEXT_DIM);
+            break;
+        default:
+            break;
         }
 
         ImGui::PushStyleColor(ImGuiCol_Text, rgb_vec4(R1_RGB_TEXT_MUTED));
@@ -258,23 +257,20 @@ static void draw_colored(const std::string &s)
 
         ImGui::SameLine(0, 0);
         ImGui::PushStyleColor(ImGuiCol_Text, lvl_col);
-        ImGui::TextUnformatted(s.c_str() + 15, s.c_str() + 22);
+        ImGui::TextUnformatted(s.c_str() + parsed.level_offset, s.c_str() + parsed.level_offset + parsed.level_len);
         ImGui::PopStyleColor();
 
-        if (pos < s.size() && s[pos] == ' ')
-            pos++;
-        if (pos < s.size() && s[pos] == '[') {
-            size_t rb = s.find(']', pos);
-            if (rb != std::string::npos && rb - pos <= 20) {
-                ImGui::SameLine(0, 0);
-                ImGui::PushStyleColor(ImGuiCol_Text, tag_col);
-                ImGui::TextUnformatted(s.c_str() + pos - 1, s.c_str() + rb + 1);
-                ImGui::PopStyleColor();
-                pos = rb + 1;
-            }
+        if (parsed.tag_len) {
+            size_t tag_start = parsed.tag_offset;
+            if (tag_start > 0 && s[tag_start - 1] == ' ')
+                tag_start--;
+            ImGui::SameLine(0, 0);
+            ImGui::PushStyleColor(ImGuiCol_Text, tag_col);
+            ImGui::TextUnformatted(s.c_str() + tag_start, s.c_str() + parsed.tag_offset + parsed.tag_len);
+            ImGui::PopStyleColor();
         }
-        if (pos < s.size())
-            draw_quake_colored(s.c_str() + pos, s.size() - pos, body_col, true);
+        if (parsed.body_offset < s.size())
+            draw_quake_colored(s.c_str() + parsed.body_offset, s.size() - parsed.body_offset, body_col, true);
         return;
     }
 

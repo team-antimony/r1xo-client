@@ -5,6 +5,7 @@
 #define R1_COMPONENTS_H
 
 #include "std_include.h"
+#include "log_format.h"
 
 /* command.c: commands registered into the game's own command lists */
 typedef void(__cdecl *command_fn)(void);
@@ -15,14 +16,6 @@ int command_engine_count(
     void); /* commands in the engine list (g_engine->cmd_head) */
 
 /* console.c: log, console window, line runner, game message mirror */
-enum r1_log_level {
-  R1_LOG_DEBUG = 0,
-  R1_LOG_INFO = 1,
-  R1_LOG_OK = 2,
-  R1_LOG_WARN = 3,
-  R1_LOG_ERROR = 4,
-  R1_LOG_RAW = 5
-};
 void out(const char *fmt, ...);
 void log_msg(int level, const char *tag, const char *fmt, ...);
 void log_debug(const char *tag, const char *fmt, ...);

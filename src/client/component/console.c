@@ -9,6 +9,7 @@
 #include "utils/hook.h"
 #include "utils/memory.h"
 #include "component/components.h"
+#include "component/log_format.h"
 #include "component/overlay.h"
 
 #ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
@@ -93,128 +94,145 @@ static void enqueue(const char *s, size_t n)
 #define RGB_G(c) ((unsigned)(((c) >> 8) & 0xFFu))
 #define RGB_B(c) ((unsigned)((c) & 0xFFu))
 
-static void emit_ansi_rgb(uint32_t rgb, int bold)
+/* One fwrite per console line: stdout is locked per call, and a structured line was
+ * previously written in 7 small pieces (timestamp, level, tag, body, resets, newline). */
+#define VT_LINE_CAP 4096
+static size_t vt_put(char *dst, size_t n, const char *s, size_t len)
+{
+    if (n < VT_LINE_CAP) {
+        size_t room = VT_LINE_CAP - n;
+        if (len > room)
+            len = room;
+        memcpy(dst + n, s, len);
+        n += len;
+    }
+    return n;
+}
+
+static size_t vt_rgb(char *dst, size_t n, uint32_t rgb, int bold)
 {
     char seq[32];
-    int n = _snprintf(seq, sizeof seq - 1, bold ? "\x1b[1;38;2;%u;%u;%um" : "\x1b[38;2;%u;%u;%um",
-                      RGB_R(rgb), RGB_G(rgb), RGB_B(rgb));
-    if (n > 0)
-        fwrite(seq, 1, (size_t)n, stdout);
+    int len = _snprintf(seq, sizeof seq - 1, bold ? "\x1b[1;38;2;%u;%u;%um" : "\x1b[38;2;%u;%u;%um",
+                        RGB_R(rgb), RGB_G(rgb), RGB_B(rgb));
+    if (len > 0)
+        n = vt_put(dst, n, seq, (size_t)len);
+    return n;
 }
 
-static void emit_ansi_reset(void)
+static size_t vt_reset(char *dst, size_t n)
 {
-    fwrite("\x1b[0m", 1, 4, stdout);
+    return vt_put(dst, n, "\x1b[0m", 4);
 }
 
-static int is_digit_ch(char c)
+static void vt_write_line(char *dst, size_t n)
 {
-    return c >= '0' && c <= '9';
-}
-
-/* [HH:MM:SS.mmm] [LEVEL] ... */
-static int match_structured_prefix(const char *line, size_t len)
-{
-    return len >= 23 && line[0] == '[' && is_digit_ch(line[1]) && is_digit_ch(line[2]) &&
-           line[3] == ':' && is_digit_ch(line[4]) && is_digit_ch(line[5]) &&
-           line[6] == ':' && is_digit_ch(line[7]) && is_digit_ch(line[8]) &&
-           line[9] == '.' && is_digit_ch(line[10]) && is_digit_ch(line[11]) && is_digit_ch(line[12]) &&
-           line[13] == ']' && line[14] == ' ' && line[15] == '[' && line[21] == ']';
+    if (n)
+        fwrite(dst, 1, n, stdout);
 }
 
 static void write_console_line_vt(const char *line, size_t len)
 {
+    char buf[VT_LINE_CAP];
+    size_t n = 0;
+
     if (len >= 4 && line[0] == '=' && line[1] == '=' && line[2] == '=') {
-        emit_ansi_rgb(R1_RGB_BLUE_HI, 1);
-        fwrite(line, 1, len, stdout);
-        emit_ansi_reset();
-        fputc('\n', stdout);
+        n = vt_rgb(buf, n, R1_RGB_BLUE_HI, 1);
+        n = vt_put(buf, n, line, len);
+        n = vt_reset(buf, n);
+        n = vt_put(buf, n, "\n", 1);
+        vt_write_line(buf, n);
         return;
     }
     if (len >= 5 && !strncmp(line, BRAND_NAME " ", strlen(BRAND_NAME) + 1) && strstr(line, "compat ")) {
-        emit_ansi_rgb(R1_RGB_TEXT_STRONG, 1);
-        fwrite(line, 1, len, stdout);
-        emit_ansi_reset();
-        fputc('\n', stdout);
+        n = vt_rgb(buf, n, R1_RGB_TEXT_STRONG, 1);
+        n = vt_put(buf, n, line, len);
+        n = vt_reset(buf, n);
+        n = vt_put(buf, n, "\n", 1);
+        vt_write_line(buf, n);
         return;
     }
     if (len > 11 && line[9] == ':' && line[10] == ' ' && line[0] != '[') {
-        emit_ansi_rgb(R1_RGB_TEXT_DIM, 0);
-        fwrite(line, 1, 10, stdout);
-        emit_ansi_rgb(R1_RGB_TEXT_BODY, 0);
-        fwrite(line + 10, 1, len - 10, stdout);
-        emit_ansi_reset();
-        fputc('\n', stdout);
+        n = vt_rgb(buf, n, R1_RGB_TEXT_DIM, 0);
+        n = vt_put(buf, n, line, 10);
+        n = vt_rgb(buf, n, R1_RGB_TEXT_BODY, 0);
+        n = vt_put(buf, n, line + 10, len - 10);
+        n = vt_reset(buf, n);
+        n = vt_put(buf, n, "\n", 1);
+        vt_write_line(buf, n);
         return;
     }
-    if (match_structured_prefix(line, len)) {
+    r1_log_parsed parsed;
+    if (r1_log_parse(line, len, &parsed)) {
         uint32_t lvl_rgb = R1_RGB_BLUE_HI;
         uint32_t body_rgb = R1_RGB_TEXT_BODY;
         uint32_t tag_rgb = R1_RGB_BLUE_HI;
         int lvl_bold = 0;
-        size_t pos = 22;
 
-        if (!memcmp(line + 16, "DEBUG", 5)) {
+        switch (parsed.level) {
+        case R1_LOG_DEBUG:
             lvl_rgb = R1_RGB_TEXT_DIM;
             tag_rgb = R1_RGB_TEXT_DIM;
             body_rgb = R1_RGB_TEXT_DIM;
-        } else if (!memcmp(line + 16, "OK   ", 5)) {
+            break;
+        case R1_LOG_OK:
             lvl_rgb = R1_RGB_EMERALD;
             lvl_bold = 1;
-        } else if (!memcmp(line + 16, "WARN ", 5)) {
+            break;
+        case R1_LOG_WARN:
             lvl_rgb = R1_RGB_AMBER;
             lvl_bold = 1;
             body_rgb = R1_RGB_AMBER;
-        } else if (!memcmp(line + 16, "ERROR", 5)) {
+            break;
+        case R1_LOG_ERROR:
             lvl_rgb = R1_RGB_RED_HI;
             lvl_bold = 1;
             body_rgb = R1_RGB_RED_HI;
-        } else if (!memcmp(line + 16, "CMD  ", 5)) {
+            break;
+        case R1_LOG_CMD:
             lvl_rgb = R1_RGB_AMBER;
             body_rgb = R1_RGB_TEXT_STRONG;
-        } else if (!memcmp(line + 16, "     ", 5)) {
+            break;
+        case R1_LOG_RAW:
             lvl_rgb = R1_RGB_TEXT_MUTED;
             body_rgb = R1_RGB_TEXT_DIM;
+            break;
+        default:
+            break;
         }
 
         /* timestamp */
-        emit_ansi_rgb(R1_RGB_TEXT_MUTED, 0);
-        fwrite(line, 1, 14, stdout);
-        fputc(' ', stdout);
+        n = vt_rgb(buf, n, R1_RGB_TEXT_MUTED, 0);
+        n = vt_put(buf, n, line, 14);
+        n = vt_put(buf, n, " ", 1);
 
         /* level badge */
-        emit_ansi_rgb(lvl_rgb, lvl_bold);
-        fwrite(line + 15, 1, 7, stdout);
+        n = vt_rgb(buf, n, lvl_rgb, lvl_bold);
+        n = vt_put(buf, n, line + parsed.level_offset, parsed.level_len);
 
-        /* optional [tag] */
-        if (pos < len && line[pos] == ' ') {
-            fputc(' ', stdout);
-            pos++;
-        }
-        if (pos < len && line[pos] == '[') {
-            const char *rb = (const char *)memchr(line + pos, ']', len - pos);
-            if (rb && (size_t)(rb - (line + pos)) <= 20) {
-                size_t tlen = (size_t)(rb - (line + pos)) + 1;
-                emit_ansi_rgb(tag_rgb, 0);
-                fwrite(line + pos, 1, tlen, stdout);
-                pos += tlen;
-            }
+        /* optional [tag]; keep the single separating space before it */
+        if (parsed.tag_len) {
+            if (parsed.tag_offset > 0 && line[parsed.tag_offset - 1] == ' ')
+                n = vt_put(buf, n, " ", 1);
+            n = vt_rgb(buf, n, tag_rgb, 0);
+            n = vt_put(buf, n, line + parsed.tag_offset, parsed.tag_len);
         }
 
-        /* message body */
-        if (pos < len) {
-            emit_ansi_rgb(body_rgb, 0);
-            fwrite(line + pos, 1, len - pos, stdout);
+        /* message body (includes the separator space after a tag) */
+        if (parsed.body_offset < len) {
+            n = vt_rgb(buf, n, body_rgb, 0);
+            n = vt_put(buf, n, line + parsed.body_offset, len - parsed.body_offset);
         }
-        emit_ansi_reset();
-        fputc('\n', stdout);
+        n = vt_reset(buf, n);
+        n = vt_put(buf, n, "\n", 1);
+        vt_write_line(buf, n);
         return;
     }
 
-    emit_ansi_rgb(R1_RGB_TEXT_BODY, 0);
-    fwrite(line, 1, len, stdout);
-    emit_ansi_reset();
-    fputc('\n', stdout);
+    n = vt_rgb(buf, n, R1_RGB_TEXT_BODY, 0);
+    n = vt_put(buf, n, line, len);
+    n = vt_reset(buf, n);
+    n = vt_put(buf, n, "\n", 1);
+    vt_write_line(buf, n);
 }
 
 static void write_stdout_chunk(const char *data, size_t n)
@@ -342,86 +360,6 @@ static void log_at_exit(void)
     }
 }
 
-static const char *level_label(int level)
-{
-    switch (level) {
-    case R1_LOG_DEBUG: return "DEBUG";
-    case R1_LOG_INFO:  return "INFO ";
-    case R1_LOG_OK:    return "OK   ";
-    case R1_LOG_WARN:  return "WARN ";
-    case R1_LOG_ERROR: return "ERROR";
-    default:           return "     ";
-    }
-}
-
-static int ci_contains(const char *hay, const char *needle)
-{
-    size_t nlen = strlen(needle);
-    if (!nlen)
-        return 1;
-    for (; *hay; hay++)
-        if (!_strnicmp(hay, needle, nlen))
-            return 1;
-    return 0;
-}
-
-static int is_tag_char(char c)
-{
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
-}
-
-static void extract_tag_and_body(const char *in, char *tag_out, size_t tag_cap, const char **body_out)
-{
-    const char *p = in;
-    size_t blen = strlen(BRAND_LOG_PREFIX);
-    size_t i = 0;
-
-    if (!strncmp(p, BRAND_LOG_PREFIX, blen))
-        p += blen;
-    else if (!strncmp(p, "r1-mod: ", 8))
-        p += 8;
-
-    /* Extract an optional component tag: "<ident>: " (2..16 chars, excluding "usage:" / URLs) */
-    if ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) {
-        while (i < 16 && is_tag_char(p[i]))
-            i++;
-        if (i >= 2 && p[i] == ':' && p[i + 1] == ' ' &&
-            _strnicmp(p, "usage", 5) != 0 && _strnicmp(p, "http", 4) != 0 && _strnicmp(p, "https", 5) != 0) {
-            size_t copy = i < tag_cap - 1 ? i : tag_cap - 1;
-            size_t k;
-            for (k = 0; k < copy; k++)
-                tag_out[k] = (char)((p[k] >= 'A' && p[k] <= 'Z') ? (p[k] + ('a' - 'A')) : p[k]);
-            tag_out[copy] = 0;
-            *body_out = p + i + 2;
-            return;
-        }
-    }
-
-    _snprintf(tag_out, tag_cap - 1, "%s", BRAND_NAME);
-    tag_out[tag_cap - 1] = 0;
-    *body_out = p;
-}
-
-static int infer_level(const char *raw, const char *body)
-{
-    if (!strncmp(raw, "> ", 2) || !strncmp(raw, "  ", 2) || !strncmp(raw, "usage:", 6) || !strncmp(raw, "dvar '", 6))
-        return R1_LOG_RAW;
-    if (!strncmp(body, "EXCEPTION ", 10) || !strncmp(body, "Com_Error", 9) || !strncmp(body, "Sys_Error", 9) ||
-        !strncmp(body, "crash ", 6) || ci_contains(body, "refusing to hook") || ci_contains(body, "access fault") ||
-        ci_contains(body, " failed") || strstr(body, "FAILED"))
-        return R1_LOG_ERROR;
-    if (ci_contains(body, "not recognised") || ci_contains(body, "not recognized") || ci_contains(body, "not found") ||
-        ci_contains(body, "not patched") || ci_contains(body, "dropped (") || ci_contains(body, "not readable") ||
-        ci_contains(body, "not accepted") || ci_contains(body, "not recovering") || ci_contains(body, "mismatch") ||
-        ci_contains(body, "unavailable") || ci_contains(body, "warning"))
-        return R1_LOG_WARN;
-    if (ci_contains(body, "ready on ") || ci_contains(body, "ready: ") || ci_contains(body, "connected (") ||
-        ci_contains(body, "protection check skipped") || ci_contains(body, "stats applied (") ||
-        ci_contains(body, "onboarding skipped"))
-        return R1_LOG_OK;
-    return R1_LOG_INFO;
-}
-
 static void emit_formatted_text(int level, const char *tag, const char *text, int auto_classify)
 {
     SYSTEMTIME st;
@@ -447,8 +385,8 @@ static void emit_formatted_text(int level, const char *tag, const char *text, in
 
         if (len > 0) {
             if (auto_classify) {
-                extract_tag_and_body(line, inferred_tag, sizeof inferred_tag, &body);
-                use_level = infer_level(line, body);
+                r1_log_extract_tag_and_body(line, inferred_tag, sizeof inferred_tag, &body);
+                use_level = r1_log_infer_level(line, body);
                 use_tag = inferred_tag;
             } else {
                 body = line;
@@ -456,21 +394,12 @@ static void emit_formatted_text(int level, const char *tag, const char *text, in
                     use_tag = BRAND_NAME;
             }
 
-            if (use_level == R1_LOG_RAW) {
-                if (!strncmp(line, "> ", 2))
-                    fn = _snprintf(formatted, sizeof formatted - 1, "[%02u:%02u:%02u.%03u] [CMD  ] %s\n",
-                                   st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, line);
-                else
-                    fn = _snprintf(formatted, sizeof formatted - 1, "[%02u:%02u:%02u.%03u] [     ] %s\n",
-                                   st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, line);
-            } else {
-                fn = _snprintf(formatted, sizeof formatted - 1, "[%02u:%02u:%02u.%03u] [%s] [%s] %s\n",
-                               st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
-                               level_label(use_level), use_tag, body);
-            }
-            formatted[sizeof formatted - 1] = 0;
-            if (fn < 0 || fn > (int)sizeof formatted - 1)
-                fn = (int)strlen(formatted);
+            if (use_level == R1_LOG_RAW)
+                fn = r1_log_format_raw(formatted, sizeof formatted, st.wHour, st.wMinute, st.wSecond,
+                                       st.wMilliseconds, line);
+            else
+                fn = r1_log_format_line(formatted, sizeof formatted, st.wHour, st.wMinute, st.wSecond,
+                                        st.wMilliseconds, use_level, use_tag, body);
             if (g_out_ready)
                 overlay_print(formatted);
             enqueue(formatted, (size_t)fn);
