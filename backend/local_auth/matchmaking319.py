@@ -388,13 +388,15 @@ KNOWN_MAPS = ('mp_abandon_sh_mk', 'mp_afghan', 'mp_ambush_sh', 'mp_arkaden_sh', 
               'mp_village', 'mp_wasteland_sh',
               # Zombies (gametype zm): zones only inside the client's .ifs archives; codoMP_319 needs them in
               # codol_319MapZonePath and a table set per map in codol_319CategoryTables
-              'zm_prototype_sh', 'zm_asylum_sh', 'zm_sumpf_sh', 'zm_factory_sh')
+              'zm_prototype_sh', 'zm_asylum_sh', 'zm_sumpf_sh', 'zm_factory_sh',
+              # Zombie Arena (gametype zarena): server mounts common_gametype_zombie_arena + zarena_addon_<map>
+              'za_island', 'za_coliseum')
 KNOWN_MODES = ('dm', 'war', 'dom', 'sd', 'sr', 'conf', 'cha', 'koth', 'sab', 'ctf', 'dd', 'gun', 'oic', 'infect',
-               'zm')
+               'zm', 'zarena')
 # 3.19 modes (mp/coGameTypesTable.csv) no codoMP_319 can run: no server scripts, and the client loads their own
 # gametype zones, so a join numbers weapons differently ("181 *a ... 1159 1224" on a Zombie Hunter room sent to the mp
 # server, 2026-11-18). A room on one gets no server; an mmstart naming one is not applied.
-UNSUPPORTED_MODES = ('zhunt', 'zsurv', 'zarena', 'zchamp', 'td', 'spy', 'dmz', 'tdmz', 'hostage', 'clash', 'asym',
+UNSUPPORTED_MODES = ('zhunt', 'zsurv', 'zchamp', 'td', 'spy', 'dmz', 'tdmz', 'hostage', 'clash', 'asym',
                      'borg', 'sdp', 'vip', 'robbery', 'chicken', 'ph', 'nftbl', 'tjugg', 'mugger', 'tag', 'sas',
                      'collect', 'role', 'des', 'train', 'test')
 # Gametypes whose server side needs the coop asset category (common_gametype_coop) even on an mp_* level.

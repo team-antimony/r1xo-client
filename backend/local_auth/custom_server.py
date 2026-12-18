@@ -299,10 +299,21 @@ class CustomGameServers:
                         on_it = bool(current and current.get('mapname') == mm.level_map(map_name) and
                                      current.get('g_gametype') == mode and
                                      bool(getattr(self, 'cheats', False)) == bool(cheats))
-                        # An empty server on the same match class can load the room's map over rcon: the process keeps
-                        # its one-time tables (a cold start is ~17 s, a map change ~3.5 s). Coop / survival need their
-                        # own zone set and a changed cheats setting needs a restart, so those start fresh.
-                        same_class = (mode in mm.COOP_CATEGORY_MODES) == (str((current or {}).get('g_gametype')) in mm.COOP_CATEGORY_MODES)
+                        # An empty server on the same zone category can load the room's map over rcon: the process keeps
+                        # its one-time tables (a cold start is ~17 s, a map change ~3.5 s). Coop / survival, zm, zarena
+                        # each need their own zone set and a changed cheats setting needs a restart, so those start fresh.
+                        def _zone_class(m):
+                            if m in mm.COOP_CATEGORY_MODES:
+                                return 'coop'
+                            if m == 'zm':
+                                return 'zm'
+                            if m == 'zarena':
+                                return 'zarena'
+                            return 'mp'
+                        same_class = _zone_class(mode) == _zone_class(str((current or {}).get('g_gametype')))
+                        # An rcon `map` between two zm maps wedges codoMP_319 (2026-12-03): always cold-start instead.
+                        if mode == 'zm' and not on_it:
+                            same_class = False
                         can_reload = (bool(current) and count == 0 and same_class and
                                       bool(getattr(self, 'cheats', False)) == bool(cheats))
                         if (on_it or can_reload) and count == 0:
