@@ -74,6 +74,9 @@ struct Lock {
     CRITICAL_SECTION cs;
     Lock() { InitializeCriticalSection(&cs); }
 };
+/* A line without a newline (a malformed print or a very long game message) must not
+ * grow without bound while the console is open. */
+static const size_t MAX_PARTIAL = 16384;
 static Lock g_lines, g_imgui, g_browser;
 static std::deque<std::string> g_line_list;  /* UTF-8, colour codes (^0..^9) kept */
 static std::string g_line_partial;
@@ -120,7 +123,7 @@ extern "C" void overlay_print(const char *text)
         if (c == '\n') {
             g_line_list.push_back(g_line_partial);
             g_line_partial.clear();
-        } else if (c != '\r') {
+        } else if (c != '\r' && g_line_partial.size() < MAX_PARTIAL) {
             g_line_partial += c;
         }
     }

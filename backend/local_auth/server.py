@@ -179,9 +179,10 @@ def format_console_event(kind, fields, verbose=False):
     lt = time.localtime(now)
     ms = int((now - int(now)) * 1000)
     low = kind.lower()
-    if any(k in low for k in ('error', 'failed', 'crash')):
+    if any(k in low for k in ('error', 'failed', 'crash', 'exception')):
         lvl = 'ERROR'
-    elif any(k in low for k in ('unavailable', 'warn', 'refused', 'timeout', 'closed')):
+    elif any(k in low for k in ('unavailable', 'warn', 'refused', 'rejected', 'denied', 'invalid',
+                                'timeout', 'closed')):
         lvl = 'WARN '
     elif any(k in low for k in ('listening', 'started', 'pushed', 'ready', 'created')):
         lvl = 'OK   '
@@ -193,7 +194,10 @@ def format_console_event(kind, fields, verbose=False):
             continue
         if any(s in k.lower() for s in ('password', 'secret', 'key_hex', 'token')):
             v = '<redacted>'
-        parts.append(f'{k}={v}')
+        text = str(v)
+        if any(ch.isspace() for ch in text):
+            text = '"' + text.replace('"', '\\"') + '"'
+        parts.append(f'{k}={text}')
     detail = (' ' + ' '.join(parts)) if parts else ''
     return f'[{lt.tm_hour:02d}:{lt.tm_min:02d}:{lt.tm_sec:02d}.{ms:03d}] [{lvl}] [backend] {kind}{detail}'
 
