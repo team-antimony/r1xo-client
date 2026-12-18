@@ -783,10 +783,8 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                     event('zm_server_map_mismatch', player=player.name, host='%s:%d' % (ip, port),
                           room_map=map_name, map=server_map)
                     raise RuntimeError('the ZM server runs %s, the room picked %s' % (server_map, map_name))
-            elif on_demand and zombies:
-                # the private-match launcher starts multiplayer servers only (mp zones and tables)
-                event('room_zombies_no_server', player=player.name, map=map_name, mode=mode)
-                raise RuntimeError('no Zombies server (r1xo.ini game_zm_server) for %s %s' % (map_name, mode))
+            # Note: when no fixed game_zm_server is configured, on_demand custom.ensure() cold-starts the
+            # exact zm_* / za_* map & mode chosen in the menu (the server auto-selects its zone category).
             owned = self._owned((ip, port), private)
             if on_demand and map_name and mode:
                 # the room's own server: started (or reused) with the room's map and mode

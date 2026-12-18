@@ -579,18 +579,26 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(self.search(), [])
         self.assertIn('server_search_failed', [name for name, _ in self.events])
 
-    def test_custom_zombies_needs_the_zm_server(self):
+    def test_custom_zombies_starts_on_demand_or_uses_zm_server(self):
         calls = self.on_demand()
         self.call(21, 1, ADVERTISE)
         self.handler.room_choice = ('zm_prototype_sh', 'zm')
-        self.assertEqual(self.search(), [])
-        self.assertEqual(calls, [])
+        self.assertEqual(len(self.search()), 1)
+        self.assertEqual(calls, [('zm_prototype_sh', 'zm')])
+        calls.clear()
         self.handler.server.zm_game_server = ('127.0.0.1', 28966)
         with mock.patch.object(mm, 'query_status',
                                return_value={'mapname': 'zm_prototype_sh', 'g_gametype': 'zm'}):
             self.assertEqual(len(self.search()), 1)
         self.assertEqual(self.prepare_call.args[:2], (('127.0.0.1', 28966), 'pw'))
         self.assertEqual(calls, [])
+
+    def test_zarena_starts_on_demand_on_chosen_map(self):
+        calls = self.on_demand()
+        self.call(21, 1, ADVERTISE)
+        self.handler.room_choice = ('za_island', 'zarena')
+        self.assertEqual(len(self.search()), 1)
+        self.assertEqual(calls, [('za_island', 'zarena')])
 
     def test_map_command_room_is_readied_and_starts_on_its_map(self):
         import threading
