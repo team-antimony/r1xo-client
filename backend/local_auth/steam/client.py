@@ -23,6 +23,7 @@ from .presence import Presence
 QUEUE_DEPTH = 32
 FRAME_SECONDS = 0.01
 CALLBACKS_PER_FRAME = 32
+DEFAULT_APP_ID = 42750  # Call of Duty: Modern Warfare 3 Dedicated Server; free in every Steam library
 DEV_APP_ID = 480
 STARTUP_TIMEOUT = 15.0
 JOIN_TIMEOUT = 15.0
@@ -44,7 +45,8 @@ class SteamService:
                  api_factory=None, join_router=None, event=None,
                  startup_timeout=STARTUP_TIMEOUT, frame_seconds=FRAME_SECONDS):
         self.mode = parse_mode(mode)
-        self.app_id = app_id
+        app = '' if app_id is None else str(app_id).strip()
+        self.app_id = app or str(DEFAULT_APP_ID)
         self.sdk_dir = sdk_dir
         self.extra_dirs = tuple(extra_dirs or ())
         self.build = str(build or 'unknown')
@@ -73,6 +75,7 @@ class SteamService:
         self._commands = queue.Queue(maxsize=QUEUE_DEPTH)
         self._appid_path = None
         self._appid_created = False
+        self._appid_previous = None
         self._dropped = 0
         self._presence_dirty = False
         self._friends = []
@@ -174,8 +177,6 @@ class SteamService:
     def _run(self):
         api = None
         try:
-            if not self.app_id:
-                raise SteamUnavailable('no app id configured (set steam_app_id in r1xo.ini)')
             try:
                 app_id = int(str(self.app_id).strip())
             except (TypeError, ValueError):
@@ -187,7 +188,14 @@ class SteamService:
             self._api = api
             if app_id == DEV_APP_ID:
                 self._log('steam: app id 480 (Spacewar, development only)')
+            elif app_id == DEFAULT_APP_ID:
+                self._log('steam: app id 42750 (MW3 dedicated server base)')
             if self.workdir:
+                appid_file = Path(self.workdir) / 'steam_appid.txt'
+                try:
+                    self._appid_previous = appid_file.read_text(encoding='ascii')
+                except OSError:
+                    self._appid_previous = None
                 self._appid_path, self._appid_created = write_steam_appid(self.workdir, app_id)
             api.init()
             self.identity = {
@@ -319,8 +327,17 @@ class SteamService:
         our_lobby = self.lobby.lobby_id if self.lobby else 0
         # For a remote lobby on real Steam, GetLobbyData and GetLobbyOwner require entering the lobby first.
         if (not our_lobby or lobby_id != our_lobby) and hasattr(api, 'join_lobby'):
+            try:
+                call = api.join_lobby(lobby_id)
+            except Exception as exc:
+                self.event('steam_invite_refused', lobby=str(lobby_id), friend=str(friend_id),
+                           reason='JoinLobby failed: %r' % exc)
+                return
+            if not call:
+                self.event('steam_invite_refused', lobby=str(lobby_id), friend=str(friend_id),
+                           reason='JoinLobby returned no async call')
+                return
             self._pending_joins[lobby_id] = (friend_id, time.monotonic() + JOIN_TIMEOUT)
-            api.join_lobby(lobby_id)
             return
         self._validate_and_route_join(api, lobby_id, friend_id)
 
@@ -414,7 +431,10 @@ class SteamService:
                 pass
         if self._appid_created and self._appid_path:
             try:
-                Path(self._appid_path).unlink()
+                if self._appid_previous is None:
+                    Path(self._appid_path).unlink()
+                else:
+                    Path(self._appid_path).write_text(self._appid_previous, encoding='ascii')
             except OSError:
                 pass
         with self._lock:
@@ -424,11 +444,11 @@ class SteamService:
         self.ready.set()
 
 
-def start_steam(*, mode='auto', app_id=None, sdk_dir=None, build='', channel='unknown', connect_line='',
-                account_id=None, game_lobby=None, workdir=None, event=None):
+def start_steam(*, mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='', channel='unknown',
+                connect_line='', account_id=None, game_lobby=None, workdir=None, event=None):
     """Construct and start the adapter; returns the service (inspectable, never blocking)."""
-    service = SteamService(mode=mode, app_id=app_id, sdk_dir=sdk_dir, build=build, channel=channel,
-                           connect_line=connect_line, account_id=account_id, game_lobby=game_lobby,
-                           workdir=workdir, event=event)
+    service = SteamService(mode=mode, app_id=app_id, sdk_dir=sdk_dir, extra_dirs=extra_dirs, build=build,
+                           channel=channel, connect_line=connect_line, account_id=account_id,
+                           game_lobby=game_lobby, workdir=workdir, event=event)
     service.start()
     return service
