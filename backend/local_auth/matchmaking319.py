@@ -29,7 +29,7 @@ import base64
 import socket
 import struct
 
-from .frames import TAG_BLOB, TAG_STRING, TAG_UINT32, TAG_UINT64, w_blob, w_str, w_u32, w_u64
+from .frames import TAG_BLOB, TAG_STRING, TAG_UINT8, TAG_UINT32, TAG_UINT64, w_blob, w_str, w_u32, w_u64
 from .rooms import RETAIL_319_ADDR_SLOTS
 
 SESSION_SERVICE = 21
@@ -41,6 +41,8 @@ DS_SERVICE = 6
 DS_MESSAGE_TASK = 14
 
 TAG_INT32 = 7
+TAG_NULL = 20
+FILTER_ARRAY_MARKER = 107  # TAG_UINT8 value `100 + TAG_INT32`, the shared MatchMakingQuery filter array header
 GAME_ID = 0xD692ADAB
 DS_PUSH_TYPE = 0x15
 HOST_NAME = 'r1-mod server'
@@ -75,6 +77,9 @@ def read_tagged(data):
                 raise ValueError('blob truncated')
             out.append((tag, bytes(blob)))
             i += 5 + size
+        elif tag == TAG_NULL:
+            # bdByteBuffer null carries no payload and stands in for the 0x7FFFFFFF sentinel.
+            out.append((tag, 0x7FFFFFFF))
         else:
             break
     return out
@@ -82,6 +87,46 @@ def read_tagged(data):
 
 def w_i32(value):
     return bytes([TAG_INT32]) + struct.pack('<I', value & 0xFFFFFFFF)
+
+
+def parse_search(args):
+    """21/5 search args -> dict(query_type, fields, playlist) or None.
+
+    The client writes three tagged u32s (query type, 0, result limit) followed inline by a
+    MatchMaking query. A playlist query (type 3, FIND_LOBBIES_BY_PLAYLIST) serializes nine i32
+    fields before the shared 16-entry filter array (tag 3 value 107). Field 24 of the query
+    object (serializer order: 19, 21, 20, 22, 23, 24, 25, 26, 27) is the selected playlist id
+    from dword_7B25A38; it is the sixth serialized field. The seventh is the playlist version
+    (sub_761740; 2712 for the retail file). Tag 20 is the 0x7FFFFFFF "none" sentinel.
+    """
+    try:
+        values = read_tagged(args)
+    except (ValueError, IndexError):
+        return None
+    if len(values) < 4 or values[0][0] != TAG_UINT32:
+        return None
+    query_type = values[0][1]
+    fields = []
+    i = 3
+    while i < len(values):
+        tag, value = values[i]
+        if tag == TAG_UINT8 and value == FILTER_ARRAY_MARKER:
+            break
+        if tag == TAG_INT32:
+            fields.append(value)
+        elif tag == TAG_NULL:
+            fields.append(0x7FFFFFFF)
+        else:
+            return None
+        i += 1
+    if i >= len(values):
+        return None
+    playlist = None
+    if query_type == 3 and len(fields) >= 6:
+        pid = fields[5]
+        if pid not in (0, 0x7FFFFFFF):
+            playlist = pid
+    return {'query_type': query_type, 'fields': fields, 'playlist': playlist}
 
 
 def parse_session(args, task):
