@@ -13,6 +13,8 @@
  *   ui_lock_in_game_complaints  Hide in-game report button in Pause Menu (opt-in)
  *   ui_scaleform_log            Scaleform Logger verbosity 0..3 (opt-in)
  *   ui_enable_hudkit            Enable modular HUD kit in codoingame.gfx (default 1)
+ *   ui_unlock_allplaylists      Show every playlist/mode/map in the lobby menus without
+ *                                profile gate or console command (set 1 before menus build)
  *
  * r1xo.ini [r1xo]:
  *   ui_hide_unsupported=1 (default) hides supply drops, crafting, esports and global chat
@@ -28,6 +30,7 @@
 
 #define UI_THEME_PTR   0x33E7948u
 #define UI_THEME_COUNT 7
+#define UNLOCK_ALLPLAYLISTS_PTR 0x3401E64u
 
 static const char *const g_theme_names[UI_THEME_COUNT] = {
     "CODO", "ESport", "SDP", "Dystopic", "Battle City", "Space Station", "Custom"};
@@ -93,6 +96,10 @@ static DWORD WINAPI menu_features_thread(LPVOID unused)
         if (registered(g_switches[i].ptr))
             len += _snprintf(cmd + len, sizeof cmd - len - 1, "set %s %s;", g_switches[i].name, g_switches[i].value);
     }
+    /* Playlist/mode gates are independent of the cosmetic ui_hide_unsupported
+     * switch: always publish the full playlist list before the lobby builds. */
+    if (registered(UNLOCK_ALLPLAYLISTS_PTR))
+        len += _snprintf(cmd + len, sizeof cmd - len - 1, "set ui_unlock_allplaylists 1;");
     if (g_theme >= 0 && registered(UI_THEME_PTR))
         len += _snprintf(cmd + len, sizeof cmd - len - 1, "set ui_theme %d;", g_theme);
     for (i = 0; i < OPT_COUNT; i++) {
@@ -142,8 +149,9 @@ void menu_features_start_319(void)
             }
         }
     }
-    if (g_hide || g_theme >= 0 || any_opt)
-        CreateThread(NULL, 0, menu_features_thread, NULL, 0, NULL);
+    /* Always run once: ui_unlock_allplaylists is required even when the
+     * optional ui_hide_unsupported/theme switches are disabled. */
+    CreateThread(NULL, 0, menu_features_thread, NULL, 0, NULL);
 }
 
 static void print_dvar_int(const char *name)
@@ -162,6 +170,7 @@ static void __cdecl cmd_cx_menu(void)
     print_dvar_int("ui_theme");
     for (i = 0; i < SWITCH_COUNT; i++)
         print_dvar_int(g_switches[i].name);
+    print_dvar_int("ui_unlock_allplaylists");
     for (i = 0; i < OPT_COUNT; i++)
         print_dvar_int(g_opt_dvars[i].dvar_name);
 }
