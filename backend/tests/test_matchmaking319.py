@@ -38,6 +38,23 @@ def ds_args(target, text):
         struct.pack('<I', len(blob)) + blob
 
 
+def playlist_search_args(playlist, *, fields=None, nonzero_filters=(0, 1)):
+    """The client's 75-byte 21/5 FIND_LOBBIES_BY_PLAYLIST args (query type 3)."""
+    fields = fields or [0x12345678, 2, 2, 1, 0x7FFFFFFF, playlist, 2712, 0x7FFFFFFF, 0x7FFFFFFF]
+    out = (bytes([TAG_UINT32]) + struct.pack('<I', 3)
+           + bytes([TAG_UINT32]) + struct.pack('<I', 0)
+           + bytes([TAG_UINT32]) + struct.pack('<I', 50))
+    for value in fields:
+        out += bytes([mm.TAG_NULL]) if value == 0x7FFFFFFF else mm.w_i32(value)
+    out += bytes([3, mm.FILTER_ARRAY_MARKER])
+    out += bytes([TAG_UINT32]) + struct.pack('<I', 4)
+    out += bytes([TAG_UINT32]) + struct.pack('<I', len(nonzero_filters) + 1)
+    out += mm.w_i32(0)
+    for value in nonzero_filters:
+        out += mm.w_i32(value)
+    return out
+
+
 class SessionRecordTests(unittest.TestCase):
     def test_advertised_room(self):
         self.assertEqual(mm.parse_session(ADVERTISE, mm.ADVERTISE_TASK),
@@ -51,6 +68,18 @@ class SessionRecordTests(unittest.TestCase):
 
     def test_garbage_is_none(self):
         self.assertIsNone(mm.parse_session(b'\x08\x01', mm.ADVERTISE_TASK))
+
+    def test_quickmatch_playlist_search(self):
+        args = playlist_search_args(312)
+        self.assertEqual(len(args), 75)
+        parsed = mm.parse_search(args)
+        self.assertEqual(parsed['query_type'], 3)
+        self.assertEqual(parsed['fields'][5], 312)
+        self.assertEqual(parsed['fields'][6], 2712)
+        self.assertEqual(parsed['playlist'], 312)
+        self.assertIsNone(mm.parse_search(b''))
+        self.assertIsNone(mm.parse_search(b'\x08\x01'))
+        self.assertIsNone(mm.parse_search(b'\x08\x03\x00\x00\x00'))
 
     def test_search_result_layout(self):
         record = mm.build_session_result('127.0.0.1', 50168, b'S' * 8, b'K' * 16, 0x1122, capacity=12,
@@ -796,6 +825,27 @@ class HandlerTests(unittest.TestCase):
             results, _ = self.call(21, 5, b'')
         self.assertEqual(results, ())
         session.assert_not_called()
+
+    def test_quickmatch_playlist_starts_asylum_server(self):
+        import pathlib
+        import tempfile
+        calls = self.on_demand()
+        args = playlist_search_args(312)
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / 'mp_playlists_shipRetail_release.info').write_text(
+                'version 2712\ngametype zm\nplaylist 312\ncategory 107\n'
+                'name english "Asylum - Normal"\nmaxparty 4\nzm_asylum_sh,zm,1\n')
+            with mock.patch.object(lobby, 'PUBLISHER_ROOT_319', pathlib.Path(d)), \
+                    mock.patch.object(lobby, 'match_session', return_value=(b'I' * 8, b'K' * 16)):
+                results, pushes = self.call(21, 5, args)
+        self.assertEqual(pushes, [])
+        self.assertEqual(calls, [('zm_asylum_sh', 'zm')])
+        self.assertEqual(len(results), 1)
+        values = mm.read_tagged(results[0])
+        self.assertEqual((values[20][1], values[26][1]), (mm.name_crc('zm_asylum_sh'), mm.name_crc('zm')))
+        self.assertIn('room_search_playlist', [name for name, _ in self.events])
+        self.assertIn('room_playlist_resolved', [name for name, _ in self.events])
+        self.assertEqual(self.handler.prepared, ('zm_asylum_sh', 'zm'))
 
     def test_deleted_room_is_not_searched(self):
         self.call(21, 1, ADVERTISE)

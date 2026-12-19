@@ -571,6 +571,16 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             return (), []
         if service == mm.SESSION_SERVICE and task == mm.SEARCH_TASK:
             room = getattr(self, 'room_session', None)
+            if room is None:
+                # Quick Play searches a playlist (FIND_LOBBIES_BY_PLAYLIST) before any room session
+                # is advertised; the playlist id rides in the search query (0x64, seventh i32).
+                search = mm.parse_search(args)
+                playlist = search.get('playlist') if search else None
+                if playlist:
+                    room = {'capacity': 12, 'map_crc': 0xFFFFFFFF, 'mode_crc': 0xFFFFFFFF,
+                            'playlist': playlist, 'channel': getattr(self, 'channel_id', 0)}
+                    event('room_search_playlist', player=player.name, playlist=playlist,
+                          query_type=search.get('query_type'))
             if room is None or not (self.server.game_server or custom_games(self.server)):
                 # quick play / the room browser: nothing to offer
                 event('server_search_empty', player=player.name, room=room is not None)
@@ -842,9 +852,14 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 session_id, security_key = session
                 self.ds_host = int.from_bytes(secrets.token_bytes(8), 'little')
                 self.match_server = (ip, port)
+                result_map_crc, result_mode_crc = room['map_crc'], room['mode_crc']
+                if map_name and result_map_crc == 0xFFFFFFFF:
+                    result_map_crc = mm.name_crc(map_name)
+                if mode and result_mode_crc == 0xFFFFFFFF:
+                    result_mode_crc = mm.name_crc(mode)
                 results = (mm.build_session_result(ip, port, session_id, security_key, self.ds_host,
-                                                   capacity=room['capacity'], map_crc=room['map_crc'],
-                                                   mode_crc=room['mode_crc']),)
+                                                   capacity=room['capacity'], map_crc=result_map_crc,
+                                                   mode_crc=result_mode_crc),)
                 event('server_search_answered', player=player.name, host='%s:%d' % (ip, port),
                       session_id=session_id.hex(), map=map_name, mode=mode)
         except Exception as exc:                # never leave the client's search unanswered
