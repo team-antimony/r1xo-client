@@ -39,8 +39,9 @@ Started with no arguments, `r1xo.exe` opens the native WebView window with zero 
   download/verify actions, and 1-line Master status. (`r1xo-client-*.zip` contains no `r1xo.exe` binary and is also
   published on `team-antimony/r1xo-client` GitHub Releases; server zips are not distributed on GitHub.)
 - **Settings**: Gameplay & Network (`game_server`, `master`, `game_args`, `lang`, `ui_theme`, `ui_hide_unsupported`,
-  `input_raw`, `input_gamepad`, `client_disable_cef`), **Integrations** (Steam `auto`/`1`/`0`, `steam_app_id`,
-  `steam_tcls`; Discord Rich Presence & `discord_invite` pinned to the canonical r1xo Discord app), Updates
+  `input_raw`, `input_gamepad`, `client_disable_cef`), **Integrations** (Steam `auto`/`1`/`0`, `steam_app_id`
+  defaulting to `42750`, `steam_tcls`; Discord Rich Presence & `discord_invite` pinned to the canonical r1xo
+  Discord app), Updates
   (`channel`, `auto_update_client`, `auto_update_server`), and Appearance (built-in + `<staging>\themes\*.toml`
   presets, live accent/rounding/density customizer, WCAG contrast warnings). Staging and backend directory overrides
   are intentionally absent from the UI and controlled only via CLI/env.
@@ -925,9 +926,11 @@ Discord SDK is used.
   `logo`), and `discord_invite=1` (default) for the party/Join button.
 - The Application ID comes from a Discord application at discord.com/developers/applications. Its name is what
   appears after "Playing". Images go under Rich Presence > Art Assets, named by the asset key.
-- Shown in the menus: "In the menus". While loading or in a match: "`<mode>` on `<map>`", from `g_gametype`
-  (`war` becomes Team Deathmatch, and so on) and `mapname` without the `mp_` prefix. Also shown: the time since
-  the match or the menus began.
+- Shown in the menus: "In the menus". While loading or in a match: "`<mode>` on `<map>`", using the game's own
+  LocalizeEntry strings for the gametype (for example `war` -> `MPUI_TEAM_DEATHMATCH`) and the map's
+  `mp/coMapList.csv` key (for example `mp_mountain` -> `MPUI_SUMMIT` -> "Summit"), with a title-cased filename
+  fallback for custom maps. The map key lookup is cached per map name, and each displayed string is capped to
+  Discord's 128-character field limit. Also shown: the time since the match or the menus began.
 - The line under the details names the version (`R1_VERSION_LONG` without `-dirty`: `1.0.0` for a release,
   `1.0.0-dev.39+f1fd4ea` between releases), with `Loading - ` in front until the match runs (connection state
   10). The image hover text has the full `R1_VERSION_LONG`.
@@ -935,7 +938,9 @@ Discord SDK is used.
   restarts and clears the status on `cx_discord 0`.
 - A wrong ID is answered with `{"code":4000,"message":"Invalid Client ID"}`, which `cx_discord` shows.
 - Invites: while a `cx_match`/`connect` target exists, the activity carries
-  `party{id,size:[1,18]}` and `secrets.join = "r1xo:<host>:<port>"`. A friend's Join/Risk It sends
+  `party{id,size:[1,18]}` and `secrets.join = "r1xo:<host>:<port>"`; the party id is a short stable
+  hash of the target so it never matches the join secret (Discord rejects that with code 5005).
+  A friend's Join/Risk It sends
   `ACTIVITY_JOIN` back on the same pipe; the secret is validated as exactly `r1xo:<host>:<port>`
   and passed to `match_join()` (the normal join/preload path). `ACTIVITY_JOIN_REQUEST` is accepted
   with `SEND_ACTIVITY_JOIN_INVITE`. Discord does not launch the game; it must already be running.
@@ -950,14 +955,16 @@ library, and LAN/relay invites and direct connect are unchanged. See [STEAM.md](
 design and limits.
 
 - `r1xo.ini`: `steam=auto|0|1` (default `auto`), `steam_sdk_dir=` (folder with `steam_api64.dll`,
-  or the DLL path), `steam_app_id=` (the licensed app id; `480` is Spacewar, development only),
-  and `steam_tcls=1` (keep the 3.19 Friends panel unlocked while Steam is on; `0` leaves it
-  hidden). No app id means the adapter stays off; an absent SDK or a Steam client that is not
-  running only produces a log line.
+  or the DLL path), `steam_app_id=` (default `42750`, the free MW3 dedicated server base app id;
+  `480` is Spacewar, development only; empty also resolves to `42750`), and `steam_tcls=1` (keep
+  the 3.19 Friends panel unlocked while Steam is on; `0` leaves it hidden). Use `steam=0` to turn
+  the adapter off; an absent SDK or a Steam client that is not running only produces a log line.
 - The Friends panel itself is gated on the client's TCLS login flag; `src/client/component/
   steam_bridge.c` keeps that one flag on (`dword_331C5C0`) without creating a TCLS session. The
   backend friends store then lists local friends plus the Steam adapter's cached friend snapshot,
   and a party invite to a Steam friend becomes `InviteUserToLobby`. No Tencent service is called.
+  The Tencent QQ tab remains visible but unused; Steam friends are merged into the Game Friends
+  list (services 9 and 68).
 - The launcher decides once before starting the backend, exports `R1MOD_STEAM`,
   `R1MOD_STEAM_APPID`, `R1MOD_STEAM_SDK_DIR` and `R1MOD_VERSION`, and logs one `steam:` line.
 - Presence: `r1xo` = the build string, `r1xo_channel` = `release`/`beta`/`dev`, and `connect` =
@@ -969,7 +976,8 @@ design and limits.
   only after the join line passes a strict `connect host[:port] [password]` check. It then enters
   the normal control/`run_join` path, so the match key and StartGame push are the same as a menu
   join.
-- Steam cannot launch r1xo from an invite under app 480; the friend must already be running it.
+- Steam cannot launch r1xo from an invite under app 42750 or 480; the friend must already be
+  running it.
 
 ## Notes
 
