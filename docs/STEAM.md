@@ -50,17 +50,20 @@ copied into the repository. `steam_api*.dll`, `steam_appid.txt` and Steam logs a
 - `steam_app_id` in `r1xo.ini`, exported as `R1MOD_STEAM_APPID`; or
 - the backend's `--steam-app-id`.
 
-There is no implicit app id. An unset app id leaves the adapter off with one log line, even when
-`steam=1`. `480` (Spacewar) is accepted only when it is written explicitly in the configuration and
-is logged as development-only: app 480 is shared by every Steam account, so lobby membership is
-not authentication and Steam cannot launch r1xo from an invite (it would start Spacewar; the friend
-must already be running r1xo).
+The default is **42750** (Call of Duty: Modern Warfare 3 Dedicated Server): it is free in every
+Steam library and widely used as a base app id for mods, so Steamworks friends, presence and
+lobbies work without buying a separate app id. An empty `steam_app_id=` also resolves to 42750;
+use `steam=0` to turn the adapter off. `480` (Spacewar) is accepted when written explicitly and is
+logged as development-only. Both 42750 and 480 are shared app ids: lobby membership is not
+authentication, and Steam cannot launch r1xo from an invite under either (it would start the MW3
+dedicated server or Spacewar; the friend must already be running r1xo).
 
 The backend writes a generated `steam_appid.txt` in its working directory for the duration of the
-process, because that is the documented development mechanism. It is removed on shutdown if the
-backend created it. It is never committed or shipped. The adapter does not set `SteamAppId` /
-`SteamGameId` environment variables and does not call `SteamAPI_RestartAppIfNecessary` (which would
-relaunch through `steam://run/<AppID>`).
+process, because that is the documented development mechanism. If the backend created it, it is
+removed on shutdown; if a file already existed with other content, its previous content is
+restored instead of deleting the user's file. It is never committed or shipped. The adapter does
+not set `SteamAppId` / `SteamGameId` environment variables and does not call
+`SteamAPI_RestartAppIfNecessary` (which would relaunch through `steam://run/<AppID>`).
 
 ## Identity
 
@@ -73,8 +76,8 @@ rows: SteamID64 is an optional external link, not a replacement for the local id
 
 Rich presence is set with change-only updates (the Discord component follows the same rule):
 
-- `r1xo` = build string (`R1MOD_VERSION`, e.g. `0.1.0-dev.39`) so app-480 users without this key
-  are not treated as r1xo players.
+- `r1xo` = build string (`R1MOD_VERSION`, e.g. `0.1.0-dev.39`) so other players on a shared app id
+  without this key are not treated as r1xo players.
 - `r1xo_channel` = `release`, `beta` or `dev` (`R1MOD_CHANNEL`). This is an out-of-protocol
   identity: the public testing branch still carries `-ptb.N` in `R1_VERSION`, so the connect
   userinfo `r1_version` and `r1_compat` are untouched. `R1_VERSION` already distinguishes the
@@ -130,19 +133,22 @@ on (`steam_tcls=1`, the default). This is a bridge, not a TCLS emulation: no sha
 
 Steam friend rows are read-only and refreshed on the worker every 10 s; no Steam call runs on the
 lobby/game thread. Local friends, LAN/relay invites and the Demonware protocol are unchanged.
+The panel's second tab is Tencent's QQ Friends surface; it is not replaced yet. Steam friends are
+merged into the Demonware Game Friends list that the client requests (services 9 and 68).
 
 ## Configuration
 
 ```ini
 [r1xo]
-; auto = on when a 64-bit Steamworks SDK and an app id are configured and Steam is usable;
+; auto = on when a 64-bit Steamworks SDK is found and Steam is usable;
 ; 0 = off (Steam never loads); 1 = try, and log why it could not start.
 steam=auto
 ; folder holding steam_api64.dll (or a full path to the DLL); empty = $STEAM_SDK_DIR, then the
 ; launcher folder
 steam_sdk_dir=
-; the licensed app id; 480 = Spacewar, development only. Empty = adapter off.
-steam_app_id=
+; Steam app id; 42750 = MW3 dedicated server base (default, free in every Steam library);
+; 480 = Spacewar, development only; empty also uses 42750
+steam_app_id=42750
 ; 1 = keep the 3.19 Friends panel (TCLS login gate) unlocked while Steam is on; 0 = hidden
 steam_tcls=1
 ```
@@ -154,7 +160,7 @@ The launcher decides once, before spawning the backend, exports `R1MOD_STEAM` (`
 ```text
 steam: off (steam=0)
 steam: auto, no steam_api64.dll found; off
-steam: auto, SDK C:\...\steamapi64.dll; on (dev, 0.1.0-dev.39)
+steam: auto, SDK C:\...\steamapi64.dll; on (dev, 0.1.0-dev.39, app 42750)
 steam: on (steam=1, app 480, beta)
 ```
 
@@ -163,10 +169,10 @@ it uses `unknown` for both, so it cannot claim a release identity.
 
 ## Limits
 
-- App 480 is shared; a lobby is not a trust boundary. The adapter only acts on joins from its own
+- Shared app ids (42750, 480) are not a trust boundary. The adapter only acts on joins from its own
   lobby or from the lobby's owner and revalidates the join line.
-- Steam cannot start r1xo from an invite under an app id that is not r1xo's own. A production
-  AppID is a partner/user decision.
+- Steam cannot start r1xo from an invite under an app id that is not r1xo's own; the friend must
+  already be running r1xo. A production AppID is a partner/user decision.
 - `ISteamNetworkingMessages` (Steam P2P transport) and the in-game overlay are out of scope: the
   invite carries the existing `host:port` line over the normal netcode.
 - Second Steam instances on one machine, Flatpak/snap namespaces and host migration are not

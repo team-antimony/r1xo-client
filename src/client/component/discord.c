@@ -29,7 +29,7 @@
 static HANDLE g_pipe = INVALID_HANDLE_VALUE;
 static volatile LONG g_want;
 static char g_app_id[32], g_image[300] = "logo"; /* an asset key, or an https:// image URL (up to 256 chars for Discord) */
-static char g_sent[2048];  /* the activity JSON last sent, to send only changes */
+static char g_sent[4096];  /* the activity JSON last sent, to send only changes */
 static char g_state[240] = "off";
 static int g_invite = 1;   /* discord_invite: party + join secret in the activity */
 static HANDLE g_wake;
@@ -39,6 +39,7 @@ static int g_last_conn = -1;
 #define CONNSTATE_ACTIVE  10 /* in a match, as hudinfo.c / thirdperson.c */
 #define EA319_ASSET_FIND  0x49CA70u /* cdecl entry (type, name), lookup only (card319.c) */
 #define ASSET_STRINGTABLE 37
+#define DISCORD_FIELD_MAX 128 /* Discord's details/state/large_text size limit */
 
 /* the string body of "key":"..." in one Discord frame (no escapes beyond \\ and \") */
 static int json_string(const char *json, const char *key, char *out, size_t n)
@@ -248,6 +249,29 @@ static void json_escape(char *dst, size_t size, const char *s)
     dst[n] = 0;
 }
 
+/* Cut s in place to at most max bytes without leaving a partial UTF-8 code point. */
+static void utf8_truncate(char *s, size_t max)
+{
+    size_t n = strlen(s);
+    if (n <= max)
+        return;
+    n = max;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80)
+        n--;
+    s[n] = 0;
+}
+
+/* 32-bit FNV-1a; a stable short party id for a target, never equal to the join secret. */
+static unsigned hash_str(const char *s)
+{
+    unsigned h = 2166136261u;
+    for (; *s; s++) {
+        h ^= (unsigned char)*s;
+        h *= 16777619u;
+    }
+    return h;
+}
+
 static const char *dvar_string(const char *name)
 {
     const char *value = NULL;
@@ -306,24 +330,6 @@ static int match_player_count(void)
         return 0;
     }
     return count;
-}
-
-static const char *mode_name(const char *gt)
-{
-    static const char *const names[][2] = {
-        {"war", "Team Deathmatch"}, {"dm", "Free-for-all"},        {"dom", "Domination"},
-        {"sd", "Search and Destroy"}, {"sab", "Sabotage"},         {"koth", "Headquarters"},
-        {"ctf", "Capture the Flag"}, {"conf", "Kill Confirmed"},   {"hns", "Hide and Seek"},
-        {"dem", "Demolition"},      {"dd", "Demolition"},          {"gun", "Gun Game"},
-        {"infect", "Infected"},     {"oic", "One in the Chamber"}, {"tdef", "Team Defender"},
-        {"grnd", "Drop Zone"},      {"survival", "Survival"},      {"coop", "Co-op"},
-        {"zm", "Zombies"},          {"zombies", "Zombies"},        {"zarena", "Zombie Arena"},
-    };
-    int i;
-    for (i = 0; gt && i < (int)(sizeof names / sizeof names[0]); i++)
-        if (_stricmp(gt, names[i][0]) == 0)
-            return names[i][1];
-    return gt;
 }
 
 /* Copy a loaded LocalizeEntry value into dst, stripping CoD color codes (^0..^9) and control chars.
@@ -418,16 +424,215 @@ static int map_localize_key_from_table(const char *mapname, char *key_out, size_
     return 0;
 }
 
+struct mode_fallback {
+    const char *gt, *loc_key, *fallback;
+};
+
+static const struct mode_fallback g_mode_fallbacks[] = {
+    {"war", "MPUI_TEAM_DEATHMATCH", "Tactical Team Deathmatch"},
+    {"tdm", "MPUI_TEAM_DEATHMATCH", "Tactical Team Deathmatch"},
+    {"dm", "MPUI_DEATHMATCH", "Free-for-all"},
+    {"ffa", "MPUI_DEATHMATCH", "Free-for-all"},
+    {"dom", "MPUI_DOMINATION", "Domination"},
+    {"sd", "MPUI_SEARCH_AND_DESTROY", "Classic Search and Destroy"},
+    {"sr", "MPUI_SEARCH_AND_RESCUE", "Search and Rescue"},
+    {"sab", "MPUI_SABOTAGE", "Sabotage"},
+    {"koth", "MPUI_HEADQUARTERS", "Headquarters"},
+    {"hp", "MPUI_HARDPOINT", "Hardpoint"},
+    {"ctf", "MPUI_CAPTURE_THE_FLAG", "Capture the Flag"},
+    {"conf", "MPUI_CONF", "Diamond Grab"},
+    {"hns", NULL, "Hide and Seek"},
+    {"cha", "MPUI_CHA", "Charge Team Deathmatch"},
+    {"dd", "MPUI_DD", "Demolition"},
+    {"dem", "MPUI_DD", "Demolition"},
+    {"gun", "MPUI_GGAME", "Gun Game"},
+    {"infect", "MPUI_BORG", "Machine Enemy (Infected)"},
+    {"borg", "MPUI_BORG", "Machine Enemy (Infected)"},
+    {"oic", "MPUI_OIC", "One in the Chamber"},
+    {"survival", "MPUI_SURVIVAL", "Survival"},
+    {"coop", "MPUI_COOPERATIVE", "Story Mode"},
+    {"zm", "MPUI_ZOMBIE", "Zombie Siege"},
+    {"zombies", "MPUI_ZOMBIE", "Zombie Siege"},
+    {"zsurv", "MPUI_ZSURV", "Zombie Survival"},
+    {"zarena", "MPUI_ZARENA", "Super Zombie Arena"},
+    {"zchamp", "MPUI_ZCHAMP", "Doomsday Squad"},
+    {"clash", "MPUI_CLASH", "Blade Battlefield"},
+    {"hostage", "MPUI_HOSTAGE", "Hostage"},
+    {"role", "MPUI_ROLE", "Assassination"},
+    {"tag", "MPUI_TAG", "Gold Grab"},
+    {"collect", NULL, "Treasure Hunt"},
+    {"mugger", NULL, "Mugger Mode"},
+    {"tjugg", "MPUI_TJUGG", "Boss Team Deathmatch"},
+    {"sas", "MPUI_SAS", "S.A.S."},
+    {"tdef", NULL, "Team Defender"},
+    {"grnd", NULL, "Drop Zone"},
+};
+
+/* Prefer the game's own localized MPUI string, then a conventional English fallback. */
+static void resolve_mode_title(const char *gt, char *out, size_t size)
+{
+    int i;
+    if (size < 2) {
+        if (size)
+            out[0] = 0;
+        return;
+    }
+    if (gt && gt[0]) {
+        for (i = 0; i < (int)(sizeof g_mode_fallbacks / sizeof g_mode_fallbacks[0]); i++) {
+            if (_stricmp(gt, g_mode_fallbacks[i].gt) != 0)
+                continue;
+            if (g_mode_fallbacks[i].loc_key && copy_localized(g_mode_fallbacks[i].loc_key, out, size))
+                return;
+            if (g_mode_fallbacks[i].fallback) {
+                _snprintf(out, size - 1, "%s", g_mode_fallbacks[i].fallback);
+                out[size - 1] = 0;
+                return;
+            }
+        }
+        _snprintf(out, size - 1, "%s", gt);
+        out[size - 1] = 0;
+        return;
+    }
+    _snprintf(out, size - 1, "Match");
+    out[size - 1] = 0;
+}
+
+struct map_alias {
+    const char *map, *loc_key;
+};
+
+/* mp/coMapList.csv rows whose filename column is empty and whose key differs from MPUI_<filename>. */
+static const struct map_alias g_map_aliases[] = {
+    {"mp_fav_tropical", "MPUI_FAVELA"},
+    {"mp_storm_spring", "MPUI_STORM"},
+    {"mp_clash_killhouse_sh", "MPUI_KILLHOUSE_CLASH"},
+};
+
+static const char *const g_map_strip_tags[] = {"_sh", "_long", "_cls", "_lg", "_mk"};
+
+static char g_map_key_name[96], g_map_key[96];
+
+/* Try MPUI_<suffix> against the loaded LocalizeEntry slots. */
+static int map_key_candidate(const char *suffix, char *key_out, size_t key_size, char *title, size_t title_size)
+{
+    if (!make_mpui_key(suffix, key_out, key_size))
+        return 0;
+    return copy_localized(key_out, title, title_size);
+}
+
+/* Find the first loaded MPUI key for mapname: table alias -> static alias -> filename variants. */
+static int find_map_key(const char *mapname, char *key_out, size_t key_size, char *title, size_t title_size)
+{
+    char cand[96], suffix[96];
+    const char *rest;
+    size_t n, tlen;
+    int i;
+    for (i = 0; i < (int)(sizeof g_map_aliases / sizeof g_map_aliases[0]); i++) {
+        if (!_stricmp(mapname, g_map_aliases[i].map)) {
+            _snprintf(cand, sizeof cand - 1, "%s", g_map_aliases[i].loc_key);
+            cand[sizeof cand - 1] = 0;
+            if (copy_localized(cand, title, title_size)) {
+                _snprintf(key_out, key_size - 1, "%s", cand);
+                key_out[key_size - 1] = 0;
+                return 1;
+            }
+            break;
+        }
+    }
+    if (map_localize_key_from_table(mapname, cand, sizeof cand) && copy_localized(cand, title, title_size)) {
+        _snprintf(key_out, key_size - 1, "%s", cand);
+        key_out[key_size - 1] = 0;
+        return 1;
+    }
+
+    rest = mapname;
+    if (!_strnicmp(mapname, "mp_", 3) || !_strnicmp(mapname, "zm_", 3) || !_strnicmp(mapname, "za_", 3))
+        rest = mapname + 3;
+    else if (!_strnicmp(mapname, "coop_", 5)) {
+        const char *p = strstr(mapname, "_mp_");
+        if (p)
+            rest = p + 4;
+    }
+    if (map_key_candidate(mapname, cand, sizeof cand, title, title_size) ||
+        map_key_candidate(rest, cand, sizeof cand, title, title_size))
+        goto found;
+    _snprintf(suffix, sizeof suffix - 1, "%s", rest);
+    suffix[sizeof suffix - 1] = 0;
+    for (i = 0; i < (int)(sizeof g_map_strip_tags / sizeof g_map_strip_tags[0]); i++) {
+        n = strlen(suffix);
+        tlen = strlen(g_map_strip_tags[i]);
+        if (n <= tlen || _stricmp(suffix + n - tlen, g_map_strip_tags[i]) != 0)
+            continue;
+        suffix[n - tlen] = 0;
+        if (map_key_candidate(suffix, cand, sizeof cand, title, title_size))
+            goto found;
+    }
+    return 0;
+found:
+    _snprintf(key_out, key_size - 1, "%s", cand);
+    key_out[key_size - 1] = 0;
+    return 1;
+}
+
+/* Fallback: "mp_crash_tropical" -> "Crash Tropical"; acronyms stay upper-case. */
+static void prettify_map_name(const char *mapname, char *out_title, size_t size)
+{
+    static const struct {
+        const char *word, *cap;
+    } acronyms[] = {
+        {"awp", "AWP"}, {"sas", "SAS"}, {"ctf", "CTF"}, {"tdm", "TDM"}, {"ffa", "FFA"},
+        {"dm", "DM"}, {"zm", "ZM"}, {"za", "ZA"}, {"td", "TD"},
+    };
+    const char *rest = mapname, *p, *end;
+    size_t n = 0, len, i, j;
+    int first = 1;
+    if (!_strnicmp(mapname, "mp_", 3) || !_strnicmp(mapname, "zm_", 3) || !_strnicmp(mapname, "za_", 3))
+        rest = mapname + 3;
+    else if (!_strnicmp(mapname, "coop_", 5) && (p = strstr(mapname, "_mp_")) != NULL)
+        rest = p + 4;
+    while (*rest && n + 2 < size) {
+        while (*rest == '_')
+            rest++;
+        if (!*rest)
+            break;
+        end = rest;
+        while (*end && *end != '_')
+            end++;
+        len = (size_t)(end - rest);
+        if (!first && n + 1 < size)
+            out_title[n++] = ' ';
+        j = 0;
+        for (i = 0; i < sizeof acronyms / sizeof acronyms[0]; i++) {
+            if (strlen(acronyms[i].word) == len && !_strnicmp(rest, acronyms[i].word, len)) {
+                for (j = 0; acronyms[i].cap[j] && n + 1 < size; j++)
+                    out_title[n++] = acronyms[i].cap[j];
+                break;
+            }
+        }
+        if (i == sizeof acronyms / sizeof acronyms[0]) {
+            for (i = 0; i < len && n + 1 < size; i++) {
+                char c = rest[i];
+                if (i == 0 && c >= 'a' && c <= 'z')
+                    c = (char)(c - 32);
+                out_title[n++] = c;
+            }
+        }
+        first = 0;
+        rest = end;
+    }
+    out_title[n] = 0;
+}
+
 /* Resolve the player-facing map title from localization:
- *   1. mp/coMapList.csv col 4 -> col 5 localization key (handles aliases like mp_mountain -> MPUI_SUMMIT)
- *   2. Direct MPUI_<MAP> / MPUI_<stripped> keys (handles rows where col 4 is empty, e.g. mp_cargoship -> Wet Work)
- *   3. Prettified map filename fallback for unlocalized custom maps */
+ *   1. static aliases for table rows with an empty filename column (mp_fav_tropical -> MPUI_FAVELA)
+ *   2. mp/coMapList.csv col 4 -> col 5 localization key (mp_mountain -> MPUI_SUMMIT)
+ *   3. MPUI_<map> / MPUI_<stripped> with trailing _sh/_long/_cls/_lg/_mk variants
+ *   4. Prettified map filename fallback for unlocalized custom maps
+ * The resolved key is cached per map name; the localized text is still read each tick so an
+ * English override applied after the zone loads is picked up. */
 static void resolve_map_title(const char *mapname, char *out_title, size_t size)
 {
-    char key[96];
-    const char *raw;
-    size_t i = 0;
-    int up = 1;
+    char title[96];
     if (!mapname || !mapname[0] || size < 2) {
         if (size >= 2) {
             out_title[0] = '?';
@@ -435,35 +640,23 @@ static void resolve_map_title(const char *mapname, char *out_title, size_t size)
         }
         return;
     }
-    if (map_localize_key_from_table(mapname, key, sizeof key) && copy_localized(key, out_title, size))
-        return;
-    if (make_mpui_key(mapname, key, sizeof key) && copy_localized(key, out_title, size))
-        return;
-    if (!_strnicmp(mapname, "mp_", 3) && make_mpui_key(mapname + 3, key, sizeof key) &&
-        copy_localized(key, out_title, size))
-        return;
-    if (!_strnicmp(mapname, "coop_survival_mp_", 17) && make_mpui_key(mapname + 17, key, sizeof key) &&
-        copy_localized(key, out_title, size))
-        return;
-    if (!_strnicmp(mapname, "coop_evac_mp_", 13) && make_mpui_key(mapname + 13, key, sizeof key) &&
-        copy_localized(key, out_title, size))
-        return;
-
-    /* Fallback: "mp_crash_tropical" -> "Crash Tropical" */
-    if (!_strnicmp(mapname, "coop_survival_mp_", 17))
-        raw = mapname + 17;
-    else if (!_strnicmp(mapname, "coop_evac_mp_", 13))
-        raw = mapname + 13;
-    else if (!_strnicmp(mapname, "mp_", 3) || !_strnicmp(mapname, "zm_", 3) || !_strnicmp(mapname, "za_", 3))
-        raw = mapname + 3;
-    else
-        raw = mapname;
-    for (; raw[i] && i + 1 < size; i++) {
-        char c = raw[i] == '_' ? ' ' : raw[i];
-        out_title[i] = up && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
-        up = c == ' ';
+    if (!g_map_key_name[0] || strcmp(mapname, g_map_key_name) != 0) {
+        _snprintf(g_map_key_name, sizeof g_map_key_name - 1, "%s", mapname);
+        g_map_key_name[sizeof g_map_key_name - 1] = 0;
+        g_map_key[0] = 0;
     }
-    out_title[i] = 0;
+    if (g_map_key[0]) {
+        if (copy_localized(g_map_key, title, sizeof title)) {
+            _snprintf(out_title, size - 1, "%s", title);
+            out_title[size - 1] = 0;
+            return;
+        }
+    } else if (find_map_key(mapname, g_map_key, sizeof g_map_key, title, sizeof title)) {
+        _snprintf(out_title, size - 1, "%s", title);
+        out_title[size - 1] = 0;
+        return;
+    }
+    prettify_map_name(mapname, out_title, size);
 }
 
 /* the activity JSON for the game's current state */
@@ -471,7 +664,8 @@ static void build_activity(char *out_json, size_t size)
 {
     int conn = *(volatile int *)A(EA319_CONNSTATE);
     const char *map = dvar_string("mapname"), *gt = dvar_string("g_gametype");
-    char details[128], map_title[96], map_esc[128], mode_esc[96], image[320];
+    char mode_title[128], map_title[128], detail_text[128], state_text[128], large_text[128];
+    char detail_json[260], state_json[260], large_json[260], image_json[640];
     time_t since;
     /* 0 menus, 1..8 connecting and loading, 9 primed (waiting for the first snapshot), 10 in a match: the game itself
      * tests `>= 9` for a loaded cgame and `== 10` / `>= 10` for a running match */
@@ -482,36 +676,53 @@ static void build_activity(char *out_json, size_t size)
             g_menu_since = time(NULL);
         g_last_conn = conn;
     }
-    json_escape(mode_esc, sizeof mode_esc, gt ? mode_name(gt) : "Match");
-    json_escape(image, sizeof image, g_image);
+    resolve_mode_title(gt, mode_title, sizeof mode_title);
+    utf8_truncate(mode_title, DISCORD_FIELD_MAX - 1);
     if (conn == 0 || !map || strstr(map, "ui_viewer")) {
-        _snprintf(details, sizeof details, "In the menus");
+        _snprintf(detail_text, sizeof detail_text - 1, "In the menus");
+        since = g_menu_since;
+    } else if (!map[0]) {
+        _snprintf(detail_text, sizeof detail_text - 1, "Loading");
         since = g_menu_since;
     } else {
         resolve_map_title(map, map_title, sizeof map_title);
-        json_escape(map_esc, sizeof map_esc, map_title);
-        _snprintf(details, sizeof details, "%s on %s", mode_esc, map_esc);
+        utf8_truncate(map_title, DISCORD_FIELD_MAX - 1);
+        _snprintf(detail_text, sizeof detail_text - 1, "%s on %s", mode_title, map_title);
         since = conn == CONNSTATE_ACTIVE ? g_match_since : g_menu_since;
     }
+    detail_text[sizeof detail_text - 1] = 0;
+    utf8_truncate(detail_text, DISCORD_FIELD_MAX - 1);
     {
         /* the build, on the line friends see under the details: the version (without -dirty),
          * with "Loading - " in front until the match runs. The image hover keeps the full R1_VERSION_LONG. */
-        char ver[48], state[96], *dirty;
+        char ver[48], *dirty;
         _snprintf(ver, sizeof ver, "%s", R1_VERSION_LONG);
         ver[sizeof ver - 1] = 0;
         if ((dirty = strstr(ver, "-dirty")) != NULL)
             *dirty = 0;
-        _snprintf(state, sizeof state, "%s%s", conn > 0 && conn < CONNSTATE_ACTIVE ? "Loading - " : "", ver);
-        state[sizeof state - 1] = 0;
-        _snprintf(out_json, size, "{\"details\":\"%s\",\"state\":\"%s\",\"timestamps\":{\"start\":%lld},"
-                  "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"" BRAND_NAME " %s | %s\"}",
-                  details, state, (long long)since, image, R1_VERSION_LONG, details);
+        _snprintf(state_text, sizeof state_text - 1, "%s%s",
+                  conn > 0 && conn < CONNSTATE_ACTIVE ? "Loading - " : "", ver);
+        state_text[sizeof state_text - 1] = 0;
+        utf8_truncate(state_text, DISCORD_FIELD_MAX - 1);
     }
+    _snprintf(large_text, sizeof large_text - 1, BRAND_NAME " %s | %s", R1_VERSION_LONG, detail_text);
+    large_text[sizeof large_text - 1] = 0;
+    utf8_truncate(large_text, DISCORD_FIELD_MAX - 1);
+    json_escape(detail_json, sizeof detail_json, detail_text);
+    json_escape(state_json, sizeof state_json, state_text);
+    json_escape(large_json, sizeof large_json, large_text);
+    json_escape(image_json, sizeof image_json, g_image);
+    _snprintf(out_json, size, "{\"details\":\"%s\",\"state\":\"%s\",\"timestamps\":{\"start\":%lld},"
+              "\"assets\":{\"large_image\":\"%s\",\"large_text\":\"%s\"}",
+              detail_json, state_json, (long long)since, image_json, large_json);
+    out_json[size - 1] = 0;
     {
         /* joinable while a cx_match/connect target exists: Discord's Join
          * button sends ACTIVITY_JOIN back with this secret, which drain()
-         * validates before match_join(). Party id is the same target. */
-        char ip[128], secret[192];
+         * validates before match_join(). party.id must differ from secrets.join
+         * (Discord rejects equal values with code 5005), so use a stable short
+         * hash of the target as the party id. */
+        char ip[128], secret[192], party_id[64];
         unsigned short port;
         size_t used = strlen(out_json);
         if (g_invite && match_current_target(ip, sizeof ip, &port)) {
@@ -525,9 +736,15 @@ static void build_activity(char *out_json, size_t size)
                 max_players = players;
             _snprintf(secret, sizeof secret - 1, "r1xo:%s:%u", ip, port);
             secret[sizeof secret - 1] = 0;
-            _snprintf(out_json + used, size - used,
-                      ",\"party\":{\"id\":\"%s\",\"size\":[%d,%d]},\"secrets\":{\"join\":\"%s\"},"
-                      "\"instance\":true}", secret, players, max_players, secret);
+            if (strlen(secret) <= 127) {
+                _snprintf(party_id, sizeof party_id - 1, "r1xo-p-%08x", hash_str(secret));
+                party_id[sizeof party_id - 1] = 0;
+                _snprintf(out_json + used, size - used,
+                          ",\"party\":{\"id\":\"%s\",\"size\":[%d,%d]},\"secrets\":{\"join\":\"%s\"},"
+                          "\"instance\":true}", party_id, players, max_players, secret);
+            } else {
+                _snprintf(out_json + used, size - used, "}");
+            }
         } else {
             _snprintf(out_json + used, size - used, "}");
         }
@@ -537,9 +754,10 @@ static void build_activity(char *out_json, size_t size)
 
 static int send_activity(const char *activity)
 {
-    char json[2048];
+    char json[4096];
     _snprintf(json, sizeof json, "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%lu,\"activity\":%s},\"nonce\":\"%d\"}",
               GetCurrentProcessId(), activity ? activity : "null", ++g_nonce);
+    json[sizeof json - 1] = 0;
     return write_frame(OP_FRAME, json);
 }
 
@@ -549,7 +767,7 @@ static DWORD WINAPI discord_thread(LPVOID unused)
     (void)unused;
     for (;;) {
         if (g_want && g_app_id[0]) {
-            char activity[2048];
+            char activity[4096];
             if (g_pipe == INVALID_HANDLE_VALUE && !connect_discord()) {
                 if (!logged_wait && g_want)
                     out("discord: Discord is not running; trying again every 30 s\n");

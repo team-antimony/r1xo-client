@@ -111,12 +111,13 @@ void write_default_ini(void)
         "; 1 = start the bundled backend; 0 = use an external backend you run yourself\r\n"
         "backend_start=1\r\n"
         "; Steam friends, presence, lobby and invites (docs/STEAM.md). auto = on when a 64-bit Steamworks\r\n"
-        "; SDK and steam_app_id are configured and Steam is usable; 0 = off; 1 = try and log why not\r\n"
+        "; SDK is found and Steam is usable; 0 = off; 1 = try and log why not\r\n"
         "steam=auto\r\n"
         "; folder holding steam_api64.dll (or the DLL path); empty = $STEAM_SDK_DIR, then this folder\r\n"
         "steam_sdk_dir=\r\n"
-        "; the licensed Steam app id; 480 = Spacewar, development only; empty = the adapter stays off\r\n"
-        "steam_app_id=\r\n"
+        "; Steam app id; 42750 = MW3 dedicated server base (default, free in every Steam library);\r\n"
+        "; 480 = Spacewar, development only; empty also uses 42750\r\n"
+        "steam_app_id=42750\r\n"
         "; 1 = keep the 3.19 Friends panel unlocked (the TCLS login gate) while Steam is on, with the\r\n"
         "; backend friends store and the Steam adapter supplying the list and invites; 0 = leave it hidden\r\n"
         "steam_tcls=1\r\n"
@@ -838,14 +839,17 @@ static void steam_restore_controller_env(void)
 }
 
 /* r1xo.ini steam=: decide once, export it to the backend before it starts, and say one line. The backend does the
- * actual SDK load (docs/STEAM.md); an unset steam_app_id keeps is off there even when steam=1. */
+ * actual SDK load (docs/STEAM.md). steam_app_id defaults to 42750 (MW3 dedicated server base); empty also
+ * resolves to 42750, so steam=0 is how to disable Steam. */
 static void steam_prepare(void)
 {
     char mode[16] = "auto", sdk[1024] = "", app[32] = "", dll[MAX_PATH] = "";
     int on;
     cfg("steam", "auto", mode, sizeof mode);
     cfg("steam_sdk_dir", "", sdk, sizeof sdk);
-    cfg("steam_app_id", "", app, sizeof app);
+    cfg("steam_app_id", "42750", app, sizeof app);
+    if (!app[0])
+        _snprintf(app, sizeof app, "42750");
     if (sdk[0])
         cfgpath_resolve(g_dir, sdk, sizeof sdk);
     steam_restore_controller_env();
@@ -869,12 +873,9 @@ static void steam_prepare(void)
     if (!on) {
         say("steam: auto, no steam_api64.dll found; off\n");
     } else if (!_stricmp(mode, "auto")) {
-        say("steam: auto, SDK %s; on (%s, %s)%s\n", dll, R1_BUILD_CHANNEL, R1_VERSION,
-            app[0] ? "" : " (set steam_app_id)");
-    } else if (app[0]) {
-        say("steam: on (steam=1, app %s, %s)\n", app, R1_BUILD_CHANNEL);
+        say("steam: auto, SDK %s; on (%s, %s, app %s)\n", dll, R1_BUILD_CHANNEL, R1_VERSION, app);
     } else {
-        say("steam: on (steam=1, %s; set steam_app_id, the backend reports the rest)\n", R1_BUILD_CHANNEL);
+        say("steam: on (steam=1, app %s, %s)\n", app, R1_BUILD_CHANNEL);
     }
 }
 

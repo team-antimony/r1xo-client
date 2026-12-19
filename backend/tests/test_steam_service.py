@@ -119,12 +119,28 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(service.invite(FRIEND))
         self.assertEqual(service.status()['mode'], 'off')
 
-    def test_no_app_id_keeps_the_adapter_off(self):
-        service = self.service(app_id=None, sdk_dir=make_dll(self.tmp.name))
+    def test_empty_app_id_defaults_to_mw3_dedicated_server(self):
+        sdk = make_dll(self.tmp.name)
+        api = FakeApi(callbacks=[(513, payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY)))])
+        service = self.service(app_id=None, api=api, sdk_dir=sdk)
+        self.assertEqual(service.status()['app_id'], '42750')
         self.assertTrue(service.start())
-        self.assertFalse(service.wait_ready(2.0))
-        self.assertEqual(service.state, 'unavailable')
-        self.assertIn('app id', service.reason)
+        self.assertTrue(service.wait_ready(2.0))
+        self.assertEqual(Path(self.tmp.name, 'steam_appid.txt').read_text(encoding='ascii'), '42750\n')
+        self.assertTrue(service.stop())
+        self.assertFalse(Path(self.tmp.name, 'steam_appid.txt').exists())
+
+    def test_existing_steam_appid_file_is_restored_on_shutdown(self):
+        sdk = make_dll(self.tmp.name)
+        existing = Path(self.tmp.name, 'steam_appid.txt')
+        existing.write_text('480\n', encoding='ascii')
+        api = FakeApi(callbacks=[(513, payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY)))])
+        service = self.service(app_id='', api=api, sdk_dir=sdk)
+        self.assertTrue(service.start())
+        self.assertTrue(service.wait_ready(2.0))
+        self.assertEqual(existing.read_text(encoding='ascii'), '42750\n')
+        self.assertTrue(service.stop())
+        self.assertEqual(existing.read_text(encoding='ascii'), '480\n')
 
     def test_missing_dll_is_reported(self):
         service = self.service(sdk_dir=str(Path(self.tmp.name) / 'empty'))
@@ -281,6 +297,34 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(service.lobby.lobby_id, LOBBY)
         lobby_events = [e for e in service.events if e[0] == 'steam_lobby']
         self.assertEqual(len(lobby_events), 1)
+
+    def test_remote_lobby_join_call_failure_refuses_immediately(self):
+        sdk = make_dll(self.tmp.name)
+        routed = []
+
+        class NoCallApi(FakeApi):
+            def __init__(self):
+                super().__init__(callbacks=[
+                    (513, payload(LobbyCreated(m_eResult=1, m_ulSteamIDLobby=LOBBY))),
+                    (333, payload(GameLobbyJoinRequested(m_steamIDLobby=5555, m_steamIDFriend=FRIEND))),
+                ])
+
+            def join_lobby(self, lobby_id):
+                return 0
+
+        api = NoCallApi()
+        service = self.service(api=api, sdk_dir=sdk, game_lobby=object(),
+                               join_router=lambda *a, **k: routed.append(a))
+        self.assertTrue(service.start())
+        self.assertTrue(service.wait_ready(2.0))
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if any(name == 'steam_invite_refused' for name, _ in service.events):
+                break
+            time.sleep(0.01)
+        self.assertEqual(routed, [])
+        refused = [kw for name, kw in service.events if name == 'steam_invite_refused']
+        self.assertTrue(refused and 'no async call' in refused[0]['reason'])
 
     def test_remote_lobby_enter_failure_refuses_and_leaves(self):
         sdk = make_dll(self.tmp.name)

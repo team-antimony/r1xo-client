@@ -9,6 +9,22 @@ previous scheme.
 
 ## Unreleased
 
+- Fixed (Discord): Match/join status updates no longer fail with Discord error code 5005 (`secrets cannot match the
+  party id`). The activity now uses a stable short party id derived from the current target instead of reusing the
+  join secret; details/state/large_text are capped to Discord's 128-character field limit without splitting UTF-8.
+  Also shows localized game-mode and map titles from the loaded `LocalizeEntry` slots and `mp/coMapList.csv` (with
+  aliases for `mp_fav_tropical`, `mp_storm_spring` and `mp_clash_killhouse_sh`, plus title-cased fallback), caching
+  the map-key lookup per map name. Built, not yet observed in a live Discord client.
+  (`src/client/component/discord.c`)
+
+- Changed (Steam): The Steam adapter now defaults to app id `42750` (Call of Duty: Modern Warfare 3 Dedicated
+  Server, free in every Steam library) in the client/launcher defaults and backend; an empty `steam_app_id=` also
+  resolves to `42750`, and `steam=0` remains the off switch. A pre-existing `steam_appid.txt` is restored on shutdown
+  instead of being deleted, the backend can find `steam_api64.dll` in the staged client folder, and a remote
+  `JoinLobby` failure is refused immediately. Built and unit-tested; live two-account Steam verification still
+  pending. (`src/launcher/main.c`, `backend/local_auth/steam/client.py`, `backend/local_auth/server.py`,
+  `docs/STEAM.md`)
+
 - Changed (Logging): Backend console events now classify `rejected` / `denied` / `invalid` events as `WARN`, quote
   field values that contain spaces, and keep the console writer to one write per styled line; the overlay console
   caps an unterminated partial line instead of letting it grow. Built, not yet run in a match.

@@ -247,6 +247,7 @@ class RotatingJsonlLog:
 def main():
     root = Path(__file__).resolve().parent.parent
     steam_mode = (os.environ.get('R1MOD_STEAM') or 'auto').strip().lower()
+    default_steam_app_id = os.environ.get('R1MOD_STEAM_APPID') or '42750'
     if steam_mode in ('off', 'false', 'no'):
         steam_mode = '0'
     elif steam_mode in ('on', 'true', 'yes'):
@@ -308,12 +309,13 @@ def main():
                         help='Loopback TCP port of the control channel the game client sends its joins and devmap '
                              'starts to (control.py; the client reads [r1-mod] backend_port); 0 disables it')
     parser.add_argument('--steam', default=steam_mode, choices=('auto', '0', '1'),
-                        help='Optional Steam adapter (docs/STEAM.md): auto = on when steam_api64.dll and an app id '
-                             'are configured; 0 = off; 1 = try and log why it could not start (default: $R1MOD_STEAM)')
+                        help='Optional Steam adapter (docs/STEAM.md): auto = on when steam_api64.dll is found and '
+                             'Steam is usable; 0 = off; 1 = try and log why it could not start (default: $R1MOD_STEAM)')
     parser.add_argument('--steam-sdk-dir', default=os.environ.get('R1MOD_STEAM_SDK_DIR') or None,
                         help='Folder holding steam_api64.dll (or the DLL itself); default: $STEAM_SDK_DIR')
-    parser.add_argument('--steam-app-id', default=os.environ.get('R1MOD_STEAM_APPID') or None,
-                        help='Licensed Steam app id; 480 = Spacewar, development only. Empty = adapter off')
+    parser.add_argument('--steam-app-id', default=default_steam_app_id,
+                        help='Steam app id (default 42750, MW3 dedicated server base; 480 = Spacewar, '
+                             'development only)')
     parser.add_argument('--master-port', type=int, default=0,
                         help='UDP port for a local server-list master (0 = off, the default; the client and '
                              'servers use the external master in r1xo.ini / -Master)')
@@ -434,7 +436,7 @@ def main():
             connect_line = ('connect ' + args.game_server.strip()
                             if server_text not in ('', 'auto', 'none') else '')
             steam = start_steam(mode=args.steam, app_id=args.steam_app_id, sdk_dir=args.steam_sdk_dir,
-                                build=os.environ.get('R1MOD_VERSION') or 'unknown',
+                                extra_dirs=(root.parent,), build=os.environ.get('R1MOD_VERSION') or 'unknown',
                                 channel=os.environ.get('R1MOD_CHANNEL') or 'unknown',
                                 connect_line=connect_line, account_id=player.user_id, game_lobby=lobby,
                                 workdir=Path.cwd(), event=event)
