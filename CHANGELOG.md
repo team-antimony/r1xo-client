@@ -9,6 +9,16 @@ previous scheme.
 
 ## Unreleased
 
+- Changed (Scaleform UI): The 3.19 Friends panel's second tab is now **Steam Friends** instead of
+  Tencent QQ. `FriendView` splits the Demonware friends list by SteamID64 range into local and
+  Steam vectors and reuses the existing `MemberListPanel`; `SelectorPanel` labels the tab and its
+  single sub-channel "Steam Friends". The full merged list stays in `DataID.FRIENDS` for party
+  invites and `FriendItemForParty`. Built with `build_ui.py codo` (0 non-DoABC diffs; 20 DoABC
+  changed, including `FriendView` and `SelectorPanel`); BPS delta regenerated (79,193 -> 83,604
+  bytes); deployed to the game and staged client with matching SHA-256
+  `80963c0aff5eb160…`. In-game visual check pending. (`ui_319/scaleform/default/codo.gfx.bps`,
+  `docs/CLIENT.md`, `docs/STEAM.md`)
+
 - Fixed (Discord): Match/join status updates no longer fail with Discord error code 5005 (`secrets cannot match the
   party id`). The activity now uses a stable short party id derived from the current target instead of reusing the
   join secret; details/state/large_text are capped to Discord's 128-character field limit without splitting UTF-8.

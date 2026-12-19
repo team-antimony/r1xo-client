@@ -963,8 +963,11 @@ design and limits.
   steam_bridge.c` keeps that one flag on (`dword_331C5C0`) without creating a TCLS session. The
   backend friends store then lists local friends plus the Steam adapter's cached friend snapshot,
   and a party invite to a Steam friend becomes `InviteUserToLobby`. No Tencent service is called.
-  The Tencent QQ tab remains visible but unused; Steam friends are merged into the Game Friends
-  list (services 9 and 68).
+  The frontend's second Friends tab is patched from Tencent QQ to **Steam Friends**
+  (`ui_319/scaleform/default/codo.gfx.bps`): Game Friends shows local Demonware friends and the
+  Steam Friends tab shows SteamID64 rows (`17-digit id starting 7656119`), while
+  `DataID.FRIENDS` keeps the full merged list so party invites still see both. No QQ/TCLS
+  service is called by the second tab.
 - The launcher decides once before starting the backend, exports `R1MOD_STEAM`,
   `R1MOD_STEAM_APPID`, `R1MOD_STEAM_SDK_DIR` and `R1MOD_VERSION`, and logs one `steam:` line.
 - Presence: `r1xo` = the build string, `r1xo_channel` = `release`/`beta`/`dev`, and `connect` =
