@@ -366,6 +366,22 @@ class HandlerTests(unittest.TestCase):
                          'restarted')
         self.assertEqual(sent, ['map_restart'])
 
+    def test_prepare_server_refuses_zone_category_change(self):
+        sent = []
+        result = mm.prepare_server(('h', 1), 'pw', 'zm_asylum_sh', 'zm', timeout=5,
+                                   status=lambda s: {'mapname': 'za_island', 'g_gametype': 'zarena'},
+                                   rcon=lambda *a: sent.append(a), clock=iter(range(0, 100)).__next__,
+                                   sleep=lambda t: None)
+        self.assertEqual(result, 'failed')
+        self.assertEqual(sent, [])
+
+    def test_prepare_server_rejects_wrong_gametype_after_load(self):
+        states = iter([{'mapname': 'mp_dome', 'g_gametype': 'dm'}, {'mapname': 'mp_nuked', 'g_gametype': 'war'}])
+        result = mm.prepare_server(('h', 1), 'pw', 'mp_nuked', 'dm', timeout=10, status=lambda s: next(states),
+                                   rcon=lambda *a: True, clock=iter(range(0, 100)).__next__,
+                                   sleep=lambda t: None)
+        self.assertEqual(result, 'failed')
+
     def test_prepare_server_map_missing(self):
         clock = iter(range(100))
         result = mm.prepare_server(('h', 1), 'pw', 'mp_hardhat_sh', 'dm', timeout=20,
