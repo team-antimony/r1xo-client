@@ -495,6 +495,15 @@ def private_override(path, status=None):
     return (server, password, choice) if (status or query_status)(server, 1.0) else None
 
 
+def zone_class(mode):
+    """The asset category a gametype needs mounted: a server's category is fixed when its map loads."""
+    if mode in COOP_CATEGORY_MODES:
+        return 'coop'
+    if mode in ('zm', 'zarena'):
+        return mode
+    return 'mp'
+
+
 def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, failed_after=4.0,
                    status=query_status, rcon=None, clock=None, sleep=None, map_command='map'):
     """Load map_name / mode on the server unless it already runs them, and wait until it answers on that map
@@ -526,6 +535,11 @@ def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, 
             sleep(poll)
         return 'timeout'
     old_map = current.get('mapname') if current else None
+    have = current.get('g_gametype') if current else None
+    if have and zone_class(have) != zone_class(mode) and ({zone_class(have), zone_class(mode)} & {'zm', 'zarena'}):
+        # A running server keeps the zone set it booted with: an rcon map change would load the new map on the
+        # old category (live 2026-12-18: zm_asylum_sh ran as zarena). Only a fresh server may change category.
+        return 'failed'
     rcon(server, password, 'g_gametype %s' % mode)
     rcon(server, password, '%s %s' % (map_command, level))
     started = clock()
@@ -534,6 +548,8 @@ def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, 
     while clock() < deadline:
         current = status(server)
         if current and current.get('mapname') == level:
+            if current.get('g_gametype') and current['g_gametype'] != mode:
+                return 'failed'  # the map came up under another gametype: never hand that to a room
             return 'loaded'
         # a map the server has makes it stop answering while it loads; one it lacks leaves it answering on the
         # old map (the map command fails at once)
