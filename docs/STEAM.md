@@ -133,8 +133,9 @@ on (`steam_tcls=1`, the default). This is a bridge, not a TCLS emulation: no sha
 
 Steam friend rows are read-only and refreshed on the worker every 10 s; no Steam call runs on the
 lobby/game thread. Local friends, LAN/relay invites and the Demonware protocol are unchanged.
-The panel's second tab is Tencent's QQ Friends surface; it is not replaced yet. Steam friends are
-merged into the Demonware Game Friends list that the client requests (services 9 and 68).
+The panel's second tab is patched to **Steam Friends** (`codo.gfx.bps`): the Game Friends tab
+shows local Demonware friends, the Steam Friends tab shows SteamID64 rows, and the full merged
+list remains in `DataID.FRIENDS` for party invites. The Tencent QQ panel is bypassed, not queried.
 
 ## Configuration
 
