@@ -9,6 +9,11 @@ previous scheme.
 
 ## Unreleased
 
+- Added (UI): All playlists, game modes and maps are unlocked at menu start-up (`ui_unlock_allplaylists=1`),
+  independent of `ui_hide_unsupported`; the unlock dvar is awaited before the lobby-build command is issued.
+  Modes the backend has no server for stay visible but remain refused cleanly by `UNSUPPORTED_MODES` on room
+  search, join and `mmstart`, without sending the client to an invalid server. (`src/client/component/menu_features.c`)
+
 - Added (Custom Games): Choose Survival, Zombie Siege, and Zombie Arena in Create Room on eligible maps.
   Room updates preserve the selected Survival mission zone and Zombie Arena map. Scaleform build and backend
   tests passed; in-game menu verification pending. (`ui_319/scaleform/default/codo.gfx.bps`,
