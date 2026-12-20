@@ -95,6 +95,7 @@ jobs:
           Copy-Item LICENSE, NOTICE.md, CHANGELOG.md $out
           Copy-Item -Recurse mods/r1dbg "$out/mods/r1dbg"
           Copy-Item -Recurse backend/local_auth "$out/backend/local_auth"
+          Copy-Item -Recurse backend/economy "$out/backend/economy"
           if (Test-Path ui_319) { Copy-Item -Recurse ui_319 "$out/client/ui_319" }
           if (Test-Path data/319/rumble319.tsv) { Copy-Item data/319/rumble319.tsv "$out/client/r1-mod_rumble319.tsv" }
 
@@ -105,7 +106,7 @@ jobs:
           > warranty. Features, network compatibility, and local profile formats may be incomplete or change between
           > releases.
 
-          This archive contains the **r1xo Client** runtime payload (`client/`, `backend/local_auth/`, `mods/r1dbg/`,
+          This archive contains the **r1xo Client** runtime payload (`client/`, `backend/local_auth/`, `backend/economy/`, `mods/r1dbg/`,
           and the embedded `python/` runtime for local services). It contains **no retail game files** and is not
           affiliated with, authorized, or endorsed by Activision or Tencent.
 
