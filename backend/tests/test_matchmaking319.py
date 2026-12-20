@@ -651,6 +651,16 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(len(self.search()), 1)
         self.assertEqual(calls, [('za_island', 'zarena')])
 
+    def test_dmz_starts_on_demand_on_chosen_map(self):
+        calls = self.on_demand()
+        self.call(21, 1, ADVERTISE)
+        self.handler.room_choice = mm.room_choice(b'\x00mp_battlecity\x00dmz\x00')
+        self.assertEqual(len(self.search()), 1)
+        self.assertEqual(calls, [('mp_battlecity', 'dmz')])
+        self.assertEqual(mm.zone_class('dmz'), 'dmz')
+        self.assertIn('dmz', mm.KNOWN_MODES)
+        self.assertNotIn('dmz', mm.UNSUPPORTED_MODES)
+
     def test_survival_room_keeps_the_session_zone_from_settings_or_crc(self):
         calls = self.on_demand()
         map_name, mode = 'coop_survival_mp_firingrange', 'coop'

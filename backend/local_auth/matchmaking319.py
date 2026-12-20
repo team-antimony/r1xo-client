@@ -444,11 +444,11 @@ KNOWN_MAPS = ('mp_abandon_sh_mk', 'mp_afghan', 'mp_ambush_sh', 'mp_arkaden_sh', 
 # Gametypes that need the coop asset category even when the level itself is mp_*.
 COOP_CATEGORY_MODES = ('coop', 'survival')
 KNOWN_MODES = ('dm', 'war', 'dom', 'sd', 'sr', 'conf', 'cha', 'koth', 'sab', 'ctf', 'dd', 'gun', 'oic', 'infect',
-               'zm', 'zarena') + COOP_CATEGORY_MODES
+               'zm', 'zarena', 'dmz') + COOP_CATEGORY_MODES
 # 3.19 modes (mp/coGameTypesTable.csv) no codoMP_319 can run: no server scripts, and the client loads their own
 # gametype zones, so a join numbers weapons differently ("181 *a ... 1159 1224" on a Zombie Hunter room sent to the mp
 # server, 2026-11-18). A room on one gets no server; an mmstart naming one is not applied.
-UNSUPPORTED_MODES = ('zhunt', 'zsurv', 'zchamp', 'td', 'spy', 'dmz', 'tdmz', 'hostage', 'clash', 'asym',
+UNSUPPORTED_MODES = ('zhunt', 'zsurv', 'zchamp', 'td', 'spy', 'tdmz', 'hostage', 'clash', 'asym',
                      'borg', 'sdp', 'vip', 'robbery', 'chicken', 'ph', 'nftbl', 'tjugg', 'mugger', 'tag', 'sas',
                      'collect', 'role', 'des', 'train', 'test')
 COOP_SURVIVAL_PREFIX = 'coop_survival_'
