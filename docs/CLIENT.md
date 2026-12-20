@@ -1025,6 +1025,15 @@ seed -> rewrite English in a local override table (`text_files=`, last wins in `
 values into the localization generator source -> derive `ui_budgets_*.json` from the proposed values ->
 `check_localization.py --budgets` -> Scaleform layout patches only where needed.
 
+The live AVM2 audit is a dev-only AS3 patch in the private ui319 tree (`codo.base.BaseMain` in both movies):
+while `ui_scaleform_log` is non-zero it walks visible display objects every 0.7 s and reports every non-empty
+`TextField` whose `textWidth`/`textHeight` exceeds `width`/`height` by more than 0.5 px as
+`R1_UI_OVERFLOW path=... side=W|H|WH textW=.. w=.. textH=.. h=.. fs=.. auto=.. wrap=.. text="..."`. The full
+report (`R1_UI_TEXT_AUDIT nodes=N overflows=K`) is kept in a transparent TextField named `r1UiAuditDump`
+(alpha 0, excluded from the walk) so a full `cx_uitree` capture reads it, and each line is also sent through
+`PrintLog`. Enable with `ui_scaleform_log=1` in `r1xo.ini` or `set ui_scaleform_log 1`; it costs nothing while
+the dvar is 0. Caps: 30000 nodes, depth 64, 200 lines, 12000 chars.
+
 ## Notes
 
 - Commands need a node in both lists: `0x2E0111C` (walked by the executor `0x58D910`) and `0x2E01224`
