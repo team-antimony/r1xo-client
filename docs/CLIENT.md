@@ -987,7 +987,9 @@ design and limits.
 English UI text is longer than the Chinese originals and can overflow fixed Scaleform fields (HUD prompts,
 weapon stat labels, spectator text, pickups). Fix the localization value first (shorten/abbreviate); change
 the Scaleform field only when a terse string still does not fit; never ellipsis-truncate. Action prompts stay
-verb-first (`Press`, `Hold`, `Grab`, `Kill`, `Loot`, ...): drop articles/filler and use `:` in place of ` to `.
+verb-first (`Press`, `Hold`, `Grab`, `Kill`, `Loot`, ...) and keep the `Hold/Press <key> to <verb>` form:
+drop articles/filler and trailing punctuation (`Hold ^2[{+activate}]^7 to pick up the ^3Portable Radar^7.` becomes
+`Hold ^2[{+activate}]^7 to pick up ^3Portable Radar^7`); never replace ` to ` with a colon.
 Keep `^0..^9`/`^^` color codes and every `&&1..&&9`, `##1..`, `[{+...}]` token; placeholder masks must match
 the reference table. Localization data and budgets stay local/untracked (only these generic tools are in git).
 
