@@ -1,0 +1,179 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "r1xo Economy & Progression API",
+    "version": "1.0.0",
+    "description": "Clean-room contract for CoD Online 3.19.26.22 local or remote economy backends."
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Health and mode check",
+        "responses": { "200": { "description": "Service status" } }
+      }
+    },
+    "/v1/players/{uid}/wallet": {
+      "get": {
+        "parameters": [{ "name": "uid", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Player currency balances" }, "401": { "description": "Unauthorized" } }
+      }
+    },
+    "/v1/players/{uid}/ledger": {
+      "get": {
+        "parameters": [
+          { "name": "uid", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "name": "currency_id", "in": "query", "schema": { "type": "integer" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 500 } }
+        ],
+        "responses": { "200": { "description": "Append-only currency ledger entries" } }
+      }
+    },
+    "/v1/players/{uid}/entitlements": {
+      "get": {
+        "parameters": [{ "name": "uid", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Owned non-expired items and consumable quantities" } }
+      }
+    },
+    "/v1/players/{uid}/boosts": {
+      "get": {
+        "parameters": [{ "name": "uid", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Aggregated active badge multipliers" } }
+      }
+    },
+    "/v1/players/{uid}/challenges": {
+      "get": {
+        "parameters": [{ "name": "uid", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Daily challenge selection" } }
+      }
+    },
+    "/v1/purchases": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["user_id", "sku"],
+                "properties": {
+                  "user_id": { "type": "integer" },
+                  "sku": { "type": "integer" },
+                  "quantity": { "type": "integer", "minimum": 1, "maximum": 1000 },
+                  "client_tx": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Purchase receipt" }, "409": { "description": "Domain rejection (8001/8003/8007/8010)" } }
+      }
+    },
+    "/v1/consumables/consume": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["user_id", "item_id", "tx_key"],
+                "properties": {
+                  "user_id": { "type": "integer" },
+                  "item_id": { "type": "integer" },
+                  "qty": { "type": "integer", "minimum": 1, "maximum": 100 },
+                  "tx_key": { "type": "string" },
+                  "match_id": { "type": "string" },
+                  "reason": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Consumption result with remaining count" }, "409": { "description": "Insufficient tokens or tx_key conflict" } }
+      }
+    },
+    "/v1/consumables/refund": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["user_id", "tx_key"],
+                "properties": {
+                  "user_id": { "type": "integer" },
+                  "tx_key": { "type": "string" },
+                  "reason": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Refund result" }, "404": { "description": "Hold not found" } }
+      }
+    },
+    "/v1/supply-drops/open": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["user_id", "drop_id", "client_tx"],
+                "properties": {
+                  "user_id": { "type": "integer" },
+                  "drop_id": { "type": "integer" },
+                  "client_tx": { "type": "string", "maxLength": 24 }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "sub_4AFB10-compatible ConsumeSupplyDrop payload" } }
+      }
+    },
+    "/v1/supply-drops/exchange-dust": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["user_id", "tx_key"],
+                "properties": {
+                  "user_id": { "type": "integer" },
+                  "drop_id": { "type": "integer" },
+                  "tx_key": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Crate granted from dust exchange" } }
+      }
+    },
+    "/v1/match-reports": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["report"],
+                "properties": {
+                  "report_id": { "type": "string" },
+                  "report": { "type": "object" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Match report ingestion summary" } }
+      }
+    }
+  }
+}
