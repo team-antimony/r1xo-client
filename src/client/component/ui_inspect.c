@@ -735,7 +735,7 @@ static int ui_read_geometry_once(struct ui_ctx *c, unsigned display, unsigned vt
 
     if (!ui_rd32_at(c, (uintptr_t)vtable + 8, &getter))
         return 0;
-    if (getter != UI_MATRIX_GETTER) {
+    if (getter != (unsigned)A(UI_MATRIX_GETTER)) {
         c->reason = "unsupported_matrix_getter";
         return 0;
     }
@@ -851,7 +851,7 @@ static int ui_read_text_bounds(struct ui_ctx *c, unsigned display, unsigned vtab
     int i;
     if (!ui_rd32_at(c, (uintptr_t)vtable + 0xF4, &getter))
         return 0;
-    if (getter != UI_TEXT_BOUNDS_GETTER) {
+    if (getter != (unsigned)A(UI_TEXT_BOUNDS_GETTER)) {
         c->reason = "unsupported_text_bounds_getter";
         return 0;
     }
@@ -1015,8 +1015,8 @@ static void ui_read_viewport_init(struct ui_ctx *c, unsigned movie)
     }
     mvtable = ui_rd32(c->mvtable_raw);
     if (!ui_rd32_at(c, (uintptr_t)mvtable + 0x34, &getter1) ||
-        !ui_rd32_at(c, (uintptr_t)mvtable + 0x8C, &getter2) || getter1 != UI_VIEWPORT_GETTER ||
-        getter2 != UI_VIEWPORT_MATRIX_GETTER) {
+        !ui_rd32_at(c, (uintptr_t)mvtable + 0x8C, &getter2) || getter1 != (unsigned)A(UI_VIEWPORT_GETTER) ||
+        getter2 != (unsigned)A(UI_VIEWPORT_MATRIX_GETTER)) {
         c->viewport_reason = "unsupported_movie_viewport";
         return;
     }
@@ -1358,14 +1358,14 @@ static int ui_node(struct ui_ctx *c, unsigned address, unsigned depth, int paren
             goto node_fail;
     }
     container = (flags & 0x200u) != 0;
-    text_field = named && type_getter == UI_TEXT_TYPE_GETTER;
+    text_field = named && type_getter == (unsigned)A(UI_TEXT_TYPE_GETTER);
     if ((text_field && container) || (container && !named)) {
         c->reason = "inconsistent_native_type";
         goto node_fail;
     }
     n.kind = text_field ? 2u : container ? 1u : 0u;
 
-    if (getter == UI_VISIBLE_GETTER) {
+    if (getter == (unsigned)A(UI_VISIBLE_GETTER)) {
         n.visible_known = 1;
         n.visible = (flags & 0x4000u) != 0;
         if (parent_visible == 0)
@@ -1776,7 +1776,7 @@ static int ui_run_capture(struct ui_ctx *c, int visible_only, int find_mode, con
             } else {
                 root_vtable = ui_rd32(root_vtable_raw);
                 if (!ui_get(c, (uintptr_t)root_vtable + 0xC8, getter_raw, 4) ||
-                    (getter = ui_rd32(getter_raw)) != UI_MOVIE_ROOT_GETVAR) {
+                    (getter = ui_rd32(getter_raw)) != (unsigned)A(UI_MOVIE_ROOT_GETVAR)) {
                     ui_issue(c, (unsigned)A(UI_MOVIE_GLOBAL), "root", "unsupported_movie_root");
                     movie = 0;
                 } else if (!ui_get(c, (uintptr_t)movie_root + 8, backlink_raw, 4) ||
@@ -1850,8 +1850,8 @@ static int ui_run_capture(struct ui_ctx *c, int visible_only, int find_mode, con
             if (!ui_same(c, (uintptr_t)movie + 0x50, c->vp_raw, 52) ||
                 !ui_same(c, (uintptr_t)movie + 0xC0, c->vmx_raw, 32) ||
                 !ui_same(c, movie, c->mvtable_raw, 4) ||
-                !ui_rd32_at(c, mvtable + 0x34, &getter2) || getter2 != UI_VIEWPORT_GETTER ||
-                !ui_rd32_at(c, mvtable + 0x8C, &getter2) || getter2 != UI_VIEWPORT_MATRIX_GETTER) {
+                !ui_rd32_at(c, mvtable + 0x34, &getter2) || getter2 != (unsigned)A(UI_VIEWPORT_GETTER) ||
+                !ui_rd32_at(c, mvtable + 0x8C, &getter2) || getter2 != (unsigned)A(UI_VIEWPORT_MATRIX_GETTER)) {
                 c->viewport_observed = 0;
                 c->viewport_reason = "changed_during_read";
                 ui_issue(c, movie, "viewport", "changed_during_read");
