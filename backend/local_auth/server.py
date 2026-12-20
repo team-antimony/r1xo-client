@@ -333,6 +333,19 @@ def main():
                              'none; unset = --player)')
     parser.add_argument('--verbose-log', action='store_true',
                         help='Keep full RPC hex payloads (args_hex/reply_hex) in local-auth.jsonl')
+    parser.add_argument('--economy-mode', choices=('unlock_all', 'progression'),
+                        default=os.environ.get('R1_ECONOMY_MODE', 'unlock_all'),
+                        help='Economy policy: unlock_all (sandbox) or progression (strict wallet/tokens)')
+    parser.add_argument('--supply-drops', action='store_true',
+                        default=os.environ.get('R1_SUPPLY_DROPS', '0') == '1',
+                        help='Enable supply drop opening (139/4 ConsumeSupplyDrop) and market_ui.info pools')
+    parser.add_argument('--economy-api-port', type=int,
+                        default=int(os.environ.get('R1_ECONOMY_API_PORT', '0') or 0),
+                        help='Optional HTTP/JSON economy API port for game servers (0 = disabled)')
+    parser.add_argument('--economy-api-bind', default=os.environ.get('R1_ECONOMY_API_BIND', '127.0.0.1'),
+                        help='Bind address for the optional economy HTTP API')
+    parser.add_argument('--economy-api-secret', default=os.environ.get('R1_ECONOMY_SECRET', ''),
+                        help='Shared HMAC/Bearer secret for the economy HTTP API')
     args = parser.parse_args()
     zm_game_server = None
     if args.zm_game_server and args.zm_game_server.strip().lower() not in ('auto', 'none'):
@@ -358,8 +371,28 @@ def main():
             print(pretty, flush=True)
     ensure_certificate(args.certificate)
     server = make_server(player, port=args.port, certfile=str(args.certificate), event=event)
-    lobby = lobby_thread = stun = discovery = master = content = control = steam = None
+    lobby = lobby_thread = stun = discovery = master = content = control = steam = economy_http = None
     try:
+        from . import lobby as lobby_mod
+        lobby_mod.ECONOMY_MODE = args.economy_mode
+        lobby_mod.SUPPLY_DROPS_ENABLED = bool(args.supply_drops)
+        if args.economy_api_port:
+            from economy.http_api import make_economy_http_server
+            try:
+                economy_http = make_economy_http_server(
+                    lobby_mod.economy_319(),
+                    bind=args.economy_api_bind,
+                    port=args.economy_api_port,
+                    secret=args.economy_api_secret,
+                    event=event,
+                )
+                threading.Thread(target=economy_http.serve_forever, daemon=True).start()
+                event('economy_api_listening',
+                      endpoint=f'http://{args.economy_api_bind}:{args.economy_api_port}',
+                      mode=args.economy_mode,
+                      supply_drops=bool(args.supply_drops))
+            except OSError as exc:
+                event('economy_api_unavailable', port=args.economy_api_port, reason=str(exc))
         from . import motd
         motd.warm_remote_notices()
         if args.content_port:
@@ -461,6 +494,9 @@ def main():
         if control is not None:
             control.shutdown()
             control.server_close()
+        if economy_http is not None:
+            economy_http.shutdown()
+            economy_http.server_close()
         if content is not None:
             content.shutdown()
             content.server_close()

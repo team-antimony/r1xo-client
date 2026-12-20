@@ -38,7 +38,8 @@ from .frames import build_task_reply, w_blob, w_str, w_u8, w_u32, w_u64
 
 MARKETPLACE_SERVICE = 80
 WALLET_TASK, PURCHASE_TASK, INVENTORY_TASK, SUMMARY_TASK = 130, 154, 203, 230
-CATALOG_SKU_TASK, CATALOG_PRODUCT_TASK = 70, 107       # served only when state/store319_catalog.json exists
+CATALOG_SKU_TASK, CATALOG_PRODUCT_TASK, CATALOG_DISCOUNT_TASK = 70, 107, 119
+COUPON_REFRESH_TASK, COUPON_AUX_TASK, ENTITLEMENT_TASK = 173, 174, 232
 SEED_WALLET = {1: 500000, 2: 500000}
 MAX_ITEM_ID = 0xFFFE
 # Inventory is the client's own item table filtered to things the loadout/store path owns.
@@ -300,7 +301,8 @@ class Store319:
                          [(user_id, c, b) for c, b in sorted(self.seed_wallet.items())])
         conn.executemany('INSERT OR IGNORE INTO inventory VALUES (?, ?, 1, 0, NULL)',
                          [(user_id, i) for i in self._seed_items])
-        conn.execute('INSERT OR REPLACE INTO seed_policy VALUES (?, ?)',
+        conn.execute('INSERT INTO seed_policy (user_id, version) VALUES (?, ?) '
+                     'ON CONFLICT(user_id) DO UPDATE SET version = excluded.version',
                      (user_id, version))
         conn.execute('INSERT OR IGNORE INTO seeded VALUES (?)', (user_id,))
 
@@ -333,14 +335,14 @@ class Store319:
                                 'AND quantity > 0 ORDER BY item_id', (user_id,)).fetchall()
         return [r for r in rows if r[0] <= MAX_ITEM_ID and (r[3] is None or r[3] > now)]
 
-    def catalog(self):
+    def catalog_document(self):
         try:
             st = self.catalog_path.stat()
         except OSError:
             return {}
         key = (st.st_mtime_ns, st.st_size)
-        if key == self._catalog_key:
-            return self._catalog_cache
+        if key == self._catalog_key and hasattr(self, '_catalog_doc'):
+            return self._catalog_doc
         try:
             data = json.loads(self.catalog_path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
@@ -348,30 +350,56 @@ class Store319:
         parsed = {int(k): v for k, v in data.get('skus', {}).items()}
         self._catalog_key = key
         self._catalog_cache = parsed
-        return parsed
+        self._catalog_doc = data
+        return data
 
-    def purchase(self, user_id, sku, quantity, now=None):
-        """-> (error, note). Debits the wallet and grants the sku's items in one transaction."""
+    def catalog(self):
+        doc = self.catalog_document()
+        return self._catalog_cache if doc else {}
+
+    def purchase(self, user_id, sku, quantity, now=None, *, client_tx=None):
+        """-> (error, note). Debits the wallet and grants the sku's items in one transaction.
+
+        Supports multi-item bundles, timed rental duration stacking (permanent ownership is never
+        downgraded), stackable consumable packs, max_owned caps, discount_pct, and optional
+        client_tx idempotency.
+        """
         now = int(time.time() if now is None else now)
         offer = self.catalog().get(sku)
         if offer is None:
             return ERR_NOT_FOUND, {'reason': 'unknown sku'}
         if not 1 <= quantity <= 1000:
             return ERR_INVALID, {'reason': 'quantity'}
-        currency, price = int(offer.get('currency', 1)), int(offer.get('price', 0)) * quantity
+        currency = int(offer.get('currency', 1))
+        unit_price = int(offer.get('price', 0))
+        discount_pct = max(0, min(95, int(offer.get('discount_pct', 0))))
+        if discount_pct > 0:
+            unit_price = max(0, unit_price * (100 - discount_pct) // 100)
+        price = unit_price * quantity
         with self.lock, self._use_conn() as conn:
             self._seed(conn, user_id)
+            if client_tx:
+                prior = conn.execute(
+                    'SELECT receipt_id, currency_id, price, balance_after FROM purchases WHERE receipt_id = ? AND user_id = ?',
+                    (str(client_tx), user_id),
+                ).fetchone()
+                if prior:
+                    p_items = [r[0] for r in conn.execute(
+                        'SELECT item_id FROM purchase_items WHERE receipt_id = ?', (prior[0],)).fetchall()]
+                    return 0, {'receipt': prior[0], 'currency': prior[1], 'price': prior[2],
+                               'balance_after': prior[3], 'items': p_items, 'idempotent': True}
             row = conn.execute('SELECT balance FROM wallet WHERE user_id = ? AND currency_id = ?',
                                (user_id, currency)).fetchone()
             balance = row[0] if row else 0
             if balance < price:
                 return ERR_FUNDS, {'reason': 'insufficient funds', 'balance': balance, 'price': price}
-            receipt = str(uuid.uuid4())
+            receipt = str(client_tx) if client_tx else str(uuid.uuid4())
             conn.execute('INSERT OR REPLACE INTO wallet VALUES (?, ?, ?)', (user_id, currency, balance - price))
             granted = []
             for item in offer.get('items', []):
                 item_id, qty = int(item['item_id']), int(item.get('qty', 1)) * quantity
                 duration = item.get('duration_s')
+                max_owned = item.get('max_owned')
                 have = conn.execute('SELECT quantity, expires_at FROM inventory WHERE user_id = ? AND item_id = ?',
                                     (user_id, item_id)).fetchone()
                 if have and have[1] is None and have[0] > 0 and duration:
@@ -380,7 +408,13 @@ class Store319:
                     start = max(now, have[1]) if have and have[1] else now
                     expires, after = start + int(duration) * quantity, 1
                 else:
-                    expires, after = None, (have[0] if have else 0) + qty
+                    is_perm_upgrade = bool(have and have[1] is not None and have[1] > now)
+                    current = 0 if is_perm_upgrade else (have[0] if (have and (have[1] is None or have[1] > now)) else 0)
+                    if max_owned is not None and int(max_owned) > 0 and current + qty > int(max_owned):
+                        conn.rollback()
+                        return 8010, {'reason': 'max_owned exceeded', 'item_id': item_id,
+                                      'current': current, 'max_owned': int(max_owned)}
+                    expires, after = None, current + qty
                 conn.execute('INSERT OR REPLACE INTO inventory VALUES (?, ?, ?, 0, ?)',
                              (user_id, item_id, after, expires))
                 conn.execute('INSERT INTO purchase_items VALUES (?, ?, ?, ?, ?)',
@@ -388,6 +422,18 @@ class Store319:
                 granted.append(item_id)
             conn.execute('INSERT INTO purchases VALUES (?, ?, ?, ?, ?, ?, ?)',
                          (receipt, user_id, sku, currency, price, balance - price, now))
+            if price > 0:
+                has_ledger = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='currency_ledger'"
+                ).fetchone()
+                if has_ledger:
+                    conn.execute(
+                        'INSERT OR IGNORE INTO currency_ledger '
+                        '(tx_key, user_id, currency_id, delta, balance_after, reason, ref_type, ref_id, created_at) '
+                        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        ('purchase:' + receipt, user_id, currency, -price, balance - price,
+                         'store_purchase', 'sku', str(sku), now),
+                    )
         return 0, {'receipt': receipt, 'currency': currency, 'price': price, 'balance_after': balance - price,
                    'items': granted}
 
@@ -438,18 +484,19 @@ class Store319:
                 return self.error_reply(task, transaction_id, error), dict(note, error=error)
             # success with no records: count 0 and total 0 (Ember Forge sub_140BCA910)
             return w_u64(transaction_id) + w_u32(0) + w_u8(task) + w_u32(0) + w_u32(0), note
-        if task in (CATALOG_SKU_TASK, CATALOG_PRODUCT_TASK):
+        if task in (CATALOG_SKU_TASK, CATALOG_PRODUCT_TASK, CATALOG_DISCOUNT_TASK):
             return self._catalog_reply(task, args, transaction_id)
         return None
 
     def _catalog_reply(self, task, args, transaction_id):
-        """SKU (70) and product (107) pages from state/store319_catalog.json; None without it.
+        """SKU (70), product (107), and discount (119) pages from state/store319_catalog.json; None without it.
 
         The 3.19 task 70 builder serializes page number and page size; its completion callback
         asks the next page while the returned count equals the page size. The shop is paged, not
         capped; the reply carries the total for the client's own bookkeeping."""
         from . import catalog319
-        skus = self.catalog()
+        doc = self.catalog_document()
+        skus = self._catalog_cache if doc else {}
         if not skus:
             return None
         try:
@@ -459,8 +506,17 @@ class Store319:
         page, size = catalog319.page_fields(values)
         if task == CATALOG_SKU_TASK:
             all_records = catalog319.sku_records(skus)
+        elif task == CATALOG_PRODUCT_TASK:
+            all_records = catalog319.product_records(doc.get('products'))
+        elif task == CATALOG_DISCOUNT_TASK:
+            discounts = doc.get('discounts') or {}
+            all_records = [
+                catalog319.discount_record(int(sid), int(d.get('discount_pct', 0)),
+                                           int(d.get('currency', 1)), int(d.get('price', 0)))
+                for sid, d in sorted(discounts.items(), key=lambda kv: int(kv[0]))
+            ]
         else:
-            all_records = []                  # products stay empty until their meaning is known
+            all_records = []
         start = max((page - 1) * size, 0)
         records = all_records[start:start + size]
         note = {'catalog': len(records), 'catalog_total': len(all_records), 'page': page,
