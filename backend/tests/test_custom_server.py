@@ -41,11 +41,14 @@ class World:
         self.connected = True
         self.reload = 1                # seconds an rcon map change takes
         self.pending_mode = None
+        self.pending_category = None
+        self.mounted_category = None
         self.maps_loaded = []
 
     def spawn(self, command):
         self.spawned.append(command)
         parts = command.replace('"', ' ').split() if isinstance(command, str) else command
+        self.mounted_category = parts[-6] if parts[-6] == 'dmz' else 'mp'
         self.booting = (self.now + self.boot, {'mapname': parts[-7], 'g_gametype': parts[-6]})
         return FakeProc(), FakeJob(self)
 
@@ -60,8 +63,13 @@ class World:
             self.server = None
         elif line.startswith('g_gametype '):
             self.pending_mode = line.split()[1]
+        elif line.startswith('set fs_game '):
+            self.pending_category = line.split()[2]
+        elif line == 'map_restart':
+            self.mounted_category, self.pending_category = self.pending_category or 'mp', None
         elif line.split()[0] in ('map', 'devmap'):
             # a map change: the running server stops answering, then answers on the new map (no cold boot)
+            self.mounted_category, self.pending_category = self.pending_category or 'mp', None
             self.maps_loaded.append(line)
             self.server = None
             self.booting = (self.now + self.reload, {'mapname': line.split()[1], 'g_gametype': self.pending_mode})
@@ -114,6 +122,19 @@ class CustomGameServerTests(unittest.TestCase):
         self.assertNotIn((first, 'quit'), self.world.rcon_lines)
         self.assertEqual(self.world.server, {'mapname': 'mp_raid', 'g_gametype': 'dm'})
         self.assertIn('custom_server_reloaded', self.names())
+
+    def test_dmz_warm_worker_mounts_dmz_after_reload_and_restart(self):
+        self.m.ensure('mp_battlecity', 'dmz')
+        for map_name in ('mp_battlecity_mountains', 'mp_battlecity_mountains'):
+            _, _, state = self.m.ensure(map_name, 'dmz')
+            self.assertEqual((state, len(self.world.spawned)), ('reused', 1))
+            self.assertEqual(self.world.mounted_category, 'dmz')
+
+    def test_dmz_and_mp_do_not_share_a_warm_worker(self):
+        for spawn_count, (map_name, mode) in enumerate(
+                (('mp_nuked', 'war'), ('mp_battlecity', 'dmz'), ('mp_raid', 'dm')), 1):
+            _, _, state = self.m.ensure(map_name, mode)
+            self.assertEqual((state, len(self.world.spawned)), ('started', spawn_count))
 
     def test_other_map_with_players_starts_fresh(self):
         _, first, _ = self.m.ensure('mp_nuked', 'war')

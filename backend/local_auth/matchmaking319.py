@@ -262,7 +262,7 @@ def room_choice(message):
     map_name = mode = None
     for shift in range(8):
         data = (value >> shift).to_bytes(len(message), 'little')
-        found = re.search(rb'(?:mp|zm)_[a-z0-9_]{2,}', data)
+        found = re.search(rb'(?<![a-z0-9_])(?:coop_survival|mp|zm|za)_[a-z0-9_]{2,}', data)
         if found and not map_name:
             map_name = found.group().decode()
         found = re.search(rb'(?<![a-z_])(' + b'|'.join(m.encode() for m in (KNOWN_MODES + UNSUPPORTED_MODES)) + rb')\x00', data)
@@ -435,17 +435,22 @@ KNOWN_MAPS = ('mp_abandon_sh_mk', 'mp_afghan', 'mp_ambush_sh', 'mp_arkaden_sh', 
               # codol_319MapZonePath and a table set per map in codol_319CategoryTables
               'zm_prototype_sh', 'zm_asylum_sh', 'zm_sumpf_sh', 'zm_factory_sh',
               # Zombie Arena (gametype zarena): server mounts common_gametype_zombie_arena + zarena_addon_<map>
-              'za_island', 'za_coliseum')
+              'za_island', 'za_coliseum',
+              'coop_survival_mp_crash_tropical', 'coop_survival_mp_cross_fire', 'coop_survival_mp_fav_tropical',
+              'coop_survival_mp_firingrange', 'coop_survival_mp_hardhat_sh', 'coop_survival_mp_highrise',
+              'coop_survival_mp_mountain', 'coop_survival_mp_overgrown', 'coop_survival_mp_qadeem_sh',
+              'coop_survival_mp_raid', 'coop_survival_mp_seatown', 'coop_survival_mp_storm_spring',
+              'coop_survival_mp_subbase_sh', 'coop_survival_mp_terminal_cls', 'coop_survival_mp_village')
+# Gametypes that need the coop asset category even when the level itself is mp_*.
+COOP_CATEGORY_MODES = ('coop', 'survival')
 KNOWN_MODES = ('dm', 'war', 'dom', 'sd', 'sr', 'conf', 'cha', 'koth', 'sab', 'ctf', 'dd', 'gun', 'oic', 'infect',
-               'zm', 'zarena')
+               'zm', 'zarena') + COOP_CATEGORY_MODES
 # 3.19 modes (mp/coGameTypesTable.csv) no codoMP_319 can run: no server scripts, and the client loads their own
 # gametype zones, so a join numbers weapons differently ("181 *a ... 1159 1224" on a Zombie Hunter room sent to the mp
 # server, 2026-11-18). A room on one gets no server; an mmstart naming one is not applied.
 UNSUPPORTED_MODES = ('zhunt', 'zsurv', 'zchamp', 'td', 'spy', 'dmz', 'tdmz', 'hostage', 'clash', 'asym',
                      'borg', 'sdp', 'vip', 'robbery', 'chicken', 'ph', 'nftbl', 'tjugg', 'mugger', 'tag', 'sas',
                      'collect', 'role', 'des', 'train', 'test')
-# Gametypes whose server side needs the coop asset category (common_gametype_coop) even on an mp_* level.
-COOP_CATEGORY_MODES = ('coop', 'survival')
 COOP_SURVIVAL_PREFIX = 'coop_survival_'
 
 
@@ -544,7 +549,7 @@ def zone_class(mode):
     """The asset category a gametype needs mounted: a server's category is fixed when its map loads."""
     if mode in COOP_CATEGORY_MODES:
         return 'coop'
-    if mode in ('zm', 'zarena'):
+    if mode in ('zm', 'zarena', 'dmz'):
         return mode
     return 'mp'
 
@@ -561,11 +566,19 @@ def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, 
     sleep = sleep or time.sleep
     current = status(server)
     level = level_map(map_name)
-    if mode in COOP_CATEGORY_MODES:
-        # the coop chain mounts common_gametype_coop for an mp_* level only when fs_game names the category for
-        # this map load; the server consumes it one-shot at spawn and resets fs_game itself.
-        rcon(server, password, 'set fs_game coop')
-        if map_name != level:
+    have = current.get('g_gametype') if current else None
+    category = zone_class(mode)
+    previous = zone_class(have)
+    fixed_categories = ('zm', 'zarena', 'dmz')
+    if have and previous != category and (previous in fixed_categories or category in fixed_categories):
+        # These categories require a fresh process when crossing into or out of their zone set
+        # (live 2026-12-18: an rcon map change loaded zm_asylum_sh as zarena).
+        return 'failed'
+    if category in ('coop', 'dmz'):
+        # These modes can use mp_* levels. fs_game names the category for one spawn;
+        # reassert it on both map changes and map_restart.
+        rcon(server, password, 'set fs_game %s' % category)
+        if category == 'coop' and map_name != level:
             # the mission zone travels separately from the level; the survival script keys off this name
             rcon(server, password, 'set codol_sessionMap %s' % map_name)
     if current and current.get('mapname') == level and current.get('g_gametype') == mode:
@@ -580,11 +593,6 @@ def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, 
             sleep(poll)
         return 'timeout'
     old_map = current.get('mapname') if current else None
-    have = current.get('g_gametype') if current else None
-    if have and zone_class(have) != zone_class(mode) and ({zone_class(have), zone_class(mode)} & {'zm', 'zarena'}):
-        # A running server keeps the zone set it booted with: an rcon map change would load the new map on the
-        # old category (live 2026-12-18: zm_asylum_sh ran as zarena). Only a fresh server may change category.
-        return 'failed'
     rcon(server, password, 'g_gametype %s' % mode)
     rcon(server, password, '%s %s' % (map_command, level))
     started = clock()

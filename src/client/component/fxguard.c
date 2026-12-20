@@ -121,6 +121,24 @@ static void *__cdecl mapents_find_hook(int type, const char *name)
     return a;
 }
 
+/* Voice state updates can run before the DMZ gear-score movie clip is bound.
+ * Retail 3.19 sub_751B10 reads its position through sub_6E9030, which assumes
+ * a live GFx object interface. Give sub_752BE0 its normal "no anchor" state
+ * (both coordinates zero) until the movie binds the clip. */
+#define VA_DMZ_VOICE_ANCHOR_CALL 0x751B4Eu
+#define VA_DMZ_VOICE_ANCHOR_POSITION 0x6E9030u
+#define VA_DMZ_GEAR_SCORE_OBJECT_INTERFACE 0xCA20398u
+static int (__cdecl *g_dmz_voice_anchor_position)(int *x, int *y);
+
+static int __cdecl dmz_voice_anchor_position(int *x, int *y)
+{
+    if (*(void *const *)A(VA_DMZ_GEAR_SCORE_OBJECT_INTERFACE))
+        return g_dmz_voice_anchor_position(x, y);
+    *x = 0;
+    *y = 0;
+    return 0;
+}
+
 /* -> call sites hooked (18 when all are recognised) */
 int fxguard_install_319(void)
 {
@@ -141,5 +159,8 @@ int fxguard_install_319(void)
         out(BRAND_LOG_PREFIX "impact mark guard: call not recognised\n");
     if (!patch_call(VA_MAPENTS_SITE, VA_FIND_HEADER, (void *)mapents_find_hook, (void **)&g_orig_find42))
         out(BRAND_LOG_PREFIX "collision load diagnostics: call not recognised\n");
+    if (!patch_call(VA_DMZ_VOICE_ANCHOR_CALL, VA_DMZ_VOICE_ANCHOR_POSITION,
+                    (void *)dmz_voice_anchor_position, (void **)&g_dmz_voice_anchor_position))
+        out(BRAND_LOG_PREFIX "DMZ voice anchor: call not recognised\n");
     return n;
 }
