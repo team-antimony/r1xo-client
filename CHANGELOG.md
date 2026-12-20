@@ -9,6 +9,13 @@ previous scheme.
 
 ## Unreleased
 
+- Added (Custom Games): Choose Survival, Zombie Siege, and Zombie Arena in Create Room on eligible maps.
+  Room updates preserve the selected Survival mission zone and Zombie Arena map. Scaleform build and backend
+  tests passed; in-game menu verification pending. (`ui_319/scaleform/default/codo.gfx.bps`,
+  `backend/local_auth/matchmaking319.py`)
+
+- Fixed (DMZ): The voice indicator waits for the gear-score HUD widget before positioning itself on join.
+
 - Changed (Scaleform UI): The 3.19 Friends panel's second tab is now **Steam Friends** instead of
   Tencent QQ. `FriendView` splits the Demonware friends list by SteamID64 range into local and
   Steam vectors and reuses the existing `MemberListPanel`; `SelectorPanel` labels the tab and its

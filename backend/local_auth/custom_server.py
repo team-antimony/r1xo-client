@@ -299,18 +299,9 @@ class CustomGameServers:
                         on_it = bool(current and current.get('mapname') == mm.level_map(map_name) and
                                      current.get('g_gametype') == mode and
                                      bool(getattr(self, 'cheats', False)) == bool(cheats))
-                        # An empty server on the same zone category can load the room's map over rcon: the process keeps
-                        # its one-time tables (a cold start is ~17 s, a map change ~3.5 s). Coop / survival, zm, zarena
-                        # each need their own zone set and a changed cheats setting needs a restart, so those start fresh.
-                        def _zone_class(m):
-                            if m in mm.COOP_CATEGORY_MODES:
-                                return 'coop'
-                            if m == 'zm':
-                                return 'zm'
-                            if m == 'zarena':
-                                return 'zarena'
-                            return 'mp'
-                        same_class = _zone_class(mode) == _zone_class(str((current or {}).get('g_gametype')))
+                        # Loading another map over rcon keeps the process's one-time tables. Only reuse
+                        # across maps in the same asset category and with the same cheats setting.
+                        same_class = mm.zone_class(mode) == mm.zone_class((current or {}).get('g_gametype'))
                         # An rcon `map` between two zm maps wedges codoMP_319 (2026-12-03): always cold-start instead.
                         if mode == 'zm' and not on_it:
                             same_class = False

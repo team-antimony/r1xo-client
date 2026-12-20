@@ -396,13 +396,19 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(sent, ['map_restart'])
 
     def test_prepare_server_refuses_zone_category_change(self):
-        sent = []
-        result = mm.prepare_server(('h', 1), 'pw', 'zm_asylum_sh', 'zm', timeout=5,
-                                   status=lambda s: {'mapname': 'za_island', 'g_gametype': 'zarena'},
-                                   rcon=lambda *a: sent.append(a), clock=iter(range(0, 100)).__next__,
-                                   sleep=lambda t: None)
-        self.assertEqual(result, 'failed')
-        self.assertEqual(sent, [])
+        for old_map, old_mode, map_name, mode in (
+            ('za_island', 'zarena', 'zm_asylum_sh', 'zm'),
+            ('mp_nuked', 'war', 'mp_battlecity', 'dmz'),
+            ('mp_battlecity', 'dmz', 'mp_nuked', 'war'),
+        ):
+            with self.subTest(old_mode=old_mode, mode=mode):
+                sent = []
+                result = mm.prepare_server(('h', 1), 'pw', map_name, mode, timeout=5,
+                                           status=lambda s: {'mapname': old_map, 'g_gametype': old_mode},
+                                           rcon=lambda *a: sent.append(a), clock=iter(range(100)).__next__,
+                                           sleep=lambda t: None)
+                self.assertEqual(result, 'failed')
+                self.assertEqual(sent, [])
 
     def test_prepare_server_rejects_wrong_gametype_after_load(self):
         states = iter([{'mapname': 'mp_dome', 'g_gametype': 'dm'}, {'mapname': 'mp_nuked', 'g_gametype': 'war'}])
@@ -641,9 +647,22 @@ class HandlerTests(unittest.TestCase):
     def test_zarena_starts_on_demand_on_chosen_map(self):
         calls = self.on_demand()
         self.call(21, 1, ADVERTISE)
-        self.handler.room_choice = ('za_island', 'zarena')
+        self.handler.room_choice = mm.room_choice(b'\x00za_island\x00zarena\x00')
         self.assertEqual(len(self.search()), 1)
         self.assertEqual(calls, [('za_island', 'zarena')])
+
+    def test_survival_room_keeps_the_session_zone_from_settings_or_crc(self):
+        calls = self.on_demand()
+        map_name, mode = 'coop_survival_mp_firingrange', 'coop'
+        self.handler.room_session = {'map_crc': mm.name_crc(map_name), 'mode_crc': mm.name_crc(mode),
+                                     'capacity': 4, 'playlist': 0}
+        self.assertEqual(len(self.search()), 1)
+        self.assertEqual(calls, [(map_name, mode)])
+
+        calls.clear()
+        self.handler.room_choice = mm.room_choice(b'\x00coop_survival_mp_raid\x00coop\x00')
+        self.assertEqual(len(self.search()), 1)
+        self.assertEqual(calls, [('coop_survival_mp_raid', 'coop')])
 
     def test_map_command_room_is_readied_and_starts_on_its_map(self):
         import threading
