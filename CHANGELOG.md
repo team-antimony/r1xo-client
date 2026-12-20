@@ -9,6 +9,14 @@ previous scheme.
 
 ## Unreleased
 
+- Added (tools): `tools/loc_audit.py` static UI text audit (GSC `&"KEY"` and AS3 `@KEY`/`Dict.*` usage,
+  P0/P1/P2 surface classes, Scaleform field width estimates from `gfx_parser` font advances, local JSON/TSV and
+  P0 seed outputs) and `tools/check_localization.py --budgets` per-key visible-length budgets (color codes
+  ignored, `&&n` counted at `--budget-placeholder-width`, `max_chars`/`max_line`). The "UI text audit and
+  length budgets" section of `docs/CLIENT.md` documents the workflow and the verb-first action-prompt
+  convention. 9 new unit tests
+  (`tools.test_localization_tools`). Game text and budgets stay local/untracked.
+
 - Added (UI): All playlists, game modes and maps are unlocked at menu start-up (`ui_unlock_allplaylists=1`),
   independent of `ui_hide_unsupported`; the unlock dvar is awaited before the lobby-build command is issued.
   Modes the backend has no server for stay visible but remain refused cleanly by `UNSUPPORTED_MODES` on room
