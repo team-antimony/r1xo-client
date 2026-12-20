@@ -41,6 +41,8 @@ WALLET_TASK, PURCHASE_TASK, INVENTORY_TASK, SUMMARY_TASK = 130, 154, 203, 230
 CATALOG_SKU_TASK, CATALOG_PRODUCT_TASK, CATALOG_DISCOUNT_TASK = 70, 107, 119
 COUPON_REFRESH_TASK, COUPON_AUX_TASK, ENTITLEMENT_TASK = 173, 174, 232
 SEED_WALLET = {1: 500000, 2: 500000}
+INFINITE_BALANCE = 999999999
+INFINITE_WALLET = {1: INFINITE_BALANCE, 2: INFINITE_BALANCE, 8: INFINITE_BALANCE, 9: INFINITE_BALANCE}
 MAX_ITEM_ID = 0xFFFE
 # Inventory is the client's own item table filtered to things the loadout/store path owns.
 # `wat` attachments are not inventory-managed the same way and the full set would exceed the
@@ -206,12 +208,14 @@ def wat_items_for_weapons(path=ITEMS_CSV, weapon_ids=()):
 class Store319:
     def __init__(self, path, *, items_csv=ITEMS_CSV, catalog_path=None, seed_wallet=None,
                  grant_types=None, wat_weapons=(), seed_policy_version=SEED_POLICY_VERSION,
-                 persistent=False):
+                 persistent=False, infinite_currency=False):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.items_csv = Path(items_csv)
         self.catalog_path = Path(catalog_path) if catalog_path else self.path.parent / 'store319_catalog.json'
-        self.seed_wallet = dict(SEED_WALLET if seed_wallet is None else seed_wallet)
+        self.infinite_currency = bool(infinite_currency)
+        self.seed_wallet = dict((INFINITE_WALLET if self.infinite_currency else SEED_WALLET)
+                                if seed_wallet is None else seed_wallet)
         self.grant_types = frozenset(DEFAULT_GRANT_TYPES if grant_types is None else grant_types)
         self.wat_weapons = tuple(int(item) for item in wat_weapons or ())
         self.seed_policy_version = int(seed_policy_version)
@@ -324,8 +328,11 @@ class Store319:
     def wallet(self, user_id):
         with self.lock, self._use_conn() as conn:
             self._seed(conn, user_id)
-            return conn.execute('SELECT currency_id, balance FROM wallet WHERE user_id = ? ORDER BY currency_id',
+            rows = conn.execute('SELECT currency_id, balance FROM wallet WHERE user_id = ? ORDER BY currency_id',
                                 (user_id,)).fetchall()
+            if self.infinite_currency:
+                return [(c, max(b, INFINITE_BALANCE)) for c, b in rows]
+            return rows
 
     def inventory(self, user_id, now=None):
         now = int(time.time() if now is None else now)
@@ -391,10 +398,16 @@ class Store319:
             row = conn.execute('SELECT balance FROM wallet WHERE user_id = ? AND currency_id = ?',
                                (user_id, currency)).fetchone()
             balance = row[0] if row else 0
-            if balance < price:
-                return ERR_FUNDS, {'reason': 'insufficient funds', 'balance': balance, 'price': price}
             receipt = str(client_tx) if client_tx else str(uuid.uuid4())
-            conn.execute('INSERT OR REPLACE INTO wallet VALUES (?, ?, ?)', (user_id, currency, balance - price))
+            if self.infinite_currency:
+                charged = 0
+                balance_after = max(balance, INFINITE_BALANCE)
+            else:
+                if balance < price:
+                    return ERR_FUNDS, {'reason': 'insufficient funds', 'balance': balance, 'price': price}
+                charged = price
+                balance_after = balance - price
+            conn.execute('INSERT OR REPLACE INTO wallet VALUES (?, ?, ?)', (user_id, currency, balance_after))
             granted = []
             for item in offer.get('items', []):
                 item_id, qty = int(item['item_id']), int(item.get('qty', 1)) * quantity
@@ -421,8 +434,8 @@ class Store319:
                              (receipt, item_id, qty, after, expires))
                 granted.append(item_id)
             conn.execute('INSERT INTO purchases VALUES (?, ?, ?, ?, ?, ?, ?)',
-                         (receipt, user_id, sku, currency, price, balance - price, now))
-            if price > 0:
+                         (receipt, user_id, sku, currency, charged, balance_after, now))
+            if charged > 0:
                 has_ledger = conn.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='currency_ledger'"
                 ).fetchone()
@@ -431,10 +444,10 @@ class Store319:
                         'INSERT OR IGNORE INTO currency_ledger '
                         '(tx_key, user_id, currency_id, delta, balance_after, reason, ref_type, ref_id, created_at) '
                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                        ('purchase:' + receipt, user_id, currency, -price, balance - price,
+                        ('purchase:' + receipt, user_id, currency, -charged, balance_after,
                          'store_purchase', 'sku', str(sku), now),
                     )
-        return 0, {'receipt': receipt, 'currency': currency, 'price': price, 'balance_after': balance - price,
+        return 0, {'receipt': receipt, 'currency': currency, 'price': charged, 'balance_after': balance_after,
                    'items': granted}
 
     # ---------- wire ----------

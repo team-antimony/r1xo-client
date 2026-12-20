@@ -387,19 +387,79 @@ class EconomyDomainTests(unittest.TestCase):
         self.assertIn('[supply_drop_featured]', ini)
 
     def test_unlock_all_mode_consumable_sandbox(self):
+        from economy.service import INFINITE_CURRENCY
+        from local_auth.store319 import INFINITE_BALANCE, Store319
+
         db2 = Path(self.tmp.name) / 'sandbox.sqlite'
         repo2 = SqliteEconomyRepository(db2, persistent=True)
         try:
             svc2 = EconomyService(
                 repo2,
                 mode=MODE_UNLOCK_ALL,
-                seed_items_provider=lambda: [ITEM_RESPAWN_TOKEN],
+                catalog_provider=lambda: self.catalog,
+                seed_items_provider=lambda: [ITEM_RESPAWN_TOKEN, ITEM_AMMO_REFILL],
+                supply_pools=self.pools,
+                supply_drops_enabled=True,
+                daily_challenges=self.daily_defs,
+                rank_table=[(0, 0), (1, 1000)],
+                rng=random.Random(7),
             )
+            wallet = dict(svc2.get_wallet(99))
+            for cid in (1, 2, 8, 9):
+                self.assertEqual(wallet[cid], INFINITE_CURRENCY)
+
+            # Purchases and debits never fail or deplete currency
+            err, note = svc2.purchase(99, 1003, 1, client_tx='free_perm')
+            self.assertEqual(err, 0)
+            self.assertEqual(note['price'], 0)
+            self.assertEqual(note['balance_after'], INFINITE_CURRENCY)
+            deb = svc2.debit_currency(99, CURRENCY_GP, 500000, tx_key='free_deb')
+            self.assertEqual(deb['balance_after'], INFINITE_CURRENCY)
+
+            # All consumables remain usable without depleting below 99
             self.assertEqual(svc2.get_item_count(99, ITEM_RESPAWN_TOKEN), 99)
             self.assertTrue(svc2.has_loadout_slot(99, 5))
             res = svc2.consume_item(99, ITEM_RESPAWN_TOKEN, 1, tx_key='sb1')
             self.assertTrue(res['ok'])
-            self.assertEqual(res['remaining'], 98)
+            self.assertEqual(res['remaining'], 99)
+
+            # Supply drops & dust exchange never fail or deplete currency
+            sd = svc2.consume_supply_drop(99, ITEM_SUPPLY_BASIC, client_tx='sd_inf_1')
+            self.assertEqual(sd['Status'], 'ok')
+            ex = svc2.exchange_dust(99, ITEM_SUPPLY_BASIC, tx_key='dust_inf_1')
+            self.assertEqual(ex['spent'], 0)
+            self.assertEqual(ex['balance_after'], INFINITE_CURRENCY)
+
+            # Daily claim & match report do not earn currency (XP/progression still persist)
+            dc = svc2.claim_daily_reward(99, 1, tx_key='dc_inf')
+            self.assertEqual(dc['gp'], 0)
+            self.assertGreater(dc['xp'], 0)
+            mr = svc2.ingest_match_report({
+                'format': 1, 'map': 'zm_asylum_sh',
+                'players': [{
+                    'slot': 0, 'name': 'Free', 'bot': False, 'uid': '99',
+                    'team': 1, 'kills': 3, 'deaths': 0, 'assists': 0, 'score': 900,
+                    'outcome': 'win', 'xp': {'total': 500},
+                }],
+            }, report_id='mr_inf_1')
+            self.assertEqual(mr['players'][0]['gp_earned'], 0)
+            self.assertEqual(mr['players'][0]['cp_earned'], 0)
+            self.assertEqual(mr['players'][0]['xp_earned'], 500)
+
+            # Store319 infinite_currency=True keeps Demonware 80/130 & 80/154 non-depleting
+            cat_path = Path(self.tmp.name) / 'inf_cat.json'
+            cat_path.write_text(json.dumps({'skus': {'1001': self.catalog[1001]}}), encoding='utf-8')
+            st = Store319(db2, catalog_path=cat_path, infinite_currency=True, persistent=True)
+            try:
+                sw = dict(st.wallet(101))
+                for cid in (1, 2, 8, 9):
+                    self.assertEqual(sw[cid], INFINITE_BALANCE)
+                err, sn = st.purchase(101, 1001, 1, client_tx='dw_inf_1')
+                self.assertEqual(err, 0)
+                self.assertEqual(sn['price'], 0)
+                self.assertEqual(sn['balance_after'], INFINITE_BALANCE)
+            finally:
+                st.close()
         finally:
             repo2.close()
 

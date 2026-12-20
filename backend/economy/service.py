@@ -54,11 +54,13 @@ from .tables import (
     rank_for_xp,
 )
 
+# Safe signed-int32 ceiling for non-depleting infinite wallets (EA319_WALLET is int32).
+INFINITE_CURRENCY = 999_999_999
 DEFAULT_WALLET_UNLOCK_ALL = {
-    CURRENCY_GP: 500000,
-    CURRENCY_CP: 500000,
-    CURRENCY_HP: 10000,
-    CURRENCY_EHP: 1000,
+    CURRENCY_GP: INFINITE_CURRENCY,
+    CURRENCY_CP: INFINITE_CURRENCY,
+    CURRENCY_HP: INFINITE_CURRENCY,
+    CURRENCY_EHP: INFINITE_CURRENCY,
 }
 DEFAULT_WALLET_PROGRESSION = {
     CURRENCY_GP: 5000,
@@ -167,7 +169,12 @@ class EconomyService:
         if blocked:
             self.repo.prune_items(tx, blocked)
         for cur_id, bal in sorted(self.seed_wallet.items()):
-            self.repo.seed_balance_if_absent(tx, user_id, cur_id, bal)
+            if self.mode == MODE_UNLOCK_ALL:
+                cur_bal = self.repo.get_balance(tx, user_id, cur_id)
+                if cur_bal < bal:
+                    self.repo.set_balance(tx, user_id, cur_id, bal)
+            else:
+                self.repo.seed_balance_if_absent(tx, user_id, cur_id, bal)
         if self.mode == MODE_UNLOCK_ALL:
             for item_id in self._seed_items_provider():
                 qty = 99 if item_id in CONSUMABLE_ITEM_IDS else 1
@@ -179,7 +186,10 @@ class EconomyService:
         ts = self._now(now)
         with self.repo.transaction() as tx:
             self._ensure_seeded(tx, user_id, ts)
-            return self.repo.list_balances(tx, user_id)
+            rows = self.repo.list_balances(tx, user_id)
+            if self.mode == MODE_UNLOCK_ALL:
+                return [(c, max(b, INFINITE_CURRENCY)) for c, b in rows]
+            return rows
 
     def get_ledger(self, user_id: int, *, currency_id: Optional[int] = None,
                    limit: int = 50, now: Optional[int] = None) -> List[dict]:
@@ -210,6 +220,14 @@ class EconomyService:
             if cached:
                 return json.loads(cached[1])
             before = self.repo.get_balance(tx, user_id, currency_id)
+            if self.mode == MODE_UNLOCK_ALL:
+                after = max(before, INFINITE_CURRENCY)
+                self.repo.set_balance(tx, user_id, currency_id, after)
+                result = {'tx_key': key, 'currency_id': int(currency_id),
+                          'balance_before': before, 'delta': 0, 'balance_after': after,
+                          'infinite': True}
+                self.repo.save_idempotency(tx, 'ledger', key, user_id, 0, json.dumps(result), ts)
+                return result
             after = before + int(amount)
             self.repo.set_balance(tx, user_id, currency_id, after)
             self.repo.append_ledger(tx, tx_key=key, user_id=user_id, currency_id=currency_id,
@@ -233,6 +251,14 @@ class EconomyService:
             if cached:
                 return json.loads(cached[1])
             before = self.repo.get_balance(tx, user_id, currency_id)
+            if self.mode == MODE_UNLOCK_ALL:
+                after = max(before, INFINITE_CURRENCY)
+                self.repo.set_balance(tx, user_id, currency_id, after)
+                result = {'tx_key': key, 'currency_id': int(currency_id),
+                          'balance_before': before, 'delta': 0, 'balance_after': after,
+                          'infinite': True}
+                self.repo.save_idempotency(tx, 'ledger', key, user_id, 0, json.dumps(result), ts)
+                return result
             if before < amount:
                 raise EconomyError(ERR_FUNDS, 'insufficient funds',
                                    details={'balance': before, 'price': int(amount)})
@@ -260,10 +286,22 @@ class EconomyService:
             if cached:
                 return json.loads(cached[1])
             src_before = self.repo.get_balance(tx, from_user, currency_id)
+            dst_before = self.repo.get_balance(tx, to_user, currency_id)
+            if self.mode == MODE_UNLOCK_ALL:
+                src_after = max(src_before, INFINITE_CURRENCY)
+                dst_after = max(dst_before, INFINITE_CURRENCY)
+                self.repo.set_balance(tx, from_user, currency_id, src_after)
+                self.repo.set_balance(tx, to_user, currency_id, dst_after)
+                result = {
+                    'tx_key': key, 'currency_id': int(currency_id), 'amount': int(amount),
+                    'from_balance_after': src_after, 'to_balance_after': dst_after,
+                    'infinite': True,
+                }
+                self.repo.save_idempotency(tx, 'transfer', key, from_user, 0, json.dumps(result), ts)
+                return result
             if src_before < amount:
                 raise EconomyError(ERR_FUNDS, 'insufficient funds',
                                    details={'balance': src_before, 'amount': int(amount)})
-            dst_before = self.repo.get_balance(tx, to_user, currency_id)
             src_after = src_before - int(amount)
             dst_after = dst_before + int(amount)
             self.repo.set_balance(tx, from_user, currency_id, src_after)
@@ -364,14 +402,16 @@ class EconomyService:
                 }
             row = self.repo.get_item(tx, user_id, item_id)
             have = row.quantity if (row and (row.expires_at is None or row.expires_at > ts)) else 0
-            if self.mode == MODE_UNLOCK_ALL and have < qty and item_id in CONSUMABLE_ITEM_IDS:
-                # In unlock_all sandbox mode, keep tokens usable without dropping below zero.
+            if self.mode == MODE_UNLOCK_ALL:
+                # Non-depleting unlock_all mode: all consumables remain usable without running out.
+                keep = max(have, 99)
+                self.repo.upsert_item(tx, user_id, item_id, keep, row.xp if row else 0, None, ts)
                 self.repo.create_consumable_hold(tx, tx_key=tx_key, user_id=user_id,
                                                  item_id=item_id, qty=qty, match_id=match_id,
                                                  state='consumed', now=ts)
                 return {
                     'tx_key': tx_key, 'ok': True, 'idempotent': False, 'sandbox': True,
-                    'state': 'consumed', 'item_id': item_id, 'qty': qty, 'remaining': have,
+                    'state': 'consumed', 'item_id': item_id, 'qty': qty, 'remaining': keep,
                 }
             if have < qty:
                 raise EconomyError(ERR_FUNDS, 'insufficient consumable quantity',
@@ -462,17 +502,24 @@ class EconomyService:
                     if cached:
                         return cached[0], json.loads(cached[1])
                 balance = self.repo.get_balance(tx, user_id, currency)
-                if balance < price:
-                    return ERR_FUNDS, {'reason': 'insufficient funds', 'balance': balance, 'price': price}
                 receipt = idem_key or str(uuid.uuid4())
-                balance_after = balance - price
-                if price > 0:
+                if self.mode == MODE_UNLOCK_ALL:
+                    # Non-depleting infinite currency: purchases never fail for funds or deduct balance.
+                    balance_after = max(balance, INFINITE_CURRENCY)
                     self.repo.set_balance(tx, user_id, currency, balance_after)
-                    self.repo.append_ledger(
-                        tx, tx_key=f'purchase:{receipt}', user_id=user_id, currency_id=currency,
-                        delta=-price, balance_after=balance_after, reason='store_purchase',
-                        ref_type='sku', ref_id=str(sku), now=ts,
-                    )
+                    charged = 0
+                else:
+                    if balance < price:
+                        return ERR_FUNDS, {'reason': 'insufficient funds', 'balance': balance, 'price': price}
+                    balance_after = balance - price
+                    charged = price
+                    if charged > 0:
+                        self.repo.set_balance(tx, user_id, currency, balance_after)
+                        self.repo.append_ledger(
+                            tx, tx_key=f'purchase:{receipt}', user_id=user_id, currency_id=currency,
+                            delta=-charged, balance_after=balance_after, reason='store_purchase',
+                            ref_type='sku', ref_id=str(sku), now=ts,
+                        )
                 granted = []
                 details = []
                 for item in offer.get('items', []):
@@ -495,10 +542,10 @@ class EconomyService:
                     details.append({'item_id': item_id, 'qty_after': after, 'expires_at': expires})
                 self.repo.record_purchase(
                     tx, receipt_id=receipt, user_id=user_id, sku_id=int(sku),
-                    currency_id=currency, price=price, balance_after=balance_after, now=ts,
+                    currency_id=currency, price=charged, balance_after=balance_after, now=ts,
                 )
                 note = {
-                    'receipt': receipt, 'currency': currency, 'price': price,
+                    'receipt': receipt, 'currency': currency, 'price': charged,
                     'balance_after': balance_after, 'items': granted, 'item_details': details,
                 }
                 if idem_key:
@@ -539,13 +586,17 @@ class EconomyService:
                 return json.loads(cached[1])
             crate = self.repo.get_item(tx, user_id, int(drop_id))
             have_crates = crate.quantity if (crate and (crate.expires_at is None or crate.expires_at > ts)) else 0
-            if have_crates < 1:
-                raise EconomyError(ERR_FUNDS, 'no supply drops owned', details={'drop_id': int(drop_id)})
-
-            crates_after = have_crates - 1
-            self.repo.upsert_item(tx, user_id, int(drop_id), crates_after,
-                                  crate.xp if crate else 0, crate.expires_at if crate else None, ts)
-            self.repo.record_inventory_event(tx, user_id, int(drop_id), -1, 'supply_drop_open', tx_key, ts)
+            if self.mode == MODE_UNLOCK_ALL:
+                crates_after = max(have_crates, 99)
+                self.repo.upsert_item(tx, user_id, int(drop_id), crates_after,
+                                      crate.xp if crate else 0, None, ts)
+            else:
+                if have_crates < 1:
+                    raise EconomyError(ERR_FUNDS, 'no supply drops owned', details={'drop_id': int(drop_id)})
+                crates_after = have_crates - 1
+                self.repo.upsert_item(tx, user_id, int(drop_id), crates_after,
+                                      crate.xp if crate else 0, crate.expires_at if crate else None, ts)
+                self.repo.record_inventory_event(tx, user_id, int(drop_id), -1, 'supply_drop_open', tx_key, ts)
 
             state = self.repo.get_supply_state(tx, user_id, int(drop_id))
             slots = max(1, min(MAX_SUPPLY_BATCH, int(pool.slot_count)))
@@ -605,18 +656,27 @@ class EconomyService:
             # sub_4AFB10 accepts at most 1 GrantedCurrencies entry per open.
             for cur_id, amt in sorted(currency_deltas.items())[:1]:
                 before = self.repo.get_balance(tx, user_id, cur_id)
-                after = before + amt
-                self.repo.set_balance(tx, user_id, cur_id, after)
-                self.repo.append_ledger(
-                    tx, tx_key=f'sd_dup:{tx_key}:{cur_id}', user_id=user_id,
-                    currency_id=cur_id, delta=amt, balance_after=after,
-                    reason='supply_drop_duplicate', ref_type='supply_drop', ref_id=str(drop_id), now=ts,
-                )
-                granted_currencies.append({
-                    'currency_id': cur_id,
-                    'balance_before': before,
-                    'balance_delta': amt,
-                })
+                if self.mode == MODE_UNLOCK_ALL:
+                    after = max(before, INFINITE_CURRENCY)
+                    self.repo.set_balance(tx, user_id, cur_id, after)
+                    granted_currencies.append({
+                        'currency_id': cur_id,
+                        'balance_before': after,
+                        'balance_delta': 0,
+                    })
+                else:
+                    after = before + amt
+                    self.repo.set_balance(tx, user_id, cur_id, after)
+                    self.repo.append_ledger(
+                        tx, tx_key=f'sd_dup:{tx_key}:{cur_id}', user_id=user_id,
+                        currency_id=cur_id, delta=amt, balance_after=after,
+                        reason='supply_drop_duplicate', ref_type='supply_drop', ref_id=str(drop_id), now=ts,
+                    )
+                    granted_currencies.append({
+                        'currency_id': cur_id,
+                        'balance_before': before,
+                        'balance_delta': amt,
+                    })
 
             reply = {
                 'Action': 'ConsumeSupplyDrop',
@@ -648,16 +708,22 @@ class EconomyService:
             if cached:
                 return json.loads(cached[1])
             before = self.repo.get_balance(tx, user_id, pool.dust_currency_id)
-            if before < pool.dust_requirement:
-                raise EconomyError(ERR_FUNDS, 'insufficient dust currency',
-                                   details={'balance': before, 'required': pool.dust_requirement})
-            after_bal = before - pool.dust_requirement
-            self.repo.set_balance(tx, user_id, pool.dust_currency_id, after_bal)
-            self.repo.append_ledger(
-                tx, tx_key=f'dust:{tx_key}', user_id=user_id, currency_id=pool.dust_currency_id,
-                delta=-pool.dust_requirement, balance_after=after_bal,
-                reason='supply_dust_exchange', ref_type='supply_drop', ref_id=str(drop_id), now=ts,
-            )
+            if self.mode == MODE_UNLOCK_ALL:
+                after_bal = max(before, INFINITE_CURRENCY)
+                self.repo.set_balance(tx, user_id, pool.dust_currency_id, after_bal)
+                spent = 0
+            else:
+                if before < pool.dust_requirement:
+                    raise EconomyError(ERR_FUNDS, 'insufficient dust currency',
+                                       details={'balance': before, 'required': pool.dust_requirement})
+                after_bal = before - pool.dust_requirement
+                spent = pool.dust_requirement
+                self.repo.set_balance(tx, user_id, pool.dust_currency_id, after_bal)
+                self.repo.append_ledger(
+                    tx, tx_key=f'dust:{tx_key}', user_id=user_id, currency_id=pool.dust_currency_id,
+                    delta=-spent, balance_after=after_bal,
+                    reason='supply_dust_exchange', ref_type='supply_drop', ref_id=str(drop_id), now=ts,
+                )
             have = self.repo.get_item(tx, user_id, int(drop_id))
             crates_after = (have.quantity if have else 0) + 1
             self.repo.upsert_item(tx, user_id, int(drop_id), crates_after,
@@ -665,7 +731,7 @@ class EconomyService:
             self.repo.record_inventory_event(tx, user_id, int(drop_id), 1, 'dust_exchange', tx_key, ts)
             res = {
                 'tx_key': tx_key, 'drop_id': int(drop_id), 'crates_after': crates_after,
-                'currency_id': pool.dust_currency_id, 'spent': pool.dust_requirement,
+                'currency_id': pool.dust_currency_id, 'spent': spent,
                 'balance_after': after_bal,
             }
             self.repo.save_idempotency(tx, 'dust_exchange', tx_key, user_id, 0, json.dumps(res), ts)
@@ -749,18 +815,24 @@ class EconomyService:
             sel.setdefault('claimed', []).append(slot)
             self.repo.save_daily_selection(tx, user_id, sel)
             before = self.repo.get_balance(tx, user_id, CURRENCY_GP)
-            after = before + gp_amt
-            self.repo.set_balance(tx, user_id, CURRENCY_GP, after)
-            self.repo.append_ledger(
-                tx, tx_key=f'daily:{tx_key}:{slot}', user_id=user_id, currency_id=CURRENCY_GP,
-                delta=gp_amt, balance_after=after, reason='daily_challenge_reward',
-                ref_type='daily_slot', ref_id=str(slot), now=ts,
-            )
+            if self.mode == MODE_UNLOCK_ALL:
+                after = max(before, INFINITE_CURRENCY)
+                self.repo.set_balance(tx, user_id, CURRENCY_GP, after)
+                earned_gp_amt = 0
+            else:
+                after = before + gp_amt
+                earned_gp_amt = gp_amt
+                self.repo.set_balance(tx, user_id, CURRENCY_GP, after)
+                self.repo.append_ledger(
+                    tx, tx_key=f'daily:{tx_key}:{slot}', user_id=user_id, currency_id=CURRENCY_GP,
+                    delta=earned_gp_amt, balance_after=after, reason='daily_challenge_reward',
+                    ref_type='daily_slot', ref_id=str(slot), now=ts,
+                )
             prog = self.repo.get_progression(tx, user_id)
             prog['xp'] = int(prog.get('xp', 0)) + xp_amt
             prog['rank'] = rank_for_xp(prog['xp'], self._rank_table)
             self.repo.save_progression(tx, user_id, prog, ts)
-            return {'slot': slot, 'already_claimed': False, 'gp': gp_amt, 'xp': xp_amt,
+            return {'slot': slot, 'already_claimed': False, 'gp': earned_gp_amt, 'xp': xp_amt,
                     'balance_after': after, 'rank': prog['rank']}
 
     # ---------- Match-Report Ingestion & Reward Write-Back ----------
@@ -858,44 +930,48 @@ class EconomyService:
 
                 self.repo.save_progression(tx, user_id, prog, ts)
 
-                # Match GP reward: base score scaling + win bonus + AAR tier + level-up bonus
+                # Match GP/CP rewards: disabled in unlock_all (infinite non-depleting currency mode).
                 score = max(0, int(row.get('score', 0)))
-                win_bonus = 100 if row.get('outcome') == 'win' else 25
-                base_gp = max(50, (score // 20) + (earned_xp // 25) + win_bonus)
-                earned_gp = int(round(base_gp * gp_mult))
                 tier = self.compute_aar_reward_tier(mode_key, score)
-                if tier > 0:
-                    earned_gp += tier * 150
+                if self.mode == MODE_UNLOCK_ALL:
+                    total_gp = 0
+                    level_cp = 0
+                else:
+                    win_bonus = 100 if row.get('outcome') == 'win' else 25
+                    base_gp = max(50, (score // 20) + (earned_xp // 25) + win_bonus)
+                    earned_gp = int(round(base_gp * gp_mult))
+                    if tier > 0:
+                        earned_gp += tier * 150
 
-                # Level-up milestone rewards (retail mp/levelrewards.csv)
-                level_gp = 0
-                level_cp = 0
-                if new_rank > old_rank:
-                    for r in range(old_rank + 1, new_rank + 1):
-                        rew = self._level_rewards.get(r)
-                        if not rew:
-                            continue
-                        level_gp += int(rew.get('gp', 0))
-                        level_cp += int(rew.get('cp', 0))
+                    # Level-up milestone rewards (retail mp/levelrewards.csv)
+                    level_gp = 0
+                    level_cp = 0
+                    if new_rank > old_rank:
+                        for r in range(old_rank + 1, new_rank + 1):
+                            rew = self._level_rewards.get(r)
+                            if not rew:
+                                continue
+                            level_gp += int(rew.get('gp', 0))
+                            level_cp += int(rew.get('cp', 0))
 
-                total_gp = earned_gp + level_gp
-                gp_before = self.repo.get_balance(tx, user_id, CURRENCY_GP)
-                gp_after = gp_before + total_gp
-                self.repo.set_balance(tx, user_id, CURRENCY_GP, gp_after)
-                self.repo.append_ledger(
-                    tx, tx_key=f'match:{rid}:{user_id}:gp', user_id=user_id,
-                    currency_id=CURRENCY_GP, delta=total_gp, balance_after=gp_after,
-                    reason='match_reward', ref_type='match_report', ref_id=rid, now=ts,
-                )
-                if level_cp > 0:
-                    cp_before = self.repo.get_balance(tx, user_id, CURRENCY_CP)
-                    cp_after = cp_before + level_cp
-                    self.repo.set_balance(tx, user_id, CURRENCY_CP, cp_after)
+                    total_gp = earned_gp + level_gp
+                    gp_before = self.repo.get_balance(tx, user_id, CURRENCY_GP)
+                    gp_after = gp_before + total_gp
+                    self.repo.set_balance(tx, user_id, CURRENCY_GP, gp_after)
                     self.repo.append_ledger(
-                        tx, tx_key=f'match:{rid}:{user_id}:cp', user_id=user_id,
-                        currency_id=CURRENCY_CP, delta=level_cp, balance_after=cp_after,
-                        reason='level_up_reward', ref_type='match_report', ref_id=rid, now=ts,
+                        tx, tx_key=f'match:{rid}:{user_id}:gp', user_id=user_id,
+                        currency_id=CURRENCY_GP, delta=total_gp, balance_after=gp_after,
+                        reason='match_reward', ref_type='match_report', ref_id=rid, now=ts,
                     )
+                    if level_cp > 0:
+                        cp_before = self.repo.get_balance(tx, user_id, CURRENCY_CP)
+                        cp_after = cp_before + level_cp
+                        self.repo.set_balance(tx, user_id, CURRENCY_CP, cp_after)
+                        self.repo.append_ledger(
+                            tx, tx_key=f'match:{rid}:{user_id}:cp', user_id=user_id,
+                            currency_id=CURRENCY_CP, delta=level_cp, balance_after=cp_after,
+                            reason='level_up_reward', ref_type='match_report', ref_id=rid, now=ts,
+                        )
 
                 updated_users.append((user_id, prog))
                 player_summaries.append({

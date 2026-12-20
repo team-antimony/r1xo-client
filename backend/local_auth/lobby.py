@@ -56,7 +56,11 @@ def store_319():
     global _store_319
     if _store_319 is None:
         from .store319 import Store319
-        _store_319 = Store319(STORE_319_PATH, persistent=True)
+        _store_319 = Store319(
+            STORE_319_PATH,
+            persistent=True,
+            infinite_currency=(ECONOMY_MODE == 'unlock_all'),
+        )
     return _store_319
 
 
