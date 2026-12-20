@@ -14,7 +14,9 @@ previous scheme.
   tests passed; in-game menu verification pending. (`ui_319/scaleform/default/codo.gfx.bps`,
   `backend/local_auth/matchmaking319.py`)
 
-- Fixed (DMZ): The voice indicator waits for the gear-score HUD widget before positioning itself on join.
+ - Fixed (DMZ): The voice indicator waits for the gear-score HUD widget before positioning itself on join.
+ - Fixed (DMZ): `devmap mp_battlecity dmz` no longer stops at the room search with `room_mode_unsupported` /
+   `no server runs gametype dmz`; `dmz` is accepted as a known mode and routed to the DMZ asset category.
 
 - Changed (Scaleform UI): The 3.19 Friends panel's second tab is now **Steam Friends** instead of
   Tencent QQ. `FriendView` splits the Demonware friends list by SteamID64 range into local and
