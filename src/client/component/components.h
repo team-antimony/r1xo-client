@@ -174,6 +174,9 @@ int parse_target(const char *arg, unsigned *ip, unsigned short *port);
 int redirects_install(void);
 void redirects_report(int installed_at_load);
 
+/* ui_inspect.c: cx_uitree / cx_uifind, passive live GFx display-tree inspection
+ * (3.19 only) */
+void ui_inspect_register(void);
 /* scaleform.c: UI files (Scaleform movies) from <mod>\ui\ or ui_319\ /
  * ui_qa\ before the zones */
 int scaleform_install(void);

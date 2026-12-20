@@ -25,6 +25,7 @@ import iwi_decoder
 import mcp_server
 import preview_server
 import tga_decoder
+import theme_verify
 
 
 def _make_iwi_argb8888(version: int, width: int, height: int) -> bytes:
@@ -975,6 +976,164 @@ class TestShapeGeometry(unittest.TestCase):
                     if c.get("type") == "sprite" and len(c.get("frames", [])) > 1]
         self.assertGreater(len(animated), 100)
         self.assertTrue(all("frames" in c and c["frames"] for c in animated[:20]))
+
+
+class TestThemeVerify(unittest.TestCase):
+    """cx_uitree live capture vs extracted AS3 theme state (theme_verify.py)."""
+
+    @staticmethod
+    def _text_node(text, bounds, visible=True, alpha=1.0):
+        return {
+            "address": 1, "index": 0, "path": "0.1", "status": "observed", "kind": "text_field",
+            "name": None, "name_status": "not_applicable",
+            "text": text, "text_status": "observed",
+            "visible": visible, "effective_visible": visible,
+            "alpha": alpha, "alpha_offset": 0.0,
+            "effective_alpha": alpha, "effective_alpha_offset": 0.0,
+            "render_candidate": bool(visible and alpha > 0),
+            "local_matrix_2d": [1, 0, 0, 0, 0, 1, 0, 0],
+            "stage_matrix_2d": [1, 0, 0, 0, 0, 1, 0, 0],
+            "text_bounds_local_twips": [0, 0, 1, 1],
+            "text_bounds_stage_twips": [v * 20 for v in bounds],
+            "text_bounds_as3_global_pixels": list(bounds),
+            "text_bounds_native_event_pixels": None, "text_bounds_client_pixels": None,
+            "child_count": None, "children": [], "children_complete": True,
+        }
+
+    @staticmethod
+    def _state():
+        return {
+            "synced": True,
+            "layout": {"headerH": 68, "footerH": 50, "bladeX": 86, "bladeY": 129, "bladeW": 480,
+                       "rowH": 72, "rowGap": 14, "pillW": 140, "pillH": 38,
+                       "sbX": 80, "sbY": 220, "sbW": 1540, "sbH": 690},
+            "content": {
+                "navTabs": ["HOME", "PLAY", "BARRACKS", "ARMORY"],
+                "footerText": "[F6] SERVER BROWSER  [ESC] BACK",
+                "eyebrowText": "CALL OF DUTY: ONLINE  //  R1XO",
+                "titleText": "MULTIPLAYER",
+                "bladeRows": [
+                    {"label": "SERVER BROWSER", "sub": "Community & LAN Dedicated Servers", "featured": True},
+                    {"label": "CUSTOM GAME", "sub": "Private Match, Bots & Map Select", "featured": False},
+                ],
+                "pills": [],
+            },
+        }
+
+    def _home_nodes(self):
+        st = self._state()
+        nodes = [self._text_node(t, [100 + i * 100, 20, 160 + i * 100, 44])
+                 for i, t in enumerate(st["content"]["navTabs"])]
+        nodes.append(self._text_node(st["content"]["footerText"], [24, 1042, 1424, 1070]))
+        nodes.append(self._text_node(st["content"]["eyebrowText"], [86, 129, 374, 151]))
+        nodes.append(self._text_node(st["content"]["titleText"], [86, 149, 374, 189]))
+        for i, row in enumerate(st["content"]["bladeRows"]):
+            y = 129 + 86 + i * 86
+            nodes.append(self._text_node(row["label"], [106, y + 10, 358, y + 36]))
+            nodes.append(self._text_node(row["sub"], [106, y + 36, 358, y + 56]))
+        return st, nodes
+
+    @staticmethod
+    def _tree(nodes, dvar=6, complete=True, issues=None, scope="full_display_tree"):
+        root = {
+            "address": 10, "index": 0, "path": "0", "status": "observed", "kind": "container",
+            "name": None, "name_status": "not_applicable", "text": None, "text_status": "not_applicable",
+            "visible": True, "effective_visible": True, "alpha": 1.0, "alpha_offset": 0.0,
+            "effective_alpha": 1.0, "effective_alpha_offset": 0.0, "render_candidate": True,
+            "text_bounds_as3_global_pixels": None, "child_count": len(nodes), "children": nodes,
+            "children_complete": True,
+        }
+        return {
+            "schema": 1, "tool": "r1xo-ui-inspect", "build": 1649370,
+            "image_gate": {"ok": True, "pe_header": True, "probes_verified": 17, "probes_total": 17},
+            "root": root,
+            "state": {"connstate": 0, "dvars": [{"name": "ui_theme", "registered": True, "value": dvar}]},
+            "viewport_mapping": {
+                "status": "observed", "stage_twips_to_event_pixels": [1, 0, 0, 0, 0, 1, 0, 0],
+                "buffer_size": [1920, 1080], "observed_client_size": [1920, 1080],
+                "client_size_verified": True,
+            },
+            "complete": complete, "structure_complete": complete, "text_complete": complete,
+            "truncated": False, "capture_scope": scope,
+            "visible_structure_complete": complete, "visible_text_complete": complete,
+            "hidden_subtrees_not_sampled": 0, "issues": issues or [],
+        }
+
+    @staticmethod
+    def _failed(report):
+        return {check["name"] for check in report["checks"] if not check["ok"]}
+
+    def test_valid_home_theme_passes(self) -> None:
+        st, nodes = self._home_nodes()
+        report = theme_verify.verify_tree(self._tree(nodes), st)
+        self.assertTrue(report["ok"], report["failed"])
+        self.assertIn("home_blade_row_stride", {c["name"] for c in report["checks"]})
+
+    def test_missing_blade_row_text_fails(self) -> None:
+        st, nodes = self._home_nodes()
+        nodes = [n for n in nodes if n["text"] != "CUSTOM GAME"]
+        report = theme_verify.verify_tree(self._tree(nodes), st)
+        self.assertIn("home_texts", self._failed(report))
+        self.assertIn("home_blade_rows", self._failed(report))
+
+    def test_hidden_footer_fails(self) -> None:
+        st, nodes = self._home_nodes()
+        for n in nodes:
+            if n["text"] == st["content"]["footerText"]:
+                n.update(visible=False, effective_visible=False, render_candidate=False)
+        report = theme_verify.verify_tree(self._tree(nodes), st)
+        self.assertIn("footer_text", self._failed(report))
+        self.assertIn("footer_bounds", self._failed(report))
+
+    def test_row_stride_and_blade_bounds_fail(self) -> None:
+        st, nodes = self._home_nodes()
+        for n in nodes:
+            if n["text"] in ("CUSTOM GAME", "Private Match, Bots & Map Select"):
+                b = n["text_bounds_as3_global_pixels"]
+                n["text_bounds_as3_global_pixels"] = [b[0], b[1] + 20, b[2], b[3] + 20]
+        report = theme_verify.verify_tree(self._tree(nodes), st)
+        self.assertIn("home_blade_row_stride", self._failed(report))
+
+        st, nodes = self._home_nodes()
+        for n in nodes:
+            if n["text"] == "SERVER BROWSER":
+                n["text_bounds_as3_global_pixels"] = [700, 225, 950, 251]
+        report = theme_verify.verify_tree(self._tree(nodes), st)
+        self.assertIn("home_blade_rows", self._failed(report))
+
+    def test_theme_dvar_and_incomplete_tree_fail(self) -> None:
+        st, nodes = self._home_nodes()
+        report = theme_verify.verify_tree(self._tree(nodes, dvar=0), st)
+        self.assertIn("theme_dvar", self._failed(report))
+
+        issue = {"address": 123, "field": "text", "reason": "read_failed"}
+        report = theme_verify.verify_tree(self._tree(nodes, complete=False, issues=[issue]), st)
+        self.assertIn("completeness", self._failed(report))
+        report = theme_verify.verify_tree(self._tree(nodes), st, require_complete=False)
+        self.assertNotIn("completeness", self._failed(report))
+
+    def test_viewport_client_size_mismatch_fails(self) -> None:
+        st, nodes = self._home_nodes()
+        tree = self._tree(nodes)
+        tree["viewport_mapping"]["observed_client_size"] = [1280, 720]
+        tree["viewport_mapping"]["client_size_verified"] = False
+        report = theme_verify.verify_tree(tree, st)
+        self.assertIn("viewport", self._failed(report))
+
+    def test_matchselect_pills_geometry(self) -> None:
+        st = self._state()
+        st["content"]["pills"] = [{"x": 600, "label": "SERVERS"}, {"x": 748, "label": "CUSTOM"}]
+        st["content"]["titleText"] = ""
+        nodes = [self._text_node(t, [100 + i * 100, 20, 160 + i * 100, 44])
+                 for i, t in enumerate(st["content"]["navTabs"])]
+        nodes.append(self._text_node(st["content"]["footerText"], [24, 1042, 1424, 1070]))
+        nodes.append(self._text_node("SERVERS", [606, 240, 734, 262]))
+        nodes.append(self._text_node("CUSTOM", [754, 240, 882, 262]))
+        report = theme_verify.verify_tree(self._tree(nodes), st, screen="matchselect")
+        self.assertTrue(report["ok"], report["failed"])
+        nodes[-1]["text_bounds_as3_global_pixels"] = [1000, 240, 1128, 262]
+        report = theme_verify.verify_tree(self._tree(nodes), st, screen="matchselect")
+        self.assertIn("matchselect_pills", self._failed(report))
 
 
 if __name__ == "__main__":

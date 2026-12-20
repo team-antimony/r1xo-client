@@ -216,6 +216,11 @@ Limits of the baker: inserted duplicates reuse an existing character and are pla
 
 ## Verification
 
+`theme_verify.py` checks a live `cx_uitree` capture against the patched AS3 theme state: image gate, completeness,
+viewport/client size, `ui_theme`, rendered text fields, footer band, blade row bounds/stride and switch pill ranges.
+Run `python tools/scaleform_preview/theme_verify.py <ui-tree.json> --theme 6`; it exits non-zero on any failed
+check. The workbench cannot see AS3 `graphics` fill colours, so colour/occlusion checks stay visual.
+
 Run the automated unit and HTTP endpoint tests:
 
 ```powershell

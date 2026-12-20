@@ -710,6 +710,7 @@ static DWORD run_retail_319(void) {
   rcon_register();  /* cx_rcon, cx_devmap, cx_god / cx_noclip / cx_ufo,
                        cx_endgame */
   menu_features_register();
+  ui_inspect_register(); /* cx_uitree / cx_uifind: live GFx tree (3.19) */
   command_register_all();
   movement_start();
   fsmod_start();  /* r1_clientMod: the client mod a server names */
