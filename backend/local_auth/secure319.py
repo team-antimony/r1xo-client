@@ -44,6 +44,8 @@ GET_SECURE_TASK = 2
 # mp/playersecuredata.def: the record the client's secure buffer holds after its leading crc32, which is
 # the length codol_profile_storage.c inflates to minus that 4-byte checksum (CODOL_STATS_SIZE 32768).
 RECORD_SIZE = 32764
+EXPERIENCE_OFFSET = 4840               # int32 experience, live-probed default (stats.c SD_EXPERIENCE)
+RANK_OFFSET = 4883                     # int32 rank, live-probed on 3.19 ("rank +4883")
 FLAGS_OFFSET = 8291                    # unlockFlagsNew, short[2048], live-probed on 3.19
 FLAGS_COUNT = 2048
 FLAG_LEVEL = 100                       # the overlay's g_flag_level; any value above a gate tier works
@@ -239,6 +241,41 @@ def encode_record(stored, *, variant=ENVELOPE):
     else:
         raise ValueError('unknown record envelope %r' % (variant,))
     return w_u32(1) + w_u32(compressed) + w_u32(1) + w_u32(checksum) + w_blob(payload)
+
+
+def apply_progression_to_mpdata(user_id, prog, *, profiles_dir):
+    """Persist EconomyService XP/rank deltas into an existing mpdata_s.<uid> atomically.
+
+    Only updates an existing valid mpdata_s file (never synthesizes zeros, which crashed
+    the live 3.19 client) and only moves experience/rank upwards. Challenges and lifetime
+    stats remain authoritative in player_progression until their exact 3.19 DDL byte
+    offsets are independently verified.
+    """
+    import os
+    profiles_dir = Path(profiles_dir)
+    target = profiles_dir / ('mpdata_s.%d' % (int(user_id) & 0xFFFFFFFFFFFFFFFF))
+    if not target.is_file():
+        return False
+    ddl = decode_stored(target.read_bytes())
+    if ddl is None:
+        return False
+    changed = False
+    new_xp = int(prog.get('xp', 0))
+    new_rank = int(prog.get('rank', 0))
+    cur_xp = struct.unpack_from('<i', ddl, EXPERIENCE_OFFSET)[0]
+    cur_rank = struct.unpack_from('<i', ddl, RANK_OFFSET)[0]
+    if new_xp > cur_xp:
+        struct.pack_into('<i', ddl, EXPERIENCE_OFFSET, new_xp)
+        changed = True
+    if new_rank > cur_rank:
+        struct.pack_into('<i', ddl, RANK_OFFSET, new_rank)
+        changed = True
+    if not changed:
+        return False
+    tmp = target.with_suffix(target.suffix + '.tmp')
+    tmp.write_bytes(encode_stored(ddl))
+    os.replace(tmp, target)
+    return True
 
 
 def handle(args, user_id, *, profiles_dir, tables_dir, variant=ENVELOPE, item_names=()):

@@ -58,6 +58,20 @@ def product_record(product_id, version=1):
     return w_u32(product_id) + w_u32(version)
 
 
+def product_records(products, default_version=1):
+    """Records for task 107 from catalog['products'] ({product_id: {version, ...}})."""
+    out = []
+    for pid in sorted(int(k) for k in (products or {})):
+        meta = products.get(str(pid)) or products.get(pid) or {}
+        out.append(product_record(pid, int(meta.get('version', default_version))))
+    return out
+
+
+def discount_record(sku_id, discount_pct, currency_id=1, price=0):
+    """Task 119 discount record (minimal tagged fields: u32 sku, u32 pct, u8 currency, u32 price)."""
+    return w_u32(int(sku_id)) + w_u32(int(discount_pct)) + w_u8(int(currency_id)) + w_u32(int(price))
+
+
 def sku_records(skus, version=1):
     """Records for a catalog's {sku id: offer}; offers are the dicts store319.py prices purchases with."""
     records = []
@@ -140,6 +154,7 @@ def test_catalog(item_ids, count=8, price=100):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--build', action='store_true', help='write the storefront catalog from the 3.19 table')
+    parser.add_argument('--rich', action='store_true', help='write rich clean-room catalog (packs, bundles, rentals, tags)')
     parser.add_argument('--test', action='store_true', help='write a small test catalog')
     parser.add_argument('--count', type=int, default=8)
     parser.add_argument('--cap', type=int, default=SOLD_CAP)
@@ -151,15 +166,20 @@ def main(argv=None):
         args.out.unlink(missing_ok=True)
         print('removed', args.out)
         return 0
-    if not args.build and not args.test:
-        parser.error('nothing to do: pass --build, --test or --remove')
+    if not args.build and not args.test and not args.rich:
+        parser.error('nothing to do: pass --build, --rich, --test or --remove')
     path = default_items_csv()
     rows = marketplace_rows(path)
     if not rows:
         print('no marketplace rows found in', path)
         return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    if args.build:
+    if args.rich:
+        from economy.tables import build_rich_catalog
+        data = build_rich_catalog(rows, cap=args.cap, sold_types=SOLD_TYPES, unresolvable=UNRESOLVABLE_ITEMS)
+        print('marketplace', path, 'rows', len(rows), 'rich skus', len(data['skus']),
+              'products', len(data['products']), 'tags', len(data['tags']))
+    elif args.build:
         data = build_catalog(rows, cap=args.cap, price=args.price)
         print('marketplace', path, 'rows', len(rows), 'sold', len(data['skus']),
               'candidates', data['rule']['candidates'])

@@ -217,6 +217,37 @@ def build_market_ui():
     return zlib.compress(text.encode('ascii'), 9)
 
 
+def build_market_ui_with_pools(*, tags=None, supply_pools=None, version='1.0'):
+    """Build zlib-compressed market_ui.info INI carrying tags, supply drops, samples, and featured items."""
+    lines = ['[tags]']
+    for item_or_sku, tag_val in sorted((tags or {}).items(), key=lambda kv: str(kv[0])):
+        lines.append('%s=%s' % (item_or_sku, tag_val))
+    pools = [p for p in (supply_pools or {}).values() if getattr(p, 'enabled', False)]
+    lines += ['', '[supply_drop_list]']
+    for p in pools:
+        lines.append('%d=1' % int(p.drop_id))
+    lines += ['', '[supply_drop_info]', 'supply_drop_version=%s' % version]
+    for p in pools:
+        lines.append('%d_Enabled=1' % int(p.drop_id))
+        lines.append('%d_SlotCount=%d' % (int(p.drop_id), int(p.slot_count)))
+        lines.append('%d_DustRequirement=%d' % (int(p.drop_id), int(p.dust_requirement)))
+    lines += ['', '[supply_drop_samples]']
+    for p in pools:
+        for idx, entry in enumerate(p.entries[:12]):
+            lines.append('%d_%d=%d_%d_RECOMMENDED' % (int(p.drop_id), idx, int(entry.item_id), 90000 + int(entry.item_id)))
+    lines += ['', '[supply_drop_featured]']
+    for p in pools:
+        featured = [e for e in p.entries if getattr(e, 'featured', False)]
+        if not featured:
+            continue
+        lines.append('%d_FeaturedEnabled=1' % int(p.drop_id))
+        lines.append('%d_EarnSlotCount=%d' % (int(p.drop_id), int(p.pity_threshold)))
+        for idx, entry in enumerate(featured[:9]):
+            lines.append('%d_%d=%d_%d' % (int(p.drop_id), idx, int(entry.item_id), 90000 + int(entry.item_id)))
+    lines.append('')
+    return zlib.compress('\n'.join(lines).encode('ascii'), 9)
+
+
 TLOG_CONFIG = b'[TLog]\nuiclickcount=0\nuiclick=0\nuipage=0\nuilastpages=0\n'
 MARKET_DOWN = b'[Market]\nupdate=0\n'
 

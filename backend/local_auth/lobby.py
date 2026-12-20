@@ -47,14 +47,48 @@ TABLES_DIR = Path(__file__).resolve().parent.parent.parent / 'data' / '319' / 't
 # 3.19 wallet, inventory and purchases (service 80), see store319.py; opened on first use
 STORE_319_PATH = Path(__file__).resolve().parent.parent / 'state' / 'store319.sqlite'
 _store_319 = None
+_economy_319 = None
+ECONOMY_MODE = os.environ.get('R1_ECONOMY_MODE', 'unlock_all')
+SUPPLY_DROPS_ENABLED = os.environ.get('R1_SUPPLY_DROPS', '0') == '1'
 
 
 def store_319():
     global _store_319
     if _store_319 is None:
         from .store319 import Store319
-        _store_319 = Store319(STORE_319_PATH, persistent=True)
+        _store_319 = Store319(
+            STORE_319_PATH,
+            persistent=True,
+            infinite_currency=(ECONOMY_MODE == 'unlock_all'),
+        )
     return _store_319
+
+
+def economy_319():
+    """Shared EconomyService over STORE_319_PATH for Demonware, spool ingestion, and HTTP API."""
+    global _economy_319
+    if _economy_319 is None:
+        from economy import EconomyService, SqliteEconomyRepository
+        from economy.tables import build_default_supply_pools
+        from .store319 import DEFAULT_GRANT_TYPES, UNRESOLVABLE_ITEMS, blocked_item_ids, grant_items, marketplace_rows
+        st = store_319()
+        rows = marketplace_rows(st.items_csv)
+        pools = build_default_supply_pools(rows, unresolvable=UNRESOLVABLE_ITEMS)
+        def _sync_mpdata(user_id, prog):
+            secure319.apply_progression_to_mpdata(user_id, prog, profiles_dir=SECURE_PROFILES_DIR)
+
+        repo = SqliteEconomyRepository(STORE_319_PATH, persistent=True)
+        _economy_319 = EconomyService(
+            repo,
+            mode=ECONOMY_MODE,
+            catalog_provider=st.catalog,
+            seed_items_provider=lambda: grant_items(st.items_csv, DEFAULT_GRANT_TYPES),
+            blocked_items_provider=lambda: blocked_item_ids(st.items_csv),
+            supply_pools=pools,
+            supply_drops_enabled=SUPPLY_DROPS_ENABLED,
+            on_progression_updated=_sync_mpdata,
+        )
+    return _economy_319
 
 
 # 3.19 daily challenge selection, rerolls and supply drops (service 139 task 4), see rewards319.py
@@ -66,8 +100,23 @@ def rewards_319():
     global _rewards_319
     if _rewards_319 is None:
         from .rewards319 import Rewards319
-        _rewards_319 = Rewards319(REWARDS_319_PATH, persistent=True)
+        _rewards_319 = Rewards319(
+            REWARDS_319_PATH, persistent=True,
+            economy=economy_319(),
+            supply_drops_enabled=SUPPLY_DROPS_ENABLED,
+        )
     return _rewards_319
+
+
+def ingest_pending_match_reports(event=None):
+    """Fold any spooled match_report.q.*.json written by r1xo-server into the economy & progression store."""
+    try:
+        from economy.spool import consume_spool
+        return consume_spool(SECURE_PROFILES_DIR, economy_319(), event=event)
+    except Exception as exc:
+        if event:
+            event('match_report_spool_error', reason=str(exc))
+        return []
 
 
 # 3.19 friends, presence, notices, instant messages and name lookup, see friends319.py
@@ -336,6 +385,8 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 friend_pushes = []
                 ds_pushes = []
                 if service == 80 and self.client_version == 220:
+                    if task in (130, 203, 230):
+                        ingest_pending_match_reports(event)
                     store_reply = store_319().handle(task, args, user_id=player.user_id,
                                                      transaction_id=transaction_id)
                     if store_reply is not None:
@@ -374,6 +425,14 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                         from .motd import BROADCAST_NAME, MOTD_NAME, debug_broadcast, debug_motd
                         from .publisher319 import PUBLISHER_319_GENERATORS
                         generate = dict(PUBLISHER_319_GENERATORS)
+                        eco = economy_319()
+                        if eco.supply_drops_enabled:
+                            from .publisher319 import build_market_ui_with_pools
+                            doc = store_319().catalog_document()
+                            generate['market_ui.info'] = lambda _eco=eco, _doc=doc: build_market_ui_with_pools(
+                                tags=_doc.get('tags') if isinstance(_doc, dict) else None,
+                                supply_pools=_eco.supply_pools,
+                            )
                         generate[MOTD_NAME] = lambda: debug_motd(
                             player=player, client_version=self.client_version,
                             game_server=self.server.game_server or (
@@ -387,6 +446,7 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                         note = DW_PROFILES.save(player.user_id, args)
                         event('profile_saved', player=player.name, **note)
                     elif task == secure319.GET_SECURE_TASK:
+                        ingest_pending_match_reports(event)
                         results, note = secure319.handle(args, player.user_id,
                                                          profiles_dir=SECURE_PROFILES_DIR,
                                                          tables_dir=TABLES_DIR,

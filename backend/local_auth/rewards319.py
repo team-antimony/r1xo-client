@@ -69,11 +69,14 @@ class RewardError(Exception):
 
 
 class Rewards319:
-    def __init__(self, path, *, persistent=False):
+    def __init__(self, path, *, persistent=False, economy=None, supply_drops_enabled=False):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self._conn = None
+        self.economy = economy
+        self.supply_drops_enabled = bool(supply_drops_enabled)
+        self._daily_pools = self._load_pools()
         conn = sqlite3.connect(self.path, check_same_thread=False)
         try:
             conn.execute('PRAGMA journal_mode=WAL')
@@ -91,6 +94,23 @@ class Rewards319:
         finally:
             if conn is not None:
                 conn.close()
+
+    @staticmethod
+    def _load_pools():
+        """Load retail 3.19 daily challenge ids by mode; fall back to POOL when CSV is absent."""
+        try:
+            from economy.tables import load_daily_challenges
+            defs = load_daily_challenges()
+            if defs:
+                pvp = tuple(sorted(d.challenge_id for d in defs if d.is_pvp)) or POOL
+                pve = tuple(sorted(d.challenge_id for d in defs if d.is_pve)) or POOL
+                return {'pvp': pvp, 'pve': pve}
+        except Exception:
+            pass
+        return {'pvp': POOL, 'pve': POOL}
+
+    def _pool_for(self, tier):
+        return self._daily_pools['pve' if tier.startswith('pve_') else 'pvp']
 
     @contextmanager
     def _use_conn(self):
@@ -123,7 +143,10 @@ class Rewards319:
             return {'start': start, 'end': row[1], 'rerolls': row[2], 'ids': json.loads(row[3])}
         sel = {'start': start, 'end': end, 'rerolls': 0, 'ids': {}}
         for tier in TIERS:
-            sel['ids'][tier] = pick(user_id, start, tier, exclude=sel['ids'].values())
+            pool = self._pool_for(tier)
+            choices = [i for i in pool if i not in sel['ids'].values()] or list(pool)
+            digest = hashlib.sha256(('%d|%d|%s|0' % (user_id, start, tier)).encode()).digest()
+            sel['ids'][tier] = choices[int.from_bytes(digest[:4], 'little') % len(choices)]
         self._save(conn, user_id, sel)
         return sel
 
@@ -148,11 +171,25 @@ class Rewards319:
             if sel['rerolls'] >= MAX_REROLLS:
                 raise RewardError(ERR_TOO_MANY_REROLLS, 'reroll limit')
             sel['rerolls'] += 1
-            sel['ids'][tier] = pick(user_id, sel['start'], tier, salt=sel['rerolls'], exclude=sel['ids'].values())
+            pool = self._pool_for(tier)
+            choices = [i for i in pool if i not in sel['ids'].values()] or list(pool)
+            digest = hashlib.sha256(('%d|%d|%s|%d' % (user_id, sel['start'], tier, sel['rerolls'])).encode()).digest()
+            sel['ids'][tier] = choices[int.from_bytes(digest[:4], 'little') % len(choices)]
             self._save(conn, user_id, sel)
             return {'Action': 'RerollChallengeResponse', 'ChallengeType': 'Daily', 'SequenceID': tier,
                     'ChallengeID': sel['ids'][tier], 'RerollCount': sel['rerolls'], 'EndTimestamp': sel['end']}
         if action == 'ConsumeSupplyDrop':
+            if self.economy is not None and (self.supply_drops_enabled or self.economy.supply_drops_enabled):
+                from economy.models import EconomyError
+                try:
+                    return self.economy.consume_supply_drop(
+                        user_id,
+                        int(event.get('SupplyDropID', 0)),
+                        client_tx=str(event.get('ClientTx', '')),
+                        now=now,
+                    )
+                except EconomyError as exc:
+                    raise RewardError(exc.code, exc.reason) from exc
             raise RewardError(ERR_NOT_FOUND, 'supply drops are not available yet')
         raise RewardError(ERR_TASK_FAILED, 'unknown action %r' % action)
 
