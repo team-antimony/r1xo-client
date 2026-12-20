@@ -14,7 +14,8 @@
  *   ui_scaleform_log            Scaleform Logger verbosity 0..3 (opt-in)
  *   ui_enable_hudkit            Enable modular HUD kit in codoingame.gfx (default 1)
  *   ui_unlock_allplaylists      Show every playlist/mode/map in the lobby menus without
- *                                profile gate or console command (set 1 before menus build)
+ *                                profile gate or console command (set 1 before menus build;
+ *                                modes with no server stay refused by the backend)
  *
  * r1xo.ini [r1xo]:
  *   ui_hide_unsupported=1 (default) hides supply drops, crafting, esports and global chat
@@ -71,6 +72,8 @@ static int registered(unsigned ptr)
 static int all_registered(void)
 {
     unsigned i;
+    if (!registered(UNLOCK_ALLPLAYLISTS_PTR))
+        return 0;
     if (g_theme >= 0 && !registered(UI_THEME_PTR))
         return 0;
     for (i = 0; g_hide && i < SWITCH_COUNT; i++)
@@ -89,7 +92,8 @@ static DWORD WINAPI menu_features_thread(LPVOID unused)
     unsigned i;
     int tries;
     (void)unused;
-    /* registered during start-up; check every 20 ms for up to two minutes */
+    /* registered during start-up; wait for the playlist unlock and every
+     * requested switch, checking every 20 ms for up to two minutes */
     for (tries = 0; tries < 6000 && !all_registered(); tries++)
         Sleep(20);
     for (i = 0; g_hide && i < SWITCH_COUNT; i++) {
@@ -97,9 +101,12 @@ static DWORD WINAPI menu_features_thread(LPVOID unused)
             len += _snprintf(cmd + len, sizeof cmd - len - 1, "set %s %s;", g_switches[i].name, g_switches[i].value);
     }
     /* Playlist/mode gates are independent of the cosmetic ui_hide_unsupported
-     * switch: always publish the full playlist list before the lobby builds. */
+     * switch: always publish the full playlist list before the lobby builds.
+     * Unsupported modes stay visible; lobby.py refuses them without a server. */
     if (registered(UNLOCK_ALLPLAYLISTS_PTR))
         len += _snprintf(cmd + len, sizeof cmd - len - 1, "set ui_unlock_allplaylists 1;");
+    else
+        out("menu_features: ui_unlock_allplaylists was never registered; playlist unlock not applied\n");
     if (g_theme >= 0 && registered(UI_THEME_PTR))
         len += _snprintf(cmd + len, sizeof cmd - len - 1, "set ui_theme %d;", g_theme);
     for (i = 0; i < OPT_COUNT; i++) {
