@@ -247,6 +247,7 @@ class RotatingJsonlLog:
 def main():
     root = Path(__file__).resolve().parent.parent
     steam_mode = (os.environ.get('R1MOD_STEAM') or 'auto').strip().lower()
+    steam_p2p_mode = (os.environ.get('R1MOD_STEAM_P2P') or 'auto').strip().lower()
     default_steam_app_id = os.environ.get('R1MOD_STEAM_APPID') or '42750'
     if steam_mode in ('off', 'false', 'no'):
         steam_mode = '0'
@@ -254,6 +255,12 @@ def main():
         steam_mode = '1'
     elif steam_mode not in ('auto', '0', '1'):
         steam_mode = 'auto'
+    if steam_p2p_mode in ('off', 'false', 'no'):
+        steam_p2p_mode = '0'
+    elif steam_p2p_mode in ('on', 'true', 'yes'):
+        steam_p2p_mode = '1'
+    elif steam_p2p_mode not in ('auto', '0', '1'):
+        steam_p2p_mode = 'auto'
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--player', required=True, help='The name the player is shown as')
     parser.add_argument('--account', default=os.environ.get('R1MOD_ACCOUNT') or None,
@@ -311,6 +318,9 @@ def main():
     parser.add_argument('--steam', default=steam_mode, choices=('auto', '0', '1'),
                         help='Optional Steam adapter (docs/STEAM.md): auto = on when steam_api64.dll is found and '
                              'Steam is usable; 0 = off; 1 = try and log why it could not start (default: $R1MOD_STEAM)')
+    parser.add_argument('--steam-p2p', default=steam_p2p_mode, choices=('auto', '0', '1'),
+                        help='Optional Steam P2P custom-room relay (ISteamNetworkingMessages): auto = on when Steam '
+                             'is active and DLL exports exist; 0 = off; 1 = try (default: $R1MOD_STEAM_P2P)')
     parser.add_argument('--steam-sdk-dir', default=os.environ.get('R1MOD_STEAM_SDK_DIR') or None,
                         help='Folder holding steam_api64.dll (or the DLL itself); default: $STEAM_SDK_DIR')
     parser.add_argument('--steam-app-id', default=default_steam_app_id,
@@ -433,10 +443,21 @@ def main():
                 from .custom_server import CustomGameServers, find_launcher
                 launcher = find_launcher(args.custom_game_launcher, args.custom_game_dir)
                 zones = [str(p) for p in (root.parent / 'private' / 'zones319_ifs',) if p.is_dir()]
+                def _p2p_on_start(port, map_name, mode, _state, _lobby=lobby):
+                    svc = getattr(_lobby, 'steam', None)
+                    if svc is not None and getattr(svc, 'p2p_mode', 'off') != 'off':
+                        svc.start_p2p_host(port, map_name=map_name, gametype=mode)
+
+                def _p2p_on_stop(_reason, _lobby=lobby):
+                    svc = getattr(_lobby, 'steam', None)
+                    if svc is not None:
+                        svc.stop_p2p_host()
+
                 lobby.custom_games = CustomGameServers(
                     launcher, port=args.custom_game_port, bind=args.custom_game_bind, idle=args.custom_game_idle,
                     game_dir=args.custom_game_dir, zone_dirs=zones, atlas=args.atlas, event=event,
-                    connected=lambda: lobby.active is not None)
+                    connected=lambda: lobby.active is not None,
+                    on_start=_p2p_on_start, on_stop=_p2p_on_stop)
                 if args.custom_game_warm == 'on':
                     def warm_when_game_connects(custom=lobby.custom_games):
                         was_connected = False
@@ -472,8 +493,9 @@ def main():
             server_text = args.game_server.strip().lower()
             connect_line = ('connect ' + args.game_server.strip()
                             if server_text not in ('', 'auto', 'none') else '')
-            steam = start_steam(mode=args.steam, app_id=args.steam_app_id, sdk_dir=args.steam_sdk_dir,
-                                extra_dirs=(root.parent,), build=os.environ.get('R1MOD_VERSION') or 'unknown',
+            steam = start_steam(mode=args.steam, p2p_mode=args.steam_p2p, app_id=args.steam_app_id,
+                                sdk_dir=args.steam_sdk_dir, extra_dirs=(root.parent,),
+                                build=os.environ.get('R1MOD_VERSION') or 'unknown',
                                 channel=os.environ.get('R1MOD_CHANNEL') or 'unknown',
                                 connect_line=connect_line, account_id=player.user_id, game_lobby=lobby,
                                 workdir=Path.cwd(), event=event)

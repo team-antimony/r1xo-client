@@ -9,7 +9,7 @@ the client's existing StartGame push); nothing here executes a console command.
 import re
 import threading
 
-from .lobby import BUILD_KEY, CHANNEL_KEY, CONNECT_KEY
+from .lobby import BUILD_KEY, CHANNEL_KEY, CONNECT_KEY, HOST_STEAMID_KEY, MODE_KEY, PORT_KEY
 
 DEFAULT_PORT = 28960
 MAX_HOST = 253
@@ -58,6 +58,28 @@ def validate_join_request(*, lobby_data, build, channel, lobby_id, friend_id, ow
     if not our_lobby_id or int(lobby_id) != int(our_lobby_id):
         if int(friend_id) != int(owner_id):
             raise InviteError('invite is not from the lobby owner')
+    mode = str(lobby_data.get(MODE_KEY) or '').strip().lower()
+    if mode == 'p2p':
+        raw_host = str(lobby_data.get(HOST_STEAMID_KEY) or '').strip()
+        if not raw_host.isdigit() or int(raw_host) <= 0:
+            raise InviteError('p2p lobby missing host steam id')
+        host_sid = int(raw_host)
+        if owner_id and host_sid != int(owner_id):
+            raise InviteError('p2p host steam id does not match lobby owner')
+        raw_port = str(lobby_data.get(PORT_KEY) or '').strip()
+        remote_port = int(raw_port) if raw_port.isdigit() else DEFAULT_PORT
+        if not (0 < remote_port < 65536):
+            remote_port = DEFAULT_PORT
+        return {
+            'mode': 'p2p',
+            'host_steam_id': host_sid,
+            'remote_port': remote_port,
+            'host': '127.0.0.1',
+            'port': remote_port,
+            'password': '',
+            'lobby_id': str(int(lobby_id)),
+            'friend_id': str(int(friend_id)),
+        }
     request = parse_connect_line(lobby_data.get(CONNECT_KEY) or '')
     request['lobby_id'] = str(int(lobby_id))
     request['friend_id'] = str(int(friend_id))
@@ -70,6 +92,9 @@ def read_join_request(api, lobby_id, *, build, channel, friend_id, our_lobby_id=
         BUILD_KEY: api.get_lobby_data(lobby_id, BUILD_KEY),
         CHANNEL_KEY: api.get_lobby_data(lobby_id, CHANNEL_KEY),
         CONNECT_KEY: api.get_lobby_data(lobby_id, CONNECT_KEY),
+        MODE_KEY: api.get_lobby_data(lobby_id, MODE_KEY),
+        HOST_STEAMID_KEY: api.get_lobby_data(lobby_id, HOST_STEAMID_KEY),
+        PORT_KEY: api.get_lobby_data(lobby_id, PORT_KEY),
     }
     owner = api.lobby_owner(lobby_id)
     return validate_join_request(lobby_data=data, build=build, channel=channel, lobby_id=lobby_id,

@@ -13,11 +13,14 @@ from pathlib import Path
 
 from .invites import InviteError, read_join_request, route_join
 from .loader import (CHAT_ROOM_ENTER_RESPONSE_SUCCESS, GAME_LOBBY_JOIN_REQUESTED_CALLBACK,
-                     LOBBY_CREATED_CALLBACK, LOBBY_ENTER_CALLBACK, PERSONA_STATE_CHANGE_CALLBACK,
-                     STEAM_API_CALL_COMPLETED_CALLBACK, GameLobbyJoinRequested, LobbyEnter,
-                     SteamAPICallCompleted, SteamApi, SteamUnavailable, find_steam_api,
-                     write_steam_appid)
+                     LOBBY_CHAT_MSG_CALLBACK, LOBBY_CREATED_CALLBACK, LOBBY_ENTER_CALLBACK,
+                     NETWORKING_IDENTITY_TYPE_STEAM_ID, NETWORKING_MESSAGES_SESSION_REQUEST_CALLBACK,
+                     PERSONA_STATE_CHANGE_CALLBACK, STEAM_API_CALL_COMPLETED_CALLBACK,
+                     GameLobbyJoinRequested, LobbyChatMsg, LobbyEnter, SteamAPICallCompleted,
+                     SteamApi, SteamNetworkingMessagesSessionRequest, SteamUnavailable,
+                     find_steam_api, write_steam_appid)
 from .lobby import BUILD_KEY, CHANNEL_KEY, CONNECT_KEY, LobbySession, decode
+from .p2p import P2PClientRelay, P2PHostRelay, decode_lobby_signal, encode_lobby_signal
 from .presence import Presence
 
 QUEUE_DEPTH = 32
@@ -40,11 +43,12 @@ def parse_mode(value):
 
 
 class SteamService:
-    def __init__(self, *, mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='',
+    def __init__(self, *, mode='auto', p2p_mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='',
                  channel='unknown', connect_line='', account_id=None, game_lobby=None, workdir=None,
                  api_factory=None, join_router=None, event=None,
                  startup_timeout=STARTUP_TIMEOUT, frame_seconds=FRAME_SECONDS):
         self.mode = parse_mode(mode)
+        self.p2p_mode = parse_mode(p2p_mode)
         app = '' if app_id is None else str(app_id).strip()
         self.app_id = app or str(DEFAULT_APP_ID)
         self.sdk_dir = sdk_dir
@@ -83,6 +87,9 @@ class SteamService:
         self._friends_next = 0.0
         self._friends_error = None
         self._pending_joins = {}                # lobby_id -> (friend_id, deadline)
+        self._p2p_host = None
+        self._p2p_client = None
+        self._p2p_lobby_id = 0
 
     # -- public surface ----------------------------------------------------
     def start(self):
@@ -114,6 +121,31 @@ class SteamService:
         """Queue a join-line change (presence + lobby data); -> False when off/full."""
         return self._enqueue(('connect', line))
 
+    def start_p2p_host(self, game_port, *, map_name='', gametype=''):
+        """Expose a local custom-room server on 127.0.0.1:<game_port> over Steam P2P."""
+        if self.p2p_mode == 'off':
+            return False
+        return self._enqueue(('p2p_host_start', int(game_port), str(map_name or ''), str(gametype or '')))
+
+    def stop_p2p_host(self):
+        """Tear down the Steam P2P host relay and clear lobby P2P metadata."""
+        return self._enqueue(('p2p_host_stop',))
+
+    def join_p2p_host(self, host_steam_id):
+        """Open a local loopback UDP relay pointing at ``host_steam_id`` over Steam P2P."""
+        if self.p2p_mode == 'off':
+            return False
+        return self._enqueue(('p2p_client_start', int(host_steam_id)))
+
+    def stop_p2p_client(self):
+        """Tear down the active Steam P2P client relay."""
+        return self._enqueue(('p2p_client_stop',))
+
+    def send_lobby_signal(self, kind, **fields):
+        """Queue a validated JSON signaling message over Steam lobby chat."""
+        raw = encode_lobby_signal(kind, **fields)
+        return self._enqueue(('lobby_signal', raw))
+
     def friend_list(self):
         """The last Steam friend snapshot (worker-refreshed, no SDK call on this thread)."""
         with self._friends_lock:
@@ -137,6 +169,7 @@ class SteamService:
         with self._lock:
             return {
                 'mode': self.mode,
+                'p2p_mode': self.p2p_mode,
                 'state': self.state,
                 'reason': self.reason,
                 'app_id': self.app_id,
@@ -147,6 +180,9 @@ class SteamService:
                 'connect': self._current_connect(),
                 'friends': friend_count,
                 'dropped': self._dropped,
+                'p2p_host': self._p2p_host is not None,
+                'p2p_peers': self._p2p_host.peer_count() if self._p2p_host is not None else 0,
+                'p2p_client_port': self._p2p_client.local_port if self._p2p_client is not None else None,
             }
 
     def _current_connect(self):
@@ -204,6 +240,9 @@ class SteamService:
                 'account_id': str(self.account_id) if self.account_id is not None else None,
             }
             api.manual_dispatch_init()
+            if (self.p2p_mode != 'off' and hasattr(api, 'has_p2p') and api.has_p2p()
+                    and hasattr(api, 'init_relay_network_access')):
+                api.init_relay_network_access()
             self._presence.set(BUILD_KEY, self.build)
             self._presence.set(CHANNEL_KEY, self.channel)
             self._presence.set(CONNECT_KEY, self._current_connect())
@@ -251,6 +290,10 @@ class SteamService:
                 self._callback(api, message[0], message[1])
                 if self._stop.is_set():
                     break
+            if self._p2p_host is not None:
+                self._p2p_host.poll()
+            if self._p2p_client is not None:
+                self._p2p_client.poll()
             if self._presence_dirty:
                 self._presence_dirty = False
                 self._presence.apply(api)
@@ -260,7 +303,8 @@ class SteamService:
             if now >= self._friends_next:
                 self._refresh_friends(api)
                 self._friends_next = time.monotonic() + 10.0
-            self._stop.wait(self.frame_seconds)
+            sleep_for = 0.001 if (self._p2p_host is not None or self._p2p_client is not None) else self.frame_seconds
+            self._stop.wait(sleep_for)
 
     def _expire_pending_joins(self, now):
         expired = [lid for lid, (_, deadline) in self._pending_joins.items() if now >= deadline]
@@ -322,6 +366,20 @@ class SteamService:
         elif callback_id == PERSONA_STATE_CHANGE_CALLBACK:
             # Debounce friend refresh to 0.5 s instead of waiting up to 10 s for the poll interval.
             self._friends_next = min(self._friends_next, time.monotonic() + 0.5)
+        elif callback_id == NETWORKING_MESSAGES_SESSION_REQUEST_CALLBACK:
+            req = decode(SteamNetworkingMessagesSessionRequest, payload)
+            if req is not None and req.m_identityRemote.m_eType == NETWORKING_IDENTITY_TYPE_STEAM_ID:
+                self._on_p2p_session_request(api, int(req.m_identityRemote.m_steamID64))
+        elif callback_id == LOBBY_CHAT_MSG_CALLBACK:
+            msg = decode(LobbyChatMsg, payload)
+            if msg is not None and hasattr(api, 'get_lobby_chat_entry'):
+                entry = api.get_lobby_chat_entry(int(msg.m_ulSteamIDLobby), int(msg.m_iChatID))
+                if entry is not None:
+                    sender_id, raw, _entry_type = entry
+                    signal = decode_lobby_signal(raw)
+                    if signal is not None:
+                        self.event('steam_lobby_signal', lobby=str(int(msg.m_ulSteamIDLobby)),
+                                   sender=str(sender_id), signal=signal)
 
     def _join_requested(self, api, lobby_id, friend_id):
         our_lobby = self.lobby.lobby_id if self.lobby else 0
@@ -359,6 +417,73 @@ class SteamService:
                 except Exception:
                     pass
 
+    def _is_lobby_member(self, api, steam_id):
+        if self.lobby is None or not self.lobby.lobby_id:
+            return False
+        try:
+            return int(steam_id) in api.lobby_members(self.lobby.lobby_id)
+        except Exception:
+            return False
+
+    def _on_p2p_session_request(self, api, peer_id):
+        allowed = False
+        if self._p2p_client is not None and peer_id == self._p2p_client.host_steam_id:
+            allowed = True
+        elif self._p2p_host is not None and self._p2p_host.is_allowed(peer_id):
+            allowed = True
+        if allowed and hasattr(api, 'accept_p2p_session'):
+            api.accept_p2p_session(peer_id)
+            self.event('steam_p2p_session_accepted', peer=str(peer_id))
+        else:
+            self.event('steam_p2p_session_refused', peer=str(peer_id))
+
+    def _start_p2p_host(self, api, game_port, map_name, gametype):
+        if self.p2p_mode == 'off':
+            self.event('steam_p2p_unavailable', role='host', reason='steam_p2p=0')
+            return
+        if not (hasattr(api, 'has_p2p') and api.has_p2p()):
+            self.event('steam_p2p_unavailable', role='host', reason='ISteamNetworkingMessages not available')
+            return
+        self._stop_p2p_host()
+        self._p2p_host = P2PHostRelay(
+            api, game_port,
+            allow_peer=lambda sid: self._is_lobby_member(api, sid),
+        )
+        if self.lobby is not None and self.lobby.lobby_id:
+            self.lobby.publish_p2p_room(api.steam_id, game_port, map_name=map_name, gametype=gametype)
+            self._p2p_lobby_id = self.lobby.lobby_id
+        self.event('steam_p2p_host_ready', game_port=int(game_port), map=map_name, gametype=gametype)
+
+    def _stop_p2p_host(self):
+        if self._p2p_host is not None:
+            self._p2p_host.close()
+            self._p2p_host = None
+        if self.lobby is not None and self._p2p_lobby_id:
+            try:
+                self.lobby.clear_p2p_room()
+            except Exception:
+                pass
+            self._p2p_lobby_id = 0
+
+    def _start_p2p_client(self, api, host_steam_id):
+        if self.p2p_mode == 'off':
+            self.event('steam_p2p_unavailable', role='client', reason='steam_p2p=0')
+            return None
+        if not (hasattr(api, 'has_p2p') and api.has_p2p()):
+            self.event('steam_p2p_unavailable', role='client', reason='ISteamNetworkingMessages not available')
+            return None
+        self._stop_p2p_client()
+        self._p2p_client = P2PClientRelay(api, host_steam_id)
+        if hasattr(api, 'accept_p2p_session'):
+            api.accept_p2p_session(host_steam_id)
+        self.event('steam_p2p_client_ready', host=str(int(host_steam_id)), port=self._p2p_client.local_port)
+        return self._p2p_client.local_port
+
+    def _stop_p2p_client(self):
+        if self._p2p_client is not None:
+            self._p2p_client.close()
+            self._p2p_client = None
+
     def _validate_and_route_join(self, api, lobby_id, friend_id):
         try:
             request = read_join_request(api, lobby_id, build=self.build, channel=self.channel,
@@ -368,8 +493,18 @@ class SteamService:
             self.event('steam_invite_refused', lobby=str(lobby_id), friend=str(friend_id),
                        reason=str(exc))
             return
+        if request.get('mode') == 'p2p':
+            local_port = self._start_p2p_client(api, request['host_steam_id'])
+            if local_port is None:
+                self.event('steam_invite_refused', lobby=str(lobby_id), friend=str(friend_id),
+                           reason='Steam P2P relay unavailable')
+                return
+            request = dict(request)
+            request['host'] = '127.0.0.1'
+            request['port'] = local_port
         self.event('steam_invite', lobby=str(lobby_id), friend=str(friend_id),
-                   target='%s:%d' % (request['host'], request['port']))
+                   target='%s:%d' % (request['host'], request['port']),
+                   mode=request.get('mode', 'direct'))
         if self.game_lobby is None:
             self.event('steam_invite_refused', reason='no lobby in this backend')
             return
@@ -396,6 +531,17 @@ class SteamService:
                 self._presence_dirty = True
                 if self.lobby is not None:
                     self.lobby.set_connect(line)
+            elif kind == 'p2p_host_start':
+                self._start_p2p_host(api, command[1], command[2], command[3])
+            elif kind == 'p2p_host_stop':
+                self._stop_p2p_host()
+            elif kind == 'p2p_client_start':
+                self._start_p2p_client(api, command[1])
+            elif kind == 'p2p_client_stop':
+                self._stop_p2p_client()
+            elif kind == 'lobby_signal' and self.lobby is not None and self.lobby.lobby_id:
+                if hasattr(api, 'send_lobby_chat_msg'):
+                    api.send_lobby_chat_msg(self.lobby.lobby_id, command[1])
             elif kind == 'stop':
                 self._stop.set()
                 return
@@ -413,6 +559,8 @@ class SteamService:
             return False
 
     def _shutdown(self, api):
+        self._stop_p2p_client()
+        self._stop_p2p_host()
         if api is not None:
             try:
                 self._presence.clear(api)
@@ -444,11 +592,11 @@ class SteamService:
         self.ready.set()
 
 
-def start_steam(*, mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='', channel='unknown',
-                connect_line='', account_id=None, game_lobby=None, workdir=None, event=None):
+def start_steam(*, mode='auto', p2p_mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='',
+                channel='unknown', connect_line='', account_id=None, game_lobby=None, workdir=None, event=None):
     """Construct and start the adapter; returns the service (inspectable, never blocking)."""
-    service = SteamService(mode=mode, app_id=app_id, sdk_dir=sdk_dir, extra_dirs=extra_dirs, build=build,
-                           channel=channel, connect_line=connect_line, account_id=account_id,
+    service = SteamService(mode=mode, p2p_mode=p2p_mode, app_id=app_id, sdk_dir=sdk_dir, extra_dirs=extra_dirs,
+                           build=build, channel=channel, connect_line=connect_line, account_id=account_id,
                            game_lobby=game_lobby, workdir=workdir, event=event)
     service.start()
     return service

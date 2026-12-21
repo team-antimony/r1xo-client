@@ -131,6 +131,33 @@ on (`steam_tcls=1`, the default). This is a bridge, not a TCLS emulation: no sha
   accepts through `GameLobbyJoinRequested`, which uses the validated `connect` line;
 - `steam_tcls=0` restores the hidden panel and leaves the game exactly as before.
 
+## Steam P2P custom-room relay (`ISteamNetworkingMessages`)
+
+When a player hosts a custom game (`game_server=auto`) with Steam active and `steam_p2p` enabled,
+`backend/local_auth/steam/p2p.py` bridges standard loopback UDP traffic from `codoMP_319` /
+`r1xo.dll` over Valve's Steam Datagram Relay (SDR) so friends can join without port forwarding or
+sharing a public IP:
+
+- **Host (`P2PHostRelay`):** `CustomGameServers` triggers `steam.start_p2p_host(port, map_name, mode)`
+  when a room server starts or is reused, publishing `r1xo_mode=p2p`, `r1xo_host_steamid`,
+  `r1xo_port`, `r1xo_map`, and `r1xo_gametype` on the Steam lobby. Each authorized lobby member gets
+  an isolated ephemeral loopback UDP socket talking to `127.0.0.1:<game_port>` so the server sees
+  distinct client ports. Stopping, idling, or orphaning the server calls `steam.stop_p2p_host()` and
+  clears the P2P lobby metadata.
+- **Joiner (`P2PClientRelay`):** Accepting a P2P lobby invite (`GameLobbyJoinRequested` →
+  `LobbyEnter` → `invites.validate_join_request`) verifies `r1xo_host_steamid == lobby_owner`,
+  opens a loopback UDP relay at `127.0.0.1:<ephemeral_port>`, and hands that local endpoint to
+  `control.run_join()` for the normal 3.19 `StartGame` push. Disconnecting from the lobby tears down
+  the client relay socket.
+- **Lobby signaling:** Compact validated JSON messages (`ready`, `start`, `chat`, `state`, ≤ 1024 B)
+  travel over `SendLobbyChatMsg` / `GetLobbyChatEntry` and emit `steam_lobby_signal` events; no raw
+  console command is ever executed from lobby chat.
+- **Security & fallback:** Inbound P2P sessions and packets are strictly allowlisted to current
+  lobby members (host) or the active host SteamID64 (joiner); unauthorized peers on shared app IDs
+  (`42750`/`480`) are dropped and their session closed. Idle peer sockets expire after 60 s.
+  All Steam API calls stay on the single Steam worker thread (1 ms polling while a relay is active;
+  10 ms when idle). Missing `ISteamNetworkingMessages` exports fail soft to direct `host:port`.
+
 Steam friend rows are read-only and refreshed on the worker every 10 s; no Steam call runs on the
 lobby/game thread. Local friends, LAN/relay invites and the Demonware protocol are unchanged.
 The panel's second tab is patched to **Steam Friends** (`codo.gfx.bps`): the Game Friends tab
@@ -152,7 +179,12 @@ steam_sdk_dir=
 steam_app_id=42750
 ; 1 = keep the 3.19 Friends panel (TCLS login gate) unlocked while Steam is on; 0 = hidden
 steam_tcls=1
+; auto = enable Steam P2P custom-room relay when Steam + ISteamNetworkingMessages are available;
+; 0 = disable P2P relay while keeping Steam friends/presence; 1 = try
+steam_p2p=auto
 ```
+
+The backend also accepts `--steam-p2p auto|0|1` (or `R1MOD_STEAM_P2P`).
 
 The launcher decides once, before spawning the backend, exports `R1MOD_STEAM` (`0`/`1`),
 `R1MOD_VERSION`, `R1MOD_CHANNEL` (`release`/`beta`/`dev`), `R1MOD_STEAM_APPID` and
@@ -174,10 +206,9 @@ it uses `unknown` for both, so it cannot claim a release identity.
   lobby or from the lobby's owner and revalidates the join line.
 - Steam cannot start r1xo from an invite under an app id that is not r1xo's own; the friend must
   already be running r1xo. A production AppID is a partner/user decision.
-- `ISteamNetworkingMessages` (Steam P2P transport) and the in-game overlay are out of scope: the
-  invite carries the existing `host:port` line over the normal netcode.
-- Second Steam instances on one machine, Flatpak/snap namespaces and host migration are not
-  handled by this adapter.
+- The in-game Steam overlay and host migration are out of scope. Steam P2P relay uses
+  `ISteamNetworkingMessages` (UDP-over-SDR); direct `host:port` connects remain unchanged.
+- Second Steam instances on one machine and Flatpak/snap namespaces are not handled by this adapter.
 - `ValvePython/steam` (MIT) was evaluated as option B: it is a CM/protobuf client for friends,
   presence and messaging, but it needs account credentials and Steam Guard, opens a second CM
   session that can conflict with the running Steam client, and exposes neither Steamworks lobbies
