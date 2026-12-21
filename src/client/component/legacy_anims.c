@@ -386,8 +386,7 @@ static struct anim_event *log_next(int kind)
     return e;
 }
 
-/* (b) MW2's sub_5777A0 on every hand: ready, no time, no delay, and 3.19's instant-cut idle anim (2, 0.0 s blend in
- * sub_58DC50 instead of anim 1's 0.5 s blend); the offhand-in-use flag and pm_flags 0x200 cleared */
+/* (b) MW2's sub_5777A0 on every hand: ready, no time, no delay; the offhand-in-use flag and pm_flags 0x200 cleared */
 static void __cdecl cancel_change(unsigned char *ps, int last_hand)
 {
     int hand;
@@ -406,10 +405,6 @@ static void __cdecl cancel_change(unsigned char *ps, int last_hand)
         *(int *)(h + 4) = 0;  /* weaponTime */
         *(int *)(h + 8) = 0;  /* weaponDelay */
         *(int *)(h + 16) = 0; /* weaponstate: ready */
-        if (*(int *)(ps + 4) < 8) {
-            unsigned cur = *(unsigned *)h;
-            *(unsigned *)h = (((((cur >> 10) & 3u) + 1u) & 3u) << 10) | 2u;
-        }
     }
     InterlockedIncrement(&g_cancels);
 }
@@ -429,7 +424,7 @@ static __declspec(naked) void change_back_stub(void)
         push esi
         call cancel_change
         add esp, 8
-        xor ebx, ebx
+        mov ebx, 2
         ret
     l_raise:
         jmp dword ptr [g_raise]
