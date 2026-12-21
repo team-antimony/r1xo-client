@@ -247,12 +247,14 @@ html, body {
   flex-direction: column;
 }
 
-/* Two-layer chamfered frame around latest changelog */
+/* Two-layer chamfered frame around latest changelog (Chromium 49 safe: flex child, integer px) */
 .changelog-wrap {
   position: relative;
   -webkit-flex: 1;
   flex: 1;
   min-height: 0;
+  display: -webkit-flex;
+  display: flex;
   padding: 1px;
   background: linear-gradient(155deg, #3c7ad1 0%, #244e85 48%, #1d3656 100%);
   -webkit-clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
@@ -260,8 +262,9 @@ html, body {
 }
 .changelog-card {
   position: relative;
-  width: 100%;
-  height: 100%;
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   display: -webkit-flex;
   display: flex;
@@ -269,8 +272,8 @@ html, body {
   flex-direction: column;
   overflow: hidden;
   background: linear-gradient(145deg, #14273f 0%, #0e1a29 58%, #0a131d 100%);
-  -webkit-clip-path: polygon(0 0, calc(100% - 15.5px) 0, 100% 15.5px, 100% 100%, 15.5px 100%, 0 calc(100% - 15.5px));
-  clip-path: polygon(0 0, calc(100% - 15.5px) 0, 100% 15.5px, 100% 100%, 15.5px 100%, 0 calc(100% - 15.5px));
+  -webkit-clip-path: polygon(0 0, calc(100% - 15px) 0, 100% 15px, 100% 100%, 15px 100%, 0 calc(100% - 15px));
+  clip-path: polygon(0 0, calc(100% - 15px) 0, 100% 15px, 100% 100%, 15px 100%, 0 calc(100% - 15px));
 }
 .changelog-head {
   position: relative;
@@ -829,24 +832,27 @@ var R1 = /*R1_DATA*/{}/*R1_END*/;
 
   // Main: Latest Changelog (scrollable)
   var rel = R1.release || {};
+  var relTitle = rel.title || ('r1xo ' + (rel.version || ''));
   $('cl-watermark').textContent = rel.version || '';
   var kicker = 'Latest Update';
-  if (rel.version) kicker += '  ·  r1xo ' + rel.version;
+  if (rel.version && relTitle.toLowerCase() !== ('r1xo ' + String(rel.version)).toLowerCase()) {
+    kicker += '  ·  r1xo ' + rel.version;
+  }
   if (rel.date) kicker += '  ·  ' + rel.date;
   $('cl-kicker').textContent = kicker;
-  $('cl-title').textContent = rel.title || ('r1xo ' + (rel.version || ''));
+  $('cl-title').textContent = relTitle;
   var clScroll = $('cl-scroll');
   if (rel.lead) clScroll.appendChild(el('p', 'changelog-lead', rel.lead));
   var ul = el('ul', 'note-list');
   (rel.bullets || []).forEach(function (b) {
     var li = el('li', '');
     if (typeof b === 'string') {
-      li.textContent = b;
+      li.textContent = b.replace(/`/g, '');
     } else {
       if (b.head) {
-        li.appendChild(el('strong', '', b.head + ': '));
+        li.appendChild(el('strong', '', String(b.head).replace(/`/g, '') + ': '));
       }
-      li.appendChild(document.createTextNode(b.text || ''));
+      li.appendChild(document.createTextNode(String(b.text || '').replace(/`/g, '')));
     }
     ul.appendChild(li);
   });
@@ -860,6 +866,7 @@ var R1 = /*R1_DATA*/{}/*R1_END*/;
   if (!servers.length) {
     $('srv-table').style.display = 'none';
     $('srv-empty').style.display = 'block';
+    $('foot-hint').textContent = 'Press F6 in the lobby to browse community servers';
   } else {
     var tbody = $('srv-body');
     servers.forEach(function (s) {
@@ -903,7 +910,7 @@ var R1 = /*R1_DATA*/{}/*R1_END*/;
       top.appendChild(el('span', 'alert-badge', a.label || 'Notice'));
       if (a.time) top.appendChild(el('span', 'alert-time', a.time));
       card.appendChild(top);
-      card.appendChild(el('div', '', a.text || ''));
+      card.appendChild(el('div', '', String(a.text || '').replace(/`/g, '')));
       alertsList.appendChild(card);
     });
   }
