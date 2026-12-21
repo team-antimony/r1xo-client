@@ -9,6 +9,10 @@ previous scheme.
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-21
+
+- Fixed (Weapons): Restored IW4 hip quick-swap xanims, instant YY cancel, room toggle sync, and the 0.5 s idle
+  blend (`weapAnim 1`) on double-tap cancel. (`dce2a98`, `82bec3b`, `cc8f536`, `c2f1420`)
 - Added (UI): All playlists, game modes and maps are unlocked at menu start-up (`ui_unlock_allplaylists=1`),
   independent of `ui_hide_unsupported`; the unlock dvar is awaited before the lobby-build command is issued.
   Modes the backend has no server for stay visible but remain refused cleanly by `UNSUPPORTED_MODES` on room
