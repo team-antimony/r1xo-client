@@ -214,9 +214,9 @@ fail:
     return NULL; /* allocations made so far are left: this only happens with a damaged bundle */
 }
 
-/* <client mod>\<file>, else <dll dir>\<file>. Returns clips built. Bundles: iw4_quick_xanims.bin (IW4 quick
- * clips) and r1_xanims_319.bin (clips from your own 3.19.26.22 zones, such as weapon inspects; made with a local
- * export tool that is not part of r1-mod). */
+/* <client mod>\<file>, else <dll dir>\<file>, else <game exe dir>\<file>. Returns clips built. Bundles:
+ * iw4_quick_xanims.bin (IW4 quick clips) and r1_xanims_319.bin (clips from your own 3.19.26.22 zones, such as
+ * weapon inspects; made with a local export tool that is not part of r1-mod). */
 static int load_bundle(const char *file)
 {
     char path[MAX_PATH], magic[4];
@@ -233,6 +233,21 @@ static int load_bundle(const char *file)
         _snprintf(path, sizeof path, "%s%s", g_dir, file);
         path[sizeof path - 1] = 0;
         f = fopen(path, "rb");
+    }
+    if (!f) {
+        char exe_dir[MAX_PATH];
+        DWORD len = GetModuleFileNameA(NULL, exe_dir, sizeof exe_dir);
+        if (len > 0 && len < sizeof exe_dir) {
+            char *slash = strrchr(exe_dir, '\\');
+            if (!slash)
+                slash = strrchr(exe_dir, '/');
+            if (slash) {
+                slash[1] = 0;
+                _snprintf(path, sizeof path, "%s%s", exe_dir, file);
+                path[sizeof path - 1] = 0;
+                f = fopen(path, "rb");
+            }
+        }
     }
     if (!f)
         return 0;

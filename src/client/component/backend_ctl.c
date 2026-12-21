@@ -417,6 +417,71 @@ int ctl_rcon(const char *cmd, ULONGLONG wait_ms, char *reply, size_t reply_size,
     return 1;
 }
 
+static int json_int_value(const char *line, const char *key, int *out)
+{
+    char pattern[48];
+    const char *p;
+    char *end = NULL;
+    long v;
+    if (!line || !key || !out)
+        return 0;
+    _snprintf(pattern, sizeof pattern - 1, "\"%s\":", key);
+    pattern[sizeof pattern - 1] = 0;
+    p = strstr(line, pattern);
+    if (!p)
+        return 0;
+    p += strlen(pattern);
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (!*p || (*p != '-' && (*p < '0' || *p > '9')))
+        return 0;
+    v = strtol(p, &end, 10);
+    if (end == p)
+        return 0;
+    *out = (int)v;
+    return 1;
+}
+
+/* Fetches the persisted custom-room options from the local backend so the Scaleform Advanced Options view
+ * reflects saved settings on startup instead of resetting to defaults. Returns 1 on state=="ok". */
+int ctl_get_room_options(int *cheats, int *bots, int *botfill, char *botdiff,
+                         size_t botdiff_size, int *legacy)
+{
+    static const char req[] = "{\"op\": \"get_room_options\"}\n";
+    char raw[512], state[32];
+    SOCKET s = ctl_connect(300);
+    DWORD timeout = 1500;
+    int n, got = 0;
+    if (s == INVALID_SOCKET)
+        return 0;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+    if (send(s, req, (int)(sizeof req - 1), 0) != (int)(sizeof req - 1)) {
+        closesocket(s);
+        return 0;
+    }
+    while (got < (int)sizeof raw - 1 && (n = recv(s, raw + got, (int)sizeof raw - 1 - got, 0)) > 0) {
+        got += n;
+        raw[got] = 0;
+        if (strchr(raw, '\n'))
+            break;
+    }
+    closesocket(s);
+    raw[got > 0 ? got : 0] = 0;
+    if (!json_value(raw, "state", state, sizeof state) || strcmp(state, "ok") != 0)
+        return 0;
+    if (cheats)
+        json_int_value(raw, "cheats", cheats);
+    if (bots)
+        json_int_value(raw, "bots", bots);
+    if (botfill)
+        json_int_value(raw, "botfill", botfill);
+    if (botdiff && botdiff_size)
+        json_value(raw, "bot_difficulty", botdiff, botdiff_size);
+    if (legacy)
+        json_int_value(raw, "legacy", legacy);
+    return 1;
+}
+
 /* cx_backend: is the control channel there? */
 static void __cdecl cmd_cx_backend(void)
 {

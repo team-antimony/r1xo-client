@@ -344,6 +344,17 @@ class ControlHandler(socketserver.StreamRequestHandler):
                               target='%s:%d' % target, applied=applied, **opts)
                 return self.send(dict(opts, state='set', target='%s:%d' % target, applied=applied))
             return self.send(dict(opts, state='set'))
+        if op == 'get_room_options' and lobby is not None:
+            saved = getattr(lobby, 'custom_room_options', None) or {}
+            opts = {
+                'cheats': 1 if saved.get('cheats') else 0,
+                'bots': max(0, min(17, int(saved.get('bots', 0)))),
+                'botfill': max(0, min(18, int(saved.get('botfill', 0)))),
+                'bot_difficulty': saved.get('bot_difficulty') if saved.get('bot_difficulty') in (
+                    'recruit', 'regular', 'hardened', 'veteran') else 'regular',
+                'legacy': 1 if saved.get('legacy') else 0,
+            }
+            return self.send(dict(opts, state='ok'))
         if op == 'rcon' and lobby is not None:
             cmd = request.get('cmd')
             if not (isinstance(cmd, str) and 0 < len(cmd) <= 1024 and '\n' not in cmd and '\r' not in cmd):

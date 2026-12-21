@@ -503,7 +503,9 @@ static unsigned char *g_dv_opt_legacy;
  * 2026-12-04). */
 static char g_opt_cheats[8] = "0", g_opt_bots[8] = "0", g_opt_botfill[8] = "0",
             g_opt_botdiff[16] = "regular", g_opt_legacy[8] = "0";
-static volatile LONG g_opt_seq; /* bumped by cx_room_opts, the game thread */
+static CRITICAL_SECTION g_opt_lock;
+static int g_opt_lock_inited;
+static volatile LONG g_opt_seq; /* bumped by cx_room_opts or initial backend sync */
 static LONG g_opt_synced;       /* the seq the render thread last wrote */
 
 typedef unsigned char *(__cdecl *reg_bool_fn)(const char *name, char val,
@@ -569,17 +571,27 @@ static void init_dvars_319(void) {
 /* the r1_opt_* dvars the Advanced Options view reads back; runs on the render thread */
 static void sync_room_options_319(void) {
   LONG seq;
+  char cheats[8], bots[8], botfill[8], botdiff[16], legacy[8];
   if (!g_dv_opt_legacy)
     return;
   seq = g_opt_seq;
   if (seq == g_opt_synced)
     return;
-  g_opt_synced = seq;
-  set_str_dvar_319(g_dv_opt_cheats, g_opt_cheats);
-  set_str_dvar_319(g_dv_opt_bots, g_opt_bots);
-  set_str_dvar_319(g_dv_opt_botfill, g_opt_botfill);
-  set_str_dvar_319(g_dv_opt_botdiff, g_opt_botdiff);
-  set_str_dvar_319(g_dv_opt_legacy, g_opt_legacy);
+  if (g_opt_lock_inited)
+    EnterCriticalSection(&g_opt_lock);
+  g_opt_synced = g_opt_seq;
+  memcpy(cheats, g_opt_cheats, sizeof cheats);
+  memcpy(bots, g_opt_bots, sizeof bots);
+  memcpy(botfill, g_opt_botfill, sizeof botfill);
+  memcpy(botdiff, g_opt_botdiff, sizeof botdiff);
+  memcpy(legacy, g_opt_legacy, sizeof legacy);
+  if (g_opt_lock_inited)
+    LeaveCriticalSection(&g_opt_lock);
+  set_str_dvar_319(g_dv_opt_cheats, cheats);
+  set_str_dvar_319(g_dv_opt_bots, bots);
+  set_str_dvar_319(g_dv_opt_botfill, botfill);
+  set_str_dvar_319(g_dv_opt_botdiff, botdiff);
+  set_str_dvar_319(g_dv_opt_legacy, legacy);
 }
 
 static void sync_browser_319(void) {
@@ -706,12 +718,16 @@ static void __cdecl cmd_cx_room_opts(void) {
   legacy = Cmd_Argc() >= 6 && atoi(Cmd_Argv(5)) ? 1 : 0;
   /* the UI reads the dvars back when it rebuilds the view, so keep every row it
    * last sent; sync_room_options_319 publishes them from the render thread */
+  if (g_opt_lock_inited)
+    EnterCriticalSection(&g_opt_lock);
   _snprintf(g_opt_cheats, sizeof g_opt_cheats, "%d", cheats);
   _snprintf(g_opt_bots, sizeof g_opt_bots, "%d", bots);
   _snprintf(g_opt_botfill, sizeof g_opt_botfill, "%d", botfill);
   _snprintf(g_opt_botdiff, sizeof g_opt_botdiff, "%s", diff);
   _snprintf(g_opt_legacy, sizeof g_opt_legacy, "%d", legacy);
   InterlockedIncrement(&g_opt_seq);
+  if (g_opt_lock_inited)
+    LeaveCriticalSection(&g_opt_lock);
   _snprintf(json, sizeof json,
             "{\"op\":\"room_options\",\"cheats\":%d,\"bots\":%d,\"botfill\":%d,"
             "\"bot_difficulty\":\"%s\",\"legacy\":%d}\n",
@@ -724,7 +740,66 @@ static void __cdecl cmd_cx_room_opts(void) {
       cheats, bots, botfill, diff, legacy);
 }
 
+static DWORD WINAPI room_opts_sync_thread(LPVOID unused) {
+  int attempt;
+  (void)unused;
+  for (attempt = 0; attempt < 20; attempt++) {
+    int cheats = 0, bots = 0, botfill = 0, legacy = 0;
+    char diff[16] = "regular";
+    if (g_opt_seq != 0)
+      return 0;
+    if (ctl_get_room_options(&cheats, &bots, &botfill, diff, sizeof diff,
+                             &legacy)) {
+      cheats = cheats ? 1 : 0;
+      if (bots < 0)
+        bots = 0;
+      if (bots > 17)
+        bots = 17;
+      if (botfill < 0)
+        botfill = 0;
+      if (botfill > 18)
+        botfill = 18;
+      if (strcmp(diff, "recruit") && strcmp(diff, "regular") &&
+          strcmp(diff, "hardened") && strcmp(diff, "veteran"))
+        strcpy(diff, "regular");
+      legacy = legacy ? 1 : 0;
+      if (g_opt_lock_inited)
+        EnterCriticalSection(&g_opt_lock);
+      if (g_opt_seq == 0) {
+        _snprintf(g_opt_cheats, sizeof g_opt_cheats, "%d", cheats);
+        _snprintf(g_opt_bots, sizeof g_opt_bots, "%d", bots);
+        _snprintf(g_opt_botfill, sizeof g_opt_botfill, "%d", botfill);
+        _snprintf(g_opt_botdiff, sizeof g_opt_botdiff, "%s", diff);
+        _snprintf(g_opt_legacy, sizeof g_opt_legacy, "%d", legacy);
+        InterlockedIncrement(&g_opt_seq);
+      }
+      if (g_opt_lock_inited)
+        LeaveCriticalSection(&g_opt_lock);
+      out(BRAND_LOG_PREFIX
+          "room options synced from backend: cheats=%d bots=%d botfill=%d "
+          "difficulty=%s legacy=%d\n",
+          cheats, bots, botfill, diff, legacy);
+      return 0;
+    }
+    Sleep(500);
+  }
+  return 0;
+}
+
+void scaleform_start_319(void) {
+  HANDLE h;
+  if (!g_is_319)
+    return;
+  h = CreateThread(NULL, 0, room_opts_sync_thread, NULL, 0, NULL);
+  if (h)
+    CloseHandle(h);
+}
+
 void scaleform_register(void) {
+  if (!g_opt_lock_inited) {
+    InitializeCriticalSection(&g_opt_lock);
+    g_opt_lock_inited = 1;
+  }
   command_add("cx_scaleform", cmd_cx_scaleform);
   command_add("cx_sf_join", cmd_cx_sf_join);
   command_add("cx_room_opts", cmd_cx_room_opts);

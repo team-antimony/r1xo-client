@@ -154,7 +154,7 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(commands, [
             'set sv_cheats 1', 'set scr_codol_bots 4', 'set scr_codol_botfill 6',
             'set sv_botDifficulty hardened', 'set bg_legacyTimings 1', 'set bg_legacyAnims 1',
-            'set bg_legacyDoubleTap 1'])
+            'set bg_legacyDoubleTap 1', 'set bg_weaponSwapStyle 1'])
         self.assertEqual({c.args[0] for c in rcon.call_args_list}, {('127.0.0.1', 28970)})
         self.assertEqual({c.args[1] for c in rcon.call_args_list}, {'secret'})
 
@@ -174,7 +174,19 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(commands, [
             'set sv_cheats 0', 'set scr_codol_bots 17', 'set scr_codol_botfill 12',
             'set sv_botDifficulty veteran', 'set bg_legacyTimings 0', 'set bg_legacyAnims 0',
-            'set bg_legacyDoubleTap 0'])
+            'set bg_legacyDoubleTap 0', 'set bg_weaponSwapStyle 0'])
+
+    def test_get_room_options_returns_saved_state(self):
+        lobby_ns = fake_lobby(FakeHandler())
+        self.start(lobby_ns)
+        reply = self.ask({'op': 'get_room_options'})[-1]
+        self.assertEqual(reply, {'state': 'ok', 'cheats': 0, 'bots': 0, 'botfill': 0,
+                                 'bot_difficulty': 'regular', 'legacy': 0})
+        lobby_ns.custom_room_options = {'cheats': 1, 'bots': 3, 'botfill': 8,
+                                        'bot_difficulty': 'veteran', 'legacy': 1}
+        reply = self.ask({'op': 'get_room_options'})[-1]
+        self.assertEqual(reply, {'state': 'ok', 'cheats': 1, 'bots': 3, 'botfill': 8,
+                                 'bot_difficulty': 'veteran', 'legacy': 1})
 
     def test_room_options_survive_a_backend_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
