@@ -550,11 +550,33 @@ def _clean_body(text):
     return _CTL_BODY_RE.sub('', normalized).strip()
 
 
+_DISABLE_NOTICE_VALUES = ('0', 'off', 'false', 'no', 'none', 'disabled')
+
+
 def configured_notice_url():
-    """Return the opt-in remote notice URL from the environment, or None when unset."""
-    raw = os.environ.get(NOTICE_URL_ENV) or os.environ.get(NOTICE_URL_ALIAS_ENV) or ''
+    """Return the opt-in remote notice URL from the environment, or None when unset/disabled."""
+    raw = os.environ.get(NOTICE_URL_ENV)
+    if raw is None:
+        raw = os.environ.get(NOTICE_URL_ALIAS_ENV)
+    if raw is None:
+        return None
     url = raw.strip()
-    return url or None
+    if not url or url.lower() in _DISABLE_NOTICE_VALUES:
+        return None
+    return url
+
+
+def server_notice_url():
+    """Return the remote MOTD URL for live backend runs (defaults to DEFAULT_REMOTE_MOTD_URL unless disabled)."""
+    raw = os.environ.get(NOTICE_URL_ENV)
+    if raw is None:
+        raw = os.environ.get(NOTICE_URL_ALIAS_ENV)
+    if raw is None:
+        return DEFAULT_REMOTE_MOTD_URL
+    url = raw.strip()
+    if not url or url.lower() in _DISABLE_NOTICE_VALUES:
+        return None
+    return url
 
 
 def validate_notice_url(url):
@@ -973,18 +995,22 @@ class RemoteNoticeCache:
 
 
 _REMOTE_CACHE = RemoteNoticeCache(fetcher=fetch_remote_motd, max_bytes=MAX_REMOTE_MOTD_BYTES)
+_SERVER_NOTICE_URL = None
 
 
-def configure_remote_cache(*, cache_path=None):
-    """Configure disk persistence for the shared remote MOTD cache."""
+def configure_remote_cache(*, cache_path=None, default_url=None):
+    """Configure disk persistence and optional live default URL for the shared remote MOTD cache."""
+    global _SERVER_NOTICE_URL
     _REMOTE_CACHE.set_cache_path(cache_path)
+    _SERVER_NOTICE_URL = default_url
 
 
 def warm_remote_notices(*, notice_url=None, remote_cache=None):
     """Pre-warm the remote notice cache in the background when a valid notice URL is configured."""
-    url = configured_notice_url() if notice_url is None else notice_url
+    if notice_url is None:
+        notice_url = _SERVER_NOTICE_URL if _SERVER_NOTICE_URL is not None else configured_notice_url()
     cache = _REMOTE_CACHE if remote_cache is None else remote_cache
-    return cache.warm(url)
+    return cache.warm(notice_url)
 
 
 def _get_remote_notices(*, notice_url=None, remote_cache=None):
@@ -1017,6 +1043,8 @@ def debug_broadcast(*, now=None, version=None, text=None, notice_url=None, remot
     """broadcast.info for the 3.19 client: cached remote notice if configured and available, else local fallback."""
     if text is not None:
         return build_broadcast(text, now=now)
+    if notice_url is None and remote_cache is None and _SERVER_NOTICE_URL is not None:
+        notice_url = _SERVER_NOTICE_URL
     remote = _get_remote_notices(notice_url=notice_url, remote_cache=remote_cache)
     b = (remote or {}).get('broadcast')
     if b and b.get('text'):
@@ -1038,6 +1066,8 @@ def debug_motd(*, player, client_version, game_server, now=None, query=query_ser
     version = version or repo_version()
     rows = debug_rows(player=player, client_version=client_version, game_server=game_server,
                       version=version, server_info=info, now=now)
+    if notice_url is None and remote_cache is None and _SERVER_NOTICE_URL is not None:
+        notice_url = _SERVER_NOTICE_URL
     remote = _get_remote_notices(notice_url=notice_url, remote_cache=remote_cache)
     remote_motd = (remote or {}).get('motd')
     notices = []

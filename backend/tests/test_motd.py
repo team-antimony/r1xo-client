@@ -248,6 +248,23 @@ class RemoteNoticeTests(unittest.TestCase):
         thread.start()
         return server, thread, 'http://127.0.0.1:%d/notices.json' % server.server_address[1]
 
+    def test_server_notice_url_default_and_opt_out(self):
+        import os
+        from unittest import mock
+        from local_auth import motd
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('R1MOD_NOTICE_URL', None)
+            os.environ.pop('R1XO_NOTICE_URL', None)
+            self.assertEqual(motd.server_notice_url(), motd.DEFAULT_REMOTE_MOTD_URL)
+            self.assertIsNone(motd.configured_notice_url())
+
+        for off in ('0', 'off', 'false', 'none', 'disabled', ''):
+            with mock.patch.dict(os.environ, {'R1XO_NOTICE_URL': off}, clear=False):
+                os.environ.pop('R1MOD_NOTICE_URL', None)
+                self.assertIsNone(motd.server_notice_url())
+                self.assertIsNone(motd.configured_notice_url())
+
     def test_unset_url_uses_local_fallback_with_zero_network_calls(self):
         import os
         from unittest import mock
