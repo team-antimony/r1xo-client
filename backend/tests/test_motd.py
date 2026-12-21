@@ -521,6 +521,63 @@ class RemoteNoticeTests(unittest.TestCase):
             self.assertEqual(rendered['latest']['client'], '0.8.1')
             self.assertEqual(rendered['servers'][0]['addr'], 'eu1.example:28960')
 
+    def test_changelog_version_does_not_inherit_stale_installed_version_and_strips_backticks(self):
+        from local_auth import motd
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cl = Path(tmp) / 'CHANGELOG.md'
+            cl.write_text(
+                '## 0.8.0 - 2026-12-17\n\n'
+                '- Fixed (`mp_killhouse_sh`): Resolved `cx_endgame` crash.\n\n'
+                '## 0.7.4 - 2026-12-13\n\n'
+                '- Restored `r1_english_319.txt` localization across releases. '
+                'Plus a very long second sentence with extra packaging notes that should not flood the sidebar.\n',
+                encoding='utf-8',
+            )
+            cards = motd.changelog_news(cl, limit=5)
+            self.assertEqual(cards[0]['version'], '0.8.0')
+            self.assertNotIn('`', cards[0]['bullets'][0])
+            html = motd.welcome_page(name='pwny', version='v', release='0.7.4', news=cards)
+            payload = WebNoticeTests._extract_payload(html)
+            self.assertEqual(payload['installed']['client'], '0.7.4')
+            self.assertEqual(payload['release']['version'], '0.8.0')
+            self.assertNotIn('`', payload['previous'][0]['note'])
+            self.assertLessEqual(len(payload['previous'][0]['note']), 190)
+            svc_map = {s['name']: s['label'] for s in payload['services']}
+            self.assertEqual(svc_map['Updates & Notices'], 'Local')
+
+    def test_fetch_master_servers_populates_table_when_motd_feed_unavailable(self):
+        import json as _json
+        from local_auth import motd
+
+        body = _json.dumps({
+            'servers': [{
+                'hostname': '^5EU #1 — Killhouse',
+                'address': 'eu1.example:28960',
+                'mapname': 'mp_killhouse_sh',
+                'gametype': 'war',
+                'humans': 9,
+                'maxclients': 18,
+            }],
+        }).encode('utf-8')
+        server, thread, url = self._serve_notice(
+            lambda _path: (200, {'Content-Type': 'application/json', 'Content-Length': str(len(body))}, body)
+        )
+        try:
+            res = motd.fetch_master_servers(url, timeout=1.0)
+            self.assertTrue(res['online'])
+            self.assertEqual(res['servers'][0]['name'], 'EU #1 — Killhouse')
+            self.assertEqual(res['servers'][0]['mode'], 'TDM')
+            self.assertEqual(res['servers'][0]['players'], 9)
+            html = motd.welcome_page(name='pwny', version='v', live_servers=res)
+            payload = WebNoticeTests._extract_payload(html)
+            self.assertEqual(len(payload['servers']), 1)
+            self.assertEqual(payload['servers'][0]['addr'], 'eu1.example:28960')
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(3)
+
         # Oversize (both via Content-Length and via body > 8192 bytes) and malformed JSON rejected over HTTP.
         oversize = b'{"broadcast": "' + (b'a' * 9000) + b'"}'
         routes = {

@@ -92,8 +92,14 @@ PRODUCT = 'r1xo'
 CHANNEL = 'Pre-release'
 DEFAULT_RELEASE = '0.8.0'
 DEFAULT_REMOTE_MOTD_URL = 'https://r1xo.imaginary.network/api/motd.json'
+DEFAULT_MASTER_SERVERS_URL = 'https://master.imaginary.network/api/v1/servers'
 MAX_REMOTE_MOTD_BYTES = 65536
 DEFAULT_ORIGIN = 'motd.imaginary.network'
+_MODE_LABELS = {
+    'war': 'TDM', 'dm': 'FFA', 'dom': 'DOM', 'sd': 'S&D', 'conf': 'KC', 'cha': 'CHA',
+    'hq': 'HQ', 'koth': 'HP', 'ctf': 'CTF', 'sab': 'SAB', 'dd': 'DEM', 'zm': 'ZM',
+    'zarena': 'ZARENA', 'coop': 'CO-OP', 'dmz': 'DMZ', 'gun': 'GUN', 'oic': 'OIC', 'infect': 'INF',
+}
 DEFAULT_SERVICES = (
     {'name': 'Authentication', 'sub': 'Sign-in & player profiles', 'state': 'ok', 'label': 'Online'},
     {'name': 'Master Server', 'sub': 'Server browser & counts', 'state': 'ok', 'label': 'Online'},
@@ -365,6 +371,18 @@ def release_version(path=VERSION_H, *, installed_json=INSTALLED_JSON, changelog=
     return DEFAULT_RELEASE
 
 
+def _summarize_note(text, max_chars=185):
+    """Trim a multi-clause changelog bullet into a crisp 1-sentence sidebar summary."""
+    clean = str(text or '').strip()
+    if len(clean) <= max_chars:
+        return clean
+    first_sent = re.split(r'(?<=[.!?])\s+', clean, maxsplit=1)[0]
+    if 32 <= len(first_sent) <= max_chars:
+        return first_sent
+    cut = clean[:max_chars].rsplit(' ', 1)[0].rstrip(' ,;:-(')
+    return cut + '.'
+
+
 def changelog_news(path=CHANGELOG_MD, *, limit=3):
     """Parse the newest `limit` versioned sections from CHANGELOG.md into MOTD release highlights."""
     try:
@@ -390,27 +408,30 @@ def changelog_news(path=CHANGELOG_MD, *, limit=3):
                 bullets[-1] = bullets[-1] + ' ' + line
         cleaned = []
         for b in bullets[:4]:
-            # Strip trailing parenthetical file/commit citations and bold markdown markers; let CSS wrap full text.
+            # Strip trailing parenthetical file/commit citations, bold markers, and inline markdown backticks.
             b = re.sub(r'\s*\((?:`[^`]+`(?:,\s*)?)+\)(\.?)\s*$', r'\1', b).strip()
             if b.endswith('..') and not b.endswith('...'):
                 b = b[:-1]
-            b = b.replace('**', '')
+            b = b.replace('**', '').replace('`', '')
             if b:
                 cleaned.append(b)
         body = ' · '.join(cleaned) if cleaned else ('Updated to %s %s.' % (PRODUCT, ver))
+        summary = _summarize_note(cleaned[0]) if cleaned else ('Updated to %s %s.' % (PRODUCT, ver))
         items.append({
+            'version': ver,
             'title': '%s %s' % (PRODUCT, ver),
             'when': when,
             'new': idx == 0,
             'bullets': tuple(cleaned) if cleaned else ('Updated to %s %s.' % (PRODUCT, ver),),
             'body': body,
+            'summary': summary,
         })
     return tuple(items) if items else None
 
 
 def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0, news=None, tips=TIPS,
                  menus=HELP_MENUS, release=None, client_version=220, channel=CHANNEL, notice=None,
-                 remote_feed=None, role=''):
+                 remote_feed=None, live_servers=None, role=''):
     """The embedded Notifications panel (motd_page.html, Chromium 49 safe) filled with player-facing data."""
     release_ver = release or release_version()
     if news is None:
@@ -440,48 +461,41 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
             prev_data = list(feed['previous'])
     else:
         first = news[0] if news else {}
-        first_title = fill(first.get('title', ''), {'product': PRODUCT, 'release': release_ver})
+        rel_ver = first.get('version') or release_ver
+        first_title = fill(first.get('title', ''), {'product': PRODUCT, 'release': rel_ver})
         bullets = []
         for b in (first.get('bullets') or ([first.get('body')] if first.get('body') else [])):
-            text = fill(str(b), {'product': PRODUCT, 'release': release_ver})
+            text = fill(str(b), {'product': PRODUCT, 'release': rel_ver}).replace('`', '')
             head, sep, rest = text.partition(': ')
             if sep and 0 < len(head) <= 44:
                 bullets.append({'head': head, 'text': rest})
             else:
                 bullets.append({'head': '', 'text': text})
         rel_data = {
-            'version': release_ver,
-            'title': first_title or ('%s %s' % (PRODUCT, release_ver)),
-            'date': fill(first.get('when', ''), {'product': PRODUCT, 'release': release_ver}),
+            'version': rel_ver,
+            'title': first_title or ('%s %s' % (PRODUCT, rel_ver)),
+            'date': fill(first.get('when', ''), {'product': PRODUCT, 'release': rel_ver}),
             'lead': '',
             'bullets': bullets,
         }
         for item in news[1:]:
+            item_ver = item.get('version') or release_ver
+            raw_note = item.get('summary') or item.get('body') or ''
             prev_data.append({
-                'ver': fill(item.get('title', ''), {'product': PRODUCT, 'release': release_ver}),
-                'date': fill(item.get('when', ''), {'product': PRODUCT, 'release': release_ver}),
-                'note': fill(item.get('body', ''), {'product': PRODUCT, 'release': release_ver}),
+                'ver': fill(item.get('title', ''), {'product': PRODUCT, 'release': item_ver}),
+                'date': fill(item.get('when', ''), {'product': PRODUCT, 'release': item_ver}),
+                'note': fill(raw_note, {'product': PRODUCT, 'release': item_ver}).replace('`', ''),
             })
 
-    # Core services (4 player-facing services only)
-    if feed and isinstance(feed.get('services'), list) and feed['services']:
-        services = list(feed['services'])
-    else:
-        srv_status = server_status(game_server, server_info)
-        master_ok = srv_status['state'] in ('ready', 'online') or feed is None
-        services = []
-        for svc in DEFAULT_SERVICES:
-            if svc['name'] == 'Master Server' and not master_ok:
-                services.append({'name': svc['name'], 'sub': svc['sub'], 'state': 'degraded', 'label': 'Offline'})
-            elif svc['name'] == 'Updates & Notices' and feed is not None and not is_online:
-                services.append({'name': svc['name'], 'sub': svc['sub'], 'state': 'degraded', 'label': 'Cached'})
-            else:
-                services.append(dict(svc))
-
-    # Master server list (remote feed preferred; local standing server if configured)
+    # Master server list (remote MOTD feed -> live master fallback -> local standing server)
     servers = []
+    master_live = None
     if feed and isinstance(feed.get('servers'), list):
         servers = list(feed['servers'])
+        master_live = True
+    elif isinstance(live_servers, dict):
+        servers = list(live_servers.get('servers') or ())
+        master_live = bool(live_servers.get('online'))
     elif game_server and game_server != ON_DEMAND and server_info:
         try:
             players = int(server_info.get('clients', 0) or 0)
@@ -499,6 +513,25 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
             'players': max(0, players),
             'max': max(0, max_p),
         })
+
+    # Core services (4 player-facing services only)
+    if feed and isinstance(feed.get('services'), list) and feed['services']:
+        services = list(feed['services'])
+    else:
+        srv_status = server_status(game_server, server_info)
+        if master_live is not None:
+            master_ok = master_live
+        else:
+            master_ok = srv_status['state'] in ('ready', 'online') or feed is None
+        services = []
+        for svc in DEFAULT_SERVICES:
+            if svc['name'] == 'Master Server' and not master_ok:
+                services.append({'name': svc['name'], 'sub': svc['sub'], 'state': 'degraded', 'label': 'Offline'})
+            elif svc['name'] == 'Updates & Notices' and not is_online:
+                services.append({'name': svc['name'], 'sub': svc['sub'], 'state': 'degraded',
+                                 'label': 'Cached' if feed is not None else 'Local'})
+            else:
+                services.append(dict(svc))
 
     latest_ver = release_ver
     if feed and isinstance(feed.get('latest'), dict) and feed['latest'].get('client'):
@@ -994,22 +1027,73 @@ class RemoteNoticeCache:
         return worker is None or not worker.is_alive()
 
 
+def fetch_master_servers(url, *, timeout=NOTICE_FETCH_TIMEOUT, max_bytes=MAX_REMOTE_MOTD_BYTES):
+    """Fetch live server rows directly from master HTTP /api/v1/servers as a fallback when /api/motd.json is absent."""
+    clean_url = validate_notice_url(url)
+    bounded_timeout = min(max(float(timeout), 0.1), MAX_NOTICE_TIMEOUT)
+    cap = min(max(int(max_bytes), 1), MAX_REMOTE_MOTD_BYTES)
+    req = urllib.request.Request(
+        clean_url,
+        headers={'Accept': 'application/json', 'User-Agent': '%s-backend' % PRODUCT},
+    )
+    with urllib.request.urlopen(req, timeout=bounded_timeout) as resp:
+        raw = resp.read(cap + 1)
+    if len(raw) > cap:
+        raise ValueError('master server list exceeds %d bytes' % cap)
+    data = json.loads(raw.decode('utf-8'))
+    entries = data.get('servers') if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return {'online': True, 'servers': []}
+    out = []
+    for entry in entries[:24]:
+        if not isinstance(entry, dict):
+            continue
+        addr = _clean_line(entry.get('address') or '')[:80]
+        if not addr:
+            continue
+        raw_mode = _clean_line(entry.get('gametype') or '').lower()
+        mode = _MODE_LABELS.get(raw_mode, raw_mode.upper() or 'MP')[:16]
+        try:
+            max_p = max(0, int(entry.get('maxclients') or 0))
+        except (TypeError, ValueError):
+            max_p = 0
+        raw_cnt = entry.get('humans') if entry.get('humans') is not None else entry.get('clients')
+        try:
+            players = max(0, int(raw_cnt or 0))
+        except (TypeError, ValueError):
+            players = 0
+        out.append({
+            'name': strip_color_codes(entry.get('hostname') or addr)[:96],
+            'addr': addr,
+            'map': _clean_line(entry.get('mapname') or 'unknown')[:48],
+            'mode': mode,
+            'players': min(players, max_p) if max_p else players,
+            'max': max_p,
+        })
+    return {'online': True, 'servers': out}
+
+
 _REMOTE_CACHE = RemoteNoticeCache(fetcher=fetch_remote_motd, max_bytes=MAX_REMOTE_MOTD_BYTES)
+_MASTER_CACHE = RemoteNoticeCache(fetcher=fetch_master_servers, ttl=30.0, max_bytes=MAX_REMOTE_MOTD_BYTES)
 _SERVER_NOTICE_URL = None
+_SERVER_MASTER_URL = None
 
 
-def configure_remote_cache(*, cache_path=None, default_url=None):
-    """Configure disk persistence and optional live default URL for the shared remote MOTD cache."""
-    global _SERVER_NOTICE_URL
+def configure_remote_cache(*, cache_path=None, default_url=None, master_url=None):
+    """Configure disk persistence and optional live default URLs for the shared remote MOTD/master caches."""
+    global _SERVER_NOTICE_URL, _SERVER_MASTER_URL
     _REMOTE_CACHE.set_cache_path(cache_path)
     _SERVER_NOTICE_URL = default_url
+    _SERVER_MASTER_URL = master_url
 
 
 def warm_remote_notices(*, notice_url=None, remote_cache=None):
-    """Pre-warm the remote notice cache in the background when a valid notice URL is configured."""
+    """Pre-warm the remote notice cache (and optional master server fallback cache) in the background."""
     if notice_url is None:
         notice_url = _SERVER_NOTICE_URL if _SERVER_NOTICE_URL is not None else configured_notice_url()
     cache = _REMOTE_CACHE if remote_cache is None else remote_cache
+    if remote_cache is None and _SERVER_MASTER_URL:
+        _MASTER_CACHE.warm(_SERVER_MASTER_URL)
     return cache.warm(notice_url)
 
 
@@ -1076,9 +1160,14 @@ def debug_motd(*, player, client_version, game_server, now=None, query=query_ser
         if publish is None:
             from .content import publish
         path = '/%s/welcome/%s' % (PRODUCT, player.user_id)
+        live_servers = None
+        if not (isinstance(remote, dict) and isinstance(remote.get('servers'), list)):
+            if remote_cache is None and _SERVER_MASTER_URL:
+                live_servers = _MASTER_CACHE.get(_SERVER_MASTER_URL)
         publish(path, welcome_page(name=player.name, version=version, game_server=game_server, server_info=info,
                                    uptime=now - STARTED, client_version=client_version, notice=remote_motd,
-                                   remote_feed=remote if isinstance(remote, dict) and remote.get('release') else None))
+                                   remote_feed=remote if isinstance(remote, dict) and remote.get('release') else None,
+                                   live_servers=live_servers))
         notices.append(notice(base.rstrip('/') + path, caption='Welcome to ' + PRODUCT, notice_id=1, now=now,
                               fmt=FORMAT_WEB))
     else:
