@@ -1114,9 +1114,9 @@ def room_option_commands(opts):
     if opts.get('bot_difficulty') in ('recruit', 'regular', 'hardened', 'veteran'):
         commands.append('set sv_botDifficulty %s' % opts['bot_difficulty'])
     if 'legacy' in opts:
-        # one room switch, three server dvars (the admin-facing switch names)
+        # one room switch, four server dvars (the admin-facing switch names)
         legacy = 1 if opts['legacy'] else 0
-        for dvar in ('bg_legacyTimings', 'bg_legacyAnims', 'bg_legacyDoubleTap'):
+        for dvar in ('bg_legacyTimings', 'bg_legacyAnims', 'bg_legacyDoubleTap', 'bg_weaponSwapStyle'):
             commands.append('set %s %d' % (dvar, legacy))
     return commands
 

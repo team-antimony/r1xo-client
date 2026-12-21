@@ -305,6 +305,7 @@ class HandlerTests(unittest.TestCase):
         self.assertIn('set bg_legacyTimings 1', commands)
         self.assertIn('set bg_legacyAnims 1', commands)
         self.assertIn('set bg_legacyDoubleTap 1', commands)
+        self.assertIn('set bg_weaponSwapStyle 1', commands)
 
     def test_mmstart_follows_a_map_change_after_the_search(self):
         # Ready on mp_highrise/cha put the server there; the room then switched to mp_raid/dm

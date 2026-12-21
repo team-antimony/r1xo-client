@@ -726,6 +726,7 @@ static DWORD run_retail_319(void) {
   discord_start();
   steam_bridge_start();
   menu_features_start_319();
+  scaleform_start_319();
   CreateThread(NULL, 0, name_thread_319, NULL, 0, NULL);
   CreateThread(NULL, 0, stats_thread, NULL, 0, NULL);
   out(BRAND_NAME

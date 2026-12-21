@@ -86,8 +86,12 @@
 #define VA_VM_TABLE     0x1C1D188u
 #define VA_VM_KEY       0x82C3B68u
 #define VM_XOR          0x39641402u
+#define VA_CG_TABLE     0x1C1D188u
+#define VA_CG_KEY       0x82C3B58u
+#define CG_XOR          0xFBB2C97Au
 #define SLOT_QUICK_RAISE 24
 #define SLOT_QUICK_DROP  25
+#define SLOT_EMPTY_DROP  27
 #define MAX_HOLSTER_SWAPS 64
 #define VA_REBOLT_NO    0x4237E2u /* pop esi; xor al, al; pop ebx; pop ebp; ret */
 #define VA_REBOLT_RULE  0x4237E8u /* cmp byte ptr [ebx+0EF0h], 0 (7 bytes); then jnz 0x423800, 0x4237F1 */
@@ -121,6 +125,7 @@ struct tracked {
 static unsigned char *g_dvar;      /* bg_legacyAnims: (c) hip holster clips, (d) rebolt by reload */
 static unsigned char *g_timings;   /* bg_legacyTimings: (a) MW2's times */
 static unsigned char *g_doubletap; /* bg_legacyDoubleTap: (b) the switch back */
+static unsigned char *g_swapstyle; /* bg_weaponSwapStyle: 1 = hip holster quick swap clips */
 static int g_installed;
 static void *g_raise, *g_hand_count; /* rebased 0x424470, 0x433030 */
 static int g_change_back;            /* the 0x4260DB call is ours */
@@ -160,6 +165,16 @@ static unsigned char *g_skip[WEAPON_SLOTS];
 static int dvar_value(void)
 {
     return g_dvar ? *(volatile int *)(g_dvar + DVAR_VALUE) : 0;
+}
+
+static int swapstyle_value(void)
+{
+    return g_swapstyle ? *(volatile int *)(g_swapstyle + DVAR_VALUE) : 0;
+}
+
+static int holster_enabled(void)
+{
+    return dvar_value() == 1 || swapstyle_value() == 1;
 }
 
 static struct tracked *track_slot(unsigned char *def, int add)
@@ -371,7 +386,8 @@ static struct anim_event *log_next(int kind)
     return e;
 }
 
-/* (b) MW2's sub_5777A0 on every hand: ready, no time, no delay; the offhand-in-use flag and pm_flags 0x200 cleared */
+/* (b) MW2's sub_5777A0 on every hand: ready, no time, no delay, and 3.19's instant-cut idle anim (2, 0.0 s blend in
+ * sub_58DC50 instead of anim 1's 0.5 s blend); the offhand-in-use flag and pm_flags 0x200 cleared */
 static void __cdecl cancel_change(unsigned char *ps, int last_hand)
 {
     int hand;
@@ -390,6 +406,10 @@ static void __cdecl cancel_change(unsigned char *ps, int last_hand)
         *(int *)(h + 4) = 0;  /* weaponTime */
         *(int *)(h + 8) = 0;  /* weaponDelay */
         *(int *)(h + 16) = 0; /* weaponstate: ready */
+        if (*(int *)(ps + 4) < 8) {
+            unsigned cur = *(unsigned *)h;
+            *(unsigned *)h = (((((cur >> 10) & 3u) + 1u) & 3u) << 10) | 2u;
+        }
     }
     InterlockedIncrement(&g_cancels);
 }
@@ -409,7 +429,7 @@ static __declspec(naked) void change_back_stub(void)
         push esi
         call cancel_change
         add esp, 8
-        mov ebx, 2
+        xor ebx, ebx
         ret
     l_raise:
         jmp dword ptr [g_raise]
@@ -439,17 +459,79 @@ static void log_play(int weapon, int hand, int slot, float blend)
     }
 }
 
+static int is_quick_empty_drop(int hand)
+{
+    int quick = 0;
+    __try {
+        unsigned key = *(volatile unsigned *)A(VA_CG_KEY);
+        if (key <= 7u) {
+            const unsigned char *cg = (const unsigned char *)(((volatile unsigned *)A(VA_CG_TABLE))[key] ^ CG_XOR);
+            if (cg && *(const int *)(cg + 700 + 28 * hand + 16) == 4)
+                quick = 1;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return quick;
+}
+
+/* Resolve the MW2 below-the-hip "_quick" clip for a 3.19 weapon slot: first try "<current_clip>_quick" (keeps
+ * attachment variants like m16_gl / aa12_grip), then fall back to the weapon's MW2 base name via gun_of() so 3.19
+ * skins (e.g. cheytacair_mp -> viewmodel_cheytac_putaway_quick) and 1.1.1.13 bundle aliases (spas12_hb, ak47_tac)
+ * still get their hip clip. */
+static void *find_holster_clip(int weapon, int slot, const char *name)
+{
+    char want[160];
+    size_t n = name ? strlen(name) : 0;
+    void *quick;
+    if (n && n + 7 <= sizeof want && !strstr(name, "_quick")) {
+        memcpy(want, name, n);
+        memcpy(want + n, "_quick", 7);
+        if ((quick = weapon_anims_bundle_clip(want)) != NULL)
+            return quick;
+    }
+    if (weapon > 0 && weapon < WEAPON_SLOTS) {
+        const unsigned *table = (const unsigned *)A(VA_WEAPON_DEFS);
+        const unsigned char *def = (const unsigned char *)table[weapon];
+        if (def && !IsBadReadPtr(def, 4)) {
+            const char *wname = *(const char *const *)def;
+            unsigned char *base_def;
+            int gun;
+            if (wname && !IsBadStringPtrA(wname, 96) && (gun = gun_of(table, wname, &base_def)) >= 0) {
+                const char *iw4 = iw4t_gun[gun].iw4;
+                const char *act = slot == SLOT_QUICK_RAISE ? "pullout" : "putaway";
+                _snprintf(want, sizeof want, "viewmodel_%s_%s_quick", iw4, act);
+                want[sizeof want - 1] = 0;
+                if ((quick = weapon_anims_bundle_clip(want)) != NULL)
+                    return quick;
+                if (!strcmp(iw4, "spas12")) {
+                    _snprintf(want, sizeof want, "viewmodel_spas12_hb_%s_quick", act);
+                    want[sizeof want - 1] = 0;
+                    if ((quick = weapon_anims_bundle_clip(want)) != NULL)
+                        return quick;
+                } else if (!strcmp(iw4, "ak47")) {
+                    _snprintf(want, sizeof want, "viewmodel_ak47_tac_%s_quick", act);
+                    want[sizeof want - 1] = 0;
+                    if ((quick = weapon_anims_bundle_clip(want)) != NULL)
+                        return quick;
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
 static void __cdecl before_play(int weapon, int hand, int slot, float blend)
 {
     void **entry, *clip, *quick;
     const char *name;
-    char want[160];
-    size_t n;
     unsigned key, base;
-    int i;
+    int i, want_quick;
     if (g_log_play_on)
         log_play(weapon, hand, slot, blend);
-    if ((slot != SLOT_QUICK_RAISE && slot != SLOT_QUICK_DROP) || dvar_value() != 1 || hand < 0 || hand > 1)
+    if ((slot != SLOT_QUICK_RAISE && slot != SLOT_QUICK_DROP && slot != SLOT_EMPTY_DROP) || hand < 0 || hand > 1)
+        return;
+    want_quick = holster_enabled() && (slot != SLOT_EMPTY_DROP || is_quick_empty_drop(hand));
+    if (!want_quick && slot != SLOT_EMPTY_DROP)
         return;
     __try {
         unsigned char **pp;
@@ -462,6 +544,15 @@ static void __cdecl before_play(int weapon, int hand, int slot, float blend)
         clip = *entry;
         if (!clip)
             return;
+        if (!want_quick) {
+            /* normal empty drop (weaponState == 3) or holster turned off: restore slot 27 to its original clip */
+            for (i = 0; i < g_holster_n; i++)
+                if (g_holster[i].entry == entry && clip == g_holster[i].quick) {
+                    *entry = g_holster[i].orig;
+                    return;
+                }
+            return;
+        }
         for (i = 0; i < g_holster_n; i++)
             if (g_holster[i].entry == entry && (clip == g_holster[i].quick || clip == g_holster[i].orig)) {
                 if (clip != g_holster[i].quick)
@@ -470,12 +561,7 @@ static void __cdecl before_play(int weapon, int hand, int slot, float blend)
                 return;
             }
         name = *(const char *const *)clip; /* XAnimParts: name at +0 */
-        n = name ? strlen(name) : 0;
-        if (!n || n + 7 > sizeof want || strstr(name, "_quick"))
-            return;
-        memcpy(want, name, n);
-        memcpy(want + n, "_quick", 7);
-        if (!(quick = weapon_anims_bundle_clip(want)) || g_holster_n >= MAX_HOLSTER_SWAPS)
+        if (!(quick = find_holster_clip(weapon, slot, name)) || g_holster_n >= MAX_HOLSTER_SWAPS)
             return;
         g_holster[g_holster_n].entry = entry;
         g_holster[g_holster_n].orig = clip;
@@ -848,7 +934,7 @@ void legacy_anims_keep(void)
             if (g_track_n)
                 restore_all();
         }
-        if (dvar_value() != 1 && g_holster_n)
+        if (!holster_enabled() && g_holster_n)
             holster_restore(0);
     } else if (was_connected) {
         /* back in the lobby: the next server may not send it */
@@ -860,6 +946,8 @@ void legacy_anims_keep(void)
         *(int *)(g_dvar + DVAR_VALUE) = *(int *)(g_dvar + DVAR_LATCHED) = 0;
         *(int *)(g_timings + DVAR_VALUE) = *(int *)(g_timings + DVAR_LATCHED) = 0;
         *(int *)(g_doubletap + DVAR_VALUE) = *(int *)(g_doubletap + DVAR_LATCHED) = 0;
+        if (g_swapstyle)
+            *(int *)(g_swapstyle + DVAR_VALUE) = *(int *)(g_swapstyle + DVAR_LATCHED) = 0;
         if (g_track_n)
             restore_all();
         holster_restore(1);
@@ -884,6 +972,9 @@ static void __cdecl cmd_cx_legacyanims(void)
         g_doubletap = ((reg_int_t)A(VA_DVAR_REG_INT))("bg_legacyDoubleTap", 0, 0, 1, 0,
                                                       "Legacy (MW2) double tap: the gun being put away is ready at once "
                                                       "when switched back to (set by the server)");
+        g_swapstyle = ((reg_int_t)A(VA_DVAR_REG_INT))("bg_weaponSwapStyle", 0, 0, 1, 0,
+                                                      "Legacy (MW2) weapon swap style: below-the-hip quick holster clips "
+                                                      "(set by the server)");
         g_installed = g_dvar && g_timings && g_doubletap ? 1 : -1;
         if (g_installed < 0) {
             out(BRAND_LOG_PREFIX "bg_legacyAnims / bg_legacyTimings / bg_legacyDoubleTap could not be registered\n");
@@ -964,7 +1055,8 @@ static void __cdecl cmd_cx_legacyanims(void)
         *(int *)(g_timings + DVAR_VALUE), g_track_n, g_written, g_restored);
     out("bg_legacyDoubleTap %d: switch-back cancel %s, %ld cancelled changes\n", *(int *)(g_doubletap + DVAR_VALUE),
         g_change_back ? "hooked" : "not hooked", g_cancels);
-    out("bg_legacyAnims %d: rebolt by reload %s, offhand out of a melee %s\n", dvar_value(),
+    out("bg_legacyAnims %d, bg_weaponSwapStyle %d: rebolt by reload %s, offhand out of a melee %s\n",
+        dvar_value(), swapstyle_value(),
         g_rebolt_hooked ? "hooked" : "not hooked", g_offhand_hooked ? "hooked" : "not hooked");
     out("quick drop by MW2 class: %s, %ld change(s) decided by MW2's class\n", g_quick_hooked ? "hooked" : "not hooked",
         g_quick_mw2);

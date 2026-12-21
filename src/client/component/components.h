@@ -180,6 +180,7 @@ int scaleform_install(void);
 int scaleform_install_319(void);
 void scaleform_report(int installed_at_load);
 void scaleform_register(void);
+void scaleform_start_319(void);
 void scaleform_frame_319(void);
 
 /* fxguard.c (3.19): a missing effect definition is skipped instead of crashing
@@ -317,6 +318,8 @@ void ctl_close(struct ctl_req *r);
 int ctl_simple(const char *op, const char *id); /* "start" / "cancel" a job */
 int ctl_rcon(const char *cmd, ULONGLONG wait_ms, char *reply, size_t reply_size,
              char *target_out, size_t target_size);
+int ctl_get_room_options(int *cheats, int *bots, int *botfill, char *botdiff,
+                         size_t botdiff_size, int *legacy);
 void backend_ctl_register(void);
 
 /* entlog.c: cx_entlog <entity> [seconds], 3.19 drawn vs snapshot position per
