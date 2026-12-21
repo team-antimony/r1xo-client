@@ -13,6 +13,11 @@ from .loader import (LOBBY_CREATED_CALLBACK, LOBBY_TYPE_FRIENDS_ONLY, RESULT_OK,
 BUILD_KEY = 'r1xo'
 CHANNEL_KEY = 'r1xo_channel'
 CONNECT_KEY = 'connect'
+MODE_KEY = 'r1xo_mode'
+HOST_STEAMID_KEY = 'r1xo_host_steamid'
+PORT_KEY = 'r1xo_port'
+MAP_KEY = 'r1xo_map'
+GAMETYPE_KEY = 'r1xo_gametype'
 MAX_MEMBERS = 18
 
 
@@ -92,6 +97,26 @@ class LobbySession:
     def data(self, key, lobby_id=None):
         return self.api.get_lobby_data(self.lobby_id if lobby_id is None else int(lobby_id), key)
 
+    def publish_p2p_room(self, host_steam_id, game_port, *, map_name='', gametype=''):
+        """Advertise this lobby as a Steam P2P custom room (no port forwarding required)."""
+        if not self.lobby_id:
+            return False
+        ok = self.api.set_lobby_data(self.lobby_id, MODE_KEY, 'p2p')
+        ok = self.api.set_lobby_data(self.lobby_id, HOST_STEAMID_KEY, str(int(host_steam_id))) and ok
+        ok = self.api.set_lobby_data(self.lobby_id, PORT_KEY, str(int(game_port))) and ok
+        ok = self.api.set_lobby_data(self.lobby_id, MAP_KEY, str(map_name or '')) and ok
+        ok = self.api.set_lobby_data(self.lobby_id, GAMETYPE_KEY, str(gametype or '')) and ok
+        return ok
 
-__all__ = ['BUILD_KEY', 'CHANNEL_KEY', 'CONNECT_KEY', 'MAX_MEMBERS', 'LobbySession',
-           'LOBBY_CREATED_CALLBACK', 'decode']
+    def clear_p2p_room(self):
+        """Remove P2P custom room metadata from this lobby."""
+        if not self.lobby_id:
+            return False
+        ok = True
+        for key in (MODE_KEY, HOST_STEAMID_KEY, PORT_KEY, MAP_KEY, GAMETYPE_KEY):
+            ok = self.api.set_lobby_data(self.lobby_id, key, '') and ok
+        return ok
+
+
+__all__ = ['BUILD_KEY', 'CHANNEL_KEY', 'CONNECT_KEY', 'MODE_KEY', 'HOST_STEAMID_KEY', 'PORT_KEY',
+           'MAP_KEY', 'GAMETYPE_KEY', 'MAX_MEMBERS', 'LobbySession', 'LOBBY_CREATED_CALLBACK', 'decode']

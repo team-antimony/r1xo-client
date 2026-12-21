@@ -22,10 +22,23 @@ PE_MACHINE_AMD64 = 0x8664
 # k_iCallback values (steam_api_flat.h / steamclient public headers).
 LOBBY_ENTER_CALLBACK = 504
 LOBBY_DATA_UPDATE_CALLBACK = 505
+LOBBY_CHAT_MSG_CALLBACK = 507
 LOBBY_CREATED_CALLBACK = 513
 GAME_LOBBY_JOIN_REQUESTED_CALLBACK = 333
 PERSONA_STATE_CHANGE_CALLBACK = 304
 STEAM_API_CALL_COMPLETED_CALLBACK = 703
+NETWORKING_MESSAGES_SESSION_REQUEST_CALLBACK = 1251
+NETWORKING_MESSAGES_SESSION_FAILED_CALLBACK = 1252
+
+# ESteamNetworkingIdentityType / k_nSteamNetworkingSend_*
+NETWORKING_IDENTITY_TYPE_STEAM_ID = 16
+SEND_UNRELIABLE = 0
+SEND_NO_NAGLE = 1
+SEND_NO_DELAY = 4
+SEND_UNRELIABLE_NO_DELAY = SEND_UNRELIABLE | SEND_NO_NAGLE | SEND_NO_DELAY
+SEND_RELIABLE = 8
+SEND_AUTO_RESTART_BROKEN_SESSION = 32
+MAX_LOBBY_CHAT_BYTES = 1024
 
 # EFriendFlags / EPersonaState
 FRIEND_FLAG_IMMEDIATE = 4
@@ -102,6 +115,63 @@ class SteamAPICallCompleted(ctypes.Structure):
     ]
 
 
+class LobbyChatMsg(ctypes.Structure):
+    """LobbyChatMsg_t: CSteamID lobby, CSteamID user, uint8 type, uint32 chat id."""
+    _fields_ = [
+        ('m_ulSteamIDLobby', ctypes.c_uint64),
+        ('m_ulSteamIDUser', ctypes.c_uint64),
+        ('m_eChatEntryType', ctypes.c_uint8),
+        ('m_iChatID', ctypes.c_uint32),
+    ]
+
+
+class SteamNetworkingIdentity(ctypes.Structure):
+    """SteamNetworkingIdentity (#pragma pack(1), 136 bytes)."""
+    _pack_ = 1
+    _fields_ = [
+        ('m_eType', ctypes.c_int32),
+        ('m_cbSize', ctypes.c_int32),
+        ('m_steamID64', ctypes.c_uint64),
+        ('_pad', ctypes.c_uint8 * 120),
+    ]
+
+    @classmethod
+    def from_steam_id(cls, steam_id):
+        ident = cls()
+        ident.m_eType = NETWORKING_IDENTITY_TYPE_STEAM_ID
+        ident.m_cbSize = 8
+        ident.m_steamID64 = int(steam_id)
+        return ident
+
+
+class SteamNetworkingMessage(ctypes.Structure):
+    """SteamNetworkingMessage_t (x86-64 MSVC ABI, 216 bytes)."""
+    _fields_ = [
+        ('m_pData', ctypes.c_void_p),
+        ('m_cbSize', ctypes.c_int32),
+        ('m_conn', ctypes.c_uint32),
+        ('m_identityPeer', SteamNetworkingIdentity),
+        ('m_nConnUserData', ctypes.c_int64),
+        ('m_usecTimeReceived', ctypes.c_int64),
+        ('m_nMessageNumber', ctypes.c_int64),
+        ('m_pfnFreeData', ctypes.c_void_p),
+        ('m_pfnRelease', ctypes.c_void_p),
+        ('m_nChannel', ctypes.c_int32),
+        ('m_nFlags', ctypes.c_int32),
+        ('m_nUserData', ctypes.c_int64),
+        ('m_idxLane', ctypes.c_uint16),
+        ('m_pad1__', ctypes.c_uint16),
+    ]
+
+
+class SteamNetworkingMessagesSessionRequest(ctypes.Structure):
+    """SteamNetworkingMessagesSessionRequest_t: SteamNetworkingIdentity m_identityRemote."""
+    _fields_ = [('m_identityRemote', SteamNetworkingIdentity)]
+
+
+_RELEASE_MSG_FN = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+
+
 def pe_machine(path):
     """The PE COFF machine of ``path`` (0x8664 x64, 0x14C x86), or None."""
     try:
@@ -170,6 +240,13 @@ def _bind(library, name, restype, argtypes):
     return function
 
 
+def _bind_optional(library, name, restype, argtypes):
+    try:
+        return _bind(library, name, restype, argtypes)
+    except SteamUnavailable:
+        return None
+
+
 def _bind_first(library, names, restype):
     for name in names:
         try:
@@ -186,6 +263,9 @@ class SteamApi:
     FRIENDS_ACCESSORS = ('SteamAPI_SteamFriends_v018', 'SteamAPI_SteamFriends_v017',
                          'SteamAPI_SteamFriends_v016')
     MATCHMAKING_ACCESSORS = ('SteamAPI_SteamMatchmaking_v009', 'SteamAPI_SteamMatchmaking_v008')
+    NET_MESSAGES_ACCESSORS = ('SteamAPI_SteamNetworkingMessages_SteamAPI_v002',)
+    NET_UTILS_ACCESSORS = ('SteamAPI_SteamNetworkingUtils_SteamAPI_v004',
+                           'SteamAPI_SteamNetworkingUtils_SteamAPI_v003')
 
     def __init__(self, library):
         self.library = library
@@ -194,6 +274,8 @@ class SteamApi:
         self._user = None
         self._friends = None
         self._matchmaking = None
+        self._net_messages = None
+        self._net_utils = None
         self._bind_exports()
 
     @classmethod
@@ -253,6 +335,39 @@ class SteamApi:
                                     ctypes.c_int32, [ctypes.c_void_p, ctypes.c_uint64])
         self._lobby_member = _bind(lib, 'SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex',
                                    ctypes.c_uint64, [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_int32])
+        # Optional lobby chat + ISteamNetworkingMessages P2P exports (absent on older SDKs / minimal stubs).
+        self._send_lobby_chat_msg = _bind_optional(
+            lib, 'SteamAPI_ISteamMatchmaking_SendLobbyChatMsg', ctypes.c_bool,
+            [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32])
+        self._get_lobby_chat_entry = _bind_optional(
+            lib, 'SteamAPI_ISteamMatchmaking_GetLobbyChatEntry', ctypes.c_int32,
+            [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_int32, ctypes.POINTER(ctypes.c_uint64),
+             ctypes.c_void_p, ctypes.c_int32, ctypes.POINTER(ctypes.c_int32)])
+        self._net_messages_accessor = None
+        for name in self.NET_MESSAGES_ACCESSORS:
+            self._net_messages_accessor = _bind_optional(lib, name, ctypes.c_void_p, [])
+            if self._net_messages_accessor is not None:
+                break
+        self._net_send_msg = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingMessages_SendMessageToUser', ctypes.c_int32,
+            [ctypes.c_void_p, ctypes.POINTER(SteamNetworkingIdentity), ctypes.c_void_p,
+             ctypes.c_uint32, ctypes.c_int32, ctypes.c_int32])
+        self._net_recv_msgs = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel', ctypes.c_int32,
+            [ctypes.c_void_p, ctypes.c_int32, ctypes.POINTER(ctypes.c_void_p), ctypes.c_int32])
+        self._net_accept_session = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser', ctypes.c_bool,
+            [ctypes.c_void_p, ctypes.POINTER(SteamNetworkingIdentity)])
+        self._net_close_session = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser', ctypes.c_bool,
+            [ctypes.c_void_p, ctypes.POINTER(SteamNetworkingIdentity)])
+        self._net_utils_accessor = None
+        for name in self.NET_UTILS_ACCESSORS:
+            self._net_utils_accessor = _bind_optional(lib, name, ctypes.c_void_p, [])
+            if self._net_utils_accessor is not None:
+                break
+        self._net_init_relay = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess', None, [ctypes.c_void_p])
 
     # -- accessors ---------------------------------------------------------
     def steam_user(self):
@@ -379,6 +494,103 @@ class SteamApi:
     def lobby_members(self, lobby_id):
         return [int(self._lobby_member(self.steam_matchmaking(), int(lobby_id), index))
                 for index in range(max(0, int(self._lobby_members(self.steam_matchmaking(), int(lobby_id)))))]
+
+    def send_lobby_chat_msg(self, lobby_id, data):
+        if self._send_lobby_chat_msg is None:
+            return False
+        raw = bytes(data)
+        if not raw or len(raw) > MAX_LOBBY_CHAT_BYTES:
+            return False
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        return bool(self._send_lobby_chat_msg(self.steam_matchmaking(), int(lobby_id), buf, len(raw)))
+
+    def get_lobby_chat_entry(self, lobby_id, chat_id, max_bytes=MAX_LOBBY_CHAT_BYTES):
+        if self._get_lobby_chat_entry is None:
+            return None
+        sender = ctypes.c_uint64(0)
+        entry_type = ctypes.c_int32(0)
+        cap = max(1, min(int(max_bytes), 4096))
+        buf = (ctypes.c_ubyte * cap)()
+        got = int(self._get_lobby_chat_entry(
+            self.steam_matchmaking(), int(lobby_id), int(chat_id),
+            ctypes.byref(sender), buf, cap, ctypes.byref(entry_type)))
+        if got <= 0:
+            return None
+        return int(sender.value), bytes(buf[:got]), int(entry_type.value)
+
+    # -- Steam P2P (ISteamNetworkingMessages) ------------------------------
+    def has_p2p(self):
+        return (self._net_messages_accessor is not None
+                and self._net_send_msg is not None
+                and self._net_recv_msgs is not None
+                and self._net_accept_session is not None
+                and self._net_close_session is not None)
+
+    def steam_networking_messages(self):
+        if self._net_messages is None and self._net_messages_accessor is not None:
+            self._net_messages = self._net_messages_accessor()
+        return self._net_messages
+
+    def init_relay_network_access(self):
+        if self._net_utils_accessor is None or self._net_init_relay is None:
+            return False
+        if self._net_utils is None:
+            self._net_utils = self._net_utils_accessor()
+        if not self._net_utils:
+            return False
+        self._net_init_relay(self._net_utils)
+        return True
+
+    def send_p2p_message(self, steam_id, data, channel=0,
+                         flags=SEND_UNRELIABLE_NO_DELAY | SEND_AUTO_RESTART_BROKEN_SESSION):
+        iface = self.steam_networking_messages()
+        if not iface or self._net_send_msg is None:
+            return False
+        raw = bytes(data)
+        if not raw:
+            return False
+        ident = SteamNetworkingIdentity.from_steam_id(steam_id)
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        res = int(self._net_send_msg(iface, ctypes.byref(ident), buf, len(raw), int(flags), int(channel)))
+        return res == RESULT_OK
+
+    def receive_p2p_messages(self, channel=0, max_messages=32):
+        iface = self.steam_networking_messages()
+        if not iface or self._net_recv_msgs is None:
+            return []
+        cap = max(1, min(int(max_messages), 64))
+        ptrs = (ctypes.c_void_p * cap)()
+        count = int(self._net_recv_msgs(iface, int(channel), ptrs, cap))
+        out = []
+        for idx in range(max(0, min(count, cap))):
+            ptr = ptrs[idx]
+            if not ptr:
+                continue
+            msg = SteamNetworkingMessage.from_address(ptr)
+            try:
+                peer_id = int(msg.m_identityPeer.m_steamID64)
+                size = int(msg.m_cbSize)
+                if (msg.m_identityPeer.m_eType == NETWORKING_IDENTITY_TYPE_STEAM_ID
+                        and peer_id and msg.m_pData and 0 < size <= 65536):
+                    out.append((peer_id, ctypes.string_at(msg.m_pData, size)))
+            finally:
+                if msg.m_pfnRelease:
+                    _RELEASE_MSG_FN(msg.m_pfnRelease)(ptr)
+        return out
+
+    def accept_p2p_session(self, steam_id):
+        iface = self.steam_networking_messages()
+        if not iface or self._net_accept_session is None:
+            return False
+        ident = SteamNetworkingIdentity.from_steam_id(steam_id)
+        return bool(self._net_accept_session(iface, ctypes.byref(ident)))
+
+    def close_p2p_session(self, steam_id):
+        iface = self.steam_networking_messages()
+        if not iface or self._net_close_session is None:
+            return False
+        ident = SteamNetworkingIdentity.from_steam_id(steam_id)
+        return bool(self._net_close_session(iface, ctypes.byref(ident)))
 
 
 def write_steam_appid(directory, app_id):
