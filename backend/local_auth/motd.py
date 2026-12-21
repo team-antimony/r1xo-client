@@ -90,7 +90,16 @@ ON_DEMAND = 'on demand'
 # User-facing branding (matches src/common/brand.h BRAND_NAME = "r1xo").
 PRODUCT = 'r1xo'
 CHANNEL = 'Pre-release'
-DEFAULT_RELEASE = '0.7.4'
+DEFAULT_RELEASE = '0.8.0'
+DEFAULT_REMOTE_MOTD_URL = 'https://r1xo.imaginary.network/api/motd.json'
+MAX_REMOTE_MOTD_BYTES = 65536
+DEFAULT_ORIGIN = 'motd.imaginary.network'
+DEFAULT_SERVICES = (
+    {'name': 'Authentication', 'sub': 'Sign-in & player profiles', 'state': 'ok', 'label': 'Online'},
+    {'name': 'Master Server', 'sub': 'Server browser & counts', 'state': 'ok', 'label': 'Online'},
+    {'name': 'Relay Services', 'sub': 'Presence, chat & invites', 'state': 'ok', 'label': 'Online'},
+    {'name': 'Updates & Notices', 'sub': 'News, alerts & downloads', 'state': 'ok', 'label': 'Online'},
+)
 
 _COLOR_CODE_RE = re.compile(r'\^[^^]')
 
@@ -400,75 +409,112 @@ def changelog_news(path=CHANGELOG_MD, *, limit=3):
 
 
 def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0, news=None, tips=TIPS,
-                 menus=HELP_MENUS, release=None, client_version=220, channel=CHANNEL, notice=None):
-    """The welcome page (motd_page.html, written for Chromium 49) filled with player-facing session info."""
-    server = server_status(game_server, server_info)
-    release = release or release_version()
+                 menus=HELP_MENUS, release=None, client_version=220, channel=CHANNEL, notice=None,
+                 remote_feed=None, role=''):
+    """The embedded Notifications panel (motd_page.html, Chromium 49 safe) filled with player-facing data."""
+    release_ver = release or release_version()
     if news is None:
-        news = changelog_news() or NEWS
-    game_short, game_long = game_build(client_version)
-    fields = {'release': release, 'channel': channel, 'channel_lower': channel.lower(),
-              'channel_upper': channel.upper(), 'game': game_short, 'product': PRODUCT}
-    play_modes = [
-        {
-            'key': 'F6',
-            'title': 'Community Servers',
-            'detail': 'Open the server browser to find and join public dedicated servers.',
-            'state': 'ready',
-        },
-        {
-            'key': 'Room',
-            'title': 'Custom Games — ' + server['text'],
-            'detail': server['detail'],
-            'state': server['state'],
-        },
-        {
-            'key': '~',
-            'title': 'Console & Direct Connect',
-            'detail': 'Press `~` and type `connect <ip:port>` to join any LAN or dedicated server.',
-            'state': 'ready',
-        },
-    ]
-    filled_menus = []
-    for m in (menus or ()):
-        rows = m.get('rows')
-        if rows:
-            filled_rows = [{'key': fill(k, fields), 'text': fill(v, fields)} for k, v in rows]
-        else:
-            filled_rows = [{'key': '', 'text': fill(item, fields)} for item in m.get('items', ())]
-        if filled_rows:
-            filled_menus.append({
-                'id': m.get('id', 'sec'),
-                'title': fill(m['title'], fields),
-                'badge': fill(m.get('badge', ''), fields),
-                'compact': bool(m.get('compact', False)),
-                'open': bool(m.get('open', False)),
-                'rows': filled_rows,
+        news = changelog_news(limit=12) or NEWS
+    feed = remote_feed if isinstance(remote_feed, dict) else None
+    is_online = bool(feed and feed.get('online', True))
+    origin = (feed.get('origin') if feed and feed.get('origin') else DEFAULT_ORIGIN)
+
+    # Alerts (remote sticky alerts -> legacy single notice -> empty)
+    alerts = []
+    if feed and isinstance(feed.get('alerts'), list) and feed['alerts']:
+        alerts = list(feed['alerts'])
+    elif isinstance(notice, dict) and (notice.get('title') or notice.get('body')):
+        alerts = [{
+            'level': 'warn' if str(notice.get('level', '')).lower() in ('warn', 'warning', 'alert') else 'info',
+            'label': notice.get('title') or 'Notice',
+            'time': '',
+            'text': notice.get('body') or '',
+        }]
+
+    # Latest release & previous changelogs (remote feed preferred; local CHANGELOG.md fallback)
+    rel_data = None
+    prev_data = []
+    if feed and isinstance(feed.get('release'), dict) and feed['release'].get('version'):
+        rel_data = dict(feed['release'])
+        if isinstance(feed.get('previous'), list):
+            prev_data = list(feed['previous'])
+    else:
+        first = news[0] if news else {}
+        first_title = fill(first.get('title', ''), {'product': PRODUCT, 'release': release_ver})
+        bullets = []
+        for b in (first.get('bullets') or ([first.get('body')] if first.get('body') else [])):
+            text = fill(str(b), {'product': PRODUCT, 'release': release_ver})
+            head, sep, rest = text.partition(': ')
+            if sep and 0 < len(head) <= 44:
+                bullets.append({'head': head, 'text': rest})
+            else:
+                bullets.append({'head': '', 'text': text})
+        rel_data = {
+            'version': release_ver,
+            'title': first_title or ('%s %s' % (PRODUCT, release_ver)),
+            'date': fill(first.get('when', ''), {'product': PRODUCT, 'release': release_ver}),
+            'lead': '',
+            'bullets': bullets,
+        }
+        for item in news[1:]:
+            prev_data.append({
+                'ver': fill(item.get('title', ''), {'product': PRODUCT, 'release': release_ver}),
+                'date': fill(item.get('when', ''), {'product': PRODUCT, 'release': release_ver}),
+                'note': fill(item.get('body', ''), {'product': PRODUCT, 'release': release_ver}),
             })
-    filled_news = []
-    for n in news:
-        raw_bullets = n.get('bullets') or ([n['body']] if n.get('body') else [])
-        filled_news.append({
-            'title': fill(n['title'], fields),
-            'when': fill(n.get('when', ''), fields),
-            'new': bool(n.get('new', False)),
-            'bullets': [fill(b, fields) for b in raw_bullets],
-            'body': fill(n.get('body', ''), fields),
+
+    # Core services (4 player-facing services only)
+    if feed and isinstance(feed.get('services'), list) and feed['services']:
+        services = list(feed['services'])
+    else:
+        srv_status = server_status(game_server, server_info)
+        master_ok = srv_status['state'] in ('ready', 'online') or feed is None
+        services = []
+        for svc in DEFAULT_SERVICES:
+            if svc['name'] == 'Master Server' and not master_ok:
+                services.append({'name': svc['name'], 'sub': svc['sub'], 'state': 'degraded', 'label': 'Offline'})
+            elif svc['name'] == 'Updates & Notices' and feed is not None and not is_online:
+                services.append({'name': svc['name'], 'sub': svc['sub'], 'state': 'degraded', 'label': 'Cached'})
+            else:
+                services.append(dict(svc))
+
+    # Master server list (remote feed preferred; local standing server if configured)
+    servers = []
+    if feed and isinstance(feed.get('servers'), list):
+        servers = list(feed['servers'])
+    elif game_server and game_server != ON_DEMAND and server_info:
+        try:
+            players = int(server_info.get('clients', 0) or 0)
+        except (TypeError, ValueError):
+            players = 0
+        try:
+            max_p = int(server_info.get('sv_maxclients', 0) or 0)
+        except (TypeError, ValueError):
+            max_p = 0
+        servers.append({
+            'name': strip_color_codes(server_info.get('hostname') or ('%s:%d' % game_server)),
+            'addr': '%s:%d' % game_server,
+            'map': str(server_info.get('mapname') or 'unknown'),
+            'mode': str(server_info.get('gametype') or 'MP').upper(),
+            'players': max(0, players),
+            'max': max(0, max_p),
         })
+
+    latest_ver = release_ver
+    if feed and isinstance(feed.get('latest'), dict) and feed['latest'].get('client'):
+        latest_ver = str(feed['latest']['client']).lstrip('v')
+
     data = {
-        'name': strip_color_codes(name),
-        'server': server,
-        'play_modes': play_modes,
-        'product': PRODUCT,
-        'release': release,
-        'channel': channel,
-        'game': game_short,
-        'text': {k: fill(v, fields) for k, v in PAGE_TEXT.items()},
-        'notice': notice,
-        'news': filled_news,
-        'menus': filled_menus,
-        'tips': [fill(t, fields) for t in tips],
-        'build': '%s %s  ·  CoD Online %s' % (PRODUCT, release, game_short),
+        'online': is_online,
+        'origin': origin,
+        'player': {'name': strip_color_codes(name), 'role': _clean_line(role) if role else ''},
+        'installed': {'client': release_ver},
+        'latest': {'client': latest_ver},
+        'alerts': alerts,
+        'release': rel_data,
+        'previous': prev_data,
+        'services': services,
+        'servers': servers,
     }
     # JSON inside <script>: escape "<" so a value can never close the script element
     blob = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
@@ -504,11 +550,33 @@ def _clean_body(text):
     return _CTL_BODY_RE.sub('', normalized).strip()
 
 
+_DISABLE_NOTICE_VALUES = ('0', 'off', 'false', 'no', 'none', 'disabled')
+
+
 def configured_notice_url():
-    """Return the opt-in remote notice URL from the environment, or None when unset."""
-    raw = os.environ.get(NOTICE_URL_ENV) or os.environ.get(NOTICE_URL_ALIAS_ENV) or ''
+    """Return the opt-in remote notice URL from the environment, or None when unset/disabled."""
+    raw = os.environ.get(NOTICE_URL_ENV)
+    if raw is None:
+        raw = os.environ.get(NOTICE_URL_ALIAS_ENV)
+    if raw is None:
+        return None
     url = raw.strip()
-    return url or None
+    if not url or url.lower() in _DISABLE_NOTICE_VALUES:
+        return None
+    return url
+
+
+def server_notice_url():
+    """Return the remote MOTD URL for live backend runs (defaults to DEFAULT_REMOTE_MOTD_URL unless disabled)."""
+    raw = os.environ.get(NOTICE_URL_ENV)
+    if raw is None:
+        raw = os.environ.get(NOTICE_URL_ALIAS_ENV)
+    if raw is None:
+        return DEFAULT_REMOTE_MOTD_URL
+    url = raw.strip()
+    if not url or url.lower() in _DISABLE_NOTICE_VALUES:
+        return None
+    return url
 
 
 def validate_notice_url(url):
@@ -598,6 +666,135 @@ def parse_remote_notices(raw, *, max_bytes=MAX_REMOTE_NOTICE_BYTES):
     return {'broadcast': broadcast, 'motd': motd_notice}
 
 
+def parse_remote_motd(raw, *, max_bytes=MAX_REMOTE_MOTD_BYTES):
+    """Parse a full /api/motd.json feed (or legacy {broadcast, motd} payload) with strict bounds."""
+    cap = min(max(int(max_bytes), 1), MAX_REMOTE_MOTD_BYTES)
+    if isinstance(raw, (bytes, bytearray)):
+        if len(raw) > cap:
+            raise ValueError('remote motd payload exceeds %d bytes' % cap)
+        text = bytes(raw).decode('utf-8')
+    elif isinstance(raw, str):
+        if len(raw.encode('utf-8')) > cap:
+            raise ValueError('remote motd payload exceeds %d bytes' % cap)
+        text = raw
+    else:
+        raise ValueError('remote motd payload must be bytes or str')
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError('remote motd payload must be a JSON object')
+
+    legacy = parse_remote_notices(raw, max_bytes=cap)
+    result = {
+        'broadcast': legacy['broadcast'],
+        'motd': legacy['motd'],
+        'online': True,
+        'origin': _clean_line(data.get('origin') or DEFAULT_ORIGIN)[:120],
+        'latest': {},
+        'alerts': [],
+        'release': None,
+        'previous': [],
+        'services': [],
+        'servers': [],
+    }
+    raw_latest = data.get('latest')
+    if isinstance(raw_latest, dict) and isinstance(raw_latest.get('client'), str):
+        ver = _clean_line(raw_latest['client']).lstrip('v')[:32]
+        if ver:
+            result['latest'] = {'client': ver}
+
+    raw_alerts = data.get('alerts')
+    if isinstance(raw_alerts, list):
+        for a in raw_alerts[:4]:
+            if not isinstance(a, dict):
+                continue
+            a_text = _truncate_utf8(_clean_body(a.get('text') or ''), 400)
+            if not a_text:
+                continue
+            lvl = 'warn' if str(a.get('level', 'info')).strip().lower() in ('warn', 'warning', 'alert') else 'info'
+            result['alerts'].append({
+                'level': lvl,
+                'label': _clean_line(a.get('label') or 'Notice')[:32],
+                'time': _clean_line(a.get('time') or '')[:32],
+                'text': a_text,
+            })
+
+    raw_rel = data.get('release')
+    if isinstance(raw_rel, dict) and isinstance(raw_rel.get('version'), str):
+        bullets = []
+        for b in (raw_rel.get('bullets') or [])[:24]:
+            if isinstance(b, str) and b.strip():
+                bullets.append({'head': '', 'text': _truncate_utf8(_clean_body(b), 400)})
+            elif isinstance(b, dict) and (b.get('text') or b.get('head')):
+                bullets.append({
+                    'head': _clean_line(b.get('head') or '')[:64],
+                    'text': _truncate_utf8(_clean_body(b.get('text') or ''), 400),
+                })
+        result['release'] = {
+            'version': _clean_line(raw_rel['version']).lstrip('v')[:32],
+            'title': _clean_line(raw_rel.get('title') or '')[:100],
+            'date': _clean_line(raw_rel.get('date') or '')[:32],
+            'lead': _truncate_utf8(_clean_body(raw_rel.get('lead') or ''), 400),
+            'bullets': bullets,
+        }
+
+    raw_prev = data.get('previous')
+    if isinstance(raw_prev, list):
+        for item in raw_prev[:16]:
+            if not isinstance(item, dict):
+                continue
+            ver = _clean_line(item.get('ver') or '')[:48]
+            note = _truncate_utf8(_clean_body(item.get('note') or ''), 400)
+            if ver and note:
+                result['previous'].append({
+                    'ver': ver,
+                    'date': _clean_line(item.get('date') or '')[:32],
+                    'note': note,
+                })
+
+    raw_svcs = data.get('services')
+    if isinstance(raw_svcs, list):
+        for s in raw_svcs[:8]:
+            if not isinstance(s, dict):
+                continue
+            s_name = _clean_line(s.get('name') or '')[:48]
+            if not s_name:
+                continue
+            state = 'ok' if str(s.get('state', 'ok')).strip().lower() == 'ok' else 'degraded'
+            result['services'].append({
+                'name': s_name,
+                'sub': _clean_line(s.get('sub') or '')[:80],
+                'state': state,
+                'label': _clean_line(s.get('label') or ('Online' if state == 'ok' else 'Degraded'))[:24],
+            })
+
+    raw_srvs = data.get('servers')
+    if isinstance(raw_srvs, list):
+        for sv in raw_srvs[:24]:
+            if not isinstance(sv, dict):
+                continue
+            addr = _clean_line(sv.get('addr') or '')[:80]
+            if not addr:
+                continue
+            try:
+                players = max(0, int(sv.get('players', 0) or 0))
+                max_p = max(0, int(sv.get('max', 0) or 0))
+            except (TypeError, ValueError):
+                players, max_p = 0, 0
+            row = {
+                'name': _clean_line(sv.get('name') or addr)[:96],
+                'addr': addr,
+                'map': _clean_line(sv.get('map') or 'unknown')[:48],
+                'mode': _clean_line(sv.get('mode') or 'MP')[:16],
+                'players': players,
+                'max': max_p,
+            }
+            if isinstance(sv.get('ping'), (int, float)) and not isinstance(sv.get('ping'), bool):
+                row['ping'] = int(sv['ping'])
+            result['servers'].append(row)
+
+    return result
+
+
 def fetch_remote_notices(url, *, timeout=NOTICE_FETCH_TIMEOUT, max_bytes=MAX_REMOTE_NOTICE_BYTES):
     """Fetch, size-check, and parse remote notices over http(s) with bounded timeout and payload cap."""
     clean_url = validate_notice_url(url)
@@ -626,27 +823,90 @@ def fetch_remote_notices(url, *, timeout=NOTICE_FETCH_TIMEOUT, max_bytes=MAX_REM
     return parse_remote_notices(raw, max_bytes=cap)
 
 
+def fetch_remote_motd(url, *, timeout=NOTICE_FETCH_TIMEOUT, max_bytes=MAX_REMOTE_MOTD_BYTES):
+    """Fetch, size-check, and parse a full /api/motd.json feed over http(s)."""
+    clean_url = validate_notice_url(url)
+    bounded_timeout = min(max(float(timeout), 0.1), MAX_NOTICE_TIMEOUT)
+    cap = min(max(int(max_bytes), 1), MAX_REMOTE_MOTD_BYTES)
+    req = urllib.request.Request(
+        clean_url,
+        headers={'Accept': 'application/json', 'User-Agent': '%s-backend' % PRODUCT},
+    )
+    with urllib.request.urlopen(req, timeout=bounded_timeout) as resp:
+        final_url = resp.geturl() if hasattr(resp, 'geturl') else None
+        if isinstance(final_url, str) and final_url:
+            validate_notice_url(final_url)
+        headers = getattr(resp, 'headers', None)
+        content_length = headers.get('Content-Length') if headers is not None else None
+        if content_length is not None:
+            try:
+                declared = int(content_length)
+            except (TypeError, ValueError):
+                declared = None
+            if declared is not None and declared > cap:
+                raise ValueError('remote motd Content-Length exceeds %d bytes' % cap)
+        raw = resp.read(cap + 1)
+    if len(raw) > cap:
+        raise ValueError('remote motd payload exceeds %d bytes' % cap)
+    return parse_remote_motd(raw, max_bytes=cap)
+
+
 class RemoteNoticeCache:
     """Thread-safe, non-blocking TTL cache for remote broadcast/MOTD notices.
 
     Per-request reads never block on the network: a cold or expired cache immediately returns the current
-    cached value (or None for local fallback) and kicks off at most one background daemon fetch.
+    cached value (or disk fallback / None) and kicks off at most one background daemon fetch.
     """
 
     def __init__(self, *, fetcher=fetch_remote_notices, ttl=NOTICE_CACHE_TTL,
                  timeout=NOTICE_FETCH_TIMEOUT, max_bytes=MAX_REMOTE_NOTICE_BYTES,
-                 clock=time.monotonic):
+                 clock=time.monotonic, cache_path=None):
         self._fetcher = fetcher
         self._ttl = max(0.0, float(ttl))
         self._timeout = min(max(float(timeout), 0.1), MAX_NOTICE_TIMEOUT)
-        self._max_bytes = min(max(int(max_bytes), 1), MAX_REMOTE_NOTICE_BYTES)
+        self._max_bytes = min(max(int(max_bytes), 1), MAX_REMOTE_MOTD_BYTES)
         self._clock = clock
+        self._cache_path = Path(cache_path) if cache_path else None
         self._lock = threading.Lock()
         self._url = None
         self._notices = None
         self._fetched_at = None
         self._refreshing = False
         self._worker = None
+
+    def set_cache_path(self, path):
+        with self._lock:
+            self._cache_path = Path(path) if path else None
+
+    def _load_disk_locked(self, url):
+        if self._cache_path is None:
+            return None
+        try:
+            raw = self._cache_path.read_text(encoding='utf-8')
+            saved = json.loads(raw)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(saved, dict) or saved.get('url') != url:
+            return None
+        payload = saved.get('payload')
+        if not isinstance(payload, dict):
+            return None
+        offline_copy = dict(payload)
+        offline_copy['online'] = False
+        return offline_copy
+
+    def _save_disk(self, url, payload):
+        with self._lock:
+            path = self._cache_path
+        if path is None or not isinstance(payload, dict):
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(path.suffix + '.tmp')
+            tmp.write_text(json.dumps({'url': url, 'payload': payload}, ensure_ascii=False), encoding='utf-8')
+            os.replace(tmp, path)
+        except OSError:
+            pass
 
     def clear(self):
         with self._lock:
@@ -677,9 +937,14 @@ class RemoteNoticeCache:
             finished_at = self._clock()
             with self._lock:
                 if self._url == url:
-                    self._notices = result
+                    if result is not None:
+                        self._notices = result
+                    elif self._notices is None:
+                        self._notices = self._load_disk_locked(url)
                     self._fetched_at = finished_at
                 self._refreshing = False
+            if result is not None:
+                self._save_disk(url, result)
 
     def get(self, url, *, ttl=None):
         """Return cached remote notices immediately, scheduling a background refresh if cold or expired."""
@@ -729,14 +994,23 @@ class RemoteNoticeCache:
         return worker is None or not worker.is_alive()
 
 
-_REMOTE_CACHE = RemoteNoticeCache()
+_REMOTE_CACHE = RemoteNoticeCache(fetcher=fetch_remote_motd, max_bytes=MAX_REMOTE_MOTD_BYTES)
+_SERVER_NOTICE_URL = None
+
+
+def configure_remote_cache(*, cache_path=None, default_url=None):
+    """Configure disk persistence and optional live default URL for the shared remote MOTD cache."""
+    global _SERVER_NOTICE_URL
+    _REMOTE_CACHE.set_cache_path(cache_path)
+    _SERVER_NOTICE_URL = default_url
 
 
 def warm_remote_notices(*, notice_url=None, remote_cache=None):
     """Pre-warm the remote notice cache in the background when a valid notice URL is configured."""
-    url = configured_notice_url() if notice_url is None else notice_url
+    if notice_url is None:
+        notice_url = _SERVER_NOTICE_URL if _SERVER_NOTICE_URL is not None else configured_notice_url()
     cache = _REMOTE_CACHE if remote_cache is None else remote_cache
-    return cache.warm(url)
+    return cache.warm(notice_url)
 
 
 def _get_remote_notices(*, notice_url=None, remote_cache=None):
@@ -769,6 +1043,8 @@ def debug_broadcast(*, now=None, version=None, text=None, notice_url=None, remot
     """broadcast.info for the 3.19 client: cached remote notice if configured and available, else local fallback."""
     if text is not None:
         return build_broadcast(text, now=now)
+    if notice_url is None and remote_cache is None and _SERVER_NOTICE_URL is not None:
+        notice_url = _SERVER_NOTICE_URL
     remote = _get_remote_notices(notice_url=notice_url, remote_cache=remote_cache)
     b = (remote or {}).get('broadcast')
     if b and b.get('text'):
@@ -790,6 +1066,8 @@ def debug_motd(*, player, client_version, game_server, now=None, query=query_ser
     version = version or repo_version()
     rows = debug_rows(player=player, client_version=client_version, game_server=game_server,
                       version=version, server_info=info, now=now)
+    if notice_url is None and remote_cache is None and _SERVER_NOTICE_URL is not None:
+        notice_url = _SERVER_NOTICE_URL
     remote = _get_remote_notices(notice_url=notice_url, remote_cache=remote_cache)
     remote_motd = (remote or {}).get('motd')
     notices = []
@@ -799,7 +1077,8 @@ def debug_motd(*, player, client_version, game_server, now=None, query=query_ser
             from .content import publish
         path = '/%s/welcome/%s' % (PRODUCT, player.user_id)
         publish(path, welcome_page(name=player.name, version=version, game_server=game_server, server_info=info,
-                                   uptime=now - STARTED, client_version=client_version, notice=remote_motd))
+                                   uptime=now - STARTED, client_version=client_version, notice=remote_motd,
+                                   remote_feed=remote if isinstance(remote, dict) and remote.get('release') else None))
         notices.append(notice(base.rstrip('/') + path, caption='Welcome to ' + PRODUCT, notice_id=1, now=now,
                               fmt=FORMAT_WEB))
     else:

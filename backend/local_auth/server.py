@@ -394,6 +394,10 @@ def main():
             except OSError as exc:
                 event('economy_api_unavailable', port=args.economy_api_port, reason=str(exc))
         from . import motd
+        motd.configure_remote_cache(
+            cache_path=args.database.with_name('motd_cache.json'),
+            default_url=motd.server_notice_url(),
+        )
         motd.warm_remote_notices()
         if args.content_port:
             from .content import make_content_server

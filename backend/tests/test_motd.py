@@ -100,36 +100,28 @@ class WebNoticeTests(unittest.TestCase):
         self.assertNotIn('/*R1_DATA*/', page)
         self.assertIn('imagePath', web)
 
+        from local_auth.motd import release_version
         payload = self._extract_payload(page)
-        self.assertEqual(payload['name'], 'tester')
-        self.assertEqual(payload['channel'], 'Pre-release')
-        self.assertEqual(payload['game'], '3.19.26.22')
-        # Debug telemetry rows and fake boot splash are removed from the player-facing welcome page.
+        self.assertEqual(payload['player']['name'], 'tester')
+        self.assertEqual(payload['installed']['client'], release_version())
+        self.assertEqual(payload['latest']['client'], release_version())
         self.assertNotIn('info', payload)
         self.assertNotIn('uptime', payload)
         self.assertNotIn('main@abc1234', page)
         self.assertNotIn('id="boot"', page)
-
-        from local_auth.motd import release_version
-        rel = release_version()
-        self.assertEqual(payload['release'], rel)
-        self.assertIn(f'r1xo {rel}', payload['text']['intro'])
+        self.assertNotIn('Quick Launch', page)
+        self.assertNotIn('nav-tab', page)
         self.assertNotIn('{release}', page)
         self.assertNotIn('Welcome to r1-mod', page)
 
-        # Play modes accurately describe Community Servers, Custom Games, and Console/Direct Connect.
-        mode_keys = [m['key'] for m in payload['play_modes']]
-        self.assertEqual(mode_keys, ['F6', 'Room', '~'])
-        self.assertEqual(payload['play_modes'][1]['state'], 'none')
-
-        # Three concise help tabs with structured key/description rows.
-        tab_ids = [m['id'] for m in payload['menus']]
-        self.assertEqual(tab_ids, ['controls', 'matches', 'setup'])
-        for m in payload['menus']:
-            self.assertTrue(m['rows'])
-            self.assertTrue(all('key' in r and 'text' in r for r in m['rows']))
-        self.assertIn('Controller', page)
-        self.assertIn('r1xo-english.txt', page)
+        # Right sidebar tracks the 4 core player-facing services only.
+        self.assertEqual(
+            [s['name'] for s in payload['services']],
+            ['Authentication', 'Master Server', 'Relay Services', 'Updates & Notices'],
+        )
+        # Main column renders latest release + previous changelogs.
+        self.assertEqual(payload['release']['version'], release_version())
+        self.assertIsInstance(payload['previous'], list)
 
     def test_server_status_reflects_custom_game_readiness(self):
         from local_auth.motd import ON_DEMAND, server_status
@@ -256,6 +248,23 @@ class RemoteNoticeTests(unittest.TestCase):
         thread.start()
         return server, thread, 'http://127.0.0.1:%d/notices.json' % server.server_address[1]
 
+    def test_server_notice_url_default_and_opt_out(self):
+        import os
+        from unittest import mock
+        from local_auth import motd
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('R1MOD_NOTICE_URL', None)
+            os.environ.pop('R1XO_NOTICE_URL', None)
+            self.assertEqual(motd.server_notice_url(), motd.DEFAULT_REMOTE_MOTD_URL)
+            self.assertIsNone(motd.configured_notice_url())
+
+        for off in ('0', 'off', 'false', 'none', 'disabled', ''):
+            with mock.patch.dict(os.environ, {'R1XO_NOTICE_URL': off}, clear=False):
+                os.environ.pop('R1MOD_NOTICE_URL', None)
+                self.assertIsNone(motd.server_notice_url())
+                self.assertIsNone(motd.configured_notice_url())
+
     def test_unset_url_uses_local_fallback_with_zero_network_calls(self):
         import os
         from unittest import mock
@@ -278,7 +287,8 @@ class RemoteNoticeTests(unittest.TestCase):
         self.assertEqual(called, [])
         self.assertEqual(b_data, motd.build_broadcast(motd.BROADCAST_TEXT, now=1800000000))
         payload = WebNoticeTests._extract_payload(published['/r1xo/welcome/1234'])
-        self.assertIsNone(payload['notice'])
+        self.assertEqual(payload['alerts'], [])
+        self.assertFalse(payload['online'])
         self.assertEqual(parse_ini(m_data)['notice0']['format'], '2')
 
     def test_valid_remote_payload_overrides_broadcast_and_motd_banner(self):
@@ -318,12 +328,13 @@ class RemoteNoticeTests(unittest.TestCase):
                 )
                 page = published['/r1xo/welcome/1234']
                 payload = WebNoticeTests._extract_payload(page)
-                self.assertEqual(payload['notice'], {
-                    'title': 'Scheduled Maintenance',
-                    'body': 'Use `F6` for servers.',
+                self.assertEqual(payload['alerts'], [{
                     'level': 'warn',
-                })
-                self.assertIn('id="notice-banner"', page)
+                    'label': 'Scheduled Maintenance',
+                    'time': '',
+                    'text': 'Use `F6` for servers.',
+                }])
+                self.assertIn('id="alerts-list"', page)
 
                 # Plain-text MOTD fallback (no content server) includes the remote banner too.
                 text_ini = parse_ini(motd.debug_motd(
@@ -449,6 +460,66 @@ class RemoteNoticeTests(unittest.TestCase):
                     motd.build_broadcast(motd.BROADCAST_TEXT, now=1800000000),
                 )
         self.assertEqual(called, [])
+
+    def test_full_remote_motd_payload_and_disk_cache_fallback(self):
+        import json as _json
+        from local_auth import motd
+
+        full_body = _json.dumps({
+            'schema': 1,
+            'origin': 'motd.imaginary.network',
+            'latest': {'client': '0.8.1'},
+            'broadcast': 'Server update tonight.',
+            'motd': {'title': 'Maintenance', 'body': 'Restarting soon.', 'level': 'warn'},
+            'alerts': [{'level': 'warn', 'label': 'Maintenance', 'time': '2m ago', 'text': 'Restarting soon.'}],
+            'release': {
+                'version': '0.8.1',
+                'title': 'Live Updates',
+                'date': '2026-12-21',
+                'lead': 'Notes update automatically.',
+                'bullets': [{'head': 'Fixes', 'text': 'Improved lobby stability.'}],
+            },
+            'previous': [{'ver': 'r1xo 0.8.0', 'date': '2026-12-17', 'note': 'Killstreaks and weapons.'}],
+            'services': [{'name': 'Master Server', 'sub': 'Browser', 'state': 'ok', 'label': 'Online'}],
+            'servers': [{'name': 'EU #1', 'addr': 'eu1.example:28960', 'map': 'mp_crash', 'mode': 'TDM', 'players': 12, 'max': 18}],
+        }).encode('utf-8')
+        server, thread, url = self._serve_notice(
+            lambda _path: (200, {'Content-Type': 'application/json', 'Content-Length': str(len(full_body))}, full_body)
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_file = Path(tmp) / 'motd_cache.json'
+            cache = motd.RemoteNoticeCache(fetcher=motd.fetch_remote_motd, max_bytes=motd.MAX_REMOTE_MOTD_BYTES,
+                                           ttl=300, cache_path=cache_file)
+            try:
+                self.assertIsNone(cache.get(url))
+                self.assertTrue(cache.wait(3.0))
+                warm = cache.get(url)
+                self.assertTrue(warm['online'])
+                self.assertEqual(warm['release']['version'], '0.8.1')
+                self.assertEqual(len(warm['servers']), 1)
+                self.assertTrue(cache_file.is_file())
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(3)
+
+            # New cold instance with dead URL restores saved disk copy marked offline.
+            offline_cache = motd.RemoteNoticeCache(
+                fetcher=lambda *a, **kw: (_ for _ in ()).throw(OSError('offline')),
+                max_bytes=motd.MAX_REMOTE_MOTD_BYTES,
+                ttl=300,
+                cache_path=cache_file,
+            )
+            offline_cache.get(url)
+            self.assertTrue(offline_cache.wait(2.0))
+            restored = offline_cache.get(url)
+            self.assertFalse(restored['online'])
+            self.assertEqual(restored['release']['version'], '0.8.1')
+            html = motd.welcome_page(name='tester', version='v', remote_feed=restored)
+            rendered = WebNoticeTests._extract_payload(html)
+            self.assertFalse(rendered['online'])
+            self.assertEqual(rendered['latest']['client'], '0.8.1')
+            self.assertEqual(rendered['servers'][0]['addr'], 'eu1.example:28960')
 
         # Oversize (both via Content-Length and via body > 8192 bytes) and malformed JSON rejected over HTTP.
         oversize = b'{"broadcast": "' + (b'a' * 9000) + b'"}'
