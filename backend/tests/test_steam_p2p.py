@@ -269,3 +269,70 @@ class P2PInviteAndServiceTests(unittest.TestCase):
         finally:
             svc._stop_p2p_client()
             svc._stop_p2p_host()
+
+    def test_p2p_mode_off_disables_relay_without_disabling_steam(self):
+        events = []
+        svc = SteamService(
+            mode='on', p2p_mode='0', build='0.8.0', channel='dev',
+            event=lambda kind, **fields: events.append((kind, fields)),
+        )
+        svc.state = 'ready'
+        self.assertEqual(svc.p2p_mode, 'off')
+        self.assertFalse(svc.start_p2p_host(28971, map_name='mp_crash', gametype='war'))
+        self.assertFalse(svc.join_p2p_host(76561198000000010))
+        self.assertEqual(svc.status()['p2p_mode'], 'off')
+        self.assertFalse(svc.status()['p2p_host'])
+
+    def test_custom_server_lifecycle_hooks_fire_on_start_reuse_and_stop(self):
+        import os
+        import tempfile
+        from local_auth import custom_server as cs
+        from test_custom_server import World
+
+        calls = []
+        w = World(boot=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            launcher = os.path.join(tmp, 'launch.cmd')
+            with open(launcher, 'w', encoding='ascii') as f:
+                f.write('@echo off\n')
+            mgr = cs.CustomGameServers(
+                launcher, port=28971, idle=10.0, orphan=5.0, watch=False,
+                spawn=w.spawn, status=w.status, players=lambda _a: w.players,
+                rcon=w.rcon, connected=lambda: w.connected,
+                clock=lambda: w.now, sleep=w.sleep,
+                on_start=lambda port, map_name, mode, state: calls.append(('start', port, map_name, mode, state)),
+                on_stop=lambda reason: calls.append(('stop', reason)),
+            )
+            try:
+                mgr.ensure('mp_crash', 'war')
+                self.assertEqual(calls[-1], ('start', 28971, 'mp_crash', 'war', 'started'))
+                mgr.ensure('mp_crash', 'war')
+                self.assertEqual(calls[-1], ('start', 28971, 'mp_crash', 'war', 'reused'))
+                w.now += 15.0
+                mgr.check()
+                self.assertEqual(calls[-1][0], 'stop')
+            finally:
+                mgr.close()
+
+    def test_peer_leave_revokes_relay_session(self):
+        bus = FakeP2PBus()
+        host_id, peer_id = 1001, 2002
+        allowed = {peer_id}
+        server_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server_sock.bind(('127.0.0.1', 0))
+        server_sock.settimeout(0.5)
+        relay = P2PHostRelay(FakeP2PEndpoint(bus, host_id), server_sock.getsockname()[1],
+                             allow_peer=lambda sid: sid in allowed)
+        try:
+            bus.send(peer_id, host_id, b'ping', 0)
+            relay.poll()
+            self.assertEqual(server_sock.recvfrom(4096)[0], b'ping')
+            # Peer leaves lobby -> next packet is rejected & session closed.
+            allowed.clear()
+            bus.send(peer_id, host_id, b'after-leave', 0)
+            relay.poll()
+            self.assertEqual(relay.dropped_unauthorized, 1)
+            self.assertIn((host_id, peer_id), bus.closed)
+        finally:
+            relay.close()
+            server_sock.close()

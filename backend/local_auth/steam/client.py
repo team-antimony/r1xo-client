@@ -43,11 +43,12 @@ def parse_mode(value):
 
 
 class SteamService:
-    def __init__(self, *, mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='',
+    def __init__(self, *, mode='auto', p2p_mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='',
                  channel='unknown', connect_line='', account_id=None, game_lobby=None, workdir=None,
                  api_factory=None, join_router=None, event=None,
                  startup_timeout=STARTUP_TIMEOUT, frame_seconds=FRAME_SECONDS):
         self.mode = parse_mode(mode)
+        self.p2p_mode = parse_mode(p2p_mode)
         app = '' if app_id is None else str(app_id).strip()
         self.app_id = app or str(DEFAULT_APP_ID)
         self.sdk_dir = sdk_dir
@@ -122,6 +123,8 @@ class SteamService:
 
     def start_p2p_host(self, game_port, *, map_name='', gametype=''):
         """Expose a local custom-room server on 127.0.0.1:<game_port> over Steam P2P."""
+        if self.p2p_mode == 'off':
+            return False
         return self._enqueue(('p2p_host_start', int(game_port), str(map_name or ''), str(gametype or '')))
 
     def stop_p2p_host(self):
@@ -130,6 +133,8 @@ class SteamService:
 
     def join_p2p_host(self, host_steam_id):
         """Open a local loopback UDP relay pointing at ``host_steam_id`` over Steam P2P."""
+        if self.p2p_mode == 'off':
+            return False
         return self._enqueue(('p2p_client_start', int(host_steam_id)))
 
     def stop_p2p_client(self):
@@ -164,6 +169,7 @@ class SteamService:
         with self._lock:
             return {
                 'mode': self.mode,
+                'p2p_mode': self.p2p_mode,
                 'state': self.state,
                 'reason': self.reason,
                 'app_id': self.app_id,
@@ -234,7 +240,8 @@ class SteamService:
                 'account_id': str(self.account_id) if self.account_id is not None else None,
             }
             api.manual_dispatch_init()
-            if hasattr(api, 'has_p2p') and api.has_p2p() and hasattr(api, 'init_relay_network_access'):
+            if (self.p2p_mode != 'off' and hasattr(api, 'has_p2p') and api.has_p2p()
+                    and hasattr(api, 'init_relay_network_access')):
                 api.init_relay_network_access()
             self._presence.set(BUILD_KEY, self.build)
             self._presence.set(CHANNEL_KEY, self.channel)
@@ -431,6 +438,9 @@ class SteamService:
             self.event('steam_p2p_session_refused', peer=str(peer_id))
 
     def _start_p2p_host(self, api, game_port, map_name, gametype):
+        if self.p2p_mode == 'off':
+            self.event('steam_p2p_unavailable', role='host', reason='steam_p2p=0')
+            return
         if not (hasattr(api, 'has_p2p') and api.has_p2p()):
             self.event('steam_p2p_unavailable', role='host', reason='ISteamNetworkingMessages not available')
             return
@@ -456,6 +466,9 @@ class SteamService:
             self._p2p_lobby_id = 0
 
     def _start_p2p_client(self, api, host_steam_id):
+        if self.p2p_mode == 'off':
+            self.event('steam_p2p_unavailable', role='client', reason='steam_p2p=0')
+            return None
         if not (hasattr(api, 'has_p2p') and api.has_p2p()):
             self.event('steam_p2p_unavailable', role='client', reason='ISteamNetworkingMessages not available')
             return None
@@ -579,11 +592,11 @@ class SteamService:
         self.ready.set()
 
 
-def start_steam(*, mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='', channel='unknown',
-                connect_line='', account_id=None, game_lobby=None, workdir=None, event=None):
+def start_steam(*, mode='auto', p2p_mode='auto', app_id=None, sdk_dir=None, extra_dirs=(), build='',
+                channel='unknown', connect_line='', account_id=None, game_lobby=None, workdir=None, event=None):
     """Construct and start the adapter; returns the service (inspectable, never blocking)."""
-    service = SteamService(mode=mode, app_id=app_id, sdk_dir=sdk_dir, extra_dirs=extra_dirs, build=build,
-                           channel=channel, connect_line=connect_line, account_id=account_id,
+    service = SteamService(mode=mode, p2p_mode=p2p_mode, app_id=app_id, sdk_dir=sdk_dir, extra_dirs=extra_dirs,
+                           build=build, channel=channel, connect_line=connect_line, account_id=account_id,
                            game_lobby=game_lobby, workdir=workdir, event=event)
     service.start()
     return service

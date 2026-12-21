@@ -591,6 +591,9 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             with self.server.sessions_lock:
                 if getattr(self.server, 'active', None) is self:
                     self.server.active = None
+                    steam_svc = getattr(self.server, 'steam', None)
+                    if steam_svc is not None and hasattr(steam_svc, 'stop_p2p_client'):
+                        steam_svc.stop_p2p_client()
             user_id = getattr(self, 'registered_user', None)
             if user_id is not None:
                 with self.server.sessions_lock:
@@ -733,6 +736,13 @@ class LobbyHandler(socketserver.BaseRequestHandler):
             event('match_start_applied', player=player.name, host='%s:%d' % match if match else None,
                   gametype=start['gametype'], map=start['map'], timelimit=start['timelimit'],
                   scorelimit=start['scorelimit'], commands=commands, sent=sum(sent))
+            steam_svc = getattr(self.server, 'steam', None)
+            if (steam_svc is not None and custom and match and custom.owns(match)
+                    and hasattr(steam_svc, 'send_lobby_signal')):
+                try:
+                    steam_svc.send_lobby_signal('state', map=start['map'], mode=start['gametype'], status='in_game')
+                except ValueError:
+                    pass
         return (), []
 
     def _owned(self, server_addr, private=None):

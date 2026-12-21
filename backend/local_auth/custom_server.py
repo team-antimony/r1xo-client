@@ -199,7 +199,8 @@ class CustomGameServers:
 
     def __init__(self, launcher, *, port=DEFAULT_PORT, bind='127.0.0.1', idle=DEFAULT_IDLE, orphan=DEFAULT_ORPHAN,
                  game_dir=None, zone_dirs=(), atlas=None, event=None, spawn=None, status=None, players=None,
-                 rcon=None, connected=None, clock=None, sleep=None, start_timeout=START_TIMEOUT, watch=True):
+                 rcon=None, connected=None, clock=None, sleep=None, start_timeout=START_TIMEOUT, watch=True,
+                 on_start=None, on_stop=None):
         self.launcher = str(launcher) if launcher else ''
         self.port = int(port)
         self.bind = bind or '127.0.0.1'
@@ -219,6 +220,8 @@ class CustomGameServers:
         self.sleep = sleep or time.sleep
         self.start_timeout = start_timeout
         self.watch = watch           # the idle / orphan watcher thread (tests call check() themselves)
+        self.on_start = on_start     # optional callback(port, map_name, mode, state)
+        self.on_stop = on_stop       # optional callback(reason)
         self.lock = threading.RLock()
         self.proc = self.job = None
         self.password = ''
@@ -317,9 +320,11 @@ class CustomGameServers:
                                 self.running = (map_name, mode)
                                 self.event('custom_server_reused' if state == 'restarted' else 'custom_server_reloaded',
                                            host='%s:%d' % self.addr, map=map_name, mode=mode)
+                                self._notify_start(map_name, mode, 'reused')
                                 return self.addr, self.password, 'reused'
                         self._stop_locked('next match on %s %s' % (map_name, mode))
                 self._start_locked(map_name, mode, cheats=cheats)
+                self._notify_start(map_name, mode, 'started')
                 return self.addr, self.password, 'started'
             finally:
                 self.in_search -= 1
@@ -390,6 +395,20 @@ class CustomGameServers:
         raise RuntimeError('the custom game server did not start %s within %d s (see its qconsole.log)' % (
             map_name, self.start_timeout))
 
+    def _notify_start(self, map_name, mode, state):
+        if callable(self.on_start):
+            try:
+                self.on_start(self.port, map_name, mode, state)
+            except Exception as exc:
+                self.event('custom_server_hook_error', hook='on_start', reason=repr(exc))
+
+    def _notify_stop(self, reason):
+        if callable(self.on_stop):
+            try:
+                self.on_stop(reason)
+            except Exception as exc:
+                self.event('custom_server_hook_error', hook='on_stop', reason=repr(exc))
+
     def stop(self, reason):
         with self.lock:
             self._stop_locked(reason)
@@ -409,6 +428,7 @@ class CustomGameServers:
         self.warm_hold = False
         self._missed_polls = 0
         self.password = ''
+        self._notify_stop(reason)
 
     def _stop_locked(self, reason):
         if self.proc is None and self.job is None:
@@ -437,6 +457,7 @@ class CustomGameServers:
         self.running = None
         self._missed_polls = 0
         self.password = ''
+        self._notify_stop(reason)
         # the UDP port must be free before the next start binds it
         for _ in range(20):
             if self.status(self.addr, 0.15) is None:
