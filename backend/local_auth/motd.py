@@ -90,7 +90,7 @@ ON_DEMAND = 'on demand'
 # User-facing branding (matches src/common/brand.h BRAND_NAME = "r1xo").
 PRODUCT = 'r1xo'
 CHANNEL = 'Pre-release'
-DEFAULT_RELEASE = '0.8.0'
+DEFAULT_RELEASE = '0.9.0'
 DEFAULT_REMOTE_MOTD_URL = 'https://r1xo.imaginary.network/api/motd.json'
 DEFAULT_MASTER_SERVERS_URL = 'https://master.imaginary.network/api/v1/servers'
 MAX_REMOTE_MOTD_BYTES = 65536
@@ -343,12 +343,18 @@ def _version_from_changelog(path=CHANGELOG_MD):
     return m.group(1) if m else None
 
 
+def _semver_key(text):
+    """Parse leading 'MAJOR.MINOR.PATCH' -> (int, int, int), or None."""
+    m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)', str(text or '').strip())
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
 def release_version(path=VERSION_H, *, installed_json=INSTALLED_JSON, changelog=CHANGELOG_MD):
     """Resolve the SemVer release version from:
     1. src/common/version.h (source checkouts)
-    2. <staging>/metadata/installed.json (launcher-managed installs)
-    3. CHANGELOG.md (packaged releases)
-    4. DEFAULT_RELEASE fallback.
+    2. Highest SemVer between CHANGELOG.md and <staging>/metadata/installed.json
+       (so dev-synced builds over an older launcher install never report a stale version)
+    3. DEFAULT_RELEASE fallback.
     """
     try:
         text = Path(path).read_text(encoding='utf-8')
@@ -365,9 +371,10 @@ def release_version(path=VERSION_H, *, installed_json=INSTALLED_JSON, changelog=
         if parts:
             return '.'.join(parts)
     if path == VERSION_H:
-        for candidate in (_version_from_installed_json(installed_json), _version_from_changelog(changelog)):
-            if candidate:
-                return candidate
+        candidates = [c for c in (_version_from_changelog(changelog), _version_from_installed_json(installed_json))
+                      if c]
+        if candidates:
+            return max(candidates, key=lambda v: _semver_key(v) or (0, 0, 0))
     return DEFAULT_RELEASE
 
 
@@ -535,7 +542,13 @@ def welcome_page(*, name, version, game_server=None, server_info=None, uptime=0,
 
     latest_ver = release_ver
     if feed and isinstance(feed.get('latest'), dict) and feed['latest'].get('client'):
-        latest_ver = str(feed['latest']['client']).lstrip('v')
+        cand = str(feed['latest']['client']).lstrip('v')
+        # Only advertise an update when the remote version is strictly newer than installed.
+        cand_key, inst_key = _semver_key(cand), _semver_key(release_ver)
+        if cand_key and inst_key:
+            latest_ver = cand if cand_key > inst_key else release_ver
+        elif cand:
+            latest_ver = cand
 
     data = {
         'online': is_online,

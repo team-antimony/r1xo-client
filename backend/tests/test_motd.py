@@ -515,11 +515,37 @@ class RemoteNoticeTests(unittest.TestCase):
             restored = offline_cache.get(url)
             self.assertFalse(restored['online'])
             self.assertEqual(restored['release']['version'], '0.8.1')
-            html = motd.welcome_page(name='tester', version='v', remote_feed=restored)
+            html = motd.welcome_page(name='tester', version='v', release='0.8.0', remote_feed=restored)
             rendered = WebNoticeTests._extract_payload(html)
             self.assertFalse(rendered['online'])
             self.assertEqual(rendered['latest']['client'], '0.8.1')
             self.assertEqual(rendered['servers'][0]['addr'], 'eu1.example:28960')
+
+    def test_release_version_prefers_newer_changelog_over_stale_installed_json(self):
+        import json as _json
+        from local_auth import motd
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inst = root / 'installed.json'
+            cl = root / 'CHANGELOG.md'
+            inst.write_text(_json.dumps({'client': {'version': '0.7.4'}}), encoding='utf-8')
+            cl.write_text('## 0.9.0 - 2026-12-21\n\n- Release 0.9.0.\n', encoding='utf-8')
+            # Simulate staged runtime (no src/common/version.h): newer CHANGELOG.md beats stale installed.json.
+            from unittest import mock
+            with mock.patch.object(motd, 'VERSION_H', root / 'missing_version.h'):
+                self.assertEqual(
+                    motd.release_version(motd.VERSION_H, installed_json=inst, changelog=cl),
+                    '0.9.0',
+                )
+            # Remote feed advertising an older version than installed never triggers an Update badge.
+            html = motd.welcome_page(
+                name='pwny', version='v', release='0.9.0',
+                remote_feed={'online': True, 'latest': {'client': '0.8.0'}},
+            )
+            payload = WebNoticeTests._extract_payload(html)
+            self.assertEqual(payload['installed']['client'], '0.9.0')
+            self.assertEqual(payload['latest']['client'], '0.9.0')
 
     def test_changelog_version_does_not_inherit_stale_installed_version_and_strips_backticks(self):
         from local_auth import motd
