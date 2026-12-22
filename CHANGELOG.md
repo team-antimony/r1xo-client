@@ -9,6 +9,13 @@ previous scheme.
 
 ## Unreleased
 
+## 0.9.1 - 2026-12-22
+
+- Fixed (MOTD): Prefer the highest installed SemVer over stale `installed.json` metadata when resolving the
+  displayed release version, aligned MOTD defaults to `0.9.1`, fixed Chromium 49 chamfer borders and changelog
+  formatting, and kept master server fallback working cleanly. (`backend/local_auth/motd.py`,
+  `backend/local_auth/motd_page.html`, `backend/tests/test_motd.py`)
+
 ## 0.9.0 - 2026-12-21
 
 - Fixed (Weapons): Restored IW4 hip quick-swap xanims, instant YY cancel, room toggle sync, and the 0.5 s idle
