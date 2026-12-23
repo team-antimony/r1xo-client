@@ -23,6 +23,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 import os
 import secrets
+import signal
 import subprocess
 import threading
 import time
@@ -153,9 +154,62 @@ class _Job:
             pass
 
 
+class _PosixProcessGroup:
+    """A POSIX session/process-group handle mirroring _Job for custom servers on Linux/macOS."""
+
+    def __init__(self, pgid):
+        self.pgid = int(pgid)
+        self._closed = False
+
+    def active_processes(self):
+        if self._closed or self.pgid <= 0:
+            return 0
+        try:
+            os.killpg(self.pgid, 0)
+            return 1
+        except ProcessLookupError:
+            return 0
+        except PermissionError:
+            return 1
+        except OSError:
+            return None
+
+    def terminate(self):
+        if self._closed or self.pgid <= 0:
+            return
+        try:
+            os.killpg(self.pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        except OSError:
+            pass
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if self.active_processes() == 0:
+                return
+            time.sleep(0.05)
+        try:
+            os.killpg(self.pgid, signal.SIGKILL)
+        except OSError:
+            pass
+
+    def close(self):
+        self._closed = True
+
+
 def spawn_in_job(argv):
-    """Start argv suspended, put it in a fresh kill-on-close job, resume it -> (Popen, job). The launcher's own
-    children (the server it `start`s) are created inside the job too."""
+    """Start argv inside a kill-on-close Windows job object, or a POSIX process group on Unix -> (Popen, job).
+    The launcher's own children (the server it starts) belong to the same job / process group."""
+    if os.name != 'nt':
+        proc = subprocess.Popen(
+            argv,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+        return proc, _PosixProcessGroup(proc.pid)
     import ctypes
     CREATE_SUSPENDED, CREATE_NO_WINDOW = 0x4, 0x08000000
     job = _Job()
@@ -179,13 +233,27 @@ def spawn_in_job(argv):
 
 def launcher_command(launcher, port, map_name, mode, password, bind, cheats=False):
     """The command line for the private_server launcher contract (optional cheats, no master, no join password)."""
-    if str(launcher).lower().endswith('.ps1'):
+    lower = str(launcher).lower()
+    if lower.endswith('.ps1'):
         cmd = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(launcher), '-Port',
                str(port), '-Map', map_name, '-Gametype', mode, '-Rcon', password, '-BindIp', bind, '-Master', '',
                '-Hidden']
         if cheats:
             cmd.append('-Cheats')
         return cmd
+    if lower.endswith('.sh'):
+        return [
+            '/bin/sh',
+            str(launcher),
+            str(port),
+            map_name,
+            mode,
+            password,
+            bind,
+            '-',
+            '-',
+            'devmap' if cheats else 'map',
+        ]
     # cmd.exe /c with the whole line quoted once more, as the client's devmap does
     return 'cmd.exe /c ""%s" %d %s %s %s %s - - %s"' % (
         launcher, port, map_name, mode, password, bind, 'devmap' if cheats else 'map')
@@ -526,13 +594,15 @@ class CustomGameServers:
 
 
 def find_launcher(explicit=None, game_dir=None):
-    """The launcher a custom game starts: --custom-game-launcher; else start-server.ps1 (or server/start-server.ps1)
-    one folder above the game folder."""
+    """The launcher a custom game starts: --custom-game-launcher; else start-server.ps1 / start-server.sh
+    (or server/start-server.*) one folder above the game folder."""
     if explicit and os.path.exists(explicit):
         return explicit
     if game_dir:
         parent = Path(game_dir).resolve().parent
-        for candidate in (parent / 'start-server.ps1', parent / 'server' / 'start-server.ps1'):
-            if candidate.exists():
-                return str(candidate)
+        names = ('start-server.ps1',) if os.name == 'nt' else ('start-server.sh', 'start-server.ps1')
+        for name in names:
+            for candidate in (parent / name, parent / 'server' / name):
+                if candidate.exists():
+                    return str(candidate)
     return None

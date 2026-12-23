@@ -81,10 +81,20 @@ class ServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             player = ProfileStore(Path(directory) / 'profiles.db').get_or_create('MenuTester')
             server = make_server(player, port=0)
+            self.assertTrue(server.daemon_threads)
+            self.assertTrue(server.allow_reuse_address)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             conn = http.client.HTTPConnection(*server.server_address, timeout=3)
             try:
+                conn.request('GET', '/')
+                health_resp = conn.getresponse()
+                self.assertEqual(health_resp.status, 200)
+                health_json = json.loads(health_resp.read())
+                self.assertTrue(health_json['ready'])
+                self.assertIsInstance(health_json['pid'], int)
+                conn.close()
+                conn = http.client.HTTPConnection(*server.server_address, timeout=3)
                 conn.request('POST', '/auth/', json.dumps({'auth_task': '10', 'title_id': '1002', 'iv_seed': '42'}),
                              {'Content-Type': 'application/json'})
                 response = conn.getresponse()

@@ -536,3 +536,32 @@ class OwnedRconProxyTests(unittest.TestCase):
         for bad in ('', 'status\nquit', 'status\rquit', 'x' * 2000, None):
             replies = control.request(port, {'op': 'rcon', 'cmd': bad})
             self.assertEqual(replies[0]['state'], 'failed', bad)
+
+
+class ControlLifecycleTests(unittest.TestCase):
+    def test_health_and_shutdown_ops(self):
+        stopped = threading.Event()
+        lobby_ns = fake_lobby(FakeHandler())
+        server = control.make_control_server(
+            lobby_ns,
+            port=0,
+            on_shutdown=stopped.set,
+            health_info=lambda: {'ready': True, 'auth_port': 8443, 'lobby_port': 3075},
+        )
+        self.assertTrue(server.allow_reuse_address)
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        port = server.server_address[1]
+
+        health = control.request(port, {'op': 'health'})[0]
+        self.assertEqual(health['state'], 'ok')
+        self.assertTrue(health['ready'])
+        self.assertEqual(health['auth_port'], 8443)
+        self.assertEqual(health['lobby_port'], 3075)
+        self.assertTrue(health['lobby_connected'])
+        self.assertIsInstance(health['pid'], int)
+
+        reply = control.request(port, {'op': 'shutdown'})[0]
+        self.assertEqual(reply['state'], 'shutting_down')
+        self.assertTrue(stopped.wait(2.0))

@@ -47,8 +47,18 @@ def color(text, value):
     return '<font color="%s">%s</font>' % (value, _esc(text))
 
 
+_REPO_VERSION_CACHE = {}
+_REPO_VERSION_LOCK = threading.Lock()
+
+
 def repo_version(repo=REPO):
-    """'<branch>@<short commit>[+dirty]', or 'unknown' outside a git checkout."""
+    """'<branch>@<short commit>[+dirty]', or 'unknown' outside a git checkout. Cached per repo path."""
+    key = str(Path(repo).resolve())
+    with _REPO_VERSION_LOCK:
+        cached = _REPO_VERSION_CACHE.get(key)
+    if cached is not None:
+        return cached
+
     def git(*args):
         return subprocess.run(('git', '-C', str(repo)) + args, capture_output=True, text=True, timeout=3,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout.strip()
@@ -57,10 +67,12 @@ def repo_version(repo=REPO):
         branch = git('rev-parse', '--abbrev-ref', 'HEAD')
         dirty = bool(git('status', '--porcelain', '--untracked-files=no'))
     except (OSError, subprocess.SubprocessError):
-        return 'unknown'
-    if not commit:
-        return 'unknown'
-    return '%s@%s%s' % (branch or '?', commit, '+dirty' if dirty else '')
+        result = 'unknown'
+    else:
+        result = '%s@%s%s' % (branch or '?', commit, '+dirty' if dirty else '') if commit else 'unknown'
+    with _REPO_VERSION_LOCK:
+        _REPO_VERSION_CACHE[key] = result
+    return result
 
 
 def query_server_info(address, *, timeout=0.4):

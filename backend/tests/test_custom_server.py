@@ -211,6 +211,12 @@ class CustomGameServerTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index('-Port') + 1:cmd.index('-Port') + 3], ['28971', '-Map'])
         self.assertIn('-Hidden', cmd)
 
+    def test_sh_launcher_command(self):
+        cmd = cs.launcher_command('/opt/r1xo/server/start-server.sh', 28971, 'mp_dome', 'dm', 'pw', '127.0.0.1',
+                                  cheats=True)
+        self.assertEqual(cmd, ['/bin/sh', '/opt/r1xo/server/start-server.sh', '28971', 'mp_dome', 'dm', 'pw',
+                               '127.0.0.1', '-', '-', 'devmap'])
+
     def test_listen_everywhere_joins_locally(self):
         m = manager(self.world, self.launcher, bind='0.0.0.0')
         self.assertEqual(m.addr, ('127.0.0.1', 28971))

@@ -9,6 +9,13 @@ previous scheme.
 
 ## Unreleased
 
+- Fixed (Backend lifecycle): Added `SIGTERM`/`SIGINT` cleanup handlers, `daemon_threads = True` on the auth HTTPS
+  server, `allow_reuse_address = True` on the loopback control channel, `health` and `shutdown` control ops for clean
+  launcher readiness/teardown checks, cached `repo_version()` git probes in MOTD generation, and POSIX process-group +
+  `start-server.sh` support in `custom_server.py`. Unit-tested on Windows (Python 3.14) and verified live for `SIGTERM`
+  and control `health`/`shutdown` cleanup in Arch WSL2. (`backend/local_auth/server.py`, `backend/local_auth/control.py`,
+  `backend/local_auth/motd.py`, `backend/local_auth/custom_server.py`)
+
 ## 0.9.1 - 2026-12-22
 
 - Fixed (MOTD): Prefer the highest installed SemVer over stale `installed.json` metadata when resolving the
