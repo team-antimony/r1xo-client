@@ -7,7 +7,7 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
-## Unreleased
+## 0.9.2 - 2026-12-23
 
 - Fixed (Wine/Proton IIPS): Pass `R1MOD_IIPS_LOCAL=1` from `r1-iips.dll` when spawning `IIPSHostApp.exe` so the child
   always matches its parent's `Local\` shared-memory namespace even under Wine/Proton (which honors
