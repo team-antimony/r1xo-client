@@ -9,6 +9,11 @@ previous scheme.
 
 ## Unreleased
 
+- Fixed (Wine/Proton IIPS): Pass `R1MOD_IIPS_LOCAL=1` from `r1-iips.dll` when spawning `IIPSHostApp.exe` so the child
+  always matches its parent's `Local\` shared-memory namespace even under Wine/Proton (which honors
+  `IIPSHostApp.exe`'s `requireAdministrator` manifest despite `__COMPAT_LAYER=RunAsInvoker`), preventing
+  `WIN_IIPS_INIT_FAILED`. Built Release Win32 (0 warnings) and verified live in Arch WSL2 with Kron4ek
+  `wine-proton-11.0-3`. (`src/iips/main.c`)
 - Fixed (Backend lifecycle): Added `SIGTERM`/`SIGINT` cleanup handlers, `daemon_threads = True` on the auth HTTPS
   server, `allow_reuse_address = True` on the loopback control channel, `health` and `shutdown` control ops for clean
   launcher readiness/teardown checks, cached `repo_version()` git probes in MOTD generation, and POSIX process-group +
