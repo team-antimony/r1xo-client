@@ -244,10 +244,10 @@ static int is_host_app(const WCHAR *file)
  * DLL into the new process. Returns 0 if anything failed. */
 static int start_host(SHELLEXECUTEINFOW *info)
 {
-    WCHAR exe[MAX_PATH], dir[MAX_PATH], tmp[MAX_PATH], old_layer[256], *cmd, *slash;
+    WCHAR exe[MAX_PATH], dir[MAX_PATH], tmp[MAX_PATH], old_layer[256], old_local[16], *cmd, *slash;
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
-    DWORD had_layer, err;
+    DWORD had_layer, had_local, err;
     size_t cap;
     int made;
 
@@ -285,10 +285,16 @@ static int start_host(SHELLEXECUTEINFOW *info)
 
     EnterCriticalSection(&g_lock);
     had_layer = GetEnvironmentVariableW(L"__COMPAT_LAYER", old_layer, 256);
+    had_local = GetEnvironmentVariableW(L"R1MOD_IIPS_LOCAL", old_local, 16);
     SetEnvironmentVariableW(L"__COMPAT_LAYER", L"RunAsInvoker");
+    /* Wine ignores __COMPAT_LAYER=RunAsInvoker and still elevates IIPSHostApp.exe from its
+     * requireAdministrator manifest; pass R1MOD_IIPS_LOCAL=1 so the child always matches the
+     * parent's Local\ namespace instead of splitting Global\ vs Local\ (WIN_IIPS_INIT_FAILED). */
+    SetEnvironmentVariableW(L"R1MOD_IIPS_LOCAL", L"1");
     made = CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi);
     err = GetLastError();
     SetEnvironmentVariableW(L"__COMPAT_LAYER", had_layer && had_layer < 256 ? old_layer : NULL);
+    SetEnvironmentVariableW(L"R1MOD_IIPS_LOCAL", had_local && had_local < 16 ? old_local : NULL);
     LeaveCriticalSection(&g_lock);
     HeapFree(GetProcessHeap(), 0, cmd);
     if (!made) {
@@ -670,11 +676,20 @@ static void install(void)
     }
     LookupPrivilegeValueW(NULL, L"SeCreateGlobalPrivilege", &g_global_luid);
 
-    if (is_elevated()) {
-        iips_log("elevated: nothing to do (IIPS runs as it always did)");
-        return;
+    {
+        WCHAR force_env[8] = L"";
+        int force_local =
+            GetEnvironmentVariableW(L"R1MOD_IIPS_LOCAL", force_env, 8) > 0 && force_env[0] == L'1';
+        if (is_elevated()) {
+            if (!force_local) {
+                iips_log("elevated: nothing to do (IIPS runs as it always did)");
+                return;
+            }
+            iips_log("elevated token with R1MOD_IIPS_LOCAL=1 (parent uses Local\\): matching Local\\ namespace");
+        } else {
+            iips_log("not elevated: IIPS gets Local\\ names and an unelevated IIPSHostApp");
+        }
     }
-    iips_log("not elevated: IIPS gets Local\\ names and an unelevated IIPSHostApp");
     if (!in_iips_dir(exe))
         iips_log("main module: %d loader imports watched", patch_imports(exe, FIRST_LOADER_HOOK, H_GetProcAddress));
     install_dll_notification(); /* catches all IIPS\ loads even with 0 loader imports, without touching kernel32 */

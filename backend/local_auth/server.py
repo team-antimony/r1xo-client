@@ -3,6 +3,7 @@ import argparse
 import base64
 import json
 import os
+import signal
 import ssl
 import threading
 import time
@@ -11,6 +12,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from .profiles import ProfileStore
 from .tickets import build_auth_response
+
+
+class AuthHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
 
 
 class AuthHandler(BaseHTTPRequestHandler):
@@ -64,7 +70,12 @@ class AuthHandler(BaseHTTPRequestHandler):
         self.server.event('http_request', method='GET', path=self.path)
         if self.path != '/':
             return self.reply(404, {'error': 'not_found'})
-        self.reply(200, {'service': 'codol-qa-local-auth', 'lobby_implemented': False})
+        self.reply(200, {
+            'service': 'codol-qa-local-auth',
+            'lobby_implemented': getattr(self.server, 'lobby', None) is not None,
+            'ready': bool(getattr(self.server, 'ready', True)),
+            'pid': os.getpid(),
+        })
 
 
 def ensure_certificate(cert_path):
@@ -116,11 +127,13 @@ def ensure_certificate(cert_path):
 
 
 def make_server(player, *, port=443, certfile=None, event=None):
-    server = ThreadingHTTPServer(('127.0.0.1', port), AuthHandler)
+    server = AuthHTTPServer(('127.0.0.1', port), AuthHandler)
     server.player = player
     server.sessions = {}
     server.session_lock = threading.Lock()
     server.event = event or (lambda *args, **kwargs: None)
+    server.ready = True
+    server.lobby = None
     if certfile:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         with warnings.catch_warnings():
@@ -381,6 +394,31 @@ def main():
             print(pretty, flush=True)
     ensure_certificate(args.certificate)
     server = make_server(player, port=args.port, certfile=str(args.certificate), event=event)
+    server.ready = False
+    shutdown_started = threading.Event()
+
+    def request_shutdown(reason='signal'):
+        if shutdown_started.is_set():
+            return
+        shutdown_started.set()
+        event('backend_stopping', reason=reason, pid=os.getpid())
+        threading.Thread(target=server.shutdown, name='backend-shutdown', daemon=True).start()
+
+    def _handle_stop(signum, _frame):
+        try:
+            sig_name = signal.Signals(signum).name
+        except ValueError:
+            sig_name = str(signum)
+        request_shutdown(sig_name)
+
+    for _sig_name in ('SIGTERM', 'SIGINT'):
+        _sig = getattr(signal, _sig_name, None)
+        if _sig is not None:
+            try:
+                signal.signal(_sig, _handle_stop)
+            except (OSError, ValueError):
+                pass
+
     lobby = lobby_thread = stun = discovery = master = content = control = steam = economy_http = None
     try:
         from . import lobby as lobby_mod
@@ -484,7 +522,21 @@ def main():
             if args.control_port:
                 from .control import make_control_server
                 try:
-                    control = make_control_server(lobby, port=args.control_port, event=event)
+                    control = make_control_server(
+                        lobby,
+                        port=args.control_port,
+                        event=event,
+                        on_shutdown=lambda: request_shutdown('control'),
+                        health_info=lambda: {
+                            'ready': bool(getattr(server, 'ready', False)),
+                            'auth_port': args.port,
+                            'lobby_port': args.lobby_port,
+                            'discovery_port': args.discovery_port or args.lobby_port,
+                            'stun_port': args.stun_port,
+                            'content_port': args.content_port if content is not None else 0,
+                            'control_port': args.control_port,
+                        },
+                    )
                     threading.Thread(target=control.serve_forever, daemon=True).start()
                     event('control_listening', endpoint=f'127.0.0.1:{args.control_port}')
                 except OSError as exc:
@@ -511,9 +563,11 @@ def main():
             store.steam_invite = steam.invite_friend
         elif args.steam != '0':
             event('steam', message='steam: unavailable: this backend has no lobby')
+        server.lobby = lobby
+        server.ready = True
         record = write_pid_record(root / 'state', args.port)
         event('listening', endpoint=f'127.0.0.1:{args.port}', player=player.name, pid_record=str(record))
-        server.serve_forever()
+        server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
         pass
     finally:

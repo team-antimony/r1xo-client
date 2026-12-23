@@ -32,6 +32,7 @@ Terminal states: pushed, refused, unreachable, unsupported_mode, failed, cancell
 The password never appears in a reply or in the event log.
 """
 import json
+import os
 import socket
 import socketserver
 import threading
@@ -293,6 +294,28 @@ class ControlHandler(socketserver.StreamRequestHandler):
         op = request.get('op')
         control = self.server
         lobby = control.lobby
+        if op == 'health':
+            info = {}
+            provider = getattr(control, 'health_info', None)
+            if callable(provider):
+                try:
+                    extra = provider()
+                    if isinstance(extra, dict):
+                        info.update(extra)
+                except Exception:
+                    pass
+            info.setdefault('ready', True)
+            info['state'] = 'ok'
+            info['pid'] = os.getpid()
+            info['lobby_connected'] = active_handler(lobby) is not None if lobby is not None else False
+            return self.send(info)
+        if op == 'shutdown':
+            on_shutdown = getattr(control, 'on_shutdown', None)
+            if not callable(on_shutdown):
+                return self.send({'state': 'failed', 'reason': 'shutdown not supported'})
+            self.send({'state': 'shutting_down', 'pid': os.getpid()})
+            threading.Thread(target=on_shutdown, name='control-shutdown', daemon=True).start()
+            return
         if op in ('start', 'cancel', 'status'):
             job = control.jobs.get(request.get('id'))
             if job is None:
@@ -408,7 +431,7 @@ class ControlHandler(socketserver.StreamRequestHandler):
 
 
 class ControlServer(socketserver.ThreadingTCPServer):
-    allow_reuse_address = False
+    allow_reuse_address = True
     daemon_threads = True
 
 
@@ -504,13 +527,16 @@ def _apply_room_options(lobby, opts):
     return target, sent
 
 
-def make_control_server(lobby, *, port=DEFAULT_PORT, event=None, runner_options=None):
+def make_control_server(lobby, *, port=DEFAULT_PORT, event=None, runner_options=None,
+                        on_shutdown=None, health_info=None):
     """Bound to 127.0.0.1 only: anything that can reach it can start joins for this player."""
     server = ControlServer(('127.0.0.1', port), ControlHandler)
     server.lobby = lobby
     server.jobs = Jobs()
     server.event = event or (lambda *args, **kwargs: None)
     server.runner_options = runner_options or {}
+    server.on_shutdown = on_shutdown
+    server.health_info = health_info
     if lobby is not None:
         lobby.control = server
     return server
