@@ -214,8 +214,102 @@ class CustomGameServerTests(unittest.TestCase):
     def test_sh_launcher_command(self):
         cmd = cs.launcher_command('/opt/r1xo/server/start-server.sh', 28971, 'mp_dome', 'dm', 'pw', '127.0.0.1',
                                   cheats=True)
-        self.assertEqual(cmd, ['/bin/sh', '/opt/r1xo/server/start-server.sh', '28971', 'mp_dome', 'dm', 'pw',
-                               '127.0.0.1', '-', '-', 'devmap'])
+        self.assertEqual(cmd, [
+            '/bin/sh',
+            '/opt/r1xo/server/start-server.sh',
+            '-Mode', 'private',
+            '-Port', '28971',
+            '-Map', 'mp_dome',
+            '-Gametype', 'dm',
+            '-Rcon', 'pw',
+            '-BindIp', '127.0.0.1',
+            '-NoMaster',
+            '-Cheats',
+        ])
+
+    def test_sh_launcher_command_without_cheats(self):
+        cmd = cs.launcher_command('/opt/r1xo/server/start-server.sh', 28971, 'mp_killhouse_sh', 'war', 'pw',
+                                  '127.0.0.1', cheats=False)
+        self.assertNotIn('-Cheats', cmd)
+        self.assertIn('-Mode', cmd)
+        self.assertEqual(cmd[cmd.index('-Map') + 1], 'mp_killhouse_sh')
+
+    def test_prepare_direct_server_launch_writes_cfg_and_builds_args(self):
+        from pathlib import Path
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            srv = root / 'server'
+            (srv / 'bin').mkdir(parents=True)
+            (srv / 'config').mkdir(parents=True)
+            (srv / 'data' / 'base' / 'main').mkdir(parents=True)
+            (srv / 'data' / 'base' / 'main' / 'r1xo_svr_scripts.iwd').write_bytes(b'PK')
+            (srv / 'data' / 'base' / 'c1_keys.bin').write_bytes(b'\x00' * 16)
+            (srv / 'config' / 'codomp319.mp.cfg.in').write_text('set g_gametype dm\nset sv_fps 30\n', encoding='utf-8')
+            exe_name = 'codoMP_319.exe' if os.name == 'nt' else 'codoMP_319'
+            exe = srv / 'bin' / exe_name
+            exe.write_bytes(b'MZ' if os.name == 'nt' else b'#!/bin/sh\n')
+            if os.name != 'nt':
+                os.chmod(exe, 0o755)
+            launcher = srv / ('start-server.ps1' if os.name == 'nt' else 'start-server.sh')
+            launcher.write_text('# launcher\n', encoding='utf-8')
+
+            game = root / 'game'
+            (game / 'client_shipRetail' / 'chinese').mkdir(parents=True)
+
+            with mock.patch.dict(os.environ, {'R1_PRIVATE_EXE': ''}):
+                argv, cwd, env, log_path = cs.prepare_direct_server_launch(
+                    str(launcher), 28971, 'mp_killhouse_sh', 'war', 'r1ctestpw', '127.0.0.1',
+                    cheats=False, game_dir=str(game))
+            self.assertEqual(Path(argv[0]), exe)
+            self.assertEqual(Path(cwd), srv / 'bin')
+            self.assertEqual(env['CODOL_NO_ERROR_BOX'], '1')
+            self.assertEqual(env['CODOL_HEADLESS'], '1')
+            self.assertIn('+map', argv)
+            self.assertEqual(argv[argv.index('+map') + 1], 'mp_killhouse_sh')
+            self.assertEqual(argv[argv.index('+set') + 1:argv.index('+set') + 3], ['sv_hostname', 'r1xo hosted match'])
+            self.assertTrue((srv / 'data' / 'state' / 'securitykey.bin').is_file())
+            cfg_written = (srv / 'data' / 'home' / 'private-28971' / 'main' / 'codomp319.cfg').read_text(encoding='utf-8')
+            self.assertIn('set g_gametype war', cfg_written)
+            self.assertIn('set sv_motd', cfg_written)
+            self.assertTrue(log_path.endswith('launcher.log'))
+
+    def test_posix_process_group_reaps_exited_leader(self):
+        if os.name == 'nt':
+            self.skipTest('POSIX process group only')
+        import sys
+        import time
+        proc, job = cs.spawn_in_job([sys.executable, '-c', 'import sys; sys.exit(2)'])
+        try:
+            deadline = time.monotonic() + 3.0
+            while job.active_processes() != 0 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(job.active_processes(), 0)
+            self.assertEqual(proc.poll(), 2)
+        finally:
+            job.terminate()
+            job.close()
+
+    def test_posix_to_wine_path(self):
+        self.assertEqual(cs._posix_to_wine_path('/home/deck/game'), r'Z:\home\deck\game')
+        self.assertEqual(cs._posix_to_wine_path(r'D:\CODOL'), r'D:\CODOL')
+
+    def test_find_launcher_discovers_sibling_server(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = root / 'game'
+            game.mkdir()
+            srv = root / 'server'
+            srv.mkdir()
+            target = srv / ('start-server.ps1' if os.name == 'nt' else 'start-server.sh')
+            target.write_text('stub', encoding='utf-8')
+            orig_repo = cs.REPO
+            try:
+                cs.REPO = root / 'client'
+                self.assertEqual(cs.find_launcher(None, str(game)), str(target))
+            finally:
+                cs.REPO = orig_repo
 
     def test_listen_everywhere_joins_locally(self):
         m = manager(self.world, self.launcher, bind='0.0.0.0')
