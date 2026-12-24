@@ -7,6 +7,20 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## 0.9.3 - 2026-12-23
+
+- Fixed (Custom Games on Proton & SteamOS/Linux): Replaced the `powershell.exe` / `start-server.ps1` dependency under
+  Wine/Proton (where Wine's `powershell.exe` is a no-op stub) with direct pure-Python server preparation and
+  `codoMP_319(.exe)` execution, fixed `start-server.sh` command generation to pass named flags (`-Mode private`,
+  `-Port`, `-Map`, `-Gametype`, `-Rcon`, `-BindIp`, `-NoMaster`, `-Cheats`) instead of legacy positional arguments,
+  fixed `_PosixProcessGroup.active_processes()` to reap finished process-group leaders so early exits fail fast instead
+  of stalling until timeout, added managed Kron4ek/Soda/GE-Proton/system-Wine runner + prefix auto-discovery with
+  `CUPS_SERVER=/nonexistent.sock` and `CODOL_HEADLESS=1` on POSIX hosts, extended Wine/Proton cold-start headroom to
+  120 s, and captured `launcher.log` output on failure. Verified with 399 Windows Python unit tests, 37 Linux unit
+  tests, and live Arch WSL2 end-to-end `mp_killhouse_sh` (`war`) boots under both native Linux + Kron4ek
+  `wine-proton-11.0-3` and Windows `python.exe` inside Wine/Proton. (`backend/local_auth/custom_server.py`,
+  `backend/tests/test_custom_server.py`)
+
 ## 0.9.2 - 2026-12-23
 
 - Fixed (Wine/Proton IIPS): Pass `R1MOD_IIPS_LOCAL=1` from `r1-iips.dll` when spawning `IIPSHostApp.exe` so the child
