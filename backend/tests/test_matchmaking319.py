@@ -750,7 +750,7 @@ class HandlerTests(unittest.TestCase):
         self.assertIn('room_playlist_resolved', [name for name, _ in self.events])
 
     def test_unsupported_mode_from_server_state_gets_no_server(self):
-        # "any" room, no playlist we know: the fallback would take the zhunt the mp server happens to run
+        # "any" room, no playlist we know: the fallback would take an unsupported mode the server happens to run
         import tempfile, pathlib
         self.call(21, 1, ADVERTISE)
         self.handler.room_session = dict(self.handler.room_session, map_crc=0xFFFFFFFF, mode_crc=3615625517,
@@ -758,22 +758,26 @@ class HandlerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(lobby, 'PUBLISHER_ROOT_319', pathlib.Path(d)), \
                     mock.patch.object(mm, 'query_status', return_value={'mapname': 'mp_deathmarch_chap1',
-                                                                         'g_gametype': 'zhunt'}):
+                                                                         'g_gametype': 'zsurv'}):
                 self.assertEqual(self.search(), [])
         self.assertIsNone(self.prepare_call)
 
     def test_unsupported_mode_gets_no_server(self):
-        # a Zombie Hunter room (live 2026-11-18: sent to the mp server, the join ended in 181 ... 1159 1224)
+        # an unsupported mode (zsurv) gets no server and an mmstart naming it changes nothing
         self.call(21, 1, ADVERTISE)
-        self.handler.room_choice = ('mp_deathmarch_chap1', 'zhunt')
+        self.handler.room_choice = ('mp_deathmarch_chap1', 'zsurv')
         self.assertEqual(self.search(), [])
         self.assertIsNone(self.prepare_call)
         self.assertIn('room_mode_unsupported', [name for name, _ in self.events])
         # and an mmstart naming it changes nothing on the server
         with mock.patch.object(mm, 'send_rcon', return_value=True) as rcon:
-            self.call(6, 14, ds_args(1, 'mmstart sv_resetServer; g_gametype zhunt; map mp_deathmarch_chap1;'))
+            self.call(6, 14, ds_args(1, 'mmstart sv_resetServer; g_gametype zsurv; map mp_deathmarch_chap1;'))
         rcon.assert_not_called()
         self.assertIn('match_start_refused', [name for name, _ in self.events])
+
+    def test_zhunt_mode_is_supported(self):
+        self.assertIn('zhunt', mm.KNOWN_MODES)
+        self.assertNotIn('zhunt', mm.UNSUPPORTED_MODES)
 
     def test_shared_server_room_for_another_map_gets_no_server(self):
         # --shared-game-server: no rcon, and a room for another map than the server runs gets no server (the client
