@@ -163,6 +163,11 @@ class ServerMessageTests(unittest.TestCase):
             self.assertIn(expected, cmds)
         self.assertEqual(cmds[-1], 'fast_restart')
 
+    def test_mmstart_war_score_limit(self):
+        start = {'gametype': 'war', 'map': 'mp_dome', 'timelimit': 10.0, 'scorelimit': 30}
+        self.assertEqual(mm.mmstart_commands(start),
+                         ['g_gametype war', 'scr_war_timelimit 10', 'set scr_war_scorelimit 30', 'map mp_dome'])
+
     def test_mmstart_refuses_odd_names(self):
         start = mm.parse_mmstart('mmstart g_gametype dm; map mp_dome"quit')
         self.assertEqual(mm.mmstart_commands(start), [])

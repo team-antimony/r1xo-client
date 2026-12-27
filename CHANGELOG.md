@@ -7,6 +7,11 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## Unreleased
+
+- Fixed: a Team Deathmatch room's kill limit reaches the match server. Needs an r1xo-server that counts one point per
+  kill in `war`. (`backend/local_auth/matchmaking319.py`)
+
 ## 0.9.3 - 2026-12-23
 
 - Fixed (Custom Games on Proton & SteamOS/Linux): Replaced the `powershell.exe` / `start-server.ps1` dependency under
