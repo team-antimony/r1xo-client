@@ -36,6 +36,7 @@ static volatile LONG g_stopping;
 static int g_game_port = 28971;
 static SOCKET g_ctl_sock = INVALID_SOCKET;
 static HANDLE g_ctl_thread;
+static HANDLE g_init_event;
 static char g_ctl_token[40];
 static char g_state_file[MAX_PATH];
 
@@ -298,13 +299,15 @@ static void handle_ctl_request(SOCKET cli, const char *line)
 
     if (strcmp(op, "ping") == 0) {
         r1_listen_status_t st;
+        int state = R1_LISTEN_STATE_STARTING;
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
-        if (g_api.status)
-            g_api.status(&st);
+        if (g_api.status && g_api.status(&st) &&
+            (listen_is_active() || st.state != R1_LISTEN_STATE_UNINIT))
+            state = (int)st.state;
         len = _snprintf(resp, sizeof resp - 1,
                         "{\"ok\":true,\"state\":%d,\"game_port\":%d}\n",
-                        (int)st.state, g_game_port);
+                        state, g_game_port);
         resp[sizeof resp - 1] = 0;
         send(cli, resp, len, 0);
         return;
@@ -312,10 +315,12 @@ static void handle_ctl_request(SOCKET cli, const char *line)
 
     if (strcmp(op, "status") == 0) {
         r1_listen_status_t st;
+        int state = R1_LISTEN_STATE_STARTING;
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
-        if (g_api.status)
-            g_api.status(&st);
+        if (g_api.status && g_api.status(&st) &&
+            (listen_is_active() || st.state != R1_LISTEN_STATE_UNINIT))
+            state = (int)st.state;
         ctl_json_str(jmap, sizeof jmap, st.mapname);
         ctl_json_str(jgt, sizeof jgt, st.gametype);
         ctl_json_str(jerr, sizeof jerr, st.last_error);
@@ -323,7 +328,7 @@ static void handle_ctl_request(SOCKET cli, const char *line)
                         "{\"ok\":true,\"state\":%d,\"game_port\":%d,"
                         "\"mapname\":\"%s\",\"gametype\":\"%s\","
                         "\"clients\":%d,\"maxclients\":%d,\"last_error\":\"%s\"}\n",
-                        (int)st.state, (int)st.net_port, jmap, jgt,
+                        state, st.net_port ? (int)st.net_port : g_game_port, jmap, jgt,
                         (int)st.client_count, (int)st.max_clients, jerr);
         resp[sizeof resp - 1] = 0;
         send(cli, resp, len, 0);
@@ -333,7 +338,7 @@ static void handle_ctl_request(SOCKET cli, const char *line)
     if (strcmp(op, "ensure") == 0) {
         char map[64], mode[32], pre[3072];
         r1_listen_spawn_cfg_t scfg;
-        int ok;
+        int ok = 0;
         if (!json_get_str(line, "map", map, sizeof map) || !map[0]) {
             const char *bad = "{\"ok\":false,\"error\":\"missing map\"}\n";
             send(cli, bad, (int)strlen(bad), 0);
@@ -342,14 +347,18 @@ static void handle_ctl_request(SOCKET cli, const char *line)
         if (!json_get_str(line, "mode", mode, sizeof mode) || !mode[0])
             lstrcpynA(mode, "war", sizeof mode);
         json_get_str(line, "pre_commands", pre, sizeof pre);
-        memset(&scfg, 0, sizeof scfg);
-        scfg.struct_size = sizeof scfg;
-        scfg.mapname = map;
-        scfg.gametype = mode;
-        scfg.cheats = json_get_int(line, "cheats", 0);
-        scfg.maxclients = json_get_int(line, "maxclients", 18);
-        scfg.pre_commands = pre[0] ? pre : NULL;
-        ok = g_api.spawn && g_api.spawn(&scfg);
+        if (g_init_event)
+            WaitForSingleObject(g_init_event, 60000);
+        if (listen_is_active() && g_api.spawn) {
+            memset(&scfg, 0, sizeof scfg);
+            scfg.struct_size = sizeof scfg;
+            scfg.mapname = map;
+            scfg.gametype = mode;
+            scfg.cheats = json_get_int(line, "cheats", 0);
+            scfg.maxclients = json_get_int(line, "maxclients", 18);
+            scfg.pre_commands = pre[0] ? pre : NULL;
+            ok = g_api.spawn(&scfg);
+        }
         len = _snprintf(resp, sizeof resp - 1,
                         "{\"ok\":%s,\"game_port\":%d}\n",
                         ok ? "true" : "false", g_game_port);
@@ -360,8 +369,13 @@ static void handle_ctl_request(SOCKET cli, const char *line)
 
     if (strcmp(op, "exec") == 0) {
         char cmd[1024];
-        int ok = json_get_str(line, "cmd", cmd, sizeof cmd) && cmd[0] &&
+        int ok = 0;
+        if (g_init_event)
+            WaitForSingleObject(g_init_event, 60000);
+        if (listen_is_active()) {
+            ok = json_get_str(line, "cmd", cmd, sizeof cmd) && cmd[0] &&
                  g_api.exec && g_api.exec(cmd);
+        }
         len = _snprintf(resp, sizeof resp - 1, "{\"ok\":%s}\n", ok ? "true" : "false");
         resp[sizeof resp - 1] = 0;
         send(cli, resp, len, 0);
@@ -369,7 +383,11 @@ static void handle_ctl_request(SOCKET cli, const char *line)
     }
 
     if (strcmp(op, "kill") == 0) {
-        int ok = g_api.killserver && g_api.killserver();
+        int ok = 0;
+        if (g_init_event)
+            WaitForSingleObject(g_init_event, 60000);
+        if (listen_is_active())
+            ok = g_api.killserver && g_api.killserver();
         len = _snprintf(resp, sizeof resp - 1, "{\"ok\":%s}\n", ok ? "true" : "false");
         resp[sizeof resp - 1] = 0;
         send(cli, resp, len, 0);
@@ -501,8 +519,16 @@ static DWORD WINAPI listen_startup_thread(LPVOID unused)
         log_warn("listen", "r1-listen.dll ABI mismatch; falling back to external server mode");
         FreeLibrary(g_api.mod);
         memset(&g_api, 0, sizeof g_api);
+        if (g_init_event)
+            SetEvent(g_init_event);
         return 0;
     }
+
+    /* Publish listen_server.json immediately so the backend's startup warm()
+     * sees the in-process bridge right away instead of spawning an external
+     * server while v461 tables are still pre-warming. */
+    start_ctl_server();
+    atexit(listen_shutdown);
 
     resolve_server_base_dir(dll_path, base_dir, sizeof base_dir);
     get_exe_dir(exe_dir, sizeof exe_dir);
@@ -525,8 +551,7 @@ static DWORD WINAPI listen_startup_thread(LPVOID unused)
     t0 = GetTickCount();
     if (!g_api.init(&cfg) || !g_api.wait_ready(60000)) {
         log_warn("listen", "r1_listen_init failed; falling back to external server mode");
-        FreeLibrary(g_api.mod);
-        memset(&g_api, 0, sizeof g_api);
+        listen_shutdown();
         return 0;
     }
 
@@ -542,8 +567,8 @@ static DWORD WINAPI listen_startup_thread(LPVOID unused)
     }
 
     InterlockedExchange(&g_active, 1);
-    start_ctl_server();
-    atexit(listen_shutdown);
+    if (g_init_event)
+        SetEvent(g_init_event);
     out(BRAND_LOG_PREFIX "in-process listen server ready on :%d in %lu ms (%s, loopback=%s)\n",
         g_game_port, (unsigned long)(GetTickCount() - t0), dll_path,
         g_loopback_on ? "spsc" : "udp");
@@ -640,6 +665,7 @@ void listen_start_319(void)
     if (port > 1024 && port < 65536)
         g_game_port = port;
 
+    g_init_event = CreateEventA(NULL, TRUE, FALSE, NULL);
     th = CreateThread(NULL, 0, listen_startup_thread, NULL, 0, NULL);
     if (th)
         CloseHandle(th);
@@ -650,6 +676,8 @@ void listen_shutdown(void)
     if (InterlockedExchange(&g_stopping, 1) != 0)
         return;
     InterlockedExchange(&g_active, 0);
+    if (g_init_event)
+        SetEvent(g_init_event);
     if (g_state_file[0]) {
         DeleteFileA(g_state_file);
         g_state_file[0] = 0;
@@ -662,6 +690,10 @@ void listen_shutdown(void)
         WaitForSingleObject(g_ctl_thread, 2000);
         CloseHandle(g_ctl_thread);
         g_ctl_thread = NULL;
+    }
+    if (g_init_event) {
+        CloseHandle(g_init_event);
+        g_init_event = NULL;
     }
     if (g_api.shutdown)
         g_api.shutdown();

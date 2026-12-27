@@ -905,7 +905,7 @@ class CustomGameServers:
             'cheats': bool(cheats),
             'maxclients': maxclients,
             'pre_commands': '\n'.join(pre_lines),
-        }, timeout=3.0)
+        }, timeout=max(30.0, float(self.start_timeout)))
         if not resp or not resp.get('ok'):
             raise RuntimeError('in-process listen server refused ensure for %s %s' % (map_name, mode))
         deadline = started + self.start_timeout
