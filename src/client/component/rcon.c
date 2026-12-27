@@ -807,7 +807,7 @@ static DWORD WINAPI private_devmap_thread(LPVOID param)
      * stall on a dying match or fail room.create / preload. */
     if (!match_leave_match("devmap"))
         goto done;
-    if (g_engine && g_engine->build == BUILD_RETAIL_319 && listen_is_active()) {
+    if (g_engine && g_engine->build == BUILD_RETAIL_319 && listen_is_available()) {
         int lport = listen_port();
         r1cfg_ini_path(ini, sizeof ini);
         r1cfg_get(ini, "rcon_password", "r1modlocal", pw, sizeof pw);
@@ -939,7 +939,7 @@ static DWORD WINAPI host_thread(LPVOID param)
     master_address(master, sizeof master);
     if (!match_leave_match("host"))
         goto done;
-    if (g_engine && g_engine->build == BUILD_RETAIL_319 && !h->pub && listen_is_active()) {
+    if (g_engine && g_engine->build == BUILD_RETAIL_319 && !h->pub && listen_is_available()) {
         int lport = listen_port();
         char pw[64];
         r1cfg_get(ini, "rcon_password", "r1modlocal", pw, sizeof pw);

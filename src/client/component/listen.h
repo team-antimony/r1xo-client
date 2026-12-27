@@ -9,6 +9,7 @@ void listen_register(void);
 void listen_start_319(void);
 void listen_shutdown(void);
 
+int listen_is_available(void);
 int listen_is_active(void);
 int listen_loopback_enabled(void);
 int listen_port(void);

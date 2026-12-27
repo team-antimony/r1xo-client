@@ -50,6 +50,8 @@ typedef int (__cdecl *DwSend_t)(int, const void *, unsigned, unsigned, unsigned,
 typedef int (__cdecl *DwRecv_t)(unsigned *, char *, int);
 
 static volatile LONG g_direct_active;
+static volatile LONG g_listen_peer_active;
+static volatile LONG g_listen_left_lobby;
 static unsigned g_direct_ip;           /* network order */
 static unsigned short g_direct_port;   /* network order */
 static SOCKET g_sock = INVALID_SOCKET;
@@ -72,7 +74,16 @@ static int connstate(void)
 static void direct_watch(void)
 {
     /* direct mode is explicit now (cx_net direct / cx_net off): nothing ends it behind the player's back, and nothing
-     * but cx_net direct starts it */
+     * but cx_net direct starts it. Track listen-peer teardown so recv_hook skips cross-DLL polling in the lobby. */
+    if (g_listen_peer_active) {
+        int st = connstate();
+        if (st >= 2)
+            g_listen_left_lobby = 1;
+        else if (st == 0 && g_listen_left_lobby) {
+            InterlockedExchange(&g_listen_peer_active, 0);
+            g_listen_left_lobby = 0;
+        }
+    }
 }
 
 static void fill_direct_netadr(unsigned *na, unsigned ip, unsigned short port)
@@ -118,6 +129,8 @@ static int __cdecl try_fill_listen_xnaddr(unsigned *out, const unsigned char *co
     if (!match)
         return 0;
     listen_reset_loopback();
+    InterlockedExchange(&g_listen_peer_active, 1);
+    InterlockedExchange(&g_listen_left_lobby, 0);
     fill_listen_netadr(out, lport);
     return 1;
 }
@@ -134,11 +147,15 @@ static __declspec(naked) void xnaddr_hook(void)
         ret
     check_listen:
         push eax
-        push dword ptr [esp + 8]
+        push ecx
+        push edx
+        push dword ptr [esp + 16]
         push eax
         call try_fill_listen_xnaddr
         add esp, 8
         test eax, eax
+        pop edx
+        pop ecx
         pop eax
         jz orig
         mov al, 1
@@ -249,7 +266,7 @@ static int __cdecl send_hook(int size, const void *data, unsigned a0, unsigned a
 static int __cdecl recv_hook(unsigned *out, char *buf, int maxlen)
 {
     direct_watch();
-    if (listen_loopback_enabled()) {
+    if (g_listen_peer_active && listen_loopback_enabled()) {
         int n = listen_s2c(buf, maxlen);
         if (n > 0) {
             fill_listen_netadr(out, (unsigned short)listen_port());

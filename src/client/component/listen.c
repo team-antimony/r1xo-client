@@ -31,14 +31,19 @@ typedef struct {
 
 static listen_api_t g_api;
 static volatile LONG g_active;
+static volatile LONG g_available;
 static volatile LONG g_loopback_on = 1;
 static volatile LONG g_stopping;
 static int g_game_port = 28971;
 static SOCKET g_ctl_sock = INVALID_SOCKET;
 static HANDLE g_ctl_thread;
-static HANDLE g_init_event;
+static CRITICAL_SECTION g_load_lock;
+static volatile LONG g_load_lock_init;
+static char g_dll_path[MAX_PATH];
 static char g_ctl_token[40];
 static char g_state_file[MAX_PATH];
+
+static int ensure_engine_loaded(void);
 
 static int file_exists(const char *path)
 {
@@ -299,11 +304,10 @@ static void handle_ctl_request(SOCKET cli, const char *line)
 
     if (strcmp(op, "ping") == 0) {
         r1_listen_status_t st;
-        int state = R1_LISTEN_STATE_STARTING;
+        int state = R1_LISTEN_STATE_IDLE;
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
-        if (g_api.status && g_api.status(&st) &&
-            (listen_is_active() || st.state != R1_LISTEN_STATE_UNINIT))
+        if (listen_is_active() && g_api.status && g_api.status(&st))
             state = (int)st.state;
         len = _snprintf(resp, sizeof resp - 1,
                         "{\"ok\":true,\"state\":%d,\"game_port\":%d}\n",
@@ -315,11 +319,10 @@ static void handle_ctl_request(SOCKET cli, const char *line)
 
     if (strcmp(op, "status") == 0) {
         r1_listen_status_t st;
-        int state = R1_LISTEN_STATE_STARTING;
+        int state = R1_LISTEN_STATE_IDLE;
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
-        if (g_api.status && g_api.status(&st) &&
-            (listen_is_active() || st.state != R1_LISTEN_STATE_UNINIT))
+        if (listen_is_active() && g_api.status && g_api.status(&st))
             state = (int)st.state;
         ctl_json_str(jmap, sizeof jmap, st.mapname);
         ctl_json_str(jgt, sizeof jgt, st.gametype);
@@ -347,9 +350,7 @@ static void handle_ctl_request(SOCKET cli, const char *line)
         if (!json_get_str(line, "mode", mode, sizeof mode) || !mode[0])
             lstrcpynA(mode, "war", sizeof mode);
         json_get_str(line, "pre_commands", pre, sizeof pre);
-        if (g_init_event)
-            WaitForSingleObject(g_init_event, 60000);
-        if (listen_is_active() && g_api.spawn) {
+        if (ensure_engine_loaded() && g_api.spawn) {
             memset(&scfg, 0, sizeof scfg);
             scfg.struct_size = sizeof scfg;
             scfg.mapname = map;
@@ -370,8 +371,6 @@ static void handle_ctl_request(SOCKET cli, const char *line)
     if (strcmp(op, "exec") == 0) {
         char cmd[1024];
         int ok = 0;
-        if (g_init_event)
-            WaitForSingleObject(g_init_event, 60000);
         if (listen_is_active()) {
             ok = json_get_str(line, "cmd", cmd, sizeof cmd) && cmd[0] &&
                  g_api.exec && g_api.exec(cmd);
@@ -383,9 +382,7 @@ static void handle_ctl_request(SOCKET cli, const char *line)
     }
 
     if (strcmp(op, "kill") == 0) {
-        int ok = 0;
-        if (g_init_event)
-            WaitForSingleObject(g_init_event, 60000);
+        int ok = 1;
         if (listen_is_active())
             ok = g_api.killserver && g_api.killserver();
         len = _snprintf(resp, sizeof resp - 1, "{\"ok\":%s}\n", ok ? "true" : "false");
@@ -481,22 +478,32 @@ static void start_ctl_server(void)
     g_ctl_thread = CreateThread(NULL, 0, listen_ctl_thread, NULL, 0, NULL);
 }
 
-static DWORD WINAPI listen_startup_thread(LPVOID unused)
+static int ensure_engine_loaded(void)
 {
-    char dll_path[MAX_PATH], base_dir[MAX_PATH], exe_dir[MAX_PATH], bdir[MAX_PATH], cache_dir[MAX_PATH];
+    char base_dir[MAX_PATH], exe_dir[MAX_PATH], bdir[MAX_PATH], cache_dir[MAX_PATH];
     r1_listen_init_cfg_t cfg;
     DWORD t0;
-    (void)unused;
 
-    if (!find_listen_dll(dll_path, sizeof dll_path)) {
-        log_info("listen", "r1-listen.dll not found; custom games will use external server mode");
+    if (listen_is_active())
+        return 1;
+    if (g_stopping || !g_dll_path[0] || !g_load_lock_init)
+        return 0;
+
+    EnterCriticalSection(&g_load_lock);
+    if (listen_is_active()) {
+        LeaveCriticalSection(&g_load_lock);
+        return 1;
+    }
+    if (g_stopping) {
+        LeaveCriticalSection(&g_load_lock);
         return 0;
     }
 
-    g_api.mod = LoadLibraryA(dll_path);
+    g_api.mod = LoadLibraryA(g_dll_path);
     if (!g_api.mod) {
         log_warn("listen", "LoadLibraryA(%s) failed (%lu); falling back to external server mode",
-                 dll_path, (unsigned long)GetLastError());
+                 g_dll_path, (unsigned long)GetLastError());
+        LeaveCriticalSection(&g_load_lock);
         return 0;
     }
 
@@ -519,18 +526,11 @@ static DWORD WINAPI listen_startup_thread(LPVOID unused)
         log_warn("listen", "r1-listen.dll ABI mismatch; falling back to external server mode");
         FreeLibrary(g_api.mod);
         memset(&g_api, 0, sizeof g_api);
-        if (g_init_event)
-            SetEvent(g_init_event);
+        LeaveCriticalSection(&g_load_lock);
         return 0;
     }
 
-    /* Publish listen_server.json immediately so the backend's startup warm()
-     * sees the in-process bridge right away instead of spawning an external
-     * server while v461 tables are still pre-warming. */
-    start_ctl_server();
-    atexit(listen_shutdown);
-
-    resolve_server_base_dir(dll_path, base_dir, sizeof base_dir);
+    resolve_server_base_dir(g_dll_path, base_dir, sizeof base_dir);
     get_exe_dir(exe_dir, sizeof exe_dir);
     get_backend_dir(bdir, sizeof bdir);
     if (bdir[0])
@@ -551,7 +551,11 @@ static DWORD WINAPI listen_startup_thread(LPVOID unused)
     t0 = GetTickCount();
     if (!g_api.init(&cfg) || !g_api.wait_ready(60000)) {
         log_warn("listen", "r1_listen_init failed; falling back to external server mode");
-        listen_shutdown();
+        if (g_api.shutdown)
+            g_api.shutdown();
+        FreeLibrary(g_api.mod);
+        memset(&g_api, 0, sizeof g_api);
+        LeaveCriticalSection(&g_load_lock);
         return 0;
     }
 
@@ -567,22 +571,26 @@ static DWORD WINAPI listen_startup_thread(LPVOID unused)
     }
 
     InterlockedExchange(&g_active, 1);
-    if (g_init_event)
-        SetEvent(g_init_event);
     out(BRAND_LOG_PREFIX "in-process listen server ready on :%d in %lu ms (%s, loopback=%s)\n",
-        g_game_port, (unsigned long)(GetTickCount() - t0), dll_path,
+        g_game_port, (unsigned long)(GetTickCount() - t0), g_dll_path,
         g_loopback_on ? "spsc" : "udp");
-    return 0;
+    LeaveCriticalSection(&g_load_lock);
+    return 1;
 }
 
 static void __cdecl cmd_cx_listen(void)
 {
-    if (!listen_is_active()) {
-        out("cx_listen: inactive (r1-listen.dll not loaded or disabled via r1_listen=0)\n");
+    if (!g_available) {
+        out("cx_listen: inactive (r1-listen.dll not found or disabled via listen=0)\n");
         return;
     }
     if (Cmd_Argc() < 2 || _stricmp(Cmd_Argv(1), "status") == 0) {
         r1_listen_status_t st;
+        if (!listen_is_active()) {
+            out("cx_listen: armed (lazy, not yet loaded; port=%d loopback=%ld)\n",
+                g_game_port, (long)g_loopback_on);
+            return;
+        }
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
         g_api.status(&st);
@@ -599,6 +607,10 @@ static void __cdecl cmd_cx_listen(void)
     if (_stricmp(Cmd_Argv(1), "exec") == 0 && Cmd_Argc() >= 3) {
         char cmd[512];
         int i, pos = 0;
+        if (!listen_is_active()) {
+            out("cx_listen: engine not loaded yet (start a match first)\n");
+            return;
+        }
         cmd[0] = 0;
         for (i = 2; i < Cmd_Argc() && pos + 2 < (int)sizeof cmd; ++i)
             pos += _snprintf(cmd + pos, sizeof cmd - 1 - (size_t)pos,
@@ -610,6 +622,10 @@ static void __cdecl cmd_cx_listen(void)
     }
     if (_stricmp(Cmd_Argv(1), "spawn") == 0 && Cmd_Argc() >= 3) {
         r1_listen_spawn_cfg_t scfg;
+        if (!ensure_engine_loaded()) {
+            out("cx_listen: failed to initialize r1-listen.dll\n");
+            return;
+        }
         memset(&scfg, 0, sizeof scfg);
         scfg.struct_size = sizeof scfg;
         scfg.mapname = Cmd_Argv(2);
@@ -643,7 +659,6 @@ void listen_start_319(void)
 {
     char ini[MAX_PATH], env[32];
     int enabled, lb, port;
-    HANDLE th;
 
     r1cfg_ini_path(ini, sizeof ini);
     enabled = (int)r1cfg_int(ini, "listen", 1);
@@ -665,10 +680,21 @@ void listen_start_319(void)
     if (port > 1024 && port < 65536)
         g_game_port = port;
 
-    g_init_event = CreateEventA(NULL, TRUE, FALSE, NULL);
-    th = CreateThread(NULL, 0, listen_startup_thread, NULL, 0, NULL);
-    if (th)
-        CloseHandle(th);
+    if (!find_listen_dll(g_dll_path, sizeof g_dll_path)) {
+        log_info("listen", "r1-listen.dll not found; custom games will use external server mode");
+        return;
+    }
+
+    /* Defer LoadLibraryA / Com_Init until a custom game or devmap actually
+     * starts so menu browsing and public servers use 0 MB of listen VA and
+     * 0 background threads. Publish listen_server.json immediately so the
+     * backend's warm() stays on the in-process path. */
+    InitializeCriticalSection(&g_load_lock);
+    InterlockedExchange(&g_load_lock_init, 1);
+    InterlockedExchange(&g_available, 1);
+    start_ctl_server();
+    atexit(listen_shutdown);
+    log_info("listen", "in-process listen server armed on :%d (%s, lazy load)", g_game_port, g_dll_path);
 }
 
 void listen_shutdown(void)
@@ -676,8 +702,7 @@ void listen_shutdown(void)
     if (InterlockedExchange(&g_stopping, 1) != 0)
         return;
     InterlockedExchange(&g_active, 0);
-    if (g_init_event)
-        SetEvent(g_init_event);
+    InterlockedExchange(&g_available, 0);
     if (g_state_file[0]) {
         DeleteFileA(g_state_file);
         g_state_file[0] = 0;
@@ -691,18 +716,17 @@ void listen_shutdown(void)
         CloseHandle(g_ctl_thread);
         g_ctl_thread = NULL;
     }
-    if (g_init_event) {
-        CloseHandle(g_init_event);
-        g_init_event = NULL;
-    }
     if (g_api.shutdown)
         g_api.shutdown();
     if (g_api.mod) {
         FreeLibrary(g_api.mod);
         memset(&g_api, 0, sizeof g_api);
     }
+    if (InterlockedExchange(&g_load_lock_init, 0) != 0)
+        DeleteCriticalSection(&g_load_lock);
 }
 
+int listen_is_available(void) { return InterlockedCompareExchange(&g_available, 0, 0) != 0; }
 int listen_is_active(void) { return InterlockedCompareExchange(&g_active, 0, 0) != 0; }
 int listen_loopback_enabled(void) { return listen_is_active() && InterlockedCompareExchange(&g_loopback_on, 0, 0) != 0; }
 int listen_port(void) { return g_game_port; }
@@ -723,7 +747,7 @@ int listen_spawn_blocking(const char *mapname, const char *gametype, int cheats,
     r1_listen_spawn_cfg_t scfg;
     ULONGLONG deadline;
 
-    if (!listen_is_active() || !mapname || !mapname[0])
+    if (!mapname || !mapname[0] || !ensure_engine_loaded())
         return 0;
 
     pre[0] = 0;
