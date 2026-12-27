@@ -402,6 +402,9 @@ def mmstart_commands(start, *, load_map=True):
                 val = opts.get(field)
                 if val is not None and lo <= val <= hi:
                     commands.append('set scr_%s_%s %g' % (mode, field, val))
+    # Team Deathmatch counts one point per kill there, so its limit fits as it is.
+    if mode == 'war' and start['scorelimit'] is not None:
+        commands.append('set scr_war_scorelimit %d' % start['scorelimit'])
     if load_map:
         commands.append('map %s' % map_name)
     elif opts:
