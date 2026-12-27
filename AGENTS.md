@@ -16,6 +16,7 @@ Client-side guide for `r1xo-client` (custom PC client mod, launcher, and local b
 - **Conservative defaults & naming**: Keep stock gameplay as default unless enabled by the user or server. Reuse IW/IW4x dvar names (`bg_*`, `cg_*`, `player_*`, `sv_*`) for backports; use a consistent project prefix for custom commands/dvars.
 - **Wine / Proton friendliness**: Keep utility UIs lightweight (plain Win32/GDI) with no UAC elevation requirements.
 - **Server weapon contract**: Default `r1xo-server` runs 3.19 `PM_Weapon` (`bg_weaponDispatch 0`) and emits `codol_319NativeWeapons\1` in serverinfo, which `checksum.c` uses to turn `cx_weappredict` off. Serverinfo is sent once per gamestate; do not add client workarounds for mid-match `bg_weaponDispatch` flips.
+- **TDM kill-limit contract (protected baseline, `r1xo-client#1`)**: `backend/local_auth/matchmaking319.py` passes `set scr_war_scorelimit <n>` directly for `war` (matching `r1xo-server`'s 1 pt/kill TDM baseline). Keep this unmodified without explicit §2 approval.
 - **Legacy overlays**: `bg_legacyTimings`, `bg_legacyAnims`, `bg_legacyDoubleTap` write the same 3.19 definition offsets in server and client (`legacy_anims.c`); keep both in lockstep.
 - **Cheat gating**: Visual/mechanical aids (collision x-ray, strafe HUD, path trails, third-person) must stay gated behind `game_cheats_allowed()` (`sv_cheats 1`).
 
