@@ -120,11 +120,12 @@ static int find_listen_dll(char *out, size_t n)
         }
     }
 
-    _snprintf(cand, sizeof cand - 1, "%sr1-listen.dll", g_dir);
+    /* Staged ProgramData\r1xo\client -> ..\server\bin\r1-listen.dll first so
+     * resolve_server_base_dir() finds the staged server root (scripts/ + data/). */
+    _snprintf(cand, sizeof cand - 1, "%s..\\server\\bin\\r1-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {
-        _snprintf(out, n - 1, "%s", cand);
-        out[n - 1] = 0;
+        GetFullPathNameA(cand, (DWORD)n, out, NULL);
         return 1;
     }
 
@@ -135,10 +136,25 @@ static int find_listen_dll(char *out, size_t n)
         return 1;
     }
 
+    _snprintf(cand, sizeof cand - 1, "%s..\\..\\r1xo-server\\server\\bin\\r1-listen.dll", g_dir);
+    cand[sizeof cand - 1] = 0;
+    if (file_exists(cand)) {
+        GetFullPathNameA(cand, (DWORD)n, out, NULL);
+        return 1;
+    }
+
     _snprintf(cand, sizeof cand - 1, "%s..\\r1xo-server\\bin\\r1-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {
         GetFullPathNameA(cand, (DWORD)n, out, NULL);
+        return 1;
+    }
+
+    _snprintf(cand, sizeof cand - 1, "%sr1-listen.dll", g_dir);
+    cand[sizeof cand - 1] = 0;
+    if (file_exists(cand)) {
+        _snprintf(out, n - 1, "%s", cand);
+        out[n - 1] = 0;
         return 1;
     }
 
@@ -512,6 +528,17 @@ static DWORD WINAPI listen_startup_thread(LPVOID unused)
         FreeLibrary(g_api.mod);
         memset(&g_api, 0, sizeof g_api);
         return 0;
+    }
+
+    if (bdir[0]) {
+        char pcmd[MAX_PATH * 2 + 128];
+        const char *sep = bdir[strlen(bdir) - 1] == '\\' ? "" : "\\";
+        _snprintf(pcmd, sizeof pcmd - 1,
+                  "set codol_profilePath \"%s%sstate\\profiles\"\n"
+                  "set codol_securityKeyPath \"%s%sstate\\securitykey.bin\"\n",
+                  bdir, sep, bdir, sep);
+        pcmd[sizeof pcmd - 1] = 0;
+        g_api.exec(pcmd);
     }
 
     InterlockedExchange(&g_active, 1);
