@@ -8,6 +8,7 @@
  * the loaded module). */
 #include "component/branding.h"
 #include "component/components.h"
+#include "component/listen.h"
 #include "component/overlay.h"
 #include "game/game.h"
 #include "std_include.h"
@@ -709,6 +710,7 @@ static DWORD run_retail_319(void) {
                        through them */
   rcon_register();  /* cx_rcon, cx_devmap, cx_god / cx_noclip / cx_ufo,
                        cx_endgame */
+  listen_register(); /* cx_listen, killserver (3.19 in-process listen server) */
   menu_features_register();
   command_register_all();
   movement_start();
@@ -727,6 +729,7 @@ static DWORD run_retail_319(void) {
   steam_bridge_start();
   menu_features_start_319();
   scaleform_start_319();
+  listen_start_319();
   CreateThread(NULL, 0, name_thread_319, NULL, 0, NULL);
   CreateThread(NULL, 0, stats_thread, NULL, 0, NULL);
   out(BRAND_NAME

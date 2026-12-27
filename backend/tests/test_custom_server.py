@@ -466,5 +466,142 @@ class CustomGameServerTests(unittest.TestCase):
         self.assertEqual(mm.room_choice(payload), ('mp_nuked', 'zhunt'))
 
 
+class _MockListenBridge:
+    """Real loopback TCP control server mirroring listen.c's listen_server.json protocol."""
+
+    def __init__(self, world, token='tok_test_1234', game_port=28971):
+        import json
+        import socket
+        import threading
+        self.world = world
+        self.token = token
+        self.game_port = game_port
+        self.requests = []
+        self._stop = threading.Event()
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.bind(('127.0.0.1', 0))
+        self._sock.listen(8)
+        self._sock.settimeout(0.2)
+        self.control_port = self._sock.getsockname()[1]
+        self._thread = threading.Thread(target=self._serve, args=(json,), daemon=True)
+        self._thread.start()
+
+    def _serve(self, json_mod):
+        while not self._stop.is_set():
+            try:
+                cli, _ = self._sock.accept()
+            except OSError:
+                continue
+            with cli:
+                cli.settimeout(1.0)
+                data = b''
+                while b'\n' not in data:
+                    chunk = cli.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                if not data:
+                    continue
+                req = json_mod.loads(data.split(b'\n', 1)[0].decode('utf-8'))
+                if req.get('token') != self.token:
+                    cli.sendall(b'{"ok":false,"error":"unauthorized"}\n')
+                    continue
+                self.requests.append(req)
+                op = req.get('op')
+                if op == 'ping':
+                    resp = {'ok': True, 'state': 2, 'game_port': self.game_port}
+                elif op == 'ensure':
+                    self.world.server = {'mapname': req['map'], 'g_gametype': req['mode']}
+                    resp = {'ok': True, 'game_port': self.game_port}
+                elif op == 'kill':
+                    self.world.server = None
+                    resp = {'ok': True}
+                else:
+                    resp = {'ok': False, 'error': 'unknown op'}
+                cli.sendall((json_mod.dumps(resp) + '\n').encode('utf-8'))
+
+    def write_state(self, state_dir, *, pid=None, token=None, game_port=None):
+        import json
+        os.makedirs(state_dir, exist_ok=True)
+        path = os.path.join(state_dir, 'listen_server.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump({
+                'schema': 1,
+                'pid': os.getpid() if pid is None else pid,
+                'control_port': self.control_port,
+                'game_port': self.game_port if game_port is None else game_port,
+                'token': self.token if token is None else token,
+            }, f)
+        return path
+
+    def close(self):
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=2.0)
+
+
+class InProcListenServerTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state_dir = os.path.join(tmp.name, 'state')
+        self.launcher = os.path.join(tmp.name, 'START-PRIVATE.cmd')
+        open(self.launcher, 'w').close()
+        self.world = World()
+        self.events = []
+        self.started_hooks = []
+        self.stopped_hooks = []
+        self.bridge = _MockListenBridge(self.world)
+        self.addCleanup(self.bridge.close)
+        self.bridge.write_state(self.state_dir)
+        self.m = manager(
+            self.world, self.launcher,
+            state_dir=self.state_dir,
+            event=lambda name, **kw: self.events.append((name, kw)),
+            on_start=lambda port, mp, mode, st: self.started_hooks.append((port, mp, mode, st)),
+            on_stop=lambda reason: self.stopped_hooks.append(reason),
+        )
+
+    def test_ensure_uses_inproc_bridge_with_zero_subprocesses(self):
+        addr, pw, state = self.m.ensure('mp_killhouse_sh', 'war', cheats=True)
+        self.assertEqual((addr, state), (('127.0.0.1', 28971), 'inproc'))
+        self.assertTrue(pw.startswith('r1c'))
+        self.assertEqual(self.world.spawned, [])
+        self.assertEqual(self.started_hooks, [(28971, 'mp_killhouse_sh', 'war', 'inproc')])
+        ensure_reqs = [r for r in self.bridge.requests if r.get('op') == 'ensure']
+        self.assertEqual(len(ensure_reqs), 1)
+        self.assertTrue(ensure_reqs[0]['cheats'])
+        self.assertIn('set codol_quitAfterMatch 0', ensure_reqs[0]['pre_commands'])
+
+    def test_mode_switch_and_warm_are_inproc_and_spawn_nothing(self):
+        self.assertTrue(self.m.warm())
+        self.assertEqual(self.world.spawned, [])
+        self.m.ensure('mp_nuked', 'war')
+        self.m.ensure('zm_asylum_sh', 'zm')
+        self.m.ensure('mp_battlecity', 'dmz')
+        self.assertEqual(self.world.spawned, [])
+        ensure_reqs = [r for r in self.bridge.requests if r.get('op') == 'ensure']
+        self.assertEqual([r['map'] for r in ensure_reqs], ['mp_nuked', 'zm_asylum_sh', 'mp_battlecity'])
+        self.assertIn('set fs_game dmz', ensure_reqs[-1]['pre_commands'])
+
+    def test_idle_check_parks_inproc_server_and_fires_on_stop(self):
+        self.m.ensure('mp_nuked', 'war')
+        self.assertTrue(self.m.alive())
+        self.world.now += self.m.idle + 1.0
+        self.m.check()
+        self.assertFalse(self.m.alive())
+        self.assertTrue(any(r.get('op') == 'kill' for r in self.bridge.requests))
+        self.assertEqual(len(self.stopped_hooks), 1)
+
+    def test_bad_token_or_stale_pid_falls_back_to_subprocess_worker(self):
+        self.bridge.write_state(self.state_dir, token='wrong_token')
+        _, _, state = self.m.ensure('mp_nuked', 'war')
+        self.assertEqual(state, 'started')
+        self.assertEqual(len(self.world.spawned), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

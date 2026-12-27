@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include "game/game.h"
 #include "component/components.h"
+#include "component/listen.h"
 #include "cfgpath.h"
 #include "utils/hook.h"
 
@@ -806,6 +807,22 @@ static DWORD WINAPI private_devmap_thread(LPVOID param)
      * stall on a dying match or fail room.create / preload. */
     if (!match_leave_match("devmap"))
         goto done;
+    if (g_engine && g_engine->build == BUILD_RETAIL_319 && listen_is_active()) {
+        int lport = listen_port();
+        r1cfg_ini_path(ini, sizeof ini);
+        r1cfg_get(ini, "rcon_password", "r1modlocal", pw, sizeof pw);
+        _snprintf(g_target_override, sizeof g_target_override - 1, "127.0.0.1:%d", lport);
+        g_target_override[sizeof g_target_override - 1] = 0;
+        _snprintf(g_password_override, sizeof g_password_override - 1, "%s", pw);
+        g_password_override[sizeof g_password_override - 1] = 0;
+        out("devmap: spawning %s %s on in-process listen server (:%d)...\n", args, mode, lport);
+        if (!listen_spawn_blocking(args, mode, 1, pw, NULL, NULL, 60000)) {
+            out("^1devmap: in-process listen server did not start %s within 60 s\n", args);
+            goto done;
+        }
+        private_join("devmap", lport, args, mode, pw, NULL, 1);
+        goto done;
+    }
     g_password_override[0] = 0;
     _snprintf(g_target_override, sizeof g_target_override - 1, "127.0.0.1:%d", port);
     g_target_override[sizeof g_target_override - 1] = 0;
@@ -922,6 +939,22 @@ static DWORD WINAPI host_thread(LPVOID param)
     master_address(master, sizeof master);
     if (!match_leave_match("host"))
         goto done;
+    if (g_engine && g_engine->build == BUILD_RETAIL_319 && !h->pub && listen_is_active()) {
+        int lport = listen_port();
+        char pw[64];
+        r1cfg_get(ini, "rcon_password", "r1modlocal", pw, sizeof pw);
+        _snprintf(g_target_override, sizeof g_target_override - 1, "127.0.0.1:%d", lport);
+        g_target_override[sizeof g_target_override - 1] = 0;
+        _snprintf(g_password_override, sizeof g_password_override - 1, "%s", pw);
+        g_password_override[sizeof g_password_override - 1] = 0;
+        out("host: spawning %s %s on in-process listen server (:%d)...\n", h->map, h->mode, lport);
+        if (!listen_spawn_blocking(h->map, h->mode, 0, pw, h->joinpw, NULL, 60000)) {
+            out("^1host: in-process listen server did not start %s within 60 s\n", h->map);
+            goto done;
+        }
+        private_join("host", lport, h->map, h->mode, pw, h->joinpw, 0);
+        goto done;
+    }
     if (g_job) {
         /* one server per game: the earlier devmap / host one goes */
         TerminateJobObject(g_job, 0);
@@ -1127,6 +1160,14 @@ static void __cdecl cmd_map(void)
 static void __cdecl cmd_cx_stopserver(void)
 {
     if (!g_job) {
+        if (listen_is_active()) {
+            listen_killserver();
+            g_target_override[0] = 0;
+            g_password_override[0] = 0;
+            rcon_forget_private();
+            out("cx_stopserver: in-process listen server returned to idle\n");
+            return;
+        }
         rcon_forget_private();
         out("cx_stopserver: no private server was started from this game\n");
         return;

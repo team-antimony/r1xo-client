@@ -7,6 +7,7 @@
 #include "game/game.h"
 #include "utils/hook.h"
 #include "component/components.h"
+#include "component/listen.h"
 
 /* The addresses, per build. Both builds keep the Demonware peer transport (a 157-entry peer table, handle 157 =
  * loopback) behind the same six functions, so the hooks are the same; 3.19 was found by their shapes (2026-11-16):
@@ -42,6 +43,7 @@ static const struct dc_build *dc(void)
 /* Netadr handle marking a direct (non-Demonware) peer. It must be out of range for both the
  * signed (handle < 157) and unsigned (handle <= 0x9C) checks in the DW table code. */
 #define DIRECT_HANDLE       0x7FFFFFFFu
+#define LISTEN_HANDLE       0x7FFFFFFEu
 
 typedef int (__cdecl *DwSend_t)(int, const void *, unsigned, unsigned, unsigned, unsigned, unsigned,
                                 unsigned);
@@ -87,14 +89,58 @@ static void __cdecl fill_direct_for_xnaddr(unsigned *out)
     fill_direct_netadr(out, g_direct_ip, g_direct_port);
 }
 
+static void fill_listen_netadr(unsigned *na, unsigned short port_host)
+{
+    memset(na, 0, 24);
+    na[0] = 4; /* NA_IP */
+    na[1] = 0x0100007Fu; /* 127.0.0.1 in network byte order */
+    *(unsigned short *)(na + 2) = htons(port_host);
+    na[5] = LISTEN_HANDLE;
+}
+
+static int __cdecl try_fill_listen_xnaddr(unsigned *out, const unsigned char *common_addr)
+{
+    unsigned short lport;
+    int match = 0;
+    if (!listen_loopback_enabled() || !out || !common_addr)
+        return 0;
+    lport = (unsigned short)listen_port();
+    __try {
+        if (common_addr[0] == 127 && common_addr[1] == 0 && common_addr[2] == 0 && common_addr[3] == 1 &&
+            *(const unsigned short *)(common_addr + 4) == lport)
+            match = 1;
+        else if (common_addr[60] == 127 && common_addr[61] == 0 && common_addr[62] == 0 && common_addr[63] == 1 &&
+                 *(const unsigned short *)(common_addr + 64) == lport)
+            match = 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        match = 0;
+    }
+    if (!match)
+        return 0;
+    listen_reset_loopback();
+    fill_listen_netadr(out, lport);
+    return 1;
+}
+
 static __declspec(naked) void xnaddr_hook(void)
 {
     __asm {
         cmp g_direct_active, 0
-        je orig
+        je check_listen
         push eax
         call fill_direct_for_xnaddr
         add esp, 4
+        mov al, 1
+        ret
+    check_listen:
+        push eax
+        push dword ptr [esp + 8]
+        push eax
+        call try_fill_listen_xnaddr
+        add esp, 8
+        test eax, eax
+        pop eax
+        jz orig
         mov al, 1
         ret
     orig:
@@ -108,6 +154,12 @@ static void __cdecl fill_direct_name(char *out)
     strcpy(out, "direct");
 }
 
+static void __cdecl fill_listen_name(char *out)
+{
+    memset(out, 0, 64);
+    strcpy(out, "listen");
+}
+
 static void *g_orig_netstr;
 
 typedef int (__cdecl *PeerState_t)(unsigned);
@@ -115,7 +167,7 @@ static PeerState_t g_orig_peerstate;
 
 static int __cdecl peerstate_hook(unsigned handle)
 {
-    if (handle == DIRECT_HANDLE)
+    if (handle == DIRECT_HANDLE || handle == LISTEN_HANDLE)
         return 2; /* connected */
     return g_orig_peerstate(handle);
 }
@@ -124,14 +176,22 @@ static __declspec(naked) void netstr_hook(void)
 {
     __asm {
         cmp edi, DIRECT_HANDLE
-        jne orig
+        je direct_nm
+        cmp edi, LISTEN_HANDLE
+        je listen_nm
+        jmp dword ptr [g_orig_netstr]
+    direct_nm:
         push esi
         call fill_direct_name
         add esp, 4
         mov al, 1
         ret
-    orig:
-        jmp dword ptr [g_orig_netstr]
+    listen_nm:
+        push esi
+        call fill_listen_name
+        add esp, 4
+        mov al, 1
+        ret
     }
 }
 
@@ -158,6 +218,14 @@ static int ensure_socket(void)
 static int __cdecl send_hook(int size, const void *data, unsigned a0, unsigned a1, unsigned a2,
                              unsigned a3, unsigned a4, unsigned handle)
 {
+    if (handle == LISTEN_HANDLE) {
+        if (listen_c2s(data, size)) {
+            g_sent++;
+            hudinfo_packet_out(data, size);
+            return size;
+        }
+        return -7;
+    }
     if (handle == DIRECT_HANDLE) {
         struct sockaddr_in to;
         int n;
@@ -181,6 +249,15 @@ static int __cdecl send_hook(int size, const void *data, unsigned a0, unsigned a
 static int __cdecl recv_hook(unsigned *out, char *buf, int maxlen)
 {
     direct_watch();
+    if (listen_loopback_enabled()) {
+        int n = listen_s2c(buf, maxlen);
+        if (n > 0) {
+            fill_listen_netadr(out, (unsigned short)listen_port());
+            g_received++;
+            hudinfo_packet_in(out, buf, n);
+            return n;
+        }
+    }
     if (InterlockedCompareExchange(&g_direct_active, 0, 0) && g_sock != INVALID_SOCKET) {
         struct sockaddr_in from;
         int fromlen = sizeof from;

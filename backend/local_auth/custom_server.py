@@ -730,6 +730,68 @@ def _read_log_tail(path, max_lines=6):
     return ' | '.join(lines[-max_lines:])
 
 
+def _pid_alive(pid):
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if os.name == 'nt':
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            k32.OpenProcess.restype = wintypes.HANDLE
+            h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return False
+            try:
+                code = wintypes.DWORD(0)
+                if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                    return False
+                return int(code.value) == 259  # STILL_ACTIVE
+            finally:
+                k32.CloseHandle(h)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _listen_rpc(bridge, payload, timeout=2.0):
+    import socket
+    try:
+        port = int(bridge.get('control_port', 0))
+        token = str(bridge.get('token', ''))
+        if port <= 0 or not token:
+            return None
+        req = dict(payload)
+        req['token'] = token
+        wire = (json.dumps(req, separators=(',', ':')) + '\n').encode('utf-8')
+        with socket.create_connection(('127.0.0.1', port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(wire)
+            buf = b''
+            while b'\n' not in buf and len(buf) < 65536:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+        if not buf:
+            return None
+        return json.loads(buf.split(b'\n', 1)[0].decode('utf-8', 'replace'))
+    except Exception:
+        return None
+
+
 class CustomGameServers:
     """The one on-demand server of this backend's player. Thread safe.
 
@@ -739,7 +801,7 @@ class CustomGameServers:
     def __init__(self, launcher, *, port=DEFAULT_PORT, bind='127.0.0.1', idle=DEFAULT_IDLE, orphan=DEFAULT_ORPHAN,
                  game_dir=None, zone_dirs=(), atlas=None, event=None, spawn=None, status=None, players=None,
                  rcon=None, connected=None, clock=None, sleep=None, start_timeout=None, watch=True,
-                 on_start=None, on_stop=None):
+                 on_start=None, on_stop=None, state_dir=None):
         self.launcher = str(launcher) if launcher else ''
         self.port = int(port)
         self.bind = bind or '127.0.0.1'
@@ -748,6 +810,7 @@ class CustomGameServers:
         self.game_dir = game_dir
         self.zone_dirs = list(zone_dirs)
         self.atlas = atlas
+        self.state_dir = Path(state_dir) if state_dir is not None else None
         self.event = event or (lambda *a, **k: None)
         self.spawn = spawn or spawn_in_job
         self._custom_probes = status is not None or players is not None
@@ -771,6 +834,8 @@ class CustomGameServers:
         self.on_stop = on_stop       # optional callback(reason)
         self.lock = threading.RLock()
         self.proc = self.job = None
+        self._inproc_active = False
+        self._inproc_bridge = None
         self.password = ''
         self.running = None          # (map, mode) it was started with / last put on
         self.cheats = False          # whether the running server was started with -Cheats / devmap
@@ -781,6 +846,89 @@ class CustomGameServers:
         self._watch = None
         self._stopping = threading.Event()
         self.warm_hold = False       # started by warm(): idle with no room yet, exempt from the idle stop
+
+    def _bridge_file(self):
+        if self.state_dir is not None:
+            return self.state_dir / 'listen_server.json'
+        if self.spawn is not spawn_in_job:
+            return None
+        env_dir = os.environ.get('R1MOD_BACKEND_DIR', '').strip()
+        if env_dir:
+            return Path(env_dir) / 'state' / 'listen_server.json'
+        return REPO / 'state' / 'listen_server.json'
+
+    def _probe_inproc_bridge(self):
+        path = self._bridge_file()
+        if path is None:
+            return None
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get('schema') != 1:
+            return None
+        if int(data.get('game_port', 0)) != self.port:
+            return None
+        if not _pid_alive(data.get('pid')):
+            return None
+        resp = _listen_rpc(data, {'op': 'ping'}, timeout=1.0)
+        if not resp or not resp.get('ok'):
+            return None
+        return data
+
+    def _ensure_inproc_locked(self, bridge, map_name, mode, cheats):
+        if self.proc is not None or self.job is not None:
+            self._stop_locked('switching to in-process listen server')
+        if not self.password:
+            self.password = 'r1c' + secrets.token_hex(8)
+        level_map = mm.level_map(map_name)
+        session_map = map_name if map_name != level_map else ''
+        pre_lines = [
+            f'set rcon_password "{self.password}"',
+            'set codol_quitAfterMatch 0',
+            f'set codol_sessionMap "{session_map}"',
+        ]
+        if mode in ('coop', 'survival'):
+            pre_lines.append('set fs_game coop')
+        elif mode == 'dmz':
+            pre_lines.append('set fs_game dmz')
+        else:
+            pre_lines.append('set fs_game ""')
+        maxclients = 4 if (map_name.startswith(('zm_', 'za_')) or mode in ('zm', 'zarena')) else 18
+        started = self.clock()
+        self.event('custom_server_starting', host='%s:%d' % self.addr, bind=self.bind, map=map_name, mode=mode,
+                   cheats=bool(cheats), inproc=True)
+        resp = _listen_rpc(bridge, {
+            'op': 'ensure',
+            'map': level_map,
+            'mode': mode,
+            'cheats': bool(cheats),
+            'maxclients': maxclients,
+            'pre_commands': '\n'.join(pre_lines),
+        }, timeout=3.0)
+        if not resp or not resp.get('ok'):
+            raise RuntimeError('in-process listen server refused ensure for %s %s' % (map_name, mode))
+        deadline = started + self.start_timeout
+        while self.clock() < deadline:
+            current = self.status(self.addr, 0.35)
+            if current and current.get('mapname') == level_map and current.get('g_gametype') == mode:
+                if SETTLE:
+                    self.sleep(SETTLE)
+                self._inproc_active = True
+                self._inproc_bridge = bridge
+                self.running = (map_name, mode)
+                self.cheats = bool(cheats)
+                self._missed_polls = 0
+                self.busy_at = self.clock()
+                self.gone_at = None
+                self.warm_hold = False
+                self.event('custom_server_started', host='%s:%d' % self.addr, map=map_name, mode=mode,
+                           seconds=round(self.clock() - started, 1), inproc=True)
+                self._watch_start()
+                self._notify_start(map_name, mode, 'inproc')
+                return self.addr, self.password, 'inproc'
+            self.sleep(0.1)
+        raise RuntimeError('in-process listen server did not start %s within %d s' % (map_name, self.start_timeout))
 
     # the address rooms are sent to; 127.0.0.1 even when it listens on 0.0.0.0 (the host joins locally)
     @property
@@ -812,6 +960,8 @@ class CustomGameServers:
 
     def alive(self):
         with self.lock:
+            if self._inproc_active:
+                return self._probe_inproc_bridge() is not None
             return self.proc is not None and self.proc_running()
 
     def proc_running(self):
@@ -823,19 +973,28 @@ class CustomGameServers:
 
     def describe(self):
         with self.lock:
+            if self._inproc_active:
+                return 'in-process listen %s:%d (%s %s)' % (self.addr + (self.running or ('?', '?')))
             if self.proc is None:
                 return 'on demand (port %d, not running)' % self.port
             return 'on demand %s:%d (%s %s)' % (self.addr + (self.running or ('?', '?')))
 
     def ensure(self, map_name, mode, cheats=False):
         """Put a server running map_name / mode on the custom-game port -> ((ip, port), rcon password, state);
-        state 'reused' (it already ran them with no players: map_restart) or 'started'. Raises RuntimeError when it
-        does not come up."""
+        state 'reused' (it already ran them with no players: map_restart), 'started', or 'inproc'. Raises RuntimeError
+        when it does not come up."""
         if not (mm._safe(map_name) and mm._safe(mode)):
             raise RuntimeError('map / mode not usable on a command line: %r %r' % (map_name, mode))
         with self.lock:
             self.in_search += 1
             try:
+                bridge = self._probe_inproc_bridge()
+                if bridge is not None:
+                    return self._ensure_inproc_locked(bridge, map_name, mode, cheats=cheats)
+                if self._inproc_active:
+                    self._inproc_active = False
+                    self._inproc_bridge = None
+                    self.running = None
                 if self.proc is not None:
                     alive = self._job_alive()
                     if alive is False:
@@ -884,6 +1043,9 @@ class CustomGameServers:
         if not (mm._safe(map_name) and mm._safe(mode)):
             return False
         with self.lock:
+            if self._probe_inproc_bridge() is not None:
+                self.event('custom_server_warm', host='%s:%d' % self.addr, map=map_name, mode=mode, inproc=True)
+                return True
             if self.proc is not None:
                 return False
             try:
@@ -1007,6 +1169,17 @@ class CustomGameServers:
         self._notify_stop(reason)
 
     def _stop_locked(self, reason):
+        if self._inproc_active:
+            if self._inproc_bridge is not None:
+                _listen_rpc(self._inproc_bridge, {'op': 'kill'}, timeout=1.5)
+            self.event('custom_server_stopped', host='%s:%d' % self.addr, reason=reason, inproc=True)
+            self._inproc_active = False
+            self._inproc_bridge = None
+            self.warm_hold = False
+            self.running = None
+            self._missed_polls = 0
+            self._notify_stop(reason)
+            return
         if self.proc is None and self.job is None:
             return
         if self.password:
@@ -1043,6 +1216,30 @@ class CustomGameServers:
     def check(self):
         """One idle / orphan check (the watcher runs it every few seconds)."""
         with self.lock:
+            if self._inproc_active:
+                if self.in_search:
+                    return
+                now = self.clock()
+                if self._probe_inproc_bridge() is None:
+                    self._inproc_active = False
+                    self._inproc_bridge = None
+                    self.running = None
+                    self._notify_stop('inproc_bridge_gone')
+                    return
+                count = self.players(self.addr)
+                if count:
+                    self.busy_at = now
+                if not self.connected():
+                    if self.gone_at is None:
+                        self.gone_at = now
+                    if now - self.gone_at >= self.orphan and not count:
+                        self._stop_locked('the game left (no lobby connection for %d s)' % self.orphan)
+                        return
+                else:
+                    self.gone_at = None
+                if now - self.busy_at >= self.idle and not self.warm_hold:
+                    self._stop_locked('idle: no players for %d s' % self.idle)
+                return
             if self.proc is None or self.in_search:
                 return
             now = self.clock()

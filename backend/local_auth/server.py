@@ -497,7 +497,7 @@ def main():
                     launcher, port=args.custom_game_port, bind=args.custom_game_bind, idle=args.custom_game_idle,
                     game_dir=args.custom_game_dir, zone_dirs=zones, atlas=args.atlas, event=event,
                     connected=lambda: lobby.active is not None,
-                    on_start=_p2p_on_start, on_stop=_p2p_on_stop)
+                    on_start=_p2p_on_start, on_stop=_p2p_on_stop, state_dir=root / 'state')
                 if args.custom_game_warm == 'on':
                     def warm_when_game_connects(custom=lobby.custom_games):
                         was_connected = False
