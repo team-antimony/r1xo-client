@@ -13,6 +13,8 @@
 #include "r1_listen_api.h"
 
 #include <wincrypt.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
 
 typedef struct {
     HMODULE mod;
@@ -385,6 +387,61 @@ static void handle_ctl_request(SOCKET cli, const char *line)
         int ok = 1;
         if (listen_is_active())
             ok = g_api.killserver && g_api.killserver();
+        len = _snprintf(resp, sizeof resp - 1, "{\"ok\":%s}\n", ok ? "true" : "false");
+        resp[sizeof resp - 1] = 0;
+        send(cli, resp, len, 0);
+        return;
+    }
+
+    if (strcmp(op, "client_info") == 0) {
+        int cstate = -1;
+        unsigned zpending = 0, room_ptr = 0;
+        MEMORYSTATUSEX ms;
+        PROCESS_MEMORY_COUNTERS_EX pmc;
+        unsigned va_used_mb = 0, va_avail_mb = 0, va_total_mb = 0, ws_mb = 0, priv_mb = 0;
+        if (g_engine && g_engine->build == BUILD_RETAIL_319) {
+            __try {
+                cstate = *(volatile int *)A(0x76446B0u);
+                zpending = *(volatile unsigned *)A(0x239B11Cu);
+                {
+                    unsigned mgr = *(volatile unsigned *)A(0x82E13FCu);
+                    room_ptr = mgr ? *(volatile unsigned *)(mgr + 28) : 0;
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                cstate = -1;
+            }
+        }
+        memset(&ms, 0, sizeof ms);
+        ms.dwLength = sizeof ms;
+        if (GlobalMemoryStatusEx(&ms)) {
+            va_total_mb = (unsigned)(ms.ullTotalVirtual / (1024u * 1024u));
+            va_avail_mb = (unsigned)(ms.ullAvailVirtual / (1024u * 1024u));
+            va_used_mb = va_total_mb >= va_avail_mb ? (va_total_mb - va_avail_mb) : 0;
+        }
+        memset(&pmc, 0, sizeof pmc);
+        pmc.cb = sizeof pmc;
+        if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof pmc)) {
+            ws_mb = (unsigned)(pmc.WorkingSetSize / (1024u * 1024u));
+            priv_mb = (unsigned)(pmc.PrivateUsage / (1024u * 1024u));
+        }
+        len = _snprintf(resp, sizeof resp - 1,
+                        "{\"ok\":true,\"connstate\":%d,\"zone_pending\":%u,\"in_room\":%d,"
+                        "\"listen_active\":%d,\"va_used_mb\":%u,\"va_avail_mb\":%u,"
+                        "\"va_total_mb\":%u,\"working_set_mb\":%u,\"private_mb\":%u}\n",
+                        cstate, zpending, room_ptr != 0 ? 1 : 0, listen_is_active(),
+                        va_used_mb, va_avail_mb, va_total_mb, ws_mb, priv_mb);
+        resp[sizeof resp - 1] = 0;
+        send(cli, resp, len, 0);
+        return;
+    }
+
+    if (strcmp(op, "client_cmd") == 0) {
+        char cmd[1024];
+        int ok = json_get_str(line, "cmd", cmd, sizeof cmd) && cmd[0];
+        if (ok) {
+            Cbuf_AddText(cmd);
+            Cbuf_AddText("\n");
+        }
         len = _snprintf(resp, sizeof resp - 1, "{\"ok\":%s}\n", ok ? "true" : "false");
         resp[sizeof resp - 1] = 0;
         send(cli, resp, len, 0);
