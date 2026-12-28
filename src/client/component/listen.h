@@ -7,6 +7,7 @@
 
 void listen_register(void);
 void listen_start_319(void);
+void listen_notify_login_seen(void);
 void listen_shutdown(void);
 
 int listen_is_available(void);

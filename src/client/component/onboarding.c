@@ -14,6 +14,7 @@
 #include "game/game.h"
 #include "utils/hook.h"
 #include "component/components.h"
+#include "component/listen.h"
 
 #define VA_ONBOARD_SITE  0x6BA054u /* sub_6B9ED0: call IsOnboardComplete */
 #define VA_ONBOARD_CHECK 0x5C36F0u /* cdecl bool(void) */
@@ -88,6 +89,7 @@ static char __stdcall onboard_step_hook319(int step, unsigned *next_event)
 {
     /* the engine only asks this once Demonware is live and the profile is fetched */
     steam_bridge_login_seen();
+    listen_notify_login_seen();
     if (!g_done319 && skip_enabled()) {
         char (__cdecl *complete)(void) = (char(__cdecl *)(void))A(EA319_IS_ONBOARD_COMPLETE);
         char (__cdecl *selected)(void) = (char(__cdecl *)(void))A(EA319_CHAR_SELECTED);

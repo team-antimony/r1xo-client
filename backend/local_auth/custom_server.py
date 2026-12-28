@@ -927,6 +927,10 @@ class CustomGameServers:
                 self._watch_start()
                 self._notify_start(map_name, mode, 'inproc')
                 return self.addr, self.password, 'inproc'
+            st = _listen_rpc(bridge, {'op': 'status'}, timeout=0.5)
+            if st and st.get('ok') and st.get('state') in (4, 5):
+                err = st.get('last_error') or ('state=%s' % st.get('state'))
+                raise RuntimeError('in-process listen server failed starting %s %s: %s' % (map_name, mode, err))
             self.sleep(0.1)
         raise RuntimeError('in-process listen server did not start %s within %d s' % (map_name, self.start_timeout))
 

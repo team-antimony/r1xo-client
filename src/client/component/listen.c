@@ -39,6 +39,9 @@ static volatile LONG g_stopping;
 static int g_game_port = 28971;
 static SOCKET g_ctl_sock = INVALID_SOCKET;
 static HANDLE g_ctl_thread;
+static HANDLE g_login_event;
+static HANDLE g_prewarm_thread;
+static volatile LONG g_login_seen;
 static CRITICAL_SECTION g_load_lock;
 static volatile LONG g_load_lock_init;
 static char g_dll_path[MAX_PATH];
@@ -712,6 +715,75 @@ void listen_register(void)
     command_add("killserver", cmd_killserver);
 }
 
+static int listen_prewarm_enabled(void)
+{
+    char ini[MAX_PATH], env[32];
+    int enabled;
+    r1cfg_ini_path(ini, sizeof ini);
+    enabled = (int)r1cfg_int(ini, "listen_prewarm", 1);
+    if (GetEnvironmentVariableA("R1_LISTEN_PREWARM", env, sizeof env) && env[0])
+        enabled = atoi(env) != 0;
+    return enabled != 0;
+}
+
+static DWORD WINAPI listen_prewarm_thread(LPVOID unused)
+{
+    DWORD waited = 0;
+    DWORD idle_ms = 0;
+    (void)unused;
+
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+
+    /* Wait until Demonware login / onboarding settles (or 45 s fallback) so
+     * game startup and menu login see zero listen-server overhead. */
+    while (!g_stopping && !listen_is_active() && waited < 45000u) {
+        if (g_login_seen)
+            break;
+        if (g_login_event) {
+            if (WaitForSingleObject(g_login_event, 250) == WAIT_OBJECT_0)
+                break;
+        } else {
+            Sleep(250);
+        }
+        waited += 250u;
+    }
+
+    /* Wait until the frontend is continuously idle (disconnected and no fastfile
+     * zone loads pending) for 2.5 s before warming r1-listen.dll in the background. */
+    while (!g_stopping && !listen_is_active()) {
+        int cstate = 0;
+        unsigned zpending = 0;
+        if (g_engine && g_engine->build == BUILD_RETAIL_319) {
+            __try {
+                cstate = *(volatile int *)A(0x76446B0u);
+                zpending = *(volatile unsigned *)A(0x239B11Cu);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                cstate = -1;
+            }
+        }
+        if (cstate == 0 && zpending == 0) {
+            idle_ms += 250u;
+            if (idle_ms >= 2500u) {
+                if (!g_stopping && !listen_is_active()) {
+                    log_info("listen", "frontend idle; pre-warming in-process listen server in background");
+                    ensure_engine_loaded();
+                }
+                break;
+            }
+        } else {
+            idle_ms = 0;
+        }
+        Sleep(250);
+    }
+    return 0;
+}
+
+void listen_notify_login_seen(void)
+{
+    if (InterlockedExchange(&g_login_seen, 1) == 0 && g_login_event)
+        SetEvent(g_login_event);
+}
+
 void listen_start_319(void)
 {
     char ini[MAX_PATH], env[32];
@@ -742,16 +814,21 @@ void listen_start_319(void)
         return;
     }
 
-    /* Defer LoadLibraryA / Com_Init until a custom game or devmap actually
-     * starts so menu browsing and public servers use 0 MB of listen VA and
-     * 0 background threads. Publish listen_server.json immediately so the
-     * backend's warm() stays on the in-process path. */
+    /* Publish listen_server.json immediately so the backend's warm() stays on
+     * the in-process path. Actual LoadLibraryA / Com_Init happens either on the
+     * low-priority post-login pre-warm thread once the frontend is idle, or on
+     * demand if the user starts a match before pre-warm finishes. */
     InitializeCriticalSection(&g_load_lock);
     InterlockedExchange(&g_load_lock_init, 1);
     InterlockedExchange(&g_available, 1);
     start_ctl_server();
+    g_login_event = CreateEventA(NULL, TRUE, g_login_seen != 0 ? TRUE : FALSE, NULL);
+    if (listen_prewarm_enabled()) {
+        g_prewarm_thread = CreateThread(NULL, 0, listen_prewarm_thread, NULL, 0, NULL);
+    }
     atexit(listen_shutdown);
-    log_info("listen", "in-process listen server armed on :%d (%s, lazy load)", g_game_port, g_dll_path);
+    log_info("listen", "in-process listen server armed on :%d (%s, prewarm=%s)",
+             g_game_port, g_dll_path, g_prewarm_thread ? "post-login" : "lazy");
 }
 
 void listen_shutdown(void)
@@ -760,6 +837,17 @@ void listen_shutdown(void)
         return;
     InterlockedExchange(&g_active, 0);
     InterlockedExchange(&g_available, 0);
+    if (g_login_event)
+        SetEvent(g_login_event);
+    if (g_prewarm_thread) {
+        WaitForSingleObject(g_prewarm_thread, 2000);
+        CloseHandle(g_prewarm_thread);
+        g_prewarm_thread = NULL;
+    }
+    if (g_login_event) {
+        CloseHandle(g_login_event);
+        g_login_event = NULL;
+    }
     if (g_state_file[0]) {
         DeleteFileA(g_state_file);
         g_state_file[0] = 0;

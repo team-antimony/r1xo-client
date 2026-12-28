@@ -509,9 +509,17 @@ class _MockListenBridge:
                 self.requests.append(req)
                 op = req.get('op')
                 if op == 'ping':
-                    resp = {'ok': True, 'state': 2, 'game_port': self.game_port}
+                    resp = {'ok': True, 'state': getattr(self, 'status_state', 2), 'game_port': self.game_port}
+                elif op == 'status':
+                    resp = {
+                        'ok': True,
+                        'state': getattr(self, 'status_state', 2),
+                        'last_error': getattr(self, 'status_error', ''),
+                        'game_port': self.game_port,
+                    }
                 elif op == 'ensure':
-                    self.world.server = {'mapname': req['map'], 'g_gametype': req['mode']}
+                    if getattr(self, 'ensure_sets_server', True):
+                        self.world.server = {'mapname': req['map'], 'g_gametype': req['mode']}
                     resp = {'ok': True, 'game_port': self.game_port}
                 elif op == 'kill':
                     self.world.server = None
@@ -601,6 +609,17 @@ class InProcListenServerTests(unittest.TestCase):
         _, _, state = self.m.ensure('mp_nuked', 'war')
         self.assertEqual(state, 'started')
         self.assertEqual(len(self.world.spawned), 1)
+
+    def test_inproc_ensure_fails_fast_on_listen_error_state(self):
+        self.bridge.ensure_sets_server = False
+        self.bridge.status_state = 4
+        self.bridge.status_error = 'Invalid CoDOL asset configstring 1379'
+        t0 = self.world.now
+        with self.assertRaises(RuntimeError) as ctx:
+            self.m.ensure('mp_seatown', 'dm')
+        self.assertIn('Invalid CoDOL asset configstring 1379', str(ctx.exception))
+        self.assertLess(self.world.now - t0, 1.0)
+        self.assertEqual(self.world.spawned, [])
 
 
 if __name__ == '__main__':
