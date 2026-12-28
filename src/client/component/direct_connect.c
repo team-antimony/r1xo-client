@@ -236,9 +236,25 @@ static int __cdecl send_hook(int size, const void *data, unsigned a0, unsigned a
                              unsigned a3, unsigned a4, unsigned handle)
 {
     if (handle == LISTEN_HANDLE) {
-        if (listen_c2s(data, size)) {
+        int rc = listen_c2s(data, size);
+        if (rc > 0) {
             g_sent++;
             hudinfo_packet_out(data, size);
+            return size;
+        }
+        if (rc == 0) {
+            /* Transient SPSC C2S ring full while the in-process server is healthy:
+             * drop the unreliable datagram silently like Winsock UDP sendto() so
+             * CL_Netchan_Transmit (0x00470AD0) never throws EXE_CLIENT_TRANSMITERROR. */
+            static unsigned long s_drops;
+            static DWORD s_last_warn;
+            DWORD now = GetTickCount();
+            s_drops++;
+            if (!s_last_warn || (DWORD)(now - s_last_warn) >= 5000u) {
+                s_last_warn = now;
+                log_warn("net", "listen c2s ring full; dropped %lu packet(s) (last=%d B)",
+                         s_drops, size);
+            }
             return size;
         }
         return -7;
@@ -256,8 +272,11 @@ static int __cdecl send_hook(int size, const void *data, unsigned a0, unsigned a
         if (n >= 0) {
             g_sent++;
             hudinfo_packet_out(data, size);
+            return n;
         }
-        return n >= 0 ? n : -7;
+        if (WSAGetLastError() == WSAEWOULDBLOCK)
+            return size;
+        return -7;
     }
     hudinfo_packet_out(data, size);
     return g_orig_send(size, data, a0, a1, a2, a3, a4, handle);

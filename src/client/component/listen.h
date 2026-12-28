@@ -21,6 +21,8 @@ int listen_spawn_blocking(const char *mapname, const char *gametype, int cheats,
 int listen_exec(const char *cmd);
 int listen_killserver(void);
 
+/* Returns 1 if enqueued, 0 if transiently dropped while server is healthy
+ * (ring full / UDP drop semantics), or -1 if the listen server is inactive/dead. */
 int listen_c2s(const void *data, int len);
 int listen_s2c(void *buf, int cap);
 void listen_reset_loopback(void);

@@ -950,9 +950,23 @@ int listen_killserver(void)
 
 int listen_c2s(const void *data, int len)
 {
-    if (!listen_is_active() || !g_api.c2s)
-        return 0;
-    return g_api.c2s(data, len);
+    r1_listen_status_t st;
+    if (!data || len <= 0 || !listen_is_active() || !g_api.c2s)
+        return -1;
+    if (g_api.c2s(data, len))
+        return 1;
+    /* Cold path: ring push returned 0. Distinguish a dead/errored listen
+     * server (-1, fail fast) from a transient ring-full drop (0, drop like UDP). */
+    if (g_api.status) {
+        memset(&st, 0, sizeof st);
+        st.struct_size = sizeof st;
+        if (g_api.status(&st) &&
+            (st.state == R1_LISTEN_STATE_UNINIT ||
+             st.state == R1_LISTEN_STATE_ERROR ||
+             st.state == R1_LISTEN_STATE_STOPPING))
+            return -1;
+    }
+    return 0;
 }
 
 int listen_s2c(void *buf, int cap)
