@@ -888,6 +888,7 @@ int listen_spawn_blocking(const char *mapname, const char *gametype, int cheats,
                           const char *rcon_password, const char *join_password,
                           const char *extra_commands, DWORD timeout_ms)
 {
+    const char *spawn_map = mapname;
     char pre[2048];
     int pos = 0;
     r1_listen_spawn_cfg_t scfg;
@@ -897,6 +898,15 @@ int listen_spawn_blocking(const char *mapname, const char *gametype, int cheats,
         return 0;
 
     pre[0] = 0;
+    if (_strnicmp(mapname, "coop_survival_", 14) == 0 && mapname[14]) {
+        spawn_map = mapname + 14;
+        pos += _snprintf(pre + pos, sizeof pre - 1 - (size_t)pos,
+                         "set fs_game coop\nset codol_sessionMap \"%s\"\n", mapname);
+    } else if (gametype && _stricmp(gametype, "zhunt") == 0) {
+        pos += _snprintf(pre + pos, sizeof pre - 1 - (size_t)pos, "set fs_game zhunt\n");
+    } else if (gametype && (_stricmp(gametype, "dmz") == 0 || _stricmp(gametype, "tdmz") == 0)) {
+        pos += _snprintf(pre + pos, sizeof pre - 1 - (size_t)pos, "set fs_game dmz\n");
+    }
     if (rcon_password && rcon_password[0])
         pos += _snprintf(pre + pos, sizeof pre - 1 - (size_t)pos,
                          "set rcon_password \"%s\"\n", rcon_password);
@@ -912,7 +922,7 @@ int listen_spawn_blocking(const char *mapname, const char *gametype, int cheats,
 
     memset(&scfg, 0, sizeof scfg);
     scfg.struct_size = sizeof scfg;
-    scfg.mapname = mapname;
+    scfg.mapname = spawn_map;
     scfg.gametype = (gametype && gametype[0]) ? gametype : "war";
     scfg.cheats = cheats;
     scfg.maxclients = 18;
@@ -927,7 +937,7 @@ int listen_spawn_blocking(const char *mapname, const char *gametype, int cheats,
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
         if (g_api.status(&st) && st.state == R1_LISTEN_STATE_RUNNING &&
-            _stricmp(st.mapname, mapname) == 0)
+            _stricmp(st.mapname, spawn_map) == 0)
             return 1;
         Sleep(40);
     }

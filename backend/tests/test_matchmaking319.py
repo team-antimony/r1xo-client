@@ -783,6 +783,17 @@ class HandlerTests(unittest.TestCase):
     def test_zhunt_mode_is_supported(self):
         self.assertIn('zhunt', mm.KNOWN_MODES)
         self.assertNotIn('zhunt', mm.UNSUPPORTED_MODES)
+        self.assertIn('tdmz', mm.KNOWN_MODES)
+        self.assertNotIn('tdmz', mm.UNSUPPORTED_MODES)
+        self.assertEqual(mm.zone_class('zhunt'), 'zhunt')
+        self.assertEqual(mm.zone_class('tdmz'), 'dmz')
+        # Crossing between mp and zhunt must refuse live rcon reuse so a fresh process mounts zhunt zones.
+        res = mm.prepare_server(
+            ('127.0.0.1', 28969), 'pw', 'mp_deathmarch_chap1', 'zhunt',
+            status=lambda addr, timeout=0.5: {'mapname': 'mp_nuked', 'g_gametype': 'war'},
+            rcon=lambda *a: (_ for _ in ()).throw(AssertionError('rcon must not be called')),
+        )
+        self.assertEqual(res, 'failed')
 
     def test_shared_server_room_for_another_map_gets_no_server(self):
         # --shared-game-server: no rcon, and a room for another map than the server runs gets no server (the client

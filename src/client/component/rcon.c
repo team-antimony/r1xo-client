@@ -601,6 +601,14 @@ static const char *gametype_zone_for_mode(const char *mode, const char *map)
         return (map && !strncmp(map, "coop_survival", 13))
             ? "common_gametype_survival" : "common_gametype_coop";
     if (!strcmp(mode, "dmz") || !strcmp(mode, "tdmz")) return "common_gametype_dmz";
+    if (!strcmp(mode, "zhunt")) return "common_gametype_zombie_hunter";
+    if (!strcmp(mode, "zsurv")) return "common_gametype_zombie_survival";
+    if (!strcmp(mode, "zchamp")) return "common_gametype_zombie_champions";
+    if (!strcmp(mode, "td")) return "common_gametype_td";
+    if (!strcmp(mode, "hostage")) return "common_gametype_hostage";
+    if (!strcmp(mode, "asym") || !strcmp(mode, "borg")) return "common_gametype_asym";
+    if (!strcmp(mode, "clash")) return "common_gametype_clash";
+    if (!strcmp(mode, "spy")) return "common_gametype_spy";
     return "common_gametype_mp";
 }
 

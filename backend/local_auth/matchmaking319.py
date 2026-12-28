@@ -447,10 +447,10 @@ KNOWN_MAPS = ('mp_abandon_sh_mk', 'mp_afghan', 'mp_ambush_sh', 'mp_arkaden_sh', 
 # Gametypes that need the coop asset category even when the level itself is mp_*.
 COOP_CATEGORY_MODES = ('coop', 'survival')
 KNOWN_MODES = ('dm', 'war', 'dom', 'sd', 'sr', 'conf', 'cha', 'koth', 'sab', 'ctf', 'dd', 'gun', 'oic', 'infect',
-               'zm', 'zarena', 'dmz', 'zhunt') + COOP_CATEGORY_MODES
+               'zm', 'zarena', 'dmz', 'tdmz', 'zhunt') + COOP_CATEGORY_MODES
 # 3.19 modes (mp/coGameTypesTable.csv) no codoMP_319 can run: no server scripts, and the client loads their own
 # gametype zones. A room on one gets no server; an mmstart naming one is not applied.
-UNSUPPORTED_MODES = ('zsurv', 'zchamp', 'td', 'spy', 'tdmz', 'hostage', 'clash', 'asym',
+UNSUPPORTED_MODES = ('zsurv', 'zchamp', 'td', 'spy', 'hostage', 'clash', 'asym',
                      'borg', 'sdp', 'vip', 'robbery', 'chicken', 'ph', 'nftbl', 'tjugg', 'mugger', 'tag', 'sas',
                      'collect', 'role', 'des', 'train', 'test')
 COOP_SURVIVAL_PREFIX = 'coop_survival_'
@@ -551,7 +551,9 @@ def zone_class(mode):
     """The asset category a gametype needs mounted: a server's category is fixed when its map loads."""
     if mode in COOP_CATEGORY_MODES:
         return 'coop'
-    if mode in ('zm', 'zarena', 'dmz'):
+    if mode == 'tdmz':
+        return 'dmz'
+    if mode in ('zm', 'zarena', 'dmz', 'zhunt'):
         return mode
     return 'mp'
 
@@ -571,7 +573,7 @@ def prepare_server(server, password, map_name, mode, *, timeout=25.0, poll=0.5, 
     have = current.get('g_gametype') if current else None
     category = zone_class(mode)
     previous = zone_class(have)
-    fixed_categories = ('zm', 'zarena', 'dmz')
+    fixed_categories = ('zm', 'zarena', 'dmz', 'zhunt')
     if have and previous != category and (previous in fixed_categories or category in fixed_categories):
         # These categories require a fresh process when crossing into or out of their zone set
         # (live 2026-12-18: an rcon map change loaded zm_asylum_sh as zarena).
