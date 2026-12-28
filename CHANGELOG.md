@@ -9,6 +9,9 @@ previous scheme.
 
 ## Unreleased
 
+- Fixed (In-process Listen Server Diagnostics): Forward `Com_PrintError` (`"Error:"`) and `"CoDOL map "` lines from
+  `r1-listen.dll` in `on_listen_log()` (`src/client/component/listen.c`) so archive mount failure reasons always
+  surface in `r1xo.log` (paired with `r1xo-server` `fix/listen-map-archive-va`).
 - Added (In-process Listen Server): Added `src/client/component/listen.{h,c}` + `src/common/r1_listen_api.h` to load
   `r1-listen.dll` inside the 3.19 client (`listen=1` / `R1_LISTEN`, fail-soft when absent), pre-warm startup archives
   and cached v461 tables in the background during menu login, expose `cx_listen` and `killserver`, route `devmap` /

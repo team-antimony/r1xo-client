@@ -211,7 +211,8 @@ static void __cdecl on_listen_log(const char *line, void *user)
     (void)user;
     if (!line || !line[0])
         return;
-    if (strstr(line, "boot timing") || strstr(line, "ERROR") || strstr(line, "Listen server"))
+    if (strstr(line, "boot timing") || strstr(line, "ERROR") || strstr(line, "Error:") ||
+        strstr(line, "CoDOL map ") || strstr(line, "Listen server"))
         log_info("listen", "%s", line);
 }
 
