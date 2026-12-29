@@ -727,7 +727,7 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                 cap = int(raw_cap) if raw_cap.isdigit() else 12
                 room_opts['botfill'] = max(2, min(18, cap))
             # Apply R1 room options before any trailing fast_restart so init-time dvars take effect together.
-            r1_cmds = room_option_commands(room_opts)
+            r1_cmds = room_option_commands(room_opts, gametype=start.get('gametype'))
             if commands and commands[-1] == 'fast_restart':
                 commands[-1:-1] = r1_cmds
             else:
@@ -1106,7 +1106,10 @@ def custom_games(server):
     return getattr(server, 'custom_games', None)
 
 
-def room_option_commands(opts):
+_PVE_NO_MP_BOTS_MODES = frozenset(('coop', 'survival', 'zm', 'zarena', 'zhunt'))
+
+
+def room_option_commands(opts, gametype=None):
     """Server commands for the custom room menu's Advanced Options.
 
     Shared by the StartGame path (mmstart) and by live updates to an already
@@ -1115,14 +1118,19 @@ def room_option_commands(opts):
     commands = []
     if not opts:
         return commands
+    is_pve = bool(gametype and str(gametype).lower() in _PVE_NO_MP_BOTS_MODES)
     if 'cheats' in opts:
         commands.append('set sv_cheats %d' % (1 if opts['cheats'] else 0))
-    if 'bots' in opts:
-        commands.append('set scr_codol_bots %d' % int(opts['bots']))
-    if 'botfill' in opts:
-        commands.append('set scr_codol_botfill %d' % int(opts['botfill']))
-    if opts.get('bot_difficulty') in ('recruit', 'regular', 'hardened', 'veteran'):
-        commands.append('set sv_botDifficulty %s' % opts['bot_difficulty'])
+    if is_pve:
+        commands.append('set scr_codol_bots 0')
+        commands.append('set scr_codol_botfill 0')
+    else:
+        if 'bots' in opts:
+            commands.append('set scr_codol_bots %d' % int(opts['bots']))
+        if 'botfill' in opts:
+            commands.append('set scr_codol_botfill %d' % int(opts['botfill']))
+        if opts.get('bot_difficulty') in ('recruit', 'regular', 'hardened', 'veteran'):
+            commands.append('set sv_botDifficulty %s' % opts['bot_difficulty'])
     if 'legacy' in opts:
         # one room switch, four server dvars (the admin-facing switch names)
         legacy = 1 if opts['legacy'] else 0

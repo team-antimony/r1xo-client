@@ -621,6 +621,25 @@ class InProcListenServerTests(unittest.TestCase):
         self.assertLess(self.world.now - t0, 1.0)
         self.assertEqual(self.world.spawned, [])
 
+    def test_inproc_ensure_sets_fs_game_for_zhunt_and_tdmz(self):
+        self.m.ensure('mp_deathmarch_chap1', 'zhunt')
+        self.m.ensure('mp_battlecity', 'tdmz')
+        ensure_reqs = [r for r in self.bridge.requests if r.get('op') == 'ensure']
+        self.assertIn('set fs_game zhunt', ensure_reqs[0]['pre_commands'])
+        self.assertIn('set fs_game dmz', ensure_reqs[1]['pre_commands'])
+
+    def test_room_option_commands_suppresses_mp_bots_in_pve_modes(self):
+        from local_auth.lobby import room_option_commands
+        opts = {'cheats': True, 'bots': 3, 'botfill': 6, 'bot_difficulty': 'regular', 'legacy': True}
+        for pve_mode in ('coop', 'survival', 'zm', 'zarena', 'zhunt'):
+            cmds = room_option_commands(opts, gametype=pve_mode)
+            self.assertIn('set scr_codol_bots 0', cmds, f'{pve_mode} must force scr_codol_bots 0')
+            self.assertIn('set scr_codol_botfill 0', cmds, f'{pve_mode} must force scr_codol_botfill 0')
+            self.assertNotIn('set scr_codol_bots 3', cmds)
+        mp_cmds = room_option_commands(opts, gametype='war')
+        self.assertIn('set scr_codol_bots 3', mp_cmds)
+        self.assertIn('set scr_codol_botfill 6', mp_cmds)
+
 
 if __name__ == '__main__':
     unittest.main()

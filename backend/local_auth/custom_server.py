@@ -890,8 +890,10 @@ class CustomGameServers:
         ]
         if mode in ('coop', 'survival'):
             pre_lines.append('set fs_game coop')
-        elif mode == 'dmz':
+        elif mode in ('dmz', 'tdmz'):
             pre_lines.append('set fs_game dmz')
+        elif mode == 'zhunt':
+            pre_lines.append('set fs_game zhunt')
         else:
             pre_lines.append('set fs_game ""')
         maxclients = 4 if (map_name.startswith(('zm_', 'za_')) or mode in ('zm', 'zarena')) else 18
