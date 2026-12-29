@@ -500,6 +500,20 @@ class EconomyDomainTests(unittest.TestCase):
         finally:
             st.close()
 
+    def test_revive_token_localization_fallback_and_economy_api_wiring(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        loc_c = (repo_root / 'src' / 'client' / 'component' / 'localize.c').read_text(encoding='utf-8')
+        self.assertIn('const char *synth[2];', loc_c)
+        self.assertIn('synth_entry = (void *)mine->synth;', loc_c)
+
+        srv_py = (repo_root / 'backend' / 'local_auth' / 'server.py').read_text(encoding='utf-8')
+        self.assertIn("'R1_ECONOMY_API_PORT', '18443'", srv_py)
+        self.assertIn('lobby_mod.ECONOMY_API_URL =', srv_py)
+
+        cs_py = (repo_root / 'backend' / 'local_auth' / 'custom_server.py').read_text(encoding='utf-8')
+        self.assertIn("'+set', 'codol_backendUrl', eco_url", cs_py)
+        self.assertIn('set codol_backendUrl "{eco_url}"', cs_py)
+
 
 if __name__ == '__main__':
     unittest.main()

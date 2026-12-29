@@ -690,6 +690,17 @@ def prepare_direct_server_launch(launcher, port, map_name, mode, password, bind,
         server_args.extend(['+set', 'fs_game', 'coop'])
     elif mode == 'dmz':
         server_args.extend(['+set', 'fs_game', 'dmz'])
+    try:
+        from . import lobby as _lobby_mod
+        eco_url = getattr(_lobby_mod, 'ECONOMY_API_URL', '')
+        eco_secret = getattr(_lobby_mod, 'ECONOMY_API_SECRET', '')
+    except Exception:
+        eco_url = ''
+        eco_secret = ''
+    if eco_url:
+        server_args.extend(['+set', 'codol_backendUrl', eco_url])
+        if eco_secret:
+            server_args.extend(['+set', 'codol_backendSecret', eco_secret])
     server_args.extend(['+devmap' if cheats else '+map', level_map])
 
     env = dict(os.environ)
@@ -896,6 +907,17 @@ class CustomGameServers:
             pre_lines.append('set fs_game zhunt')
         else:
             pre_lines.append('set fs_game ""')
+        try:
+            from . import lobby as _lobby_mod
+            eco_url = getattr(_lobby_mod, 'ECONOMY_API_URL', '')
+            eco_secret = getattr(_lobby_mod, 'ECONOMY_API_SECRET', '')
+        except Exception:
+            eco_url = ''
+            eco_secret = ''
+        if eco_url:
+            pre_lines.append(f'set codol_backendUrl "{eco_url}"')
+            if eco_secret:
+                pre_lines.append(f'set codol_backendSecret "{eco_secret}"')
         maxclients = 4 if (map_name.startswith(('zm_', 'za_')) or mode in ('zm', 'zarena')) else 18
         started = self.clock()
         self.event('custom_server_starting', host='%s:%d' % self.addr, bind=self.bind, map=map_name, mode=mode,

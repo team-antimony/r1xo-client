@@ -363,8 +363,8 @@ def main():
                         default=os.environ.get('R1_SUPPLY_DROPS', '0') == '1',
                         help='Enable supply drop opening (139/4 ConsumeSupplyDrop) and market_ui.info pools')
     parser.add_argument('--economy-api-port', type=int,
-                        default=int(os.environ.get('R1_ECONOMY_API_PORT', '0') or 0),
-                        help='Optional HTTP/JSON economy API port for game servers (0 = disabled)')
+                        default=int(os.environ.get('R1_ECONOMY_API_PORT', '18443') or 0),
+                        help='HTTP/JSON economy API port for game servers (default 18443; 0 = disabled)')
     parser.add_argument('--economy-api-bind', default=os.environ.get('R1_ECONOMY_API_BIND', '127.0.0.1'),
                         help='Bind address for the optional economy HTTP API')
     parser.add_argument('--economy-api-secret', default=os.environ.get('R1_ECONOMY_SECRET', ''),
@@ -435,8 +435,10 @@ def main():
                     event=event,
                 )
                 threading.Thread(target=economy_http.serve_forever, daemon=True).start()
+                lobby_mod.ECONOMY_API_URL = f'http://{args.economy_api_bind}:{args.economy_api_port}'
+                lobby_mod.ECONOMY_API_SECRET = args.economy_api_secret or ''
                 event('economy_api_listening',
-                      endpoint=f'http://{args.economy_api_bind}:{args.economy_api_port}',
+                      endpoint=lobby_mod.ECONOMY_API_URL,
                       mode=args.economy_mode,
                       supply_drops=bool(args.supply_drops))
             except OSError as exc:

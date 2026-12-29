@@ -48,6 +48,8 @@ TABLES_DIR = Path(__file__).resolve().parent.parent.parent / 'data' / '319' / 't
 STORE_319_PATH = Path(__file__).resolve().parent.parent / 'state' / 'store319.sqlite'
 _store_319 = None
 _economy_319 = None
+ECONOMY_API_URL = ''
+ECONOMY_API_SECRET = ''
 ECONOMY_MODE = os.environ.get('R1_ECONOMY_MODE', 'unlock_all')
 SUPPLY_DROPS_ENABLED = os.environ.get('R1_SUPPLY_DROPS', '0') == '1'
 

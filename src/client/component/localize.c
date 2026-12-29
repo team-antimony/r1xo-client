@@ -100,6 +100,7 @@ struct loc_entry {
   const char *
       *slot; /* where the file's text was put, and what the game had there */
   const char *orig;
+  const char *synth[2]; /* synthetic LocalizeEntry {value, name} when key is absent from loaded zones */
   int order; /* line order in the file, for keeping the last of duplicate keys
               */
   unsigned char skipped; /* 1 when slot's &&n placeholders differed from text */
@@ -373,6 +374,13 @@ static int loc_load(void) {
       g_loc[kept++] = g_loc[i];
     }
     g_loc_n = kept;
+  }
+  {
+    int i;
+    for (i = 0; i < g_loc_n; i++) {
+      g_loc[i].synth[0] = g_loc[i].text;
+      g_loc[i].synth[1] = g_loc[i].key;
+    }
   }
   return g_loc_n;
 }
@@ -858,8 +866,22 @@ static void *__cdecl loc_find_asset_hook(int type, const char *key,
   void *entry = g_orig_find_asset(type, key, allow_default);
   const char **loc = (const char **)entry;
   int need_patch = 0;
-  if (!loc || !key || !key[0] || !g_on)
+  if (!key || !key[0] || !g_on)
     return entry;
+  if (!loc) {
+    /* Key is absent from loaded fastfile zones (e.g. SF_UI_CYBORGS_REVIVE_TOKEN_*
+     * in Survival / Zombies Arena). Return a synthetic LocalizeEntry {value, name}
+     * from r1xo-english.txt so SEH_StringEd_GetString (0x74FF70) resolves it. */
+    void *synth_entry = NULL;
+    AcquireSRWLockShared(&g_lock);
+    if (g_on && g_loc_n) {
+      struct loc_entry *mine = find_key(key);
+      if (mine && mine->synth[0])
+        synth_entry = (void *)mine->synth;
+    }
+    ReleaseSRWLockShared(&g_lock);
+    return synth_entry;
+  }
   AcquireSRWLockShared(&g_lock);
   if (g_on && g_loc_n) {
     struct loc_entry *mine = find_key(key);
