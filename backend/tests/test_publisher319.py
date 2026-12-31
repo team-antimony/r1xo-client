@@ -44,18 +44,59 @@ class Publisher319Tests(unittest.TestCase):
         self.assertEqual(choice[1], 'tdm')
 
     def test_generated_playlists_include_zombie_siege_pve(self):
+        import re
         text = PUBLISHER_319_GENERATORS['mp_playlists_shipRetail_release.info']().decode('ascii')
         self.assertIn('gametype zm\nname MPUI_ZOMBIE\nscript zm', text)
-        self.assertIn('catinfo 107 0 0 "" "Zombie Siege" "Zombie Siege"', text)
-        self.assertIn('playlist 319\n', text)
-        self.assertNotIn('playlist 320\n', text)
+        self.assertIn('0 0 "" "Zombie Siege" "Zombie Siege"', text)
+        pids = [int(m) for m in re.findall(r'^playlist (\d+)$', text, re.M)]
+        self.assertGreater(len(pids), 0)
+        self.assertLessEqual(max(pids), 319)
+        self.assertEqual(len(pids), len(set(pids)))
         missing = Path('nonexistent_dir_12345') / 'mp_playlists_shipRetail_release.info'
         maps, modes = mm.names_from_playlists(missing)
         self.assertIn('zm', modes)
         for zm_map in ('zm_asylum_sh', 'zm_prototype_sh', 'zm_sumpf_sh', 'zm_factory_sh'):
             self.assertIn(zm_map, maps)
-        choice = mm.playlist_choice(missing, 319)
+        factory_match = re.search(
+            r'^playlist (\d+)\n(?:(?!^playlist ).)*?name english "Factory - Hero"\n(?:(?!^playlist ).)*?^zm_factory_sh,zm,1$',
+            text, re.M | re.S)
+        self.assertIsNotNone(factory_match)
+        choice = mm.playlist_choice(missing, int(factory_match.group(1)))
         self.assertEqual(choice, ('zm_factory_sh', 'zm'))
+
+    def test_generated_playlists_cover_all_pve_dmz_and_training_tabs(self):
+        import re
+        text = PUBLISHER_319_GENERATORS['mp_playlists_shipRetail_release.info']().decode('ascii')
+        for gt, script in (
+            ('zarena', 'zarena'),
+            ('coop', 'coop'),
+            ('zhunt', 'zhunt'),
+            ('dmz', 'dmz'),
+            ('tdmz', 'tdmz'),
+        ):
+            self.assertIn('gametype %s\n' % gt, text)
+            self.assertIn('script %s\n' % script, text)
+        # PVE categories (page 0)
+        for label in ('Zombie Siege', 'Zombie Arena', 'Survival', 'Zombie Hunter', 'Training'):
+            self.assertRegex(text, re.compile(r'^catinfo \d+ 0 0 "" "%s" "%s"$' % (re.escape(label), re.escape(label)), re.M))
+        # Brave Game category on PVP page (and auto-populated into Brave Game tab via dmz/tdmz gametypes)
+        self.assertRegex(text, re.compile(r'^catinfo \d+ 1 0 "" "Brave Game" "Brave Game"$', re.M))
+        # Unlimited difficulty rules matching retail 3.19 Scaleform AS3 (UiCppMatchSelectView)
+        self.assertIn('rule zarena_round_table unlimited', text)
+        self.assertIn('rule scr_survival_unlimited_waves 1', text)
+        self.assertIn('rule scr_survival_plus_mode 1', text)
+        # Firing range training + Zombie Arena + Survival + Zombie Hunter + DMZ maps
+        missing = Path('nonexistent_dir_12345') / 'mp_playlists_shipRetail_release.info'
+        maps, modes = mm.names_from_playlists(missing)
+        for expected_mode in ('war', 'dm', 'dom', 'sd', 'conf', 'cha', 'zm', 'zarena', 'coop', 'zhunt', 'dmz', 'tdmz'):
+            self.assertIn(expected_mode, modes)
+        for expected_map in (
+            'za_coliseum', 'za_island',
+            'coop_survival_mp_cross_fire', 'coop_survival_mp_firingrange',
+            'coop_train_mp_firingrange', 'coop_training_mp_cargoship',
+            'mp_deathmarch_chap1', 'mp_battlecity', 'mp_battlecity_mountains',
+        ):
+            self.assertIn(expected_map, maps)
 
 
 if __name__ == '__main__':

@@ -902,6 +902,14 @@ int listen_spawn_blocking(const char *mapname, const char *gametype, int cheats,
         spawn_map = mapname + 14;
         pos += _snprintf(pre + pos, sizeof pre - 1 - (size_t)pos,
                          "set fs_game coop\nset codol_sessionMap \"%s\"\n", mapname);
+    } else if (_strnicmp(mapname, "coop_training_", 14) == 0 && mapname[14]) {
+        spawn_map = mapname + 14;
+        pos += _snprintf(pre + pos, sizeof pre - 1 - (size_t)pos,
+                         "set fs_game coop\nset codol_sessionMap \"%s\"\n", mapname);
+    } else if (_strnicmp(mapname, "coop_train_", 11) == 0 && mapname[11]) {
+        spawn_map = mapname + 11;
+        pos += _snprintf(pre + pos, sizeof pre - 1 - (size_t)pos,
+                         "set fs_game coop\nset codol_sessionMap \"%s\"\n", mapname);
     } else if (gametype && _stricmp(gametype, "zhunt") == 0) {
         pos += _snprintf(pre + pos, sizeof pre - 1 - (size_t)pos, "set fs_game zhunt\n");
     } else if (gametype && (_stricmp(gametype, "dmz") == 0 || _stricmp(gametype, "tdmz") == 0)) {

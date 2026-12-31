@@ -905,6 +905,32 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(results, ())
         session.assert_not_called()
 
+    def test_firing_range_training_routing_and_level_map(self):
+        self.assertIn('coop_train_mp_firingrange', mm.KNOWN_MAPS)
+        self.assertIn('coop_training_mp_cargoship', mm.KNOWN_MAPS)
+        self.assertEqual(mm.level_map('coop_train_mp_firingrange'), 'mp_firingrange')
+        self.assertEqual(mm.level_map('coop_training_mp_cargoship'), 'mp_cargoship')
+        self.assertEqual(mm.level_map('coop_survival_mp_raid'), 'mp_raid')
+        self.assertEqual(mm.room_choice(b'\x00coop_train_mp_firingrange\x00coop\x00'),
+                         ('coop_train_mp_firingrange', 'coop'))
+        self.assertEqual(mm.room_choice(b'\x00coop_training_mp_cargoship\x00coop\x00'),
+                         ('coop_training_mp_cargoship', 'coop'))
+        sent = []
+        statuses = iter([
+            {'mapname': 'mp_nuked', 'g_gametype': 'war'},
+            {'mapname': 'mp_firingrange', 'g_gametype': 'coop'},
+        ])
+        res = mm.prepare_server(
+            ('127.0.0.1', 28962), 'pw', 'coop_train_mp_firingrange', 'coop',
+            status=lambda _s: next(statuses),
+            rcon=lambda _s, _p, cmd: sent.append(cmd),
+            sleep=lambda _d: None,
+        )
+        self.assertEqual(res, 'loaded')
+        self.assertIn('set fs_game coop', sent)
+        self.assertIn('set codol_sessionMap coop_train_mp_firingrange', sent)
+        self.assertIn('map mp_firingrange', sent)
+
 
 if __name__ == '__main__':
     unittest.main()

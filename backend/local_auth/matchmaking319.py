@@ -262,7 +262,7 @@ def room_choice(message):
     map_name = mode = None
     for shift in range(8):
         data = (value >> shift).to_bytes(len(message), 'little')
-        found = re.search(rb'(?<![a-z0-9_])(?:coop_survival|mp|zm|za)_[a-z0-9_]{2,}', data)
+        found = re.search(rb'(?<![a-z0-9_])(?:coop_survival|coop_training|coop_train|mp|zm|za)_[a-z0-9_]{2,}', data)
         if found and not map_name:
             map_name = found.group().decode()
         found = re.search(rb'(?<![a-z_])(' + b'|'.join(m.encode() for m in (KNOWN_MODES + UNSUPPORTED_MODES)) + rb')\x00', data)
@@ -443,7 +443,9 @@ KNOWN_MAPS = ('mp_abandon_sh_mk', 'mp_afghan', 'mp_ambush_sh', 'mp_arkaden_sh', 
               'coop_survival_mp_firingrange', 'coop_survival_mp_hardhat_sh', 'coop_survival_mp_highrise',
               'coop_survival_mp_mountain', 'coop_survival_mp_overgrown', 'coop_survival_mp_qadeem_sh',
               'coop_survival_mp_raid', 'coop_survival_mp_seatown', 'coop_survival_mp_storm_spring',
-              'coop_survival_mp_subbase_sh', 'coop_survival_mp_terminal_cls', 'coop_survival_mp_village')
+              'coop_survival_mp_subbase_sh', 'coop_survival_mp_terminal_cls', 'coop_survival_mp_village',
+              # Coop training sessions (gametype coop): session zone wraps underlying mp_* level
+              'coop_train_mp_firingrange', 'coop_training_mp_cargoship')
 # Gametypes that need the coop asset category even when the level itself is mp_*.
 COOP_CATEGORY_MODES = ('coop', 'survival')
 KNOWN_MODES = ('dm', 'war', 'dom', 'sd', 'sr', 'conf', 'cha', 'koth', 'sab', 'ctf', 'dd', 'gun', 'oic', 'infect',
@@ -454,15 +456,20 @@ UNSUPPORTED_MODES = ('zsurv', 'zchamp', 'td', 'spy', 'hostage', 'clash', 'asym',
                      'borg', 'sdp', 'vip', 'robbery', 'chicken', 'ph', 'nftbl', 'tjugg', 'mugger', 'tag', 'sas',
                      'collect', 'role', 'des', 'train', 'test')
 COOP_SURVIVAL_PREFIX = 'coop_survival_'
+COOP_SESSION_PREFIXES = ('coop_survival_', 'coop_training_', 'coop_train_')
 
 
 def level_map(map_name):
-    """The mp_* level a survival session zone runs on: coop_survival_mp_x -> mp_x."""
-    return map_name[len(COOP_SURVIVAL_PREFIX):] if map_name.startswith(COOP_SURVIVAL_PREFIX) else map_name
+    """The mp_* level a coop session zone runs on (coop_survival_mp_x, coop_train_mp_x, coop_training_mp_x -> mp_x)."""
+    for prefix in COOP_SESSION_PREFIXES:
+        if map_name.startswith(prefix) and len(map_name) > len(prefix):
+            return map_name[len(prefix):]
+    return map_name
 
 
 _PLAYLIST_CACHE = {}
 _CRC_CACHE = {}
+_PLAYLIST_MAP_RE = r'\b(?:coop_survival|coop_training|coop_train|mp|zm|za)_[a-z0-9_]+'
 
 
 def names_from_playlists(path):
@@ -475,7 +482,7 @@ def names_from_playlists(path):
     except OSError:
         from .publisher319 import build_playlists_text
         text = build_playlists_text()
-        return (frozenset(re.findall(r'\b(?:mp|zm)_[a-z0-9_]+', text)),
+        return (frozenset(re.findall(_PLAYLIST_MAP_RE, text)),
                 frozenset(re.findall(r'^script +([a-z0-9_]+)', text, re.M)))
     sig = (st.st_mtime_ns, st.st_size)
     cached = _PLAYLIST_CACHE.get(key_path)
@@ -486,7 +493,7 @@ def names_from_playlists(path):
             text = handle.read()
     except OSError:
         return set(), set()
-    result = (frozenset(re.findall(r'\b(?:mp|zm)_[a-z0-9_]+', text)),
+    result = (frozenset(re.findall(_PLAYLIST_MAP_RE, text)),
               frozenset(re.findall(r'^script +([a-z0-9_]+)', text, re.M)))
     _PLAYLIST_CACHE[key_path] = (sig, result)
     return result

@@ -635,8 +635,8 @@ def prepare_direct_server_launch(launcher, port, map_name, mode, password, bind,
     cfg_text = cfg_text.rstrip('\r\n') + '\nset sv_customTextColor "1 0.7 0"\nset sv_motd "%s"\n' % motd
     (main_dir / 'codomp319.cfg').write_text(cfg_text, encoding='utf-8')
 
-    level_map = map_name[len('coop_survival_'):] if map_name.startswith('coop_survival_') else map_name
-    if map_name.startswith('coop_survival_'):
+    level_map = mm.level_map(map_name)
+    if level_map != map_name:
         session_map = map_name
     elif mode == 'coop':
         session_map = 'coop_survival_' + map_name
