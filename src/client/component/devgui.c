@@ -152,6 +152,8 @@ static const struct devgui_dvar g_rows[] = {
     {"World", "r_drawDecals", 0xE89B0Cu},
     {"World", "r_drawWater", 0xE89ABCu},
     {"World", "r_distortion", 0xE89894u},
+    {"World", "r_lodBiasRigid", 0xE89A5Cu},
+    {"World", "r_lodBiasSkinned", 0xE8993Cu},
 };
 #define NROWS ((int)(sizeof g_rows / sizeof g_rows[0]))
 

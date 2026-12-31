@@ -381,6 +381,13 @@ void menu_features_register(void);  /* 3.19: cx_menu, cx_uitheme */
 void turn_speed_keep(void);
 void turn_speed_register(void);
 
+/* r1xo_qol.c (3.19): ultrawide aspect ratio, unfocused audio mute, IW4x FOV/ADS, visual clarity, Tencent bloat stubs */
+void r1xo_qol_install_early_319(void);
+void r1xo_qol_report_early(void);
+void r1xo_qol_load_config(void);
+void r1xo_qol_keep(void);
+void r1xo_qol_register(void);
+
 /* timescale.c: time scale guard */
 DWORD WINAPI timescale_guard(LPVOID unused);
 DWORD WINAPI

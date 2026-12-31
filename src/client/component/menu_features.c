@@ -44,8 +44,18 @@ static const struct {
     {"ui_enable_crafting", "0", 0x33821ACu},
     {"ui_lockESports", "1", 0x849B9B8u},
     {"dw_lockGlobalChat", "1", 0x849B8E8u},
+    /* Dead Tencent / F2P UI buttons (Steam Friends UI uses TCLS_LOGON_FLAG 0x331C5C0, untouched) */
+    {"ui_lock_blue_diamond_deluxe", "1", 0x849B98Cu},
+    {"ui_lockQuestionnaire", "1", 0x849B964u},
+    {"ui_lockRecruitmentBtn", "1", 0x849B97Cu},
+    {"ui_lockWeb", "1", 0x849B978u},
+    {"ui_lock_clan", "1", 0x849B9A4u},
+    {"ui_lock_bestClan", "1", 0x849B9A0u},
+    {"ui_lock_purchaseRobot", "1", 0x849B960u},
+    {"ui_lock_dmz_leaderboard", "1", 0x849B9C0u},
 };
 #define SWITCH_COUNT (sizeof g_switches / sizeof g_switches[0])
+#define EXCEPTION_TLOG_PTR 0x7658760u
 
 static const struct {
     const char *ini_key;
@@ -87,7 +97,7 @@ static int all_registered(void)
 
 static DWORD WINAPI menu_features_thread(LPVOID unused)
 {
-    char cmd[512];
+    char cmd[1024];
     size_t len = 0;
     unsigned i;
     int tries;
@@ -100,6 +110,9 @@ static DWORD WINAPI menu_features_thread(LPVOID unused)
         if (registered(g_switches[i].ptr))
             len += _snprintf(cmd + len, sizeof cmd - len - 1, "set %s %s;", g_switches[i].name, g_switches[i].value);
     }
+    /* Always silence Tencent exception TLog telemetry */
+    if (registered(EXCEPTION_TLOG_PTR))
+        len += _snprintf(cmd + len, sizeof cmd - len - 1, "set ui_enable_exception_tlog 0;");
     /* Playlist/mode gates are independent of the cosmetic ui_hide_unsupported
      * switch: always publish the full playlist list before the lobby builds.
      * Unsupported modes stay visible; lobby.py refuses them without a server. */
@@ -121,7 +134,7 @@ static DWORD WINAPI menu_features_thread(LPVOID unused)
     cmd[len] = 0;
     Cbuf_AddText(cmd);
     if (g_hide)
-        out("menu_features: hid supply drops, crafting, esports and global chat\n");
+        out("menu_features: hid supply drops, crafting, esports, global chat and dead Tencent UI buttons\n");
     if (g_theme >= 0)
         out("menu_features: menu theme %d (%s)\n", g_theme, g_theme_names[g_theme]);
     return 0;

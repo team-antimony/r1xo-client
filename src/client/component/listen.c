@@ -890,6 +890,25 @@ void listen_shutdown(void)
 
 int listen_is_available(void) { return InterlockedCompareExchange(&g_available, 0, 0) != 0; }
 int listen_is_active(void) { return InterlockedCompareExchange(&g_active, 0, 0) != 0; }
+
+int listen_is_running_match(void)
+{
+    r1_listen_status_t st;
+    char ip[64];
+    unsigned short port = 0, lport;
+    if (!listen_is_active() || !g_api.status)
+        return 0;
+    memset(&st, 0, sizeof st);
+    st.struct_size = sizeof st;
+    if (!g_api.status(&st) || st.state != R1_LISTEN_STATE_RUNNING || st.client_count <= 0)
+        return 0;
+    lport = st.net_port ? st.net_port : (unsigned short)g_game_port;
+    if (match_current_target(ip, sizeof ip, &port)) {
+        if ((strcmp(ip, "127.0.0.1") != 0 && _stricmp(ip, "localhost") != 0) || port != lport)
+            return 0;
+    }
+    return 1;
+}
 int listen_loopback_enabled(void) { return listen_is_active() && InterlockedCompareExchange(&g_loopback_on, 0, 0) != 0; }
 int listen_port(void) { return g_game_port; }
 
