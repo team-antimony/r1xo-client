@@ -106,9 +106,10 @@ jobs:
           > warranty. Features, network compatibility, and local profile formats may be incomplete or change between
           > releases.
 
-          This archive contains the **r1xo Client** runtime payload (`client/`, `backend/local_auth/`, `backend/economy/`, `mods/r1dbg/`,
-          and the embedded `python/` runtime for local services). It contains **no retail game files** and is not
-          affiliated with, authorized, or endorsed by Activision or Tencent.
+          This archive contains the **r1xo Client** runtime payload (`client/`, built-in private match / LAN listen server in
+          `listen/`, `backend/local_auth/`, `backend/economy/`, `mods/r1dbg/`, and the embedded `python/` runtime for local
+          services). It contains **no retail game files** and is not affiliated with, authorized, or endorsed by Activision or
+          Tencent.
 
           ## Usage
 
@@ -153,6 +154,27 @@ jobs:
           }
           python tools/check_localization.py $locTarget --min-entries 22000 --forbid-cjk
           if ($LASTEXITCODE -ne 0) { throw 'check_localization.py failed' }
+
+          # Bundle built-in listen server payload (listen/bin/r1-listen.dll + scripts + manifest.json) from r1xo-server release
+          New-Item -ItemType Directory -Force dist/listen_dl | Out-Null
+          $listenTag = if ($env:LISTEN_SERVER_RELEASE) { $env:LISTEN_SERVER_RELEASE } else { "v$ver" }
+          gh release download $listenTag -R team-antimony/r1xo-server -p 'r1xo-listen-*.zip' -D dist/listen_dl 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release download -R team-antimony/r1xo-server -p 'r1xo-listen-*.zip' -D dist/listen_dl
+          }
+          $listenZip = (Get-ChildItem dist/listen_dl -Filter 'r1xo-listen-*.zip' | Select-Object -First 1).FullName
+          if (-not $listenZip) { throw "Could not download r1xo-listen-*.zip from team-antimony/r1xo-server" }
+          New-Item -ItemType Directory -Force "$out/listen" | Out-Null
+          Expand-Archive -Path $listenZip -DestinationPath "$out/listen" -Force
+          if (-not (Test-Path "$out/listen/bin/r1-listen.dll") -or -not (Test-Path "$out/listen/manifest.json")) {
+            throw 'Release gate failed: r1xo-client/listen missing bin/r1-listen.dll or manifest.json'
+          }
+          $lm = Get-Content "$out/listen/manifest.json" -Raw | ConvertFrom-Json
+          $lSha = (Get-FileHash "$out/listen/bin/r1-listen.dll" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($lm.component -ne 'r1xo-listen' -or $lm.binary.sha256.ToLowerInvariant() -ne $lSha) {
+            throw "listen/manifest.json SHA-256 verification failed for r1-listen.dll"
+          }
+          Remove-Item -Recurse -Force dist/listen_dl
 
           Get-ChildItem $out -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 
