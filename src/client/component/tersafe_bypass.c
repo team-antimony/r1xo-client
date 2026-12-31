@@ -270,7 +270,7 @@ static int hook_export(const char *dll, const char *fn, void *stub, void **tramp
         FlushInstructionCache(GetCurrentProcess(), p - 5, 7);
         return 1;
     }
-    tr = (unsigned char *)VirtualAlloc(NULL, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    tr = (unsigned char *)VirtualAlloc(NULL, 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!tr) {
         log_error("tersafe", "trampoline alloc for %s failed (error %lu); not hooked\n", fn, GetLastError());
         return 0;

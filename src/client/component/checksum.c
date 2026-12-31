@@ -2082,7 +2082,7 @@ static int patch_composed_null_319(void)
     if (site[0] != 0x8B || site[1] != 0xF0 || site[2] != 0x8A ||
         site[3] != 0x06 || site[4] != 0x84 || site[5] != 0xC0)
         return 0;
-    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!cave)
         return 0;
     cave[n++] = 0x85; /* test eax, eax */
@@ -2130,7 +2130,7 @@ static int patch_spawned_grenades_319(void)
     if (site[0] != 0x8B || site[1] != 0x0C || site[2] != 0x8D ||
         site[3] != 0x50 || site[4] != 0x8B || site[5] != 0x98 || site[6] != 0x01)
         return 0;
-    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!cave)
         return 0;
     cave[n++] = 0x8B; /* mov ecx, dword_1988B50[ecx*4] */
@@ -2178,7 +2178,7 @@ static int patch_glass_apply_null_319(void)
     size_t n = 0;
     if (site[0] != 0x8B || site[1] != 0x0D || *(unsigned *)(site + 2) != expected_addr)
         return 0;
-    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!cave)
         return 0;
     cave[n++] = 0x8B; /* mov ecx, dword ptr [EA319_GLASS_PIECE_PLACES] */
@@ -2225,7 +2225,7 @@ static int patch_empty_configstring_319(void)
     if (site[0] != 0x8B || site[1] != 0x85 || site[2] != 0x60 ||
         site[3] != 0xFF || site[4] != 0xFF || site[5] != 0xFF)
         return 0;
-    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!cave)
         return 0;
     cave[n++] = 0x8B; /* mov eax, [ebp-0xA0] */
@@ -2271,7 +2271,7 @@ static int patch_empty_configstring_319(void)
     if (site[0] != 0x8B || site[1] != 0x85 || site[2] != 0x4C ||
         site[3] != 0xFF || site[4] != 0xFF || site[5] != 0xFF)
         return 0;
-    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!cave)
         return 0;
     n = 0;
@@ -2317,7 +2317,7 @@ static int patch_empty_configstring_319(void)
     if (site[0] != 0x8B || site[1] != 0xB5 || site[2] != 0x4C ||
         site[3] != 0xFF || site[4] != 0xFF || site[5] != 0xFF)
         return 0;
-    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!cave)
         return 0;
     n = 0;
@@ -2375,7 +2375,7 @@ static int patch_getcs_null_319(void)
     if (site[0] != 0x8B || site[1] != 0x45 || site[2] != 0xFC ||
         site[3] != 0x8B || site[4] != 0xE5 || site[5] != 0x5D || site[6] != 0xC3)
         return 0;
-    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    cave = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!cave)
         return 0;
     cave[n++] = 0x8B; /* mov eax, [ebp-4] */

@@ -10,9 +10,9 @@
  * 4. Starts the 3.19 client with -q plus game_args. With game_skip_intro=1 in r1xo.ini or --skip-intro (--intro
  *    overrides the ini) the game gets R1MOD_SKIP_INTRO=1 in its environment, and r1xo.dll skips the start-up
  *    logo videos.
- * 5. Injects r1-iips.dll (adminless IIPS support) and r1xo.dll before the game's own code runs: the entry point
- *    is held on a `jmp $` while the loader finishes, LoadLibraryA runs in a remote thread, then the entry bytes
- *    are restored.
+ * 5. Installs the r1-version.dll proxy as <game>\version.dll (and IIPSHostApp's IIPS\version.dll) and starts the
+ *    client normally; the PE loader loads the proxy before the .tp3 packer's entry point runs, and the proxy
+ *    loads r1-iips.dll + r1xo.dll in-process for the target exe (no remote thread, no foreign memory).
  *
  * Started with no arguments from Explorer, Steam or Proton (no console of its own to share) it opens the launcher
  * window (gui.c) for settings and profiles; any launch option, or a start from a terminal, launches straight from

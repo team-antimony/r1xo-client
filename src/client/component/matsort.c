@@ -29,7 +29,7 @@ static int patch_site(unsigned va, const unsigned char *expect, unsigned char re
     size_t n = 0;
     if (memcmp(p, expect, 7) != 0)
         return 0;
-    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    cave = (unsigned char *)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!cave)
         return 0;
     memcpy(cave + n, p, 4);                 /* mov reg, [esp+disp8] */
@@ -306,7 +306,7 @@ static int default_asset_patch(unsigned va)
     DWORD old;
     if (memcmp(p, prologue, sizeof prologue) != 0)
         return 0;
-    g_default_tramp = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    g_default_tramp = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!g_default_tramp)
         return 0;
     memcpy(g_default_tramp, p, 5);

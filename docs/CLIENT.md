@@ -826,8 +826,8 @@ What the 3.19 client needs from the machine and the backend (all live-verified 2
 
 - `iips.ini` in the 3.19 folder must say `enable_iips=1` (with 0 the client looks for loose files 3.19 does not ship
   and stops on a missing images/default.iwi).
-- **Administrator rights are no longer needed** (live-verified 2026-11-17): the `TerSafe.dll` shim loads
-  `r1-iips.dll` before `r1xo.dll` (source `src/iips/main.c`). Only Tencent's IIPS wanted admin, not
+- **Administrator rights are no longer needed** (live-verified 2026-11-17): the `version.dll` proxy loads
+  `r1-iips.dll` before `r1xo.dll` (source `src/versionproxy/main.c`). Only Tencent's IIPS wanted admin, not
   the game: `IIPS\iips.dll` asks for SeCreateGlobalPrivilege (a UAC-filtered token never has it), makes shared
   memory and mutexes named `Global\IIPSShareState_MMF_...`, `Global\ReadBitMapInfos_...` and so on, and starts
   `IIPS\IIPSHostApp.exe`, whose manifest says requireAdministrator. Without help a non-elevated client stops with

@@ -25,6 +25,10 @@
 #define R1_VERSION_MINOR 9
 #define R1_VERSION_PATCH 3
 
+/* Plain text for resource files: rc.exe does not expand function-like macros, so FILEVERSION uses the
+ * three numbers above and the string fields use this (keep in sync when bumping the version). */
+#define R1_VERSION_TEXT "0.9.3"
+
 #define R1_VERSION_STR_(x) #x
 #define R1_VERSION_STR(x) R1_VERSION_STR_(x)
 #define R1_VERSION_CORE R1_VERSION_STR(R1_VERSION_MAJOR) "." R1_VERSION_STR(R1_VERSION_MINOR) "." \

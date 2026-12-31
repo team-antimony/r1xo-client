@@ -1381,12 +1381,15 @@ static int install_inspect_key(void)
     int i;
     if (memcmp(p, g_bind_prologue, sizeof g_bind_prologue) != 0 || p[5] != 0x3D || p[10] != 0x00)
         return 0;
-    g_bind_tramp = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    g_bind_tramp = (unsigned char *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!g_bind_tramp)
         return 0;
     memcpy(g_bind_tramp, p, 11);                              /* the cmp keeps its (already relocated) address */
     g_bind_tramp[11] = 0xE9;
     *(int *)(g_bind_tramp + 12) = (int)((uintptr_t)(p + 11) - ((uintptr_t)g_bind_tramp + 16));
+    if (!VirtualProtect(g_bind_tramp, 32, PAGE_EXECUTE_READ, &old))
+        return 0;
+    FlushInstructionCache(GetCurrentProcess(), g_bind_tramp, 16);
     code[0] = 0xE9;
     *(int *)(code + 1) = (int)((uintptr_t)bind_action_detour - ((uintptr_t)p + 5));
     for (i = 5; i < 11; i++)
