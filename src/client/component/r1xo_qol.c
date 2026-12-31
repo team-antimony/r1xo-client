@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include "game/game.h"
 #include "component/components.h"
+#include "component/listen.h"
 
 /* ---- 3.19 engine VAs (IDA base 0x400000) ---- */
 #define EA319_ASPECT_RATIO_FN     0x00BE52F0u
@@ -50,6 +51,7 @@
 #define EA319_SPLASH_SCREEN_FN    0x00780200u
 #define EA319_TCLS_LOGINQ_READ    0x004FB1D0u
 #define EA319_TCLS_LOGINQ_WRITE   0x004FB3C0u
+#define EA319_REQ_LEAVE_INGAME_FN 0x005DA460u /* vfunc_AS_RequestLeaveInGame_1 (__stdcall, 1 arg) */
 
 #define EA319_DVAR_ASPECT_RATIO   0x00E89B5Cu
 #define EA319_WIN_FOCUSED         0x081AA760u
@@ -75,6 +77,8 @@ static int g_ultrawide_patched;
 static int g_cross_patched;
 static int g_splash_patched;
 static int g_loginq_patched;
+static int g_leave_endgame_patched;
+static volatile LONG g_listen_exit_endgame = 1;
 
 /* ---- Runtime QoL config ---- */
 static volatile LONG g_mute_unfocused = 1;
@@ -120,6 +124,29 @@ static double __cdecl r1xo_aspect_ratio_319(int width, int height)
     default:
         return 1.3333334f;
     }
+}
+
+/* ---- 1b. Listen-host Exit -> Trigger End Game (replaces vfunc_AS_RequestLeaveInGame_1 @ 0x005DA460) ----
+ * Stock 0x005DA460 queues "wait; cmd leave\n" when the player clicks Leave Game in the pause menu.
+ * When hosting a custom game via our in-process listen server, send "endgame\n" directly to
+ * r1-listen.dll so the match ends immediately (forceEnd) rather than waiting to leave.
+ * A second click within 8 s falls back to stock "wait; cmd leave\n" so modes without forceEnd
+ * or post-game screens can still be exited immediately. */
+static void __stdcall r1xo_request_leave_ingame_319(int a1)
+{
+    static ULONGLONG last_endgame_ms = 0;
+    ULONGLONG now = GetTickCount64();
+    (void)a1;
+    if (g_listen_exit_endgame && listen_is_running_match()) {
+        if (last_endgame_ms == 0 || (now - last_endgame_ms) > 8000) {
+            last_endgame_ms = now;
+            log_info("qol", "listen host exit requested: triggering endgame instead of cmd leave\n");
+            listen_exec("endgame\n");
+            return;
+        }
+    }
+    last_endgame_ms = 0;
+    Cbuf_AddText("wait; cmd leave\n");
 }
 
 static int patch_bytes(unsigned va, const unsigned char *orig, const unsigned char *patch, size_t len)
@@ -204,12 +231,20 @@ void r1xo_qol_install_early_319(void)
         int b = patch_bytes(EA319_TCLS_LOGINQ_WRITE, orig_wr, stub_ret0, 6);
         g_loginq_patched = a + b;
     }
+
+    /* 5. Listen-host pause menu Leave Game -> trigger endgame (vfunc_AS_RequestLeaveInGame_1) */
+    g_listen_exit_endgame = r1cfg_int(ini, "listen_exit_endgame", 1) != 0;
+    if (g_listen_exit_endgame) {
+        static const unsigned char orig_leave[8] = {0x55, 0x8B, 0xEC, 0xB8, 0x04, 0x20, 0x00, 0x00};
+        g_leave_endgame_patched = patch_jmp_rel32(EA319_REQ_LEAVE_INGAME_FN, orig_leave, sizeof orig_leave,
+                                                  (void *)r1xo_request_leave_ingame_319);
+    }
 }
 
 void r1xo_qol_report_early(void)
 {
-    out(BRAND_LOG_PREFIX "r1xo_qol: ultrawide=%d cross_stub=%d/2 splash_skip=%d loginq_stub=%d/2\n",
-        g_ultrawide_patched, g_cross_patched, g_splash_patched, g_loginq_patched);
+    out(BRAND_LOG_PREFIX "r1xo_qol: ultrawide=%d cross_stub=%d/2 splash_skip=%d loginq_stub=%d/2 listen_endgame=%d\n",
+        g_ultrawide_patched, g_cross_patched, g_splash_patched, g_loginq_patched, g_leave_endgame_patched);
 }
 
 /* ---- Runtime dvar helpers ---- */
@@ -481,10 +516,10 @@ static void __cdecl cmd_cx_fovscale(void)
 static void __cdecl cmd_cx_qol(void)
 {
     out("r1xo_qol status:\n"
-        "  ultrawide_fix=%d  cross_stub=%d/2  splash_skip=%d  loginq_stub=%d/2\n"
+        "  ultrawide_fix=%d  cross_stub=%d/2  splash_skip=%d  loginq_stub=%d/2  listen_endgame=%d\n"
         "  mute_unfocused=%d (unfocused_volume=%.2f)  iw4_fov=%d\n"
         "  fov=%g  fov_scale=%g  dof_enable=%d  lod_bias_rigid=%s%g  lod_bias_skinned=%s%g\n",
-        g_ultrawide_patched, g_cross_patched, g_splash_patched, g_loginq_patched,
+        g_ultrawide_patched, g_cross_patched, g_splash_patched, g_loginq_patched, g_leave_endgame_patched,
         (int)g_mute_unfocused, (double)g_unfocused_vol, (int)g_iw4_fov,
         (double)g_cfg_fov, (double)g_cfg_fov_scale, g_cfg_dof,
         g_cfg_lod_rigid_set ? "" : "(unset) ", (double)g_cfg_lod_rigid,

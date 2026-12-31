@@ -86,6 +86,10 @@ class R1xoQol319Tests(unittest.TestCase):
         self.assertIn("r_lodBiasRigid", devgui)
         self.assertIn("r_lodBiasSkinned", devgui)
 
+        # Listen-host exit triggers endgame via listen_exec("endgame\n")
+        self.assertIn("listen_is_running_match", qol)
+        self.assertIn('listen_exec("endgame\\n")', qol)
+
     def test_dvar_pointers_match_tsv(self):
         dvars = _load_dvars_tsv()
         expected = {
@@ -125,6 +129,7 @@ class R1xoQol319Tests(unittest.TestCase):
             (0x00780200, bytes([0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8])),
             (0x004FB1D0, bytes([0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x14])),
             (0x004FB3C0, bytes([0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x24])),
+            (0x005DA460, bytes([0x55, 0x8B, 0xEC, 0xB8, 0x04, 0x20, 0x00, 0x00])),
         ]
         for va, want in expected_sites:
             off = _va_to_file_offset(exe, va)

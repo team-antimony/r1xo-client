@@ -12,6 +12,7 @@ void listen_shutdown(void);
 
 int listen_is_available(void);
 int listen_is_active(void);
+int listen_is_running_match(void);
 int listen_loopback_enabled(void);
 int listen_port(void);
 int listen_wait_ready(DWORD timeout_ms);
