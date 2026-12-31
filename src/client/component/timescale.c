@@ -52,6 +52,7 @@ DWORD WINAPI keep_thread_319(LPVOID unused)
     for (;;) {
         fps_keep();
         turn_speed_keep();
+        r1xo_qol_keep();
         movement_keep();
         legacy_anims_keep();
         localize_keep();
