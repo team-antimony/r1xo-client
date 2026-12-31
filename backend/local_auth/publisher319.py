@@ -210,8 +210,13 @@ DAILY_START = (2026, 11, 17)
 DAILY_DAYS = 7
 
 
-def _emit_playlist(out, number, category, title, description, order, *, difficulty=0, minparty=1,
-                   maxparty=4, maxhuman=4, cyborg=False, rules=('rule 1011 1',), entries=()):
+def _emit_playlist(out, number, category, title, description, order, *, playlist_type, difficulty=0,
+                   minparty=1, maxparty=4, maxhuman=4, rules=('rule 1011 1',), entries=()):
+    """Emit one playlist block with its retail 3.19 PlayListType flag (sub_75ED90 / sub_762470).
+
+    Without a type flag, sub_762470 returns 0 (PlayListType.NONE), which MatchController
+    filters out of both listPlayListMP() and listPlayListPve() ('Playlist not found').
+    """
     out += [
         'playlist %d' % number,
         'category %d' % category,
@@ -224,9 +229,8 @@ def _emit_playlist(out, number, category, title, description, order, *, difficul
         'maxhumanplayersperteam %d' % maxhuman,
         'unlocklevelstart 1',
         'unlocklevelend 80',
+        playlist_type,
     ]
-    if cyborg:
-        out.append('cyborg')
     out += list(rules)
     out += ['%s,%s,1' % (map_name, gt) for map_name, gt in entries]
     return number + 1
@@ -269,12 +273,14 @@ def build_playlists_text(version=1):
         for order, (title, description, rotation) in enumerate(entries):
             number = _emit_playlist(
                 out, number, CATEGORY_BASE + index, title, description, order,
+                playlist_type='ranked',
                 maxparty=PER_TEAM, maxhuman=PER_TEAM if team else 2 * PER_TEAM,
                 entries=[(map_name, gametype) for map_name, _ in rotation],
             )
     for order, (title, description, gt, maxparty, maxhuman, extra_rules) in enumerate(BRAVE_GAME_PLAYLISTS):
         number = _emit_playlist(
             out, number, BRAVE_GAME_CATEGORY, title, description, order,
+            playlist_type='ranked',
             maxparty=maxparty, maxhuman=maxhuman,
             rules=('rule 1011 1',) + extra_rules,
             entries=[(m, gt) for m in BRAVE_GAME_MAPS],
@@ -286,7 +292,7 @@ def build_playlists_text(version=1):
                 out, number, PVE_ZOMBIE_SIEGE_CATEGORY,
                 '%s - %s' % (map_label, diff_label),
                 '%s, %s difficulty.' % (base_desc, diff_label),
-                pve_order, difficulty=diff_id, maxparty=4, maxhuman=4, cyborg=True,
+                pve_order, playlist_type='cyborg', difficulty=diff_id, maxparty=4, maxhuman=4,
                 rules=('rule 1011 1', 'rule 3265 4'),
                 entries=[(m, 'zm') for m in rotation],
             )
@@ -294,7 +300,7 @@ def build_playlists_text(version=1):
     for order, (title, description, diff_id, rotation, extra_rules) in enumerate(PVE_ZARENA_PLAYLISTS):
         number = _emit_playlist(
             out, number, PVE_ZOMBIE_ARENA_CATEGORY, title, description, order,
-            difficulty=diff_id, maxparty=4, maxhuman=4, cyborg=True,
+            playlist_type='zarena', difficulty=diff_id, maxparty=4, maxhuman=4,
             rules=('rule 1011 1',) + extra_rules,
             entries=[(m, 'zarena') for m in rotation],
         )
@@ -304,7 +310,7 @@ def build_playlists_text(version=1):
             out, number, PVE_SURVIVAL_CATEGORY,
             'Survival - %s' % diff_label,
             '1-6 players, Survival, %s difficulty.' % diff_label,
-            surv_order, difficulty=diff_id, maxparty=6, maxhuman=6,
+            surv_order, playlist_type='survival', difficulty=diff_id, maxparty=6, maxhuman=6,
             entries=[(m, 'coop') for m in PVE_SURVIVAL_ALL_MAPS],
         )
         surv_order += 1
@@ -313,14 +319,14 @@ def build_playlists_text(version=1):
                 out, number, PVE_SURVIVAL_CATEGORY,
                 '%s - %s' % (title, diff_label),
                 '1-6 players, Survival on %s, %s difficulty.' % (title, diff_label),
-                surv_order, difficulty=diff_id, maxparty=6, maxhuman=6,
+                surv_order, playlist_type='survival', difficulty=diff_id, maxparty=6, maxhuman=6,
                 entries=[(map_name, 'coop')],
             )
             surv_order += 1
     number = _emit_playlist(
         out, number, PVE_SURVIVAL_CATEGORY,
         'Unlimited Survival', '1-6 players, Unlimited Survival waves.',
-        surv_order, difficulty=2, maxparty=6, maxhuman=6,
+        surv_order, playlist_type='survival', difficulty=2, maxparty=6, maxhuman=6,
         rules=('rule 1011 1', 'rule scr_survival_unlimited_waves 1'),
         entries=[(m, 'coop') for m in PVE_SURVIVAL_ALL_MAPS],
     )
@@ -328,20 +334,20 @@ def build_playlists_text(version=1):
     number = _emit_playlist(
         out, number, PVE_SURVIVAL_CATEGORY,
         'Unlimited Survivor', '1-6 players, Unlimited Survival Plus mode.',
-        surv_order, difficulty=2, maxparty=6, maxhuman=6,
+        surv_order, playlist_type='survival', difficulty=2, maxparty=6, maxhuman=6,
         rules=('rule 1011 1', 'rule scr_survival_unlimited_waves 1', 'rule scr_survival_plus_mode 1'),
         entries=[(m, 'coop') for m in PVE_SURVIVAL_ALL_MAPS],
     )
     for order, (title, description, rotation) in enumerate(PVE_ZHUNT_PLAYLISTS):
         number = _emit_playlist(
             out, number, PVE_ZOMBIE_HUNTER_CATEGORY, title, description, order,
-            difficulty=0, maxparty=6, maxhuman=6, cyborg=True,
+            playlist_type='zhunt', difficulty=0, maxparty=6, maxhuman=6,
             entries=[(m, 'zhunt') for m in rotation],
         )
     for order, (title, description, rotation) in enumerate(PVE_TRAINING_PLAYLISTS):
         number = _emit_playlist(
             out, number, PVE_TRAINING_CATEGORY, title, description, order,
-            difficulty=0, maxparty=1, maxhuman=1,
+            playlist_type='survival', difficulty=0, maxparty=1, maxhuman=1,
             entries=[(m, 'coop') for m in rotation],
         )
     if number - 1 > 319:
