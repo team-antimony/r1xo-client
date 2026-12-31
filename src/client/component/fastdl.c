@@ -75,7 +75,7 @@ int fastdl_valid_pkg_name(const char *name)
 
 int fastdl_valid_rel_path(const char *rel)
 {
-    static const char *const allowed_exts[] = { ".ff", ".iwi", ".cfg", ".wav", ".mp3", ".txt" };
+    static const char *const allowed_exts[] = { ".ff", ".iwi", ".iwd", ".gfx", ".cfg", ".wav", ".mp3", ".txt" };
     size_t len, i, ext_idx;
     const char *slash, *dot, *base;
 

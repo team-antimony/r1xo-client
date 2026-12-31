@@ -1975,29 +1975,39 @@ static void open_path(const char *path)
 
 static void run_cmd(int cmd, int x)
 {
-    if (cmd == CMD_CLOSE) {
+    switch (cmd) {
+    case CMD_CLOSE:
         PostMessageA(g_wnd, WM_CLOSE, 0, 0);
-    } else if (cmd == CMD_MIN) {
+        return;
+    case CMD_MIN:
         ShowWindow(g_wnd, SW_MINIMIZE);
-    } else if (cmd == CMD_PROFILE_SAVE) {
+        return;
+    case CMD_PROFILE_SAVE:
         inline_end(1);
-    } else if (cmd == CMD_PROFILE_CANCEL) {
+        return;
+    case CMD_PROFILE_CANCEL:
         inline_end(0);
-    } else if (cmd == CMD_PROFILE) {
+        return;
+    case CMD_PROFILE:
         if (!g_running && !g_inline)
             profile_menu();
-    } else if (cmd == CMD_LANG) {
+        return;
+    case CMD_LANG:
         lang_menu();
-    } else if (cmd == CMD_VIDEO_RES) {
+        return;
+    case CMD_VIDEO_RES:
         if (!g_running)
             video_res_menu();
-    } else if (cmd == CMD_VIDEO_MODE) {
+        return;
+    case CMD_VIDEO_MODE:
         if (!g_running)
             video_mode_menu();
-    } else if (cmd == CMD_VIDEO_REFRESH) {
+        return;
+    case CMD_VIDEO_REFRESH:
         if (!g_running)
             video_refresh_menu();
-    } else if (cmd == CMD_THEME) {
+        return;
+    case CMD_THEME: {
         int i;
         for (i = 0; i < g_nw; i++)
             if (g_w[i].cmd == CMD_THEME) {
@@ -2016,21 +2026,32 @@ static void run_cmd(int cmd, int x)
                 }
                 break;
             }
-    } else if (cmd == CMD_PLAY) {
+        return;
+    }
+    case CMD_PLAY:
         on_play();
-    } else if (cmd == CMD_SETTINGS) {
+        return;
+    case CMD_SETTINGS:
         set_view(VIEW_SETTINGS);
-    } else if (cmd == CMD_BACK) {
+        return;
+    case CMD_BACK:
         set_view(VIEW_MAIN);
-    } else if (cmd == CMD_LOG) {
+        return;
+    case CMD_LOG:
         g_show_log = !g_show_log;
         relayout();
-    } else if (cmd == CMD_EDIT_INI) {
+        return;
+    case CMD_EDIT_INI:
         save_fields();
         open_path(g_ini);
-    } else if (cmd == CMD_OPEN_DIR) {
+        return;
+    case CMD_OPEN_DIR:
         open_path(g_dir);
-    } else if (cmd >= CMD_BROWSE && cmd < CMD_BROWSE + NFIELDS) {
+        return;
+    default:
+        break;
+    }
+    if (cmd >= CMD_BROWSE && cmd < CMD_BROWSE + NFIELDS) {
         on_browse(cmd - CMD_BROWSE);
     } else if (cmd >= CMD_CHECK && cmd < CMD_CHECK + NFIELDS) {
         g_fields[cmd - CMD_CHECK].on = !g_fields[cmd - CMD_CHECK].on;

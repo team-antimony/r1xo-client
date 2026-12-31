@@ -78,7 +78,11 @@ workspace "r1-mod"
 	filter "configurations:Release"
 		symbols "On"
 		optimize "Speed"
+		linktimeoptimization "On"
 		defines { "NDEBUG" }
+
+	filter { "configurations:Release", "kind:not StaticLib" }
+		linkoptions { "/OPT:REF", "/OPT:ICF" }
 
 	filter {}
 
