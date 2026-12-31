@@ -808,6 +808,7 @@ static void install_early_319(void) {
   g_intro = intro_install(0); /* before the start-up autocinematic test */
   g_cef = cef_install_319();  /* disable_cef=1: before WinMain@0x77F8B8 calls
                                  CEF_Init */
+  fps_install_319();          /* precise hybrid FPS limiter + com_maxfps 0 div-by-zero guard */
   if (!render_install_version_319())
     out(BRAND_LOG_PREFIX "Com_Init version site not recognised; the version "
                          "line falls back to a dvar set\n");

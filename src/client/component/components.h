@@ -370,6 +370,7 @@ void match_set_last_target(
     int port); /* record private/host target for match_last_target() */
 
 /* fps.c / turn_speed.c: kept dvar values, re-applied by timescale.c */
+int fps_install_319(void);
 void fps_load_config(void);
 void fps_keep(void);
 void fps_register(void);

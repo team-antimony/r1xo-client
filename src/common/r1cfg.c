@@ -93,6 +93,7 @@ static const struct alias ALIASES[] = {
     {"multi_instance", "client_multi_instance", "r1-mod"},
     {"background", "client_background", "r1-mod"},
     {"max_fps", "client_max_fps", "r1-mod"},
+    {"fps_pacing", "client_fps_pacing", "r1-mod"},
     /* mod_ */
     {"client_mod", "mod_client", "r1-mod"},
     {"mods_dir", "mod_dir", "r1-mod"},
