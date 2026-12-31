@@ -79,6 +79,8 @@ workspace "r1-mod"
 		symbols "On"
 		optimize "Speed"
 		linktimeoptimization "On"
+		rtti "Off"
+		buildoptions { "/Gw" }
 		defines { "NDEBUG" }
 
 	filter { "configurations:Release", "kind:not StaticLib" }
@@ -90,6 +92,8 @@ workspace "r1-mod"
 project "imgui"
 	kind "StaticLib"
 	language "C++"
+	exceptionhandling "Off"
+	floatingpoint "Fast"
 	files { "deps/imgui/*.cpp", "deps/imgui/*.h" }
 	includedirs { "deps/imgui" }
 
