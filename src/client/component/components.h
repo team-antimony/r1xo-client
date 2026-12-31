@@ -386,6 +386,7 @@ void r1xo_qol_install_early_319(void);
 void r1xo_qol_report_early(void);
 void r1xo_qol_load_config(void);
 void r1xo_qol_keep(void);
+void r1xo_qol_frame_319(void);
 void r1xo_qol_register(void);
 
 /* timescale.c: time scale guard */
