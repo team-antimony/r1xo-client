@@ -6,14 +6,21 @@ from collections import deque
 from local_auth.steam.client import SteamService
 from local_auth.steam.invites import InviteError, validate_join_request
 from local_auth.steam.loader import (LOBBY_CHAT_MSG_CALLBACK, LOBBY_CREATED_CALLBACK,
+                                     LOBBY_ENTER_CALLBACK, NETWORKING_AVAIL_CURRENT,
                                      NETWORKING_IDENTITY_TYPE_STEAM_ID,
-                                     NETWORKING_MESSAGES_SESSION_REQUEST_CALLBACK, RESULT_OK,
+                                     NETWORKING_MESSAGES_SESSION_FAILED_CALLBACK,
+                                     NETWORKING_MESSAGES_SESSION_REQUEST_CALLBACK,
+                                     RELAY_NETWORK_STATUS_CALLBACK, RESULT_OK,
                                      SEND_AUTO_RESTART_BROKEN_SESSION, SEND_RELIABLE,
                                      SEND_UNRELIABLE_NO_DELAY, LobbyChatMsg, LobbyCreated,
+                                     LobbyEnter, SteamNetConnectionInfo,
+                                     SteamNetConnectionRealTimeStatus, SteamNetworkPingLocation,
                                      SteamNetworkingIdentity, SteamNetworkingMessage,
-                                     SteamNetworkingMessagesSessionRequest)
-from local_auth.steam.lobby import (BUILD_KEY, CHANNEL_KEY, HOST_STEAMID_KEY, MODE_KEY, PORT_KEY,
-                                    LobbySession)
+                                     SteamNetworkingMessagesSessionFailed,
+                                     SteamNetworkingMessagesSessionRequest,
+                                     SteamRelayNetworkStatus, decode_pop_id)
+from local_auth.steam.lobby import (BUILD_KEY, CHANNEL_KEY, HOST_STEAMID_KEY, MODE_KEY,
+                                    PING_LOC_KEY, PORT_KEY, LobbySession)
 from local_auth.steam.p2p import (P2PClientRelay, P2PHostRelay, decode_lobby_signal,
                                   encode_lobby_signal)
 
@@ -335,4 +342,192 @@ class P2PInviteAndServiceTests(unittest.TestCase):
             self.assertIn((host_id, peer_id), bus.closed)
         finally:
             relay.close()
+            server_sock.close()
+
+    def test_new_steam_sdr_and_utils_abi_layouts(self):
+        self.assertEqual(ctypes.sizeof(SteamNetConnectionInfo), 696)
+        self.assertEqual(ctypes.sizeof(SteamNetworkingMessagesSessionFailed), 696)
+        self.assertEqual(ctypes.sizeof(SteamNetConnectionRealTimeStatus), 120)
+        self.assertEqual(ctypes.sizeof(SteamRelayNetworkStatus), 272)
+        self.assertEqual(ctypes.sizeof(SteamNetworkPingLocation), 512)
+        self.assertEqual(SteamNetConnectionInfo.m_identityRemote.offset, 0)
+        self.assertEqual(SteamNetConnectionInfo.m_idPOPRelay.offset, 172)
+        self.assertEqual(SteamNetConnectionInfo.m_eState.offset, 176)
+        self.assertEqual(SteamNetConnectionInfo.m_eEndReason.offset, 180)
+        self.assertEqual(SteamNetConnectionInfo.m_szEndDebug.offset, 184)
+        self.assertEqual(SteamNetConnectionRealTimeStatus.m_nPing.offset, 4)
+        self.assertEqual(SteamNetConnectionRealTimeStatus.m_usecQueueTime.offset, 48)
+        self.assertEqual(SteamRelayNetworkStatus.m_debugMsg.offset, 16)
+        self.assertEqual(RELAY_NETWORK_STATUS_CALLBACK, 1281)
+        self.assertEqual(decode_pop_id((ord('i') << 16) | (ord('a') << 8) | ord('d')), 'iad')
+        self.assertEqual(decode_pop_id(0), '')
+
+    def test_p2p_remote_lobby_join_stays_in_lobby_until_relay_stops(self):
+        """Regression: joiner must remain in host's Steam lobby while P2P relay is active."""
+        host_sid = 76561198000000010
+        peer_sid = 76561198000000020
+        remote_lobby = 8888
+        routed = []
+        leaves = []
+
+        class P2PLobbyApi:
+            steam_id = peer_sid
+            persona = 'Joiner'
+
+            def has_p2p(self): return True
+            def join_lobby(self, lobby_id): return 99
+            def leave_lobby(self, lobby_id): leaves.append(int(lobby_id))
+            def lobby_owner(self, lobby_id): return host_sid
+            def lobby_members(self, lobby_id): return [host_sid, peer_sid]
+            def accept_p2p_session(self, sid): return True
+            def close_p2p_session(self, sid): return True
+            def send_p2p_message(self, *a, **kw): return True
+            def receive_p2p_messages(self, *a, **kw): return []
+            def set_lobby_data(self, *a, **kw): return True
+            def get_lobby_data(self, lobby_id, key):
+                return {
+                    BUILD_KEY: '0.10.0',
+                    CHANNEL_KEY: 'dev',
+                    MODE_KEY: 'p2p',
+                    HOST_STEAMID_KEY: str(host_sid),
+                    PORT_KEY: '28971',
+                    PING_LOC_KEY: 'iad=25,ord=40',
+                }.get(key, '')
+            def estimate_ping_to_location_string(self, loc):
+                return 28 if loc == 'iad=25,ord=40' else -1
+
+        api = P2PLobbyApi()
+        events = []
+        svc = SteamService(
+            mode='on', build='0.10.0', channel='dev', game_lobby=object(),
+            join_router=lambda lobby, req, event=None: routed.append(req),
+            event=lambda kind, **fields: events.append((kind, fields)),
+        )
+        svc.lobby = LobbySession(api, build='0.10.0', channel='dev')
+        svc.lobby.on_created(bytes(LobbyCreated(RESULT_OK, 777)))
+
+        try:
+            svc._join_requested(api, remote_lobby, host_sid)
+            svc._callback(api, LOBBY_ENTER_CALLBACK, bytes(LobbyEnter(remote_lobby, 0, 0, 1)))
+            self.assertEqual(len(routed), 1)
+            self.assertEqual(routed[0]['mode'], 'p2p')
+            # Joiner must still be in the host's lobby so host's allow_peer check passes.
+            self.assertNotIn(remote_lobby, leaves)
+            self.assertEqual(svc.status()['p2p_estimated_ping_ms'], 28)
+            invite_events = [f for k, f in events if k == 'steam_invite']
+            self.assertEqual(invite_events[0].get('estimated_ping_ms'), 28)
+
+            # Stopping the P2P client relay leaves the host's Steam lobby cleanly.
+            svc._stop_p2p_client(api)
+            self.assertIn(remote_lobby, leaves)
+        finally:
+            svc._stop_p2p_client(api)
+
+    def test_session_failed_callback_and_relay_status_and_ping_location(self):
+        host_sid = 76561198000000010
+        peer_sid = 76561198000000020
+        bus = FakeP2PBus()
+        events = []
+        lobby_data = {}
+
+        server_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server_sock.bind(('127.0.0.1', 0))
+        game_port = server_sock.getsockname()[1]
+
+        class DiagnosticsApi:
+            steam_id = host_sid
+            persona = 'Host'
+
+            def has_p2p(self): return True
+            def send_p2p_message(self, target, data, channel=0, flags=0):
+                return bus.send(host_sid, target, data, channel)
+            def receive_p2p_messages(self, channel=0, max_messages=32):
+                return bus.recv(host_sid, channel, max_messages)
+            def accept_p2p_session(self, sid): return True
+            def close_p2p_session(self, sid):
+                bus.closed.append((host_sid, int(sid)))
+                return True
+            def lobby_owner(self, lobby_id): return host_sid
+            def lobby_members(self, lobby_id): return [host_sid, peer_sid]
+            def set_lobby_data(self, lobby_id, key, value):
+                lobby_data[(int(lobby_id), key)] = value
+                return True
+            def get_lobby_data(self, lobby_id, key):
+                return lobby_data.get((int(lobby_id), key), '')
+            def get_local_ping_location_string(self):
+                return 'iad=18,ord=34'
+            def get_relay_network_status(self):
+                return {
+                    'avail': NETWORKING_AVAIL_CURRENT,
+                    'avail_name': 'current',
+                    'ping_in_progress': False,
+                    'avail_config': NETWORKING_AVAIL_CURRENT,
+                    'avail_any_relay': NETWORKING_AVAIL_CURRENT,
+                    'debug': 'OK',
+                }
+            def get_session_connection_info(self, sid):
+                return {
+                    'state': 3,
+                    'state_name': 'connected',
+                    'ping_ms': 31,
+                    'quality_local': 0.99,
+                    'quality_remote': 0.98,
+                    'pop_relay': 'iad',
+                    'end_reason': 0,
+                    'end_debug': '',
+                }
+
+        api = DiagnosticsApi()
+        svc = SteamService(
+            mode='on', build='0.10.0', channel='dev',
+            event=lambda kind, **fields: events.append((kind, fields)),
+        )
+        svc.lobby = LobbySession(api, build='0.10.0', channel='dev')
+        svc.lobby.on_created(bytes(LobbyCreated(RESULT_OK, 777)))
+
+        try:
+            # Relay status callback updates status() and emits steam_relay_status.
+            relay_cb = SteamRelayNetworkStatus(
+                m_eAvail=NETWORKING_AVAIL_CURRENT,
+                m_bPingMeasurementInProgress=0,
+                m_eAvailNetworkConfig=NETWORKING_AVAIL_CURRENT,
+                m_eAvailAnyRelay=NETWORKING_AVAIL_CURRENT,
+                m_debugMsg=b'OK',
+            )
+            svc._callback(api, RELAY_NETWORK_STATUS_CALLBACK, bytes(relay_cb))
+            self.assertEqual(svc.status()['relay_status']['avail_name'], 'current')
+            self.assertTrue(any(k == 'steam_relay_status' for k, _ in events))
+
+            # Starting P2P host publishes r1xo_ping_loc on lobby.
+            svc._start_p2p_host(api, game_port, 'mp_crash', 'war')
+            self.assertEqual(lobby_data[(777, PING_LOC_KEY)], 'iad=18,ord=34')
+
+            # Peer sends a packet so host creates a peer socket, then peer session fails (1252).
+            bus.send(peer_sid, host_sid, b'hello', 0)
+            svc._p2p_host.poll()
+            self.assertEqual(svc._p2p_host.peer_count(), 1)
+            stats = svc._p2p_host.peer_stats()
+            self.assertEqual(stats[str(peer_sid)]['ping_ms'], 31)
+            self.assertEqual(stats[str(peer_sid)]['pop_relay'], 'iad')
+
+            failed = SteamNetworkingMessagesSessionFailed()
+            failed.m_info.m_identityRemote = SteamNetworkingIdentity.from_steam_id(peer_sid)
+            failed.m_info.m_eState = 5
+            failed.m_info.m_eEndReason = 5003
+            failed.m_info.m_idPOPRelay = (ord('i') << 16) | (ord('a') << 8) | ord('d')
+            failed.m_info.m_szEndDebug = b'Connection timed out'
+            svc._callback(api, NETWORKING_MESSAGES_SESSION_FAILED_CALLBACK, bytes(failed))
+
+            self.assertEqual(svc._p2p_host.peer_count(), 0)
+            fail_events = [f for k, f in events if k == 'steam_p2p_session_failed']
+            self.assertEqual(len(fail_events), 1)
+            self.assertEqual(fail_events[0]['peer'], str(peer_sid))
+            self.assertEqual(fail_events[0]['reason'], 5003)
+            self.assertEqual(fail_events[0]['debug'], 'Connection timed out')
+            self.assertEqual(fail_events[0]['pop_relay'], 'iad')
+
+            svc._stop_p2p_host()
+            self.assertEqual(lobby_data[(777, PING_LOC_KEY)], '')
+        finally:
+            svc._stop_p2p_host()
             server_sock.close()

@@ -29,6 +29,7 @@ PERSONA_STATE_CHANGE_CALLBACK = 304
 STEAM_API_CALL_COMPLETED_CALLBACK = 703
 NETWORKING_MESSAGES_SESSION_REQUEST_CALLBACK = 1251
 NETWORKING_MESSAGES_SESSION_FAILED_CALLBACK = 1252
+RELAY_NETWORK_STATUS_CALLBACK = 1281
 
 # ESteamNetworkingIdentityType / k_nSteamNetworkingSend_*
 NETWORKING_IDENTITY_TYPE_STEAM_ID = 16
@@ -39,6 +40,43 @@ SEND_UNRELIABLE_NO_DELAY = SEND_UNRELIABLE | SEND_NO_NAGLE | SEND_NO_DELAY
 SEND_RELIABLE = 8
 SEND_AUTO_RESTART_BROKEN_SESSION = 32
 MAX_LOBBY_CHAT_BYTES = 1024
+MAX_PING_LOCATION_STRING = 1024
+
+# ESteamNetworkingAvailability
+NETWORKING_AVAIL_CANNOT_TRY = -102
+NETWORKING_AVAIL_FAILED = -101
+NETWORKING_AVAIL_PREVIOUSLY = -100
+NETWORKING_AVAIL_RETRYING = -10
+NETWORKING_AVAIL_UNKNOWN = 0
+NETWORKING_AVAIL_NEVER_TRIED = 1
+NETWORKING_AVAIL_WAITING = 2
+NETWORKING_AVAIL_ATTEMPTING = 3
+NETWORKING_AVAIL_CURRENT = 100
+
+NETWORKING_AVAIL_NAMES = {
+    NETWORKING_AVAIL_CANNOT_TRY: 'cannot_try',
+    NETWORKING_AVAIL_FAILED: 'failed',
+    NETWORKING_AVAIL_PREVIOUSLY: 'previously',
+    NETWORKING_AVAIL_RETRYING: 'retrying',
+    NETWORKING_AVAIL_UNKNOWN: 'unknown',
+    NETWORKING_AVAIL_NEVER_TRIED: 'never_tried',
+    NETWORKING_AVAIL_WAITING: 'waiting',
+    NETWORKING_AVAIL_ATTEMPTING: 'attempting',
+    NETWORKING_AVAIL_CURRENT: 'current',
+}
+
+# ESteamNetworkingConnectionState
+CONNECTION_STATE_NAMES = {
+    0: 'none',
+    1: 'connecting',
+    2: 'finding_route',
+    3: 'connected',
+    4: 'closed_by_peer',
+    5: 'problem_detected_locally',
+    -1: 'fin_wait',
+    -2: 'linger',
+    -3: 'dead',
+}
 
 # EFriendFlags / EPersonaState
 FRIEND_FLAG_IMMEDIATE = 4
@@ -169,7 +207,96 @@ class SteamNetworkingMessagesSessionRequest(ctypes.Structure):
     _fields_ = [('m_identityRemote', SteamNetworkingIdentity)]
 
 
+class SteamNetConnectionInfo(ctypes.Structure):
+    """SteamNetConnectionInfo_t (x86-64 MSVC ABI, 696 bytes)."""
+    _fields_ = [
+        ('m_identityRemote', SteamNetworkingIdentity),
+        ('m_nUserData', ctypes.c_int64),
+        ('m_hListenSocket', ctypes.c_uint32),
+        ('m_addrRemote', ctypes.c_uint8 * 18),
+        ('m__pad1', ctypes.c_uint16),
+        ('m_idPOPRemote', ctypes.c_uint32),
+        ('m_idPOPRelay', ctypes.c_uint32),
+        ('m_eState', ctypes.c_int32),
+        ('m_eEndReason', ctypes.c_int32),
+        ('m_szEndDebug', ctypes.c_char * 128),
+        ('m_szConnectionDescription', ctypes.c_char * 128),
+        ('m_nFlags', ctypes.c_int32),
+        ('reserved', ctypes.c_uint32 * 63),
+    ]
+
+
+class SteamNetworkingMessagesSessionFailed(ctypes.Structure):
+    """SteamNetworkingMessagesSessionFailed_t (k_iCallback = 1252, 696 bytes)."""
+    _fields_ = [('m_info', SteamNetConnectionInfo)]
+
+
+class SteamNetConnectionRealTimeStatus(ctypes.Structure):
+    """SteamNetConnectionRealTimeStatus_t (x86-64 MSVC ABI, 120 bytes)."""
+    _fields_ = [
+        ('m_eState', ctypes.c_int32),
+        ('m_nPing', ctypes.c_int32),
+        ('m_flConnectionQualityLocal', ctypes.c_float),
+        ('m_flConnectionQualityRemote', ctypes.c_float),
+        ('m_flOutPacketsPerSec', ctypes.c_float),
+        ('m_flOutBytesPerSec', ctypes.c_float),
+        ('m_flInPacketsPerSec', ctypes.c_float),
+        ('m_flInBytesPerSec', ctypes.c_float),
+        ('m_nSendRateBytesPerSecond', ctypes.c_int32),
+        ('m_cbPendingUnreliable', ctypes.c_int32),
+        ('m_cbPendingReliable', ctypes.c_int32),
+        ('m_cbSentUnackedReliable', ctypes.c_int32),
+        ('m_usecQueueTime', ctypes.c_int64),
+        ('m_usecMaxJitter', ctypes.c_int32),
+        ('reserved', ctypes.c_uint32 * 15),
+    ]
+
+
+class SteamRelayNetworkStatus(ctypes.Structure):
+    """SteamRelayNetworkStatus_t (k_iCallback = 1281, 272 bytes)."""
+    _fields_ = [
+        ('m_eAvail', ctypes.c_int32),
+        ('m_bPingMeasurementInProgress', ctypes.c_int32),
+        ('m_eAvailNetworkConfig', ctypes.c_int32),
+        ('m_eAvailAnyRelay', ctypes.c_int32),
+        ('m_debugMsg', ctypes.c_char * 256),
+    ]
+
+
+class SteamNetworkPingLocation(ctypes.Structure):
+    """SteamNetworkPingLocation_t (opaque 512-byte ping location blob)."""
+    _fields_ = [('m_data', ctypes.c_uint8 * 512)]
+
+
 _RELEASE_MSG_FN = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
+_WARNING_HOOK_FN = ctypes.CFUNCTYPE(None, ctypes.c_int32, ctypes.c_char_p)
+
+
+def decode_pop_id(pop_id):
+    """Decode a SteamNetworkingPOPID (big-endian 3-4 ASCII code) -> str."""
+    value = int(pop_id or 0)
+    if value <= 0:
+        return ''
+    chars = []
+    for shift in (24, 16, 8, 0):
+        ch = (value >> shift) & 0xFF
+        if 32 <= ch < 127:
+            chars.append(chr(ch))
+    return ''.join(chars)
+
+
+def decode_relay_status(status):
+    """Convert a SteamRelayNetworkStatus struct into a plain diagnostic dict."""
+    avail = int(status.m_eAvail)
+    debug = bytes(status.m_debugMsg).split(b'\x00', 1)[0].decode('utf-8', 'replace')
+    return {
+        'avail': avail,
+        'avail_name': NETWORKING_AVAIL_NAMES.get(avail, 'unknown'),
+        'ping_in_progress': bool(status.m_bPingMeasurementInProgress),
+        'avail_config': int(status.m_eAvailNetworkConfig),
+        'avail_any_relay': int(status.m_eAvailAnyRelay),
+        'debug': debug,
+    }
 
 
 def pe_machine(path):
@@ -266,6 +393,7 @@ class SteamApi:
     NET_MESSAGES_ACCESSORS = ('SteamAPI_SteamNetworkingMessages_SteamAPI_v002',)
     NET_UTILS_ACCESSORS = ('SteamAPI_SteamNetworkingUtils_SteamAPI_v004',
                            'SteamAPI_SteamNetworkingUtils_SteamAPI_v003')
+    UTILS_ACCESSORS = ('SteamAPI_SteamUtils_v010', 'SteamAPI_SteamUtils_v009')
 
     def __init__(self, library):
         self.library = library
@@ -276,6 +404,8 @@ class SteamApi:
         self._matchmaking = None
         self._net_messages = None
         self._net_utils = None
+        self._utils = None
+        self._warning_hook_ref = None
         self._bind_exports()
 
     @classmethod
@@ -361,6 +491,11 @@ class SteamApi:
         self._net_close_session = _bind_optional(
             lib, 'SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser', ctypes.c_bool,
             [ctypes.c_void_p, ctypes.POINTER(SteamNetworkingIdentity)])
+        self._net_get_conn_info = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingMessages_GetSessionConnectionInfo', ctypes.c_int32,
+            [ctypes.c_void_p, ctypes.POINTER(SteamNetworkingIdentity),
+             ctypes.POINTER(SteamNetConnectionInfo),
+             ctypes.POINTER(SteamNetConnectionRealTimeStatus)])
         self._net_utils_accessor = None
         for name in self.NET_UTILS_ACCESSORS:
             self._net_utils_accessor = _bind_optional(lib, name, ctypes.c_void_p, [])
@@ -368,6 +503,30 @@ class SteamApi:
                 break
         self._net_init_relay = _bind_optional(
             lib, 'SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess', None, [ctypes.c_void_p])
+        self._net_relay_status = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingUtils_GetRelayNetworkStatus', ctypes.c_int32,
+            [ctypes.c_void_p, ctypes.POINTER(SteamRelayNetworkStatus)])
+        self._net_local_ping_loc = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingUtils_GetLocalPingLocation', ctypes.c_float,
+            [ctypes.c_void_p, ctypes.POINTER(SteamNetworkPingLocation)])
+        self._net_ping_loc_to_str = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString', None,
+            [ctypes.c_void_p, ctypes.POINTER(SteamNetworkPingLocation), ctypes.c_char_p, ctypes.c_int32])
+        self._net_parse_ping_loc = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingUtils_ParsePingLocationString', ctypes.c_bool,
+            [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(SteamNetworkPingLocation)])
+        self._net_estimate_ping = _bind_optional(
+            lib, 'SteamAPI_ISteamNetworkingUtils_EstimatePingTimeBetweenTwoLocations', ctypes.c_int32,
+            [ctypes.c_void_p, ctypes.POINTER(SteamNetworkPingLocation),
+             ctypes.POINTER(SteamNetworkPingLocation)])
+        self._utils_accessor = None
+        for name in self.UTILS_ACCESSORS:
+            self._utils_accessor = _bind_optional(lib, name, ctypes.c_void_p, [])
+            if self._utils_accessor is not None:
+                break
+        self._set_warning_hook = _bind_optional(
+            lib, 'SteamAPI_ISteamUtils_SetWarningMessageHook', None,
+            [ctypes.c_void_p, _WARNING_HOOK_FN])
 
     # -- accessors ---------------------------------------------------------
     def steam_user(self):
@@ -531,15 +690,104 @@ class SteamApi:
             self._net_messages = self._net_messages_accessor()
         return self._net_messages
 
-    def init_relay_network_access(self):
-        if self._net_utils_accessor is None or self._net_init_relay is None:
-            return False
-        if self._net_utils is None:
+    def steam_networking_utils(self):
+        if self._net_utils is None and self._net_utils_accessor is not None:
             self._net_utils = self._net_utils_accessor()
-        if not self._net_utils:
+        return self._net_utils
+
+    def steam_utils(self):
+        if self._utils is None and self._utils_accessor is not None:
+            self._utils = self._utils_accessor()
+        return self._utils
+
+    def set_warning_message_hook(self, callback):
+        """Register or clear an ISteamUtils warning hook (Spacewar Main.cpp pattern)."""
+        iface = self.steam_utils()
+        if not iface or self._set_warning_hook is None:
             return False
-        self._net_init_relay(self._net_utils)
+        if callback is None:
+            self._set_warning_hook(iface, _WARNING_HOOK_FN(0))
+            self._warning_hook_ref = None
+            return True
+
+        def _trampoline(severity, raw_msg):
+            try:
+                text = raw_msg.decode('utf-8', 'replace') if raw_msg else ''
+                callback(int(severity), text)
+            except Exception:
+                pass
+
+        ref = _WARNING_HOOK_FN(_trampoline)
+        self._warning_hook_ref = ref
+        self._set_warning_hook(iface, ref)
         return True
+
+    def init_relay_network_access(self):
+        iface = self.steam_networking_utils()
+        if not iface or self._net_init_relay is None:
+            return False
+        self._net_init_relay(iface)
+        return True
+
+    def get_relay_network_status(self):
+        """Query SDR relay availability and diagnostic status -> dict or None."""
+        iface = self.steam_networking_utils()
+        if not iface or self._net_relay_status is None:
+            return None
+        details = SteamRelayNetworkStatus()
+        self._net_relay_status(iface, ctypes.byref(details))
+        return decode_relay_status(details)
+
+    def get_local_ping_location_string(self):
+        """Serialize local SDR ping location for lobby metadata -> str ('' if unavailable)."""
+        iface = self.steam_networking_utils()
+        if not iface or self._net_local_ping_loc is None or self._net_ping_loc_to_str is None:
+            return ''
+        loc = SteamNetworkPingLocation()
+        age = float(self._net_local_ping_loc(iface, ctypes.byref(loc)))
+        if age < 0.0:
+            return ''
+        buf = ctypes.create_string_buffer(MAX_PING_LOCATION_STRING)
+        self._net_ping_loc_to_str(iface, ctypes.byref(loc), buf, MAX_PING_LOCATION_STRING)
+        return buf.value.decode('utf-8', 'replace').strip()
+
+    def estimate_ping_to_location_string(self, remote_location):
+        """Estimate SDR ping (ms) from local host to a serialized remote ping location -> int or -1."""
+        iface = self.steam_networking_utils()
+        if (not iface or not remote_location or self._net_local_ping_loc is None
+                or self._net_parse_ping_loc is None or self._net_estimate_ping is None):
+            return -1
+        local_loc = SteamNetworkPingLocation()
+        if float(self._net_local_ping_loc(iface, ctypes.byref(local_loc))) < 0.0:
+            return -1
+        remote_loc = SteamNetworkPingLocation()
+        raw = str(remote_location).strip().encode('utf-8')
+        if not raw or not self._net_parse_ping_loc(iface, raw, ctypes.byref(remote_loc)):
+            return -1
+        return int(self._net_estimate_ping(iface, ctypes.byref(local_loc), ctypes.byref(remote_loc)))
+
+    def get_session_connection_info(self, steam_id):
+        """Query per-peer ISteamNetworkingMessages state, ping, quality, and SDR relay PoP."""
+        iface = self.steam_networking_messages()
+        if not iface or self._net_get_conn_info is None:
+            return None
+        ident = SteamNetworkingIdentity.from_steam_id(steam_id)
+        info = SteamNetConnectionInfo()
+        quick = SteamNetConnectionRealTimeStatus()
+        state = int(self._net_get_conn_info(iface, ctypes.byref(ident),
+                                            ctypes.byref(info), ctypes.byref(quick)))
+        end_debug = bytes(info.m_szEndDebug).split(b'\x00', 1)[0].decode('utf-8', 'replace')
+        return {
+            'state': state,
+            'state_name': CONNECTION_STATE_NAMES.get(state, 'unknown'),
+            'ping_ms': int(quick.m_nPing),
+            'quality_local': round(float(quick.m_flConnectionQualityLocal), 4),
+            'quality_remote': round(float(quick.m_flConnectionQualityRemote), 4),
+            'pop_relay': decode_pop_id(info.m_idPOPRelay),
+            'pop_remote': decode_pop_id(info.m_idPOPRemote),
+            'end_reason': int(info.m_eEndReason),
+            'end_debug': end_debug,
+        }
 
     def send_p2p_message(self, steam_id, data, channel=0,
                          flags=SEND_UNRELIABLE_NO_DELAY | SEND_AUTO_RESTART_BROKEN_SESSION):

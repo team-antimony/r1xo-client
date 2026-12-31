@@ -195,6 +195,51 @@ class LoaderTests(unittest.TestCase):
             self.assertEqual(validate_sdk_json(None, path), ['SteamAPI_Init'])
         self.assertTrue(hasattr(steam, 'start_steam'))
 
+    def test_warning_hook_and_networking_utils_helpers(self):
+        captured = []
+        registered = []
+
+        class WarningHookExport(Export):
+            def __call__(self, iface, fn):
+                registered.append((iface, fn))
+                if fn:
+                    fn(1, b'SDR relay config refreshed')
+
+        lib = Library(FLAT_EXPORTS + [
+            'SteamAPI_SteamUtils_v010',
+            'SteamAPI_ISteamUtils_SetWarningMessageHook',
+            'SteamAPI_SteamNetworkingUtils_SteamAPI_v004',
+            'SteamAPI_ISteamNetworkingUtils_GetRelayNetworkStatus',
+            'SteamAPI_ISteamNetworkingUtils_GetLocalPingLocation',
+            'SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString',
+            'SteamAPI_ISteamNetworkingUtils_ParsePingLocationString',
+            'SteamAPI_ISteamNetworkingUtils_EstimatePingTimeBetweenTwoLocations',
+        ])
+        lib.exports['SteamAPI_ISteamUtils_SetWarningMessageHook'] = WarningHookExport()
+        lib.exports['SteamAPI_ISteamNetworkingUtils_GetLocalPingLocation'] = Export(0.5)
+        lib.exports['SteamAPI_ISteamNetworkingUtils_ParsePingLocationString'] = Export(True)
+        lib.exports['SteamAPI_ISteamNetworkingUtils_EstimatePingTimeBetweenTwoLocations'] = Export(42)
+
+        def _conv(_iface, _loc, buf, _cap):
+            buf.value = b'iad=15,ord=32'
+
+        lib.exports['SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString'] = Export()
+        lib.exports['SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString'].__call__ = None
+        lib.exports['SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString'] = type(
+            'Conv', (Export,), {'__call__': staticmethod(_conv)}
+        )()
+
+        api = SteamApi(lib)
+        self.assertTrue(api.set_warning_message_hook(lambda sev, msg: captured.append((sev, msg))))
+        self.assertIsNotNone(api._warning_hook_ref)
+        self.assertEqual(captured, [(1, 'SDR relay config refreshed')])
+        self.assertTrue(api.set_warning_message_hook(None))
+        self.assertIsNone(api._warning_hook_ref)
+
+        self.assertEqual(api.get_local_ping_location_string(), 'iad=15,ord=32')
+        self.assertEqual(api.estimate_ping_to_location_string('iad=20,ord=35'), 42)
+        self.assertEqual(api.estimate_ping_to_location_string(''), -1)
+
 
 if __name__ == '__main__':
     unittest.main()

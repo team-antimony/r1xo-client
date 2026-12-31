@@ -178,6 +178,29 @@ class P2PHostRelay:
             except Exception:
                 pass
 
+    def drop_peer(self, peer_id):
+        """Immediately evict a peer (e.g. on SteamNetworkingMessagesSessionFailed_t)."""
+        peer = int(peer_id)
+        if peer not in self._peers:
+            return False
+        self._remove_peer(peer)
+        return True
+
+    def peer_stats(self):
+        """Return per-peer SDR connection telemetry from ISteamNetworkingMessages."""
+        getter = getattr(self.api, 'get_session_connection_info', None)
+        if getter is None:
+            return {}
+        out = {}
+        for peer_id in list(self._peers):
+            try:
+                info = getter(peer_id)
+            except Exception:
+                continue
+            if info:
+                out[str(peer_id)] = info
+        return out
+
     def close(self):
         for peer_id in list(self._peers):
             self._remove_peer(peer_id)
@@ -238,6 +261,16 @@ class P2PClientRelay:
                 self.rx_p2p += 1
             except OSError:
                 pass
+
+    def connection_stats(self):
+        """Return host SDR connection telemetry from ISteamNetworkingMessages, or None."""
+        getter = getattr(self.api, 'get_session_connection_info', None)
+        if getter is None:
+            return None
+        try:
+            return getter(self.host_steam_id)
+        except Exception:
+            return None
 
     def close(self):
         try:
