@@ -52,6 +52,9 @@
 #define EA319_TCLS_LOGINQ_READ    0x004FB1D0u
 #define EA319_TCLS_LOGINQ_WRITE   0x004FB3C0u
 #define EA319_REQ_LEAVE_INGAME_FN 0x005DA460u /* vfunc_AS_RequestLeaveInGame_1 (__stdcall, 1 arg) */
+#define EA319_DISCONNECT_CMD_FN   0x005BFAD0u /* "disconnect" console command handler (sub_5BFAD0) */
+#define EA319_CMD_NESTING_VAR     0x03306910u /* dword_3306910 read by sub_5BFAD0's first 6 bytes */
+#define EA319_CLOSE_PAUSE_MENU_FN 0x0060C040u /* s_cppClosePauseMenu (cdecl, 1 arg) */
 
 #define EA319_DVAR_ASPECT_RATIO   0x00E89B5Cu
 #define EA319_WIN_FOCUSED         0x081AA760u
@@ -78,7 +81,11 @@ static int g_cross_patched;
 static int g_splash_patched;
 static int g_loginq_patched;
 static int g_leave_endgame_patched;
+static int g_disconnect_guard_patched;
 static volatile LONG g_listen_exit_endgame = 1;
+static volatile ULONGLONG g_endgame_requested_ms = 0;
+static void *g_cmd_nesting_ptr;
+static void *g_disconnect_resume;
 
 /* ---- Runtime QoL config ---- */
 static volatile LONG g_mute_unfocused = 1;
@@ -128,10 +135,14 @@ static double __cdecl r1xo_aspect_ratio_319(int width, int height)
 
 /* ---- 1b. Listen-host Exit -> Trigger End Game (replaces vfunc_AS_RequestLeaveInGame_1 @ 0x005DA460) ----
  * Stock 0x005DA460 queues "wait; cmd leave\n" when the player clicks Leave Game in the pause menu.
- * When hosting a custom game via our in-process listen server, send "endgame\n" directly to
- * r1-listen.dll so the match ends immediately (forceEnd) rather than waiting to leave.
- * A second click within 8 s falls back to stock "wait; cmd leave\n" so modes without forceEnd
- * or post-game screens can still be exited immediately. */
+ * codoingame.gfx ALSO shows a "Leaving..." popup and starts a 6-second fallback timer that runs
+ * "disconnect" (sub_5BFAD0 @ 0x005BFAD0) if the client has not disconnected yet.
+ * When hosting a custom game via our in-process listen server:
+ *   1. Send "endgame\n" directly to r1-listen.dll so the match ends immediately (forceEnd).
+ *   2. Dismiss the pause menu / Leaving overlay via s_cppClosePauseMenu(0) + closemenu all.
+ *   3. Suppress the single 6-second fallback "disconnect" command (bare disconnect with no args)
+ *      within 25 s so the client stays in-match to watch the end-of-game sequence.
+ * A second Leave Game click within 8 s falls back to stock "wait; cmd leave\n". */
 static void __stdcall r1xo_request_leave_ingame_319(int a1)
 {
     static ULONGLONG last_endgame_ms = 0;
@@ -140,13 +151,46 @@ static void __stdcall r1xo_request_leave_ingame_319(int a1)
     if (g_listen_exit_endgame && listen_is_running_match()) {
         if (last_endgame_ms == 0 || (now - last_endgame_ms) > 8000) {
             last_endgame_ms = now;
+            g_endgame_requested_ms = now;
             log_info("qol", "listen host exit requested: triggering endgame instead of cmd leave\n");
             listen_exec("endgame\n");
+            ((int(__cdecl *)(int))A(EA319_CLOSE_PAUSE_MENU_FN))(0);
+            Cbuf_AddText("closemenu all\n");
             return;
         }
     }
     last_endgame_ms = 0;
+    g_endgame_requested_ms = 0;
     Cbuf_AddText("wait; cmd leave\n");
+}
+
+static int __cdecl should_suppress_disconnect_319(void)
+{
+    ULONGLONG t = g_endgame_requested_ms;
+    if (!g_listen_exit_endgame || !t)
+        return 0;
+    if ((GetTickCount64() - t) < 25000 && listen_is_running_match() && Cmd_Argc() <= 1) {
+        g_endgame_requested_ms = 0; /* consume the single 6 s Scaleform fallback timer */
+        log_info("qol", "suppressed codoingame 6s fallback disconnect while listen endgame finishes\n");
+        return 1;
+    }
+    g_endgame_requested_ms = 0;
+    return 0;
+}
+
+static __declspec(naked) void r1xo_disconnect_cmd_319(void)
+{
+    __asm {
+        call should_suppress_disconnect_319
+        test eax, eax
+        jz passthrough
+        xor eax, eax
+        ret
+    passthrough:
+        mov eax, dword ptr [g_cmd_nesting_ptr]
+        mov ecx, dword ptr [eax]
+        jmp dword ptr [g_disconnect_resume]
+    }
 }
 
 static int patch_bytes(unsigned va, const unsigned char *orig, const unsigned char *patch, size_t len)
@@ -232,19 +276,25 @@ void r1xo_qol_install_early_319(void)
         g_loginq_patched = a + b;
     }
 
-    /* 5. Listen-host pause menu Leave Game -> trigger endgame (vfunc_AS_RequestLeaveInGame_1) */
+    /* 5. Listen-host pause menu Leave Game -> trigger endgame (vfunc_AS_RequestLeaveInGame_1 + disconnect guard) */
     g_listen_exit_endgame = r1cfg_int(ini, "listen_exit_endgame", 1) != 0;
     if (g_listen_exit_endgame) {
         static const unsigned char orig_leave[8] = {0x55, 0x8B, 0xEC, 0xB8, 0x04, 0x20, 0x00, 0x00};
+        static const unsigned char orig_disc[6] = {0x8B, 0x0D, 0x10, 0x69, 0x30, 0x03};
         g_leave_endgame_patched = patch_jmp_rel32(EA319_REQ_LEAVE_INGAME_FN, orig_leave, sizeof orig_leave,
                                                   (void *)r1xo_request_leave_ingame_319);
+        g_cmd_nesting_ptr = (void *)A(EA319_CMD_NESTING_VAR);
+        g_disconnect_resume = (void *)A(EA319_DISCONNECT_CMD_FN + 6u);
+        g_disconnect_guard_patched = patch_jmp_rel32(EA319_DISCONNECT_CMD_FN, orig_disc, sizeof orig_disc,
+                                                     (void *)r1xo_disconnect_cmd_319);
     }
 }
 
 void r1xo_qol_report_early(void)
 {
-    out(BRAND_LOG_PREFIX "r1xo_qol: ultrawide=%d cross_stub=%d/2 splash_skip=%d loginq_stub=%d/2 listen_endgame=%d\n",
-        g_ultrawide_patched, g_cross_patched, g_splash_patched, g_loginq_patched, g_leave_endgame_patched);
+    out(BRAND_LOG_PREFIX "r1xo_qol: ultrawide=%d cross_stub=%d/2 splash_skip=%d loginq_stub=%d/2 listen_endgame=%d/%d\n",
+        g_ultrawide_patched, g_cross_patched, g_splash_patched, g_loginq_patched,
+        g_leave_endgame_patched, g_disconnect_guard_patched);
 }
 
 /* ---- Runtime dvar helpers ---- */
