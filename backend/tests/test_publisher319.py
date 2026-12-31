@@ -98,6 +98,48 @@ class Publisher319Tests(unittest.TestCase):
         ):
             self.assertIn(expected_map, maps)
 
+    def test_every_generated_playlist_has_retail_type_flag(self):
+        """Every generated playlist must emit a 3.19 PlayListType flag (sub_762470).
+
+        MatchController.listPlayListMP() only keeps RANKED (1) and COMBAT (2), and
+        listPlayListPve() only keeps PVE_TYPES (SURVIVAL=4, CYBORG=5, ZARENA=6,
+        ZOMBIESURVIVAL=7, ZCHAMP=8, ZHUNTER=9, TD=10). Without a flag keyword,
+        sub_762470 returns 0 (NONE) and the UI displays 'Playlist not found'.
+        """
+        import re
+        from local_auth import publisher319 as p319
+
+        text = PUBLISHER_319_GENERATORS['mp_playlists_shipRetail_release.info']().decode('ascii')
+        blocks = re.split(r'(?m)^(?=playlist \d+$)', text)
+        playlist_blocks = [b for b in blocks if b.startswith('playlist ')]
+        self.assertGreater(len(playlist_blocks), 0)
+
+        expected_flag_by_category = {
+            p319.CATEGORY_BASE + idx: 'ranked' for idx in range(len(p319.GAMETYPES))
+        }
+        expected_flag_by_category.update({
+            p319.BRAVE_GAME_CATEGORY: 'ranked',
+            p319.PVE_ZOMBIE_SIEGE_CATEGORY: 'cyborg',
+            p319.PVE_ZOMBIE_ARENA_CATEGORY: 'zarena',
+            p319.PVE_SURVIVAL_CATEGORY: 'survival',
+            p319.PVE_ZOMBIE_HUNTER_CATEGORY: 'zhunt',
+            p319.PVE_TRAINING_CATEGORY: 'survival',
+        })
+
+        for block in playlist_blocks:
+            lines = [line.strip() for line in block.splitlines() if line.strip()]
+            pid = lines[0]
+            cat_match = re.search(r'^category (\d+)$', block, re.M)
+            self.assertIsNotNone(cat_match, pid)
+            cat_id = int(cat_match.group(1))
+            self.assertIn(cat_id, expected_flag_by_category, f'{pid} has unexpected category {cat_id}')
+            expected_flag = expected_flag_by_category[cat_id]
+            self.assertIn(
+                expected_flag,
+                lines,
+                f'{pid} (category {cat_id}) missing retail type flag {expected_flag!r}',
+            )
+
 
 if __name__ == '__main__':
     unittest.main()
