@@ -141,6 +141,7 @@ static void __cdecl draw_banner(void)
     overlay_game_frame();
     if (g_engine->build == BUILD_RETAIL_319) {
         scaleform_frame_319();
+        r1xo_qol_frame_319();
         menu_scene_frame();
         scorebar_frame_319(connstate); /* menu HUD team bars: ui_scorelimit >= the leading score */
         card319_frame(connstate);      /* r1card: rank and playercard for other players' killcams */

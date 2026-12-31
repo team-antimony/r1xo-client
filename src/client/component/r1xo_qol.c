@@ -55,6 +55,7 @@
 #define EA319_DISCONNECT_CMD_FN   0x005BFAD0u /* "disconnect" console command handler (sub_5BFAD0) */
 #define EA319_CMD_NESTING_VAR     0x03306910u /* dword_3306910 read by sub_5BFAD0's first 6 bytes */
 #define EA319_CLOSE_PAUSE_MENU_FN 0x0060C040u /* s_cppClosePauseMenu (cdecl, 1 arg) */
+#define EA319_CLOSE_ALL_UI_FN     0x0060CF60u /* s_cppCloseAll_60CF60 (cdecl, 1 arg): closes all Scaleform popups/menus */
 
 #define EA319_DVAR_ASPECT_RATIO   0x00E89B5Cu
 #define EA319_WIN_FOCUSED         0x081AA760u
@@ -84,6 +85,7 @@ static int g_leave_endgame_patched;
 static int g_disconnect_guard_patched;
 static volatile LONG g_listen_exit_endgame = 1;
 static volatile ULONGLONG g_endgame_requested_ms = 0;
+static volatile LONG g_close_leaving_ticks = 0;
 static void *g_cmd_nesting_ptr;
 static void *g_disconnect_resume;
 
@@ -155,6 +157,10 @@ static void __stdcall r1xo_request_leave_ingame_319(int a1)
             log_info("qol", "listen host exit requested: triggering endgame instead of cmd leave\n");
             listen_exec("endgame\n");
             ((int(__cdecl *)(int))A(EA319_CLOSE_PAUSE_MENU_FN))(0);
+            ((int(__cdecl *)(int))A(EA319_CLOSE_ALL_UI_FN))(0);
+            /* Schedule deferred main-thread cppCloseAll calls (frames 2 and 12) in case
+             * codoingame.gfx opens its "Leaving..." modal popup right after AS_RequestLeaveInGame returns. */
+            InterlockedExchange(&g_close_leaving_ticks, 14);
             Cbuf_AddText("closemenu all\n");
             return;
         }
@@ -415,6 +421,18 @@ void r1xo_qol_keep(void)
         return;
     update_unfocused_audio();
     update_iw4_fov_and_clarity();
+}
+
+/* Called on the main thread every frame from render.c::draw_banner(). */
+void r1xo_qol_frame_319(void)
+{
+    LONG t = InterlockedCompareExchange(&g_close_leaving_ticks, 0, 0);
+    if (t <= 0)
+        return;
+    t = InterlockedDecrement(&g_close_leaving_ticks);
+    if (t == 11 || t == 1) {
+        ((int(__cdecl *)(int))A(EA319_CLOSE_ALL_UI_FN))(0);
+    }
 }
 
 static float clampf(float v, float lo, float hi)
