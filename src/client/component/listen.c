@@ -131,8 +131,24 @@ static int find_listen_dll(char *out, size_t n)
         }
     }
 
-    /* Staged ProgramData\r1xo\client -> ..\server\bin\r1-listen.dll first so
-     * resolve_server_base_dir() finds the staged server root (scripts/ + data/). */
+    /* 1) Built-in r1xo-client listen server (ProgramData flattened layout:
+     *    <client>\listen\bin\r1-listen.dll, and staged layout:
+     *    <r1xo-client>\client\r1xo.dll -> ..\listen\bin\r1-listen.dll). */
+    _snprintf(cand, sizeof cand - 1, "%slisten\\bin\\r1-listen.dll", g_dir);
+    cand[sizeof cand - 1] = 0;
+    if (file_exists(cand)) {
+        GetFullPathNameA(cand, (DWORD)n, out, NULL);
+        return 1;
+    }
+
+    _snprintf(cand, sizeof cand - 1, "%s..\\listen\\bin\\r1-listen.dll", g_dir);
+    cand[sizeof cand - 1] = 0;
+    if (file_exists(cand)) {
+        GetFullPathNameA(cand, (DWORD)n, out, NULL);
+        return 1;
+    }
+
+    /* 2) Fallback: sibling staged server layout (..\server\bin\r1-listen.dll). */
     _snprintf(cand, sizeof cand - 1, "%s..\\server\\bin\\r1-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {

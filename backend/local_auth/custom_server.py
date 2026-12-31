@@ -596,20 +596,24 @@ def prepare_direct_server_launch(launcher, port, map_name, mode, password, bind,
             exe = cand
     if exe is None:
         if os.name == 'nt':
-            for cand in (bin_dir / 'codoMP_319.exe', server_root / 'codoMP_319.exe'):
+            for cand in (bin_dir / 'r1xo_dedrun.exe', server_root / 'r1xo_dedrun.exe',
+                         bin_dir / 'codoMP_319.exe', server_root / 'codoMP_319.exe'):
                 if cand.is_file():
                     exe = cand
                     break
         else:
-            native_bin = bin_dir / 'codoMP_319'
-            if native_bin.is_file() and os.access(native_bin, os.X_OK):
-                exe = native_bin
-            elif (bin_dir / 'codoMP_319.exe').is_file():
-                exe = bin_dir / 'codoMP_319.exe'
-            elif (server_root / 'codoMP_319.exe').is_file():
-                exe = server_root / 'codoMP_319.exe'
+            for cand in (bin_dir / 'r1xo_dedrun', bin_dir / 'codoMP_319'):
+                if cand.is_file() and os.access(cand, os.X_OK):
+                    exe = cand
+                    break
+            if exe is None:
+                for cand in (bin_dir / 'r1xo_dedrun.exe', server_root / 'r1xo_dedrun.exe',
+                             bin_dir / 'codoMP_319.exe', server_root / 'codoMP_319.exe'):
+                    if cand.is_file():
+                        exe = cand
+                        break
     if exe is None:
-        raise RuntimeError('codoMP_319 server binary not found under %s' % server_root)
+        raise RuntimeError('r1xo_dedrun server binary not found under %s' % server_root)
 
     needs_wine = os.name != 'nt' and exe.name.lower().endswith('.exe')
     wine_bin = None
@@ -1340,9 +1344,10 @@ def find_launcher(explicit=None, game_dir=None):
         if parent not in roots:
             roots.append(parent)
     rel_names = (
-        ('start-server.ps1', os.path.join('bin', 'codoMP_319.exe'))
+        ('start-server.ps1', os.path.join('bin', 'r1xo_dedrun.exe'), os.path.join('bin', 'codoMP_319.exe'))
         if os.name == 'nt'
-        else ('start-server.sh', 'start-server.ps1', os.path.join('bin', 'codoMP_319'),
+        else ('start-server.sh', 'start-server.ps1', os.path.join('bin', 'r1xo_dedrun'),
+              os.path.join('bin', 'r1xo_dedrun.exe'), os.path.join('bin', 'codoMP_319'),
               os.path.join('bin', 'codoMP_319.exe'))
     )
     for root in roots:
