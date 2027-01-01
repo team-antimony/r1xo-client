@@ -7,7 +7,17 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
-## Unreleased
+## 0.10.3 - 2027-01-01
+
+- Fixed (in-game exit): choosing Exit Game as the listen host no longer leaves a `Leaving...` message on screen, and
+  pressing OK on the quit warning now closes that popup the same way Cancel does (`LeaveInGameController`,
+  `FsgQuitGameWarningPopupViewContent` in `codoingame.gfx`, shipped as `codoingame.gfx.bps`).
+- Fixed (player names): empty `clientInfo[slot].name` entries are repaired from `CS[2452+slot]` on the main thread and
+  the scoreboard cache is refreshed right after (`sync_clientinfo_names_319`, `src/client/component/r1xo_qol.c`).
+- Added (ultrawide / demo recording): `r1xo_res <width> <height> [aspect]` and `r1xo_aspect <ratio|W:H|auto>`; the
+  aspect override is kept in `r1xo.ini` (`custom_aspect`). (`src/client/component/r1xo_qol.c`)
+- Known (not fixed): throwing-knife kills in round-ending killcams. The in-game result of these changes had not been
+  checked on a live match when this version was cut.
 
 - Added (CLI): `r1xo.exe --version` prints version, build channel, and `r1_compat` and exits `0`;
   `r1xo.exe --connect <ip[:port]>` validates the target and hands `R1XO_CONNECT` to `r1xo.dll` to auto-join once the
