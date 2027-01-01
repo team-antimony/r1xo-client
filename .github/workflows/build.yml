@@ -164,8 +164,18 @@ jobs:
           }
           $listenZip = (Get-ChildItem dist/listen_dl -Filter 'r1xo-listen-*.zip' | Select-Object -First 1).FullName
           if (-not $listenZip) { throw "Could not download r1xo-listen-*.zip from team-antimony/r1xo-server" }
-          New-Item -ItemType Directory -Force "$out/listen" | Out-Null
-          Expand-Archive -Path $listenZip -DestinationPath "$out/listen" -Force
+          New-Item -ItemType Directory -Force dist/listen_unpacked | Out-Null
+          Expand-Archive -Path $listenZip -DestinationPath dist/listen_unpacked -Force
+          $listenSrc = if (Test-Path "dist/listen_unpacked/bin/r1-listen.dll") {
+            "dist/listen_unpacked"
+          } else {
+            (Get-ChildItem dist/listen_unpacked -Directory | Where-Object { Test-Path (Join-Path $_.FullName "bin/r1-listen.dll") } | Select-Object -First 1).FullName
+          }
+          if (-not $listenSrc) {
+            throw 'Release gate failed: r1xo-listen archive missing bin/r1-listen.dll'
+          }
+          Move-Item -Path $listenSrc -Destination "$out/listen"
+          Remove-Item -Recurse -Force dist/listen_unpacked -ErrorAction SilentlyContinue
           if (-not (Test-Path "$out/listen/bin/r1-listen.dll") -or -not (Test-Path "$out/listen/manifest.json")) {
             throw 'Release gate failed: r1xo-client/listen missing bin/r1-listen.dll or manifest.json'
           }

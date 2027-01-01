@@ -7,6 +7,11 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## 0.10.2 - 2026-12-31
+
+- Fixed (CI Release Packaging): Normalized single-wrapper `r1xo-listen-*.zip` extraction in `.github/workflows/build.yml`
+  so `r1xo-client/listen/bin/r1-listen.dll` and `manifest.json` stage cleanly into the release package.
+
 ## 0.10.1 - 2026-12-31
 
 - Changed (Built-in Listen Server & MOTD): Bundled `r1xo-server` `v0.10.1` in-process listen server (including the
