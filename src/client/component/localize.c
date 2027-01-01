@@ -857,6 +857,25 @@ static void __cdecl cmd_cx_loc(void) {
       g_loc_applied, g_loc_skipped);
 }
 
+/* Built-in synthetic LocalizeEntry {value, name} fallbacks for retail 3.19
+ * error keys missing from both fastfile zones and r1xo-english.txt (used only
+ * when neither loaded zones nor user/official localization files define key). */
+static const char *const g_builtin_fallbacks[][2] = {
+    {"Supply drop not found.", "SF_UI_ERROR_REWARD_SUPPLY_DROP_NOT_FOUND"},
+    {"Invalid reward response from server.", "SF_UI_ERROR_REWARD_INVALID_RESPONSE"},
+    {"No daily challenge rerolls remaining.", "SF_UI_ERROR_REWARD_CHALLENGE_TOO_MANY_REROLLS"},
+    {"Insufficient funds to reroll challenge.", "SF_UI_ERROR_REWARD_CHALLENGE_REROLL_INSUFFICIENT_FUNDS"},
+};
+
+static void *builtin_fallback_entry(const char *key) {
+  size_t i;
+  for (i = 0; i < sizeof(g_builtin_fallbacks) / sizeof(g_builtin_fallbacks[0]); i++) {
+    if (!_stricmp(g_builtin_fallbacks[i][1], key))
+      return (void *)g_builtin_fallbacks[i];
+  }
+  return NULL;
+}
+
 /* 3.19 SEH_StringEd_GetString -> DB_FindXAsset(27, key, 0) hook.
  * Fast path uses a shared lock and returns immediately when already patched;
  * only the first lookup of an unpatched key after a zone load takes the
@@ -880,6 +899,8 @@ static void *__cdecl loc_find_asset_hook(int type, const char *key,
         synth_entry = (void *)mine->synth;
     }
     ReleaseSRWLockShared(&g_lock);
+    if (!synth_entry)
+      synth_entry = builtin_fallback_entry(key);
     return synth_entry;
   }
   AcquireSRWLockShared(&g_lock);

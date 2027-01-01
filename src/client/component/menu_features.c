@@ -35,6 +35,66 @@
 #define UI_THEME_COUNT 7
 #define UNLOCK_ALLPLAYLISTS_PTR 0x3401E64u
 
+/* 3.19 retail supply drop error callback (sub_4AFA00, __cdecl(char ok, uint32_t err)).
+ * sm_ConsumeSupplyDrop (0x4AF7C0) sets word_82C4EF8 = count before sending 139/4 and
+ * refuses any new open while word_82C4EF8 != 0 (firing code 2 = "The system is busy").
+ * Only the success handler (sub_4B0B80) clears word_82C4EF8 / word_82C4EFC; retail
+ * sub_4AFA00 forgets to reset them on error, permanently wedging the UI for the session. */
+#define VA319_SUPPLY_CB         0x4AFA00u
+#define VA319_SUPPLY_PENDING    0x82C4EF8u
+#define VA319_SUPPLY_RECEIVED   0x82C4EFCu
+#define VA319_REWARD_LISTENERS  0xC1C85C8u
+
+static const unsigned char g_supply_cb_orig_319[7] = {
+    0x55, 0x8B, 0xEC, 0x80, 0x7D, 0x08, 0x00
+};
+
+typedef void (__fastcall *r1xo_supply_listener_fn)(void *self, void *edx_unused,
+                                                   int ok, int err_code,
+                                                   void *items, unsigned int count);
+
+static void __cdecl r1xo_supply_drop_cb_319(char ok, unsigned int err)
+{
+    int code;
+    unsigned int node;
+    if (ok)
+        return;
+    *(unsigned short *)A(VA319_SUPPLY_PENDING) = 0;
+    *(unsigned short *)A(VA319_SUPPLY_RECEIVED) = 0;
+    if (err == 5u)
+        code = 2;       /* @SF_UI_ERROR_REWARD_TASK_FAILED */
+    else if (err == 8001u)
+        code = 4;       /* @SF_UI_ERROR_REWARD_SUPPLY_DROP_NOT_FOUND */
+    else
+        code = 1;       /* @SF_UI_ERROR_UKNOWN */
+    node = *(unsigned int *)A(VA319_REWARD_LISTENERS);
+    while (node) {
+        void *listener = *(void **)node;
+        r1xo_supply_listener_fn fn = **(r1xo_supply_listener_fn **)listener;
+        node = *(unsigned int *)(node + 4);
+        fn(listener, NULL, 0, code, NULL, 0);
+    }
+}
+
+static void install_supply_drop_cb_fix_319(void)
+{
+    unsigned char *p = (unsigned char *)A(VA319_SUPPLY_CB);
+    unsigned char jmp[7];
+    DWORD old;
+    if (memcmp(p, g_supply_cb_orig_319, sizeof g_supply_cb_orig_319) != 0) {
+        out("menu_features: sub_4AFA00 prologue mismatch; supply drop wedge fix skipped\n");
+        return;
+    }
+    if (!VirtualProtect(p, sizeof jmp, PAGE_EXECUTE_READWRITE, &old))
+        return;
+    memset(jmp, 0x90, sizeof jmp);
+    jmp[0] = 0xE9;
+    *(int *)(jmp + 1) = (int)((uintptr_t)&r1xo_supply_drop_cb_319 - ((uintptr_t)p + 5));
+    memcpy(p, jmp, sizeof jmp);
+    VirtualProtect(p, sizeof jmp, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, sizeof jmp);
+}
+
 static const char *const g_theme_names[UI_THEME_COUNT] = {
     "CODO", "ESport", "SDP", "Dystopic", "Battle City", "Space Station", "Custom"};
 
@@ -172,6 +232,8 @@ void menu_features_start_319(void)
             }
         }
     }
+    /* Always install the retail sub_4AFA00 supply-drop error wedge fix on 3.19. */
+    install_supply_drop_cb_fix_319();
     /* Always run once: ui_unlock_allplaylists is required even when the
      * optional ui_hide_unsupported/theme switches are disabled. */
     CreateThread(NULL, 0, menu_features_thread, NULL, 0, NULL);

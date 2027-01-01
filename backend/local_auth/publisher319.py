@@ -387,13 +387,15 @@ def build_market_ui_with_pools(*, tags=None, supply_pools=None, version='1.0'):
         lines.append('%s=%s' % (item_or_sku, tag_val))
     pools = [p for p in (supply_pools or {}).values() if getattr(p, 'enabled', False)]
     lines += ['', '[supply_drop_list]']
-    for p in pools:
-        lines.append('%d=1' % int(p.drop_id))
+    for idx, p in enumerate(pools[:3]):
+        lines.append('%d=%d' % (idx, int(p.drop_id)))
     lines += ['', '[supply_drop_info]', 'supply_drop_version=%s' % version]
     for p in pools:
         lines.append('%d_Enabled=1' % int(p.drop_id))
         lines.append('%d_SlotCount=%d' % (int(p.drop_id), int(p.slot_count)))
+        lines.append('%d_DustSKU=0' % int(p.drop_id))
         lines.append('%d_DustRequirement=%d' % (int(p.drop_id), int(p.dust_requirement)))
+        lines.append('%d_SupplyMultipleConsume=1' % int(p.drop_id))
     lines += ['', '[supply_drop_samples]']
     for p in pools:
         # Put high-rarity / featured showcase items first so the in-game carousel highlights them.

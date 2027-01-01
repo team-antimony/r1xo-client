@@ -707,6 +707,7 @@ class EconomyService:
                 'GrantedItems': granted_items[:MAX_SUPPLY_BATCH],
                 'GrantedProducts': [],
                 'GrantedCurrencies': granted_currencies,
+                'ReplacedItems': [],
             }
             self.repo.save_idempotency(tx, 'supply_drop', tx_key, user_id, 0, json.dumps(reply), ts)
             return reply

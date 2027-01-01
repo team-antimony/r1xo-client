@@ -19,10 +19,11 @@ STORAGE_SERVICE = 10
 PUBLISHER_FILE_TASK = 21
 
 
-def publisher_file_reply(args, root, *, generate=None):
+def publisher_file_reply(args, root, *, generate=None, prefer_generated=()):
     """-> ((blob result,), log note) for a 10/21 request; never reads outside `root`.
 
-    generate: {file name: callable returning bytes} for files built per request when `root` has no such file."""
+    generate: {file name: callable returning bytes} for files built per request when `root` has no such file.
+    prefer_generated: iterable of file names where `generate[name]` wins over a stale file on disk."""
     names = [value for tag, value in parse_args(args) if tag == TAG_STRING and value]
     name = names[-1].decode('latin-1') if names else ''
     note = {'file': name}
@@ -31,7 +32,10 @@ def publisher_file_reply(args, root, *, generate=None):
         note.update(source='refused', bytes=0)
         return (w_blob(b''),), note
     path = Path(root) / name
-    if path.is_file():
+    if generate and name in generate and name in prefer_generated:
+        data = generate[name]()
+        note.update(source='generated', bytes=len(data))
+    elif path.is_file():
         data = path.read_bytes()
         note.update(source='file', bytes=len(data))
     elif generate and name in generate:

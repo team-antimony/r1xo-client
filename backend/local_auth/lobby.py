@@ -423,6 +423,7 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                     # 3.19 files (configs_s.info is encrypted with the 3.19 client's key) live apart from QA's.
                     root = PUBLISHER_ROOT_319 if self.client_version == 220 else PUBLISHER_ROOT
                     generate = None
+                    prefer_generated = ()
                     if self.client_version == 220:
                         from .motd import BROADCAST_NAME, MOTD_NAME, debug_broadcast, debug_motd
                         from .publisher319 import PUBLISHER_319_GENERATORS
@@ -435,12 +436,14 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                                 tags=_doc.get('tags') if isinstance(_doc, dict) else None,
                                 supply_pools=_eco.supply_pools,
                             )
+                            prefer_generated = ('market_ui.info',)
                         generate[MOTD_NAME] = lambda: debug_motd(
                             player=player, client_version=self.client_version,
                             game_server=self.server.game_server or (
                                 'on demand' if custom_games(self.server) else None))
                         generate[BROADCAST_NAME] = debug_broadcast
-                    results, note = publisher_file_reply(args, root, generate=generate)
+                    results, note = publisher_file_reply(
+                        args, root, generate=generate, prefer_generated=prefer_generated)
                     event('publisher_file_served', player=player.name, **note)
                 elif service == PROFILES_SERVICE and getattr(self, 'client_version', 210) == 220 and \
                         task in (GET_PUBLIC_INFOS_TASK, SET_PUBLIC_INFO_TASK, secure319.GET_SECURE_TASK):
