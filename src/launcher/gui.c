@@ -1941,6 +1941,7 @@ static DWORD WINAPI launch_thread(LPVOID arg)
     int close_after = (int)(INT_PTR)arg, code;
     o.wait = !close_after;
     o.game_skip_intro = -1;
+    o.connect_target = NULL;
     code = launch_game(&o);
     PostMessageA(g_wnd, WM_APP_DONE, (WPARAM)code, (LPARAM)close_after);
     return 0;

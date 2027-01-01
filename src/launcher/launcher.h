@@ -28,8 +28,9 @@ int account_ensure(int adopt_current_name);
 int wine_version(char *out, size_t n); /* 1 under Wine / Proton, with its version */
 
 struct launch_opts {
-    int wait;       /* wait for the client to exit */
-    int game_skip_intro; /* -1: r1xo.ini decides */
+    int wait;                  /* wait for the client to exit */
+    int game_skip_intro;       /* -1: r1xo.ini decides */
+    const char *connect_target;/* optional --connect <ip[:port]> target (NULL = none) */
 };
 /* the whole launch: backend, client, patches, injection. 0 = the client started (and, with wait, exited) */
 int launch_game(const struct launch_opts *o);
