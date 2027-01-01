@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* In-process 3.19 listen-server component (loads r1-listen.dll). */
+/* In-process 3.19 listen-server component (loads r1xo-listen.dll). */
 #ifndef R1_COMPONENT_LISTEN_H
 #define R1_COMPONENT_LISTEN_H
 

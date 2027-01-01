@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* In-process 3.19 listen-server component: loads r1-listen.dll, pre-warms
+/* In-process 3.19 listen-server component: loads r1xo-listen.dll, pre-warms
  * startup archives & cached v461 tables on a background thread, exposes
  * cx_listen / killserver console commands, and serves a token-authenticated
  * loopback TCP control channel (<backend_dir>\state\listen_server.json) for
@@ -10,7 +10,7 @@
 #include "cfgpath.h"
 #include "component/components.h"
 #include "component/listen.h"
-#include "r1_listen_api.h"
+#include "r1xo_listen_api.h"
 
 #include <wincrypt.h>
 #include <psapi.h>
@@ -18,17 +18,17 @@
 
 typedef struct {
     HMODULE mod;
-    r1_listen_api_version_fn api_version;
-    r1_listen_init_fn init;
-    r1_listen_wait_ready_fn wait_ready;
-    r1_listen_spawn_fn spawn;
-    r1_listen_exec_fn exec;
-    r1_listen_killserver_fn killserver;
-    r1_listen_status_fn status;
-    r1_listen_shutdown_fn shutdown;
-    r1_listen_client_to_server_fn c2s;
-    r1_listen_server_to_client_fn s2c;
-    r1_listen_reset_loopback_fn reset_lb;
+    r1xo_listen_api_version_fn api_version;
+    r1xo_listen_init_fn init;
+    r1xo_listen_wait_ready_fn wait_ready;
+    r1xo_listen_spawn_fn spawn;
+    r1xo_listen_exec_fn exec;
+    r1xo_listen_killserver_fn killserver;
+    r1xo_listen_status_fn status;
+    r1xo_listen_shutdown_fn shutdown;
+    r1xo_listen_client_to_server_fn c2s;
+    r1xo_listen_server_to_client_fn s2c;
+    r1xo_listen_reset_loopback_fn reset_lb;
 } listen_api_t;
 
 static listen_api_t g_api;
@@ -120,7 +120,7 @@ static int find_listen_dll(char *out, size_t n)
     char ini[MAX_PATH], override_path[MAX_PATH], exe_dir[MAX_PATH], cand[MAX_PATH];
     r1cfg_ini_path(ini, sizeof ini);
     override_path[0] = 0;
-    if (!GetEnvironmentVariableA("R1_LISTEN_DLL", override_path, sizeof override_path) || !override_path[0])
+    if (!GetEnvironmentVariableA("R1XO_LISTEN_DLL", override_path, sizeof override_path) || !override_path[0])
         r1cfg_get(ini, "listen_dll", "", override_path, sizeof override_path);
     if (override_path[0]) {
         cfgpath_resolve(g_dir, override_path, sizeof override_path);
@@ -132,52 +132,52 @@ static int find_listen_dll(char *out, size_t n)
     }
 
     /* 1) Built-in r1xo-client listen server (ProgramData flattened layout:
-     *    <client>\listen\bin\r1-listen.dll, and staged layout:
-     *    <r1xo-client>\client\r1xo.dll -> ..\listen\bin\r1-listen.dll). */
-    _snprintf(cand, sizeof cand - 1, "%slisten\\bin\\r1-listen.dll", g_dir);
+     *    <client>\listen\bin\r1xo-listen.dll, and staged layout:
+     *    <r1xo-client>\client\r1xo.dll -> ..\listen\bin\r1xo-listen.dll). */
+    _snprintf(cand, sizeof cand - 1, "%slisten\\bin\\r1xo-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {
         GetFullPathNameA(cand, (DWORD)n, out, NULL);
         return 1;
     }
 
-    _snprintf(cand, sizeof cand - 1, "%s..\\listen\\bin\\r1-listen.dll", g_dir);
+    _snprintf(cand, sizeof cand - 1, "%s..\\listen\\bin\\r1xo-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {
         GetFullPathNameA(cand, (DWORD)n, out, NULL);
         return 1;
     }
 
-    /* 2) Fallback: sibling staged server layout (..\server\bin\r1-listen.dll). */
-    _snprintf(cand, sizeof cand - 1, "%s..\\server\\bin\\r1-listen.dll", g_dir);
+    /* 2) Fallback: sibling staged server layout (..\server\bin\r1xo-listen.dll). */
+    _snprintf(cand, sizeof cand - 1, "%s..\\server\\bin\\r1xo-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {
         GetFullPathNameA(cand, (DWORD)n, out, NULL);
         return 1;
     }
 
-    _snprintf(cand, sizeof cand - 1, "%s..\\r1xo-server\\server\\bin\\r1-listen.dll", g_dir);
+    _snprintf(cand, sizeof cand - 1, "%s..\\r1xo-server\\server\\bin\\r1xo-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {
         GetFullPathNameA(cand, (DWORD)n, out, NULL);
         return 1;
     }
 
-    _snprintf(cand, sizeof cand - 1, "%s..\\..\\r1xo-server\\server\\bin\\r1-listen.dll", g_dir);
+    _snprintf(cand, sizeof cand - 1, "%s..\\..\\r1xo-server\\server\\bin\\r1xo-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {
         GetFullPathNameA(cand, (DWORD)n, out, NULL);
         return 1;
     }
 
-    _snprintf(cand, sizeof cand - 1, "%s..\\r1xo-server\\bin\\r1-listen.dll", g_dir);
+    _snprintf(cand, sizeof cand - 1, "%s..\\r1xo-server\\bin\\r1xo-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {
         GetFullPathNameA(cand, (DWORD)n, out, NULL);
         return 1;
     }
 
-    _snprintf(cand, sizeof cand - 1, "%sr1-listen.dll", g_dir);
+    _snprintf(cand, sizeof cand - 1, "%sr1xo-listen.dll", g_dir);
     cand[sizeof cand - 1] = 0;
     if (file_exists(cand)) {
         _snprintf(out, n - 1, "%s", cand);
@@ -187,7 +187,7 @@ static int find_listen_dll(char *out, size_t n)
 
     get_exe_dir(exe_dir, sizeof exe_dir);
     if (exe_dir[0]) {
-        _snprintf(cand, sizeof cand - 1, "%s\\r1-listen.dll", exe_dir);
+        _snprintf(cand, sizeof cand - 1, "%s\\r1xo-listen.dll", exe_dir);
         cand[sizeof cand - 1] = 0;
         if (file_exists(cand)) {
             _snprintf(out, n - 1, "%s", cand);
@@ -206,7 +206,7 @@ static void resolve_server_base_dir(const char *dll_path, char *out, size_t n)
     sep = strrchr(tmp, '\\');
     if (sep)
         *sep = 0;
-    /* If the DLL sits in ...\bin\r1-listen.dll, check its parent for scripts/ or base/. */
+    /* If the DLL sits in ...\bin\r1xo-listen.dll, check its parent for scripts/ or base/. */
     parent = strrchr(tmp, '\\');
     if (parent && _stricmp(parent + 1, "bin") == 0) {
         *parent = 0;
@@ -325,8 +325,8 @@ static void handle_ctl_request(SOCKET cli, const char *line)
     }
 
     if (strcmp(op, "ping") == 0) {
-        r1_listen_status_t st;
-        int state = R1_LISTEN_STATE_IDLE;
+        r1xo_listen_status_t st;
+        int state = R1XO_LISTEN_STATE_IDLE;
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
         if (listen_is_active() && g_api.status && g_api.status(&st))
@@ -340,8 +340,8 @@ static void handle_ctl_request(SOCKET cli, const char *line)
     }
 
     if (strcmp(op, "status") == 0) {
-        r1_listen_status_t st;
-        int state = R1_LISTEN_STATE_IDLE;
+        r1xo_listen_status_t st;
+        int state = R1XO_LISTEN_STATE_IDLE;
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
         if (listen_is_active() && g_api.status && g_api.status(&st))
@@ -362,7 +362,7 @@ static void handle_ctl_request(SOCKET cli, const char *line)
 
     if (strcmp(op, "ensure") == 0) {
         char map[64], mode[32], pre[3072];
-        r1_listen_spawn_cfg_t scfg;
+        r1xo_listen_spawn_cfg_t scfg;
         int ok = 0;
         if (!json_get_str(line, "map", map, sizeof map) || !map[0]) {
             const char *bad = "{\"ok\":false,\"error\":\"missing map\"}\n";
@@ -558,7 +558,7 @@ static void start_ctl_server(void)
 static int ensure_engine_loaded(void)
 {
     char base_dir[MAX_PATH], exe_dir[MAX_PATH], bdir[MAX_PATH], cache_dir[MAX_PATH];
-    r1_listen_init_cfg_t cfg;
+    r1xo_listen_init_cfg_t cfg;
     DWORD t0;
 
     if (listen_is_active())
@@ -584,23 +584,23 @@ static int ensure_engine_loaded(void)
         return 0;
     }
 
-    g_api.api_version = (r1_listen_api_version_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_api_version");
-    g_api.init = (r1_listen_init_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_init");
-    g_api.wait_ready = (r1_listen_wait_ready_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_wait_ready");
-    g_api.spawn = (r1_listen_spawn_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_spawn");
-    g_api.exec = (r1_listen_exec_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_exec");
-    g_api.killserver = (r1_listen_killserver_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_killserver");
-    g_api.status = (r1_listen_status_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_status");
-    g_api.shutdown = (r1_listen_shutdown_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_shutdown");
-    g_api.c2s = (r1_listen_client_to_server_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_client_to_server");
-    g_api.s2c = (r1_listen_server_to_client_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_server_to_client");
-    g_api.reset_lb = (r1_listen_reset_loopback_fn)(void *)GetProcAddress(g_api.mod, "r1_listen_reset_loopback");
+    g_api.api_version = (r1xo_listen_api_version_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_api_version");
+    g_api.init = (r1xo_listen_init_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_init");
+    g_api.wait_ready = (r1xo_listen_wait_ready_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_wait_ready");
+    g_api.spawn = (r1xo_listen_spawn_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_spawn");
+    g_api.exec = (r1xo_listen_exec_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_exec");
+    g_api.killserver = (r1xo_listen_killserver_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_killserver");
+    g_api.status = (r1xo_listen_status_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_status");
+    g_api.shutdown = (r1xo_listen_shutdown_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_shutdown");
+    g_api.c2s = (r1xo_listen_client_to_server_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_client_to_server");
+    g_api.s2c = (r1xo_listen_server_to_client_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_server_to_client");
+    g_api.reset_lb = (r1xo_listen_reset_loopback_fn)(void *)GetProcAddress(g_api.mod, "r1xo_listen_reset_loopback");
 
     if (!g_api.api_version || !g_api.init || !g_api.wait_ready || !g_api.spawn ||
         !g_api.exec || !g_api.killserver || !g_api.status || !g_api.shutdown ||
         !g_api.c2s || !g_api.s2c || !g_api.reset_lb ||
-        g_api.api_version() != R1_LISTEN_API_VERSION) {
-        log_warn("listen", "r1-listen.dll ABI mismatch; falling back to external server mode");
+        g_api.api_version() != R1XO_LISTEN_API_VERSION) {
+        log_warn("listen", "r1xo-listen.dll ABI mismatch; falling back to external server mode");
         FreeLibrary(g_api.mod);
         memset(&g_api, 0, sizeof g_api);
         LeaveCriticalSection(&g_load_lock);
@@ -627,7 +627,7 @@ static int ensure_engine_loaded(void)
 
     t0 = GetTickCount();
     if (!g_api.init(&cfg) || !g_api.wait_ready(60000)) {
-        log_warn("listen", "r1_listen_init failed; falling back to external server mode");
+        log_warn("listen", "r1xo_listen_init failed; falling back to external server mode");
         if (g_api.shutdown)
             g_api.shutdown();
         FreeLibrary(g_api.mod);
@@ -658,11 +658,11 @@ static int ensure_engine_loaded(void)
 static void __cdecl cmd_cx_listen(void)
 {
     if (!g_available) {
-        out("cx_listen: inactive (r1-listen.dll not found or disabled via listen=0)\n");
+        out("cx_listen: inactive (r1xo-listen.dll not found or disabled via listen=0)\n");
         return;
     }
     if (Cmd_Argc() < 2 || _stricmp(Cmd_Argv(1), "status") == 0) {
-        r1_listen_status_t st;
+        r1xo_listen_status_t st;
         if (!listen_is_active()) {
             out("cx_listen: armed (lazy, not yet loaded; port=%d loopback=%ld)\n",
                 g_game_port, (long)g_loopback_on);
@@ -698,9 +698,9 @@ static void __cdecl cmd_cx_listen(void)
         return;
     }
     if (_stricmp(Cmd_Argv(1), "spawn") == 0 && Cmd_Argc() >= 3) {
-        r1_listen_spawn_cfg_t scfg;
+        r1xo_listen_spawn_cfg_t scfg;
         if (!ensure_engine_loaded()) {
-            out("cx_listen: failed to initialize r1-listen.dll\n");
+            out("cx_listen: failed to initialize r1xo-listen.dll\n");
             return;
         }
         memset(&scfg, 0, sizeof scfg);
@@ -738,7 +738,7 @@ static int listen_prewarm_enabled(void)
     int enabled;
     r1cfg_ini_path(ini, sizeof ini);
     enabled = (int)r1cfg_int(ini, "listen_prewarm", 1);
-    if (GetEnvironmentVariableA("R1_LISTEN_PREWARM", env, sizeof env) && env[0])
+    if (GetEnvironmentVariableA("R1XO_LISTEN_PREWARM", env, sizeof env) && env[0])
         enabled = atoi(env) != 0;
     return enabled != 0;
 }
@@ -766,7 +766,7 @@ static DWORD WINAPI listen_prewarm_thread(LPVOID unused)
     }
 
     /* Wait until the frontend is continuously idle (disconnected and no fastfile
-     * zone loads pending) for 2.5 s before warming r1-listen.dll in the background. */
+     * zone loads pending) for 2.5 s before warming r1xo-listen.dll in the background. */
     while (!g_stopping && !listen_is_active()) {
         int cstate = 0;
         unsigned zpending = 0;
@@ -816,18 +816,18 @@ void listen_start_319(void)
     }
 
     lb = (int)r1cfg_int(ini, "listen_loopback", 1);
-    if (GetEnvironmentVariableA("R1_LISTEN_LOOPBACK", env, sizeof env) && env[0])
+    if (GetEnvironmentVariableA("R1XO_LISTEN_LOOPBACK", env, sizeof env) && env[0])
         lb = atoi(env) != 0;
     InterlockedExchange(&g_loopback_on, lb ? 1 : 0);
 
     port = (int)r1cfg_int(ini, "listen_port", 28971);
-    if (GetEnvironmentVariableA("R1_LISTEN_PORT", env, sizeof env) && env[0])
+    if (GetEnvironmentVariableA("R1XO_LISTEN_PORT", env, sizeof env) && env[0])
         port = atoi(env);
     if (port > 1024 && port < 65536)
         g_game_port = port;
 
     if (!find_listen_dll(g_dll_path, sizeof g_dll_path)) {
-        log_info("listen", "r1-listen.dll not found; custom games will use external server mode");
+        log_info("listen", "r1xo-listen.dll not found; custom games will use external server mode");
         return;
     }
 
@@ -926,7 +926,7 @@ int listen_spawn_blocking(const char *mapname, const char *gametype, int cheats,
     const char *spawn_map = mapname;
     char pre[2048];
     int pos = 0;
-    r1_listen_spawn_cfg_t scfg;
+    r1xo_listen_spawn_cfg_t scfg;
     ULONGLONG deadline;
 
     if (!mapname || !mapname[0] || !ensure_engine_loaded())
@@ -976,10 +976,10 @@ int listen_spawn_blocking(const char *mapname, const char *gametype, int cheats,
 
     deadline = GetTickCount64() + timeout_ms;
     while (GetTickCount64() < deadline) {
-        r1_listen_status_t st;
+        r1xo_listen_status_t st;
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
-        if (g_api.status(&st) && st.state == R1_LISTEN_STATE_RUNNING &&
+        if (g_api.status(&st) && st.state == R1XO_LISTEN_STATE_RUNNING &&
             _stricmp(st.mapname, spawn_map) == 0)
             return 1;
         Sleep(40);
@@ -1003,7 +1003,7 @@ int listen_killserver(void)
 
 int listen_c2s(const void *data, int len)
 {
-    r1_listen_status_t st;
+    r1xo_listen_status_t st;
     if (!data || len <= 0 || !listen_is_active() || !g_api.c2s)
         return -1;
     if (g_api.c2s(data, len))
@@ -1014,9 +1014,9 @@ int listen_c2s(const void *data, int len)
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
         if (g_api.status(&st) &&
-            (st.state == R1_LISTEN_STATE_UNINIT ||
-             st.state == R1_LISTEN_STATE_ERROR ||
-             st.state == R1_LISTEN_STATE_STOPPING))
+            (st.state == R1XO_LISTEN_STATE_UNINIT ||
+             st.state == R1XO_LISTEN_STATE_ERROR ||
+             st.state == R1XO_LISTEN_STATE_STOPPING))
             return -1;
     }
     return 0;

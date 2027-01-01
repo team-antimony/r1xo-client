@@ -65,10 +65,10 @@ previous scheme.
   localization entries from `r1xo-english.txt`, auto-wired the local economy API for revive tokens, and hardened
   RW->RX code caves + PE version info.
 - Fixed (In-process Listen Server Diagnostics): Forward `Com_PrintError` (`"Error:"`) and `"CoDOL map "` lines from
-  `r1-listen.dll` in `on_listen_log()` (`src/client/component/listen.c`) so archive mount failure reasons always
+  `r1xo-listen.dll` in `on_listen_log()` (`src/client/component/listen.c`) so archive mount failure reasons always
   surface in `r1xo.log` (paired with `r1xo-server` `fix/listen-map-archive-va`).
-- Added (In-process Listen Server): Added `src/client/component/listen.{h,c}` + `src/common/r1_listen_api.h` to load
-  `r1-listen.dll` inside the 3.19 client (`listen=1` / `R1_LISTEN`, fail-soft when absent), pre-warm startup archives
+- Added (In-process Listen Server): Added `src/client/component/listen.{h,c}` + `src/common/r1xo_listen_api.h` to load
+  `r1xo-listen.dll` inside the 3.19 client (`listen=1` / `R1_LISTEN`, fail-soft when absent), pre-warm startup archives
   and cached v461 tables in the background during menu login, expose `cx_listen` and `killserver`, route `devmap` /
   non-public `host` / `cx_stopserver` (`rcon.c`) and zero-syscall `LISTEN_HANDLE` SPSC loopback packets
   (`direct_connect.c`) in-process, and serve a token-authenticated loopback TCP control channel
