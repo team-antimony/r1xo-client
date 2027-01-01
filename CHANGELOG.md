@@ -17,6 +17,15 @@ previous scheme.
   `r1xo_fsr` console command, `r1xo.ini` persistence, and a dedicated **FSR 1** tab in DevGui (`F8`). Built and
   verified via automated shader/math/binary-contract tests; pending in-game visual sign-off
   (`src/client/component/r1xo_fsr1.cpp`, `src/client/shaders/r1xo_fsr1_*.hlsl`, `src/client/component/overlay.cpp`).
+- Added (tools): `tools/loc_audit.py` static UI text audit (GSC `&"KEY"` and AS3 `@KEY`/`Dict.*` usage,
+  P0/P1/P2 surface classes, Scaleform field width estimates from `gfx_parser` font advances, local JSON/TSV and
+  P0 seed outputs) and `tools/check_localization.py --budgets` per-key visible-length budgets (color codes
+  ignored, `&&n` counted at `--budget-placeholder-width`, `max_chars`/`max_line`). The "UI text audit and
+  length budgets" section of `docs/CLIENT.md` documents the workflow and the verb-first action-prompt
+  convention. 9 new unit tests
+  (`tools.test_localization_tools`). Game text and budgets stay local/untracked. The private ui319
+  `BaseMain` patch (both movies) runs the live AVM2 `textWidth`/`height` overflow audit when
+  `ui_scaleform_log` is non-zero (dump node `r1UiAuditDump` + `PrintLog` `R1_UI_OVERFLOW` lines).
 - Added (3.19 UI inspection): `cx_uitree [visible] [file]` writes a read-only JSON snapshot of the live Scaleform
   frontend display tree (named nodes, TextField text, native visibility/alpha, 2D geometry in twips, text bounds in
   AS3/event/client pixels, viewport mapping and `ui_theme` state) after an exact-image gate (PE header plus 17

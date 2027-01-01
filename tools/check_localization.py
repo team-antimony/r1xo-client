@@ -9,6 +9,9 @@ Checks:
   5. At least --min-entries valid entries.
   6. Optional --reference <localize.json>: verifies key coverage and asserts zero
      '&&1'..'&&9' placeholder bitmask mismatches (which localize.c marks skipped=1).
+  7. Optional --budgets <budgets.json>: per-key visible length budgets (max_chars /
+     max_line). Color codes (^0..^9, ^^) are not counted; &&1..&&9 placeholders count as
+     --budget-placeholder-width characters (default 4); newlines split lines for max_line.
 """
 import argparse
 import json
@@ -27,6 +30,99 @@ def placeholders(text: str) -> int:
     return mask
 
 
+def visible_metrics(text: str, placeholder_width: int = 4) -> tuple[int, int]:
+    """Return (visible_chars, longest_line) for a localization value.
+
+    Color codes (^0..^9) and tabs/CRs are ignored, ^^ counts as one literal caret,
+    &&1..&&9 placeholder tokens count as placeholder_width characters, and newlines
+    start a new line for longest_line.
+    """
+    total = 0
+    line = 0
+    longest = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "^" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "^":
+                total += 1
+                line += 1
+                i += 2
+                continue
+            if "0" <= nxt <= "9":
+                i += 2
+                continue
+        if ch == "&" and i + 2 < n and text[i + 1] == "&" and "1" <= text[i + 2] <= "9":
+            total += placeholder_width
+            line += placeholder_width
+            i += 3
+            continue
+        if ch == "\n":
+            longest = max(longest, line)
+            line = 0
+            i += 1
+            continue
+        if ch in "\t\r":
+            i += 1
+            continue
+        total += 1
+        line += 1
+        i += 1
+    longest = max(longest, line)
+    return total, longest
+
+
+def load_budgets(path: pathlib.Path) -> dict[str, dict]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    keys = data.get("keys") if isinstance(data, dict) and "keys" in data else data
+    out: dict[str, dict] = {}
+    if isinstance(keys, dict):
+        items = list(keys.items())
+    elif isinstance(keys, list):
+        items = [(entry.get("key"), entry) for entry in keys if isinstance(entry, dict)]
+    else:
+        raise ValueError("budgets file must be an object or a list of entries")
+    for key, entry in items:
+        if not isinstance(key, str) or not key:
+            raise ValueError("budget entry has no key")
+        if not isinstance(entry, dict):
+            raise ValueError(f"budget entry for {key} is not an object")
+        norm: dict = {"key": key, "note": entry.get("note")}
+        for field in ("max_chars", "max_line"):
+            val = entry.get(field)
+            if val is None:
+                continue
+            if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                raise ValueError(f"budget {key}: {field} must be a non-negative integer")
+            norm[field] = val
+        if "max_chars" not in norm and "max_line" not in norm:
+            raise ValueError(f"budget {key}: needs max_chars and/or max_line")
+        out[key.lower()] = norm
+    return out
+
+
+def validate_budgets(entries: dict, budgets: dict[str, dict], placeholder_width: int = 4) -> list[str]:
+    errors: list[str] = []
+    for klow, budget in budgets.items():
+        hit = entries.get(klow)
+        if hit is None:
+            errors.append(f"budget key '{budget['key']}' not found in localization")
+            continue
+        key, val, lineno = hit
+        total, longest = visible_metrics(val, placeholder_width)
+        if "max_chars" in budget and total > budget["max_chars"]:
+            errors.append(
+                f"line {lineno}: {key}: visible chars {total} > budget {budget['max_chars']} (value: {val[:60]!r})"
+            )
+        if "max_line" in budget and longest > budget["max_line"]:
+            errors.append(
+                f"line {lineno}: {key}: longest line {longest} > budget {budget['max_line']} (value: {val[:60]!r})"
+            )
+    return errors
+
+
 def c_unescape(text: str) -> str:
     out = []
     i = 0
@@ -42,14 +138,16 @@ def c_unescape(text: str) -> str:
     return "".join(out)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("path", type=pathlib.Path, help="Path to r1xo-english.txt")
     ap.add_argument("--min-entries", type=int, default=20000, help="Minimum required entry count")
     ap.add_argument("--allow-duplicates", action="store_true", help="Allow duplicate keys (last wins)")
     ap.add_argument("--forbid-cjk", action="store_true", help="Fail if any value still contains CJK characters")
     ap.add_argument("--reference", type=pathlib.Path, default=None, help="Optional 3.19 localize.json to check 100%% coverage & &&n placeholders")
-    args = ap.parse_args()
+    ap.add_argument("--budgets", type=pathlib.Path, default=None, help="Optional JSON of per-key UI length budgets (max_chars / max_line)")
+    ap.add_argument("--budget-placeholder-width", type=int, default=4, help="Visible width counted for each &&1..&&9 placeholder in budget checks (default 4)")
+    args = ap.parse_args(argv)
 
     if not args.path.is_file():
         sys.stderr.write(f"error: localization file not found: {args.path}\n")
@@ -93,6 +191,20 @@ def main() -> int:
     if len(entries) < args.min_entries:
         errors.append(f"only {len(entries)} entries parsed (expected >= {args.min_entries})")
 
+    budget_summary = ""
+    if args.budgets is not None:
+        if not args.budgets.is_file():
+            errors.append(f"budgets file not found: {args.budgets}")
+        else:
+            try:
+                budgets = load_budgets(args.budgets)
+            except (ValueError, json.JSONDecodeError) as exc:
+                errors.append(f"budgets file invalid: {exc}")
+            else:
+                budget_errors = validate_budgets(entries, budgets, args.budget_placeholder_width)
+                errors.extend(budget_errors)
+                budget_summary = f", budgets={len(budgets)} checked, {len(budget_errors)} over"
+
     ref_summary = ""
     if args.reference is not None:
         if not args.reference.is_file():
@@ -124,7 +236,7 @@ def main() -> int:
             sys.stderr.write(f"error: ... and {len(errors) - 25} more error(s)\n")
         return 1
 
-    print(f"localization ok: {args.path.name} ({len(entries)} entries, {len(raw)} bytes{ref_summary})")
+    print(f"localization ok: {args.path.name} ({len(entries)} entries, {len(raw)} bytes{ref_summary}{budget_summary})")
     return 0
 
 

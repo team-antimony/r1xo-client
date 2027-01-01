@@ -1026,6 +1026,58 @@ design and limits.
 - Steam cannot launch r1xo from an invite under app 42750 or 480; the friend must already be
   running it.
 
+## UI text audit and length budgets
+
+English UI text is longer than the Chinese originals and can overflow fixed Scaleform fields (HUD prompts,
+weapon stat labels, spectator text, pickups). Fix the localization value first (shorten/abbreviate); change
+the Scaleform field only when a terse string still does not fit; never ellipsis-truncate. Action prompts stay
+verb-first (`Press`, `Hold`, `Grab`, `Kill`, `Loot`, ...) and keep the `Hold/Press <key> to <verb>` form:
+drop articles/filler and trailing punctuation (`Hold ^2[{+activate}]^7 to pick up the ^3Portable Radar^7.` becomes
+`Hold ^2[{+activate}]^7 to pick up ^3Portable Radar^7`); never replace ` to ` with a colon.
+Keep `^0..^9`/`^^` color codes and every `&&1..&&9`, `##1..`, `[{+...}]` token; placeholder masks must match
+the reference table. Localization data and budgets stay local/untracked (only these generic tools are in git).
+
+`tools/check_localization.py` keeps its usual checks and adds optional per-key UI budgets:
+
+```sh
+python tools/check_localization.py <loc.txt> --min-entries 0 --budgets ui_budgets.json
+```
+
+The budgets file is `{"keys": {"KEY": {"max_chars": N, "max_line": M, "note": "..."}}}` (or a list of
+`{"key": ...}` entries). `max_chars` limits visible characters: `^n` color codes, tabs and CRs are ignored,
+`^^` counts as one caret, newlines are not counted, and each `&&1..&&9` placeholder counts as
+`--budget-placeholder-width` characters (default 4). `max_line` limits the longest line after splitting on
+`\n`. A budget key missing from the localization file is an error.
+
+`tools/loc_audit.py` is the static companion to the in-game AVM2 overflow audit. It scans GSC `&"KEY"` and
+AS3 `"@KEY"` / `Dict*.CONST` references (resolving class descendants/ancestors for inherited Scaleform
+symbols), classifies keys `P0` (action prompts, weapon stats), `P1` (spectator/HUD/GSC) and `P2` (menus),
+reports missing keys and visible metrics, and estimates rendered width where a `this.field.text = ...`
+assignment maps exactly to a text field in `codo.gfx`/`codoingame.gfx` using the per-glyph advances/emUnits
+already parsed by `scaleform_preview/gfx_parser._parse_font` and the field bounds/font size from the symbol
+tree (`_collect_fields` follows placement names and scale). Outputs are local:
+
+```sh
+python tools/loc_audit.py --loc <r1xo-english.txt> --scripts <overlay319> --ui319 <private/ui319> \
+  --gfx <dir with codo.gfx/codoingame.gfx> \
+  --out-json ui_text_audit.json --out-tsv ui_text_audit.tsv --p0-out p0_seed.tsv
+```
+
+Width estimates are approximations for ranking (fields without a numeric font id fall back to 0.56 em per
+character); the live AVM2 `textWidth`/`width` audit is authoritative. Workflow: `loc_audit.py` -> local P0
+seed -> rewrite English in a local override table (`text_files=`, last wins in `localize.c`) -> port final
+values into the localization generator source -> derive `ui_budgets_*.json` from the proposed values ->
+`check_localization.py --budgets` -> Scaleform layout patches only where needed.
+
+The live AVM2 audit is a dev-only AS3 patch in the private ui319 tree (`codo.base.BaseMain` in both movies):
+while `ui_scaleform_log` is non-zero it walks visible display objects every 0.7 s and reports every non-empty
+`TextField` whose `textWidth`/`textHeight` exceeds `width`/`height` by more than 0.5 px as
+`R1_UI_OVERFLOW path=... side=W|H|WH textW=.. w=.. textH=.. h=.. fs=.. auto=.. wrap=.. text="..."`. The full
+report (`R1_UI_TEXT_AUDIT nodes=N overflows=K`) is kept in a transparent TextField named `r1UiAuditDump`
+(alpha 0, excluded from the walk) so a full `cx_uitree` capture reads it, and each line is also sent through
+`PrintLog`. Enable with `ui_scaleform_log=1` in `r1xo.ini` or `set ui_scaleform_log 1`; it costs nothing while
+the dvar is 0. Caps: 30000 nodes, depth 64, 200 lines, 12000 chars.
+
 ## Notes
 
 - Commands need a node in both lists: `0x2E0111C` (walked by the executor `0x58D910`) and `0x2E01224`
