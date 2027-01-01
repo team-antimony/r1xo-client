@@ -582,54 +582,126 @@ static void draw_stats(void)
     if (ImGui::Button("Clear all overrides"))
         stats_exec("cx_stats clearall");
     ImGui::Separator();
-    ImGui::SetNextItemWidth(260 * (ImGui::GetFontSize() / 13.0f));
-    ImGui::InputText("Find unlock flags", search, sizeof search);
-    n = stats_find_flags(search, rows, 100);
-    ImGui::SameLine();
-    ImGui::TextDisabled("%d%s shown", n, n == 100 ? "+" : "");
-    if (ImGui::BeginTable("##flags", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
-                          ImVec2(0, ImGui::GetContentRegionAvail().y))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Flag", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Live", ImGuiTableColumnFlags_WidthFixed, 50 * (ImGui::GetFontSize() / 13.0f));
-        ImGui::TableSetupColumn("Profile", ImGuiTableColumnFlags_WidthFixed, 55 * (ImGui::GetFontSize() / 13.0f));
-        ImGui::TableSetupColumn("Override", ImGuiTableColumnFlags_WidthFixed, 110 * (ImGui::GetFontSize() / 13.0f));
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 90 * (ImGui::GetFontSize() / 13.0f));
-        ImGui::TableHeadersRow();
-        for (i = 0; i < n; i++) {
-            ImGui::PushID(i);
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(rows[i].name);
-            ImGui::TableNextColumn();
-            ImGui::Text("%d", rows[i].live);
-            ImGui::TableNextColumn();
-            if (rows[i].profile >= 0)
-                ImGui::Text("%d", rows[i].profile);
-            else
-                ImGui::TextDisabled("-");
-            ImGui::TableNextColumn();
-            int fi = rows[i].index & 2047;
-            if (!flag_edited[fi])
-                flag_edit[fi] = rows[i].override >= 0 ? rows[i].override : rows[i].live;
-            ImGui::SetNextItemWidth(-1);
-            if (ImGui::InputInt("##v", &flag_edit[fi], 1, 10))
-                flag_edited[fi] = true;
-            ImGui::TableNextColumn();
-            if (ImGui::SmallButton("Set")) {
-                stats_exec("cx_stats flag %s %d", rows[i].name, flag_edit[fi]);
-                flag_edited[fi] = false;
-            }
-            if (rows[i].override >= 0) {
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Clear")) {
-                    stats_exec("cx_stats flag %s clear", rows[i].name);
-                    flag_edited[fi] = false;
+    if (ImGui::BeginTabBar("##stats_tabs")) {
+        if (ImGui::BeginTabItem("Unlock Flags")) {
+            ImGui::SetNextItemWidth(260 * (ImGui::GetFontSize() / 13.0f));
+            ImGui::InputText("Find unlock flags", search, sizeof search);
+            n = stats_find_flags(search, rows, 100);
+            ImGui::SameLine();
+            ImGui::TextDisabled("%d%s shown", n, n == 100 ? "+" : "");
+            if (ImGui::BeginTable("##flags", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
+                                  ImVec2(0, ImGui::GetContentRegionAvail().y))) {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn("Flag", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("Live", ImGuiTableColumnFlags_WidthFixed, 50 * (ImGui::GetFontSize() / 13.0f));
+                ImGui::TableSetupColumn("Profile", ImGuiTableColumnFlags_WidthFixed, 55 * (ImGui::GetFontSize() / 13.0f));
+                ImGui::TableSetupColumn("Override", ImGuiTableColumnFlags_WidthFixed, 110 * (ImGui::GetFontSize() / 13.0f));
+                ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 90 * (ImGui::GetFontSize() / 13.0f));
+                ImGui::TableHeadersRow();
+                for (i = 0; i < n; i++) {
+                    ImGui::PushID(i);
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(rows[i].name);
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%d", rows[i].live);
+                    ImGui::TableNextColumn();
+                    if (rows[i].profile >= 0)
+                        ImGui::Text("%d", rows[i].profile);
+                    else
+                        ImGui::TextDisabled("-");
+                    ImGui::TableNextColumn();
+                    int fi = rows[i].index & 2047;
+                    if (!flag_edited[fi])
+                        flag_edit[fi] = rows[i].override >= 0 ? rows[i].override : rows[i].live;
+                    ImGui::SetNextItemWidth(-1);
+                    if (ImGui::InputInt("##v", &flag_edit[fi], 1, 10))
+                        flag_edited[fi] = true;
+                    ImGui::TableNextColumn();
+                    if (ImGui::SmallButton("Set")) {
+                        stats_exec("cx_stats flag %s %d", rows[i].name, flag_edit[fi]);
+                        flag_edited[fi] = false;
+                    }
+                    if (rows[i].override >= 0) {
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Clear")) {
+                            stats_exec("cx_stats flag %s clear", rows[i].name);
+                            flag_edited[fi] = false;
+                        }
+                    }
+                    ImGui::PopID();
                 }
+                ImGui::EndTable();
             }
-            ImGui::PopID();
+            ImGui::EndTabItem();
         }
-        ImGui::EndTable();
+        if (v.has_wallet && ImGui::BeginTabItem("Inventory & Consumables")) {
+            static stats_inv_row inv_rows[32];
+            static int inv_val[32];
+            static int custom_id = 50000, custom_val = 10;
+            int inv_n = stats_get_inventory(inv_rows, 32);
+            float scale = ImGui::GetFontSize() / 13.0f;
+            if (ImGui::SmallButton("Sync from Backend"))
+                stats_exec("cx_stats invsync");
+            ImGui::SameLine();
+            ImGui::TextDisabled("Live memory + store319.sqlite stay in lockstep; Set = exact qty, +Add = pending delta");
+            if (ImGui::BeginTable("##inv", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
+                                  ImVec2(0, ImGui::GetContentRegionAvail().y - 34 * scale))) {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 52 * scale);
+                ImGui::TableSetupColumn("Live", ImGuiTableColumnFlags_WidthFixed, 48 * scale);
+                ImGui::TableSetupColumn("Backend", ImGuiTableColumnFlags_WidthFixed, 58 * scale);
+                ImGui::TableSetupColumn("Qty / Delta", ImGuiTableColumnFlags_WidthFixed, 100 * scale);
+                ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 96 * scale);
+                ImGui::TableHeadersRow();
+                for (i = 0; i < inv_n; i++) {
+                    ImGui::PushID(1000 + i);
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%s (%s)", inv_rows[i].name, inv_rows[i].category);
+                    ImGui::TableNextColumn();
+                    ImGui::TextDisabled("%d", inv_rows[i].item_id);
+                    ImGui::TableNextColumn();
+                    if (inv_rows[i].live >= 0)
+                        ImGui::Text("%d", inv_rows[i].live);
+                    else
+                        ImGui::TextDisabled("-");
+                    ImGui::TableNextColumn();
+                    if (inv_rows[i].backend >= 0)
+                        ImGui::Text("%d", inv_rows[i].backend);
+                    else
+                        ImGui::TextDisabled("-");
+                    ImGui::TableNextColumn();
+                    if (inv_val[i] == 0)
+                        inv_val[i] = 10;
+                    ImGui::SetNextItemWidth(-1);
+                    ImGui::InputInt("##iv", &inv_val[i], 1, 10);
+                    ImGui::TableNextColumn();
+                    if (ImGui::SmallButton("Set"))
+                        stats_exec("cx_stats item %d %d", inv_rows[i].item_id, inv_val[i]);
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("+Add"))
+                        stats_exec("cx_stats itemadd %d %d", inv_rows[i].item_id, inv_val[i]);
+                    ImGui::PopID();
+                }
+                ImGui::EndTable();
+            }
+            ImGui::Separator();
+            ImGui::PushItemWidth(90 * scale);
+            ImGui::InputInt("Item ID", &custom_id, 0, 0);
+            ImGui::SameLine();
+            ImGui::InputInt("Qty / Delta", &custom_val, 1, 10);
+            ImGui::PopItemWidth();
+            ImGui::SameLine();
+            if (ImGui::Button("Set ID"))
+                stats_exec("cx_stats item %d %d", custom_id, custom_val);
+            ImGui::SameLine();
+            if (ImGui::Button("+Add ID"))
+                stats_exec("cx_stats itemadd %d %d", custom_id, custom_val);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
     }
     ImGui::End();
 }

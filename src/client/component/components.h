@@ -331,6 +331,8 @@ int ctl_rcon(const char *cmd, ULONGLONG wait_ms, char *reply, size_t reply_size,
              char *target_out, size_t target_size);
 int ctl_get_room_options(int *cheats, int *bots, int *botfill, char *botdiff,
                          size_t botdiff_size, int *legacy);
+int ctl_inventory_get_item(int item_id, int *out_qty);
+int ctl_inventory_mutate(int item_id, int value, int is_delta, int *out_qty);
 void backend_ctl_register(void);
 
 /* entlog.c: cx_entlog <entity> [seconds], 3.19 drawn vs snapshot position per

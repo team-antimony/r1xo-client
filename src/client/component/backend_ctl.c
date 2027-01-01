@@ -482,6 +482,75 @@ int ctl_get_room_options(int *cheats, int *bots, int *botfill, char *botdiff,
     return 1;
 }
 
+/* Query a single item's quantity from the local backend's store319.sqlite via control channel. */
+int ctl_inventory_get_item(int item_id, int *out_qty)
+{
+    char req[96], raw[512], state[32];
+    SOCKET s;
+    DWORD timeout = 800;
+    int len, n, got = 0;
+    len = _snprintf(req, sizeof req, "{\"op\": \"inventory_get\", \"item_id\": %d}\n", item_id);
+    if (len <= 0 || len >= (int)sizeof req)
+        return 0;
+    s = ctl_connect(200);
+    if (s == INVALID_SOCKET)
+        return 0;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+    if (send(s, req, len, 0) != len) {
+        closesocket(s);
+        return 0;
+    }
+    while (got < (int)sizeof raw - 1 && (n = recv(s, raw + got, (int)sizeof raw - 1 - got, 0)) > 0) {
+        got += n;
+        raw[got] = 0;
+        if (strchr(raw, '\n'))
+            break;
+    }
+    closesocket(s);
+    raw[got > 0 ? got : 0] = 0;
+    if (!json_value(raw, "state", state, sizeof state) || strcmp(state, "ok") != 0)
+        return 0;
+    return out_qty ? json_int_value(raw, "quantity", out_qty) : 1;
+}
+
+/* Set (is_delta == 0) or add a signed pending delta (is_delta != 0) to an item in store319.sqlite. */
+int ctl_inventory_mutate(int item_id, int value, int is_delta, int *out_qty)
+{
+    char req[160], raw[512], state[32];
+    SOCKET s;
+    DWORD timeout = 1500;
+    int len, n, got = 0;
+    if (is_delta)
+        len = _snprintf(req, sizeof req, "{\"op\": \"inventory_adjust\", \"item_id\": %d, \"delta\": %d}\n",
+                        item_id, value);
+    else
+        len = _snprintf(req, sizeof req, "{\"op\": \"inventory_set\", \"item_id\": %d, \"quantity\": %d}\n",
+                        item_id, value);
+    if (len <= 0 || len >= (int)sizeof req)
+        return 0;
+    s = ctl_connect(300);
+    if (s == INVALID_SOCKET)
+        return 0;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
+    if (send(s, req, len, 0) != len) {
+        closesocket(s);
+        return 0;
+    }
+    while (got < (int)sizeof raw - 1 && (n = recv(s, raw + got, (int)sizeof raw - 1 - got, 0)) > 0) {
+        got += n;
+        raw[got] = 0;
+        if (strchr(raw, '\n'))
+            break;
+    }
+    closesocket(s);
+    raw[got > 0 ? got : 0] = 0;
+    if (!json_value(raw, "state", state, sizeof state) || strcmp(state, "ok") != 0)
+        return 0;
+    if (out_qty)
+        json_int_value(raw, "quantity", out_qty);
+    return 1;
+}
+
 /* cx_backend: is the control channel there? */
 static void __cdecl cmd_cx_backend(void)
 {

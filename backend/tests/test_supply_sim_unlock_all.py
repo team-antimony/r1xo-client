@@ -252,6 +252,74 @@ class SupplyDropSimulationAndUnlockAllTests(unittest.TestCase):
         self.assertIn('SF_UI_ERROR_REWARD_CHALLENGE_TOO_MANY_REROLLS', loc_c)
         self.assertIn('SF_UI_ERROR_REWARD_CHALLENGE_REROLL_INSUFFICIENT_FUNDS', loc_c)
 
+    def test_unlock_all_consumable_stacking_and_inventory_editor_api(self):
+        from economy.models import (
+            ITEM_AMMO_REFILL,
+            ITEM_RESPAWN_TOKEN,
+            ITEM_TEAM_REVIVE,
+            SupplyDropEntry,
+            SupplyDropPool,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = SqliteEconomyRepository(Path(tmp) / 'eco.sqlite', persistent=True)
+            try:
+                # Pool that only drops Respawn Tokens (qty=1) so every open must increment by +3
+                pools = {
+                    ITEM_SUPPLY_BASIC: SupplyDropPool(
+                        drop_id=ITEM_SUPPLY_BASIC,
+                        name='basic',
+                        slot_count=3,
+                        entries=(SupplyDropEntry(ITEM_RESPAWN_TOKEN, weight=100, qty=1, rarity='common'),),
+                    ),
+                }
+                svc = EconomyService(
+                    repo,
+                    mode=MODE_UNLOCK_ALL,
+                    seed_items_provider=lambda: [ITEM_RESPAWN_TOKEN, ITEM_TEAM_REVIVE, ITEM_AMMO_REFILL, ITEM_SUPPLY_BASIC],
+                    supply_pools=pools,
+                    supply_drops_enabled=True,
+                    rng=random.Random(1),
+                )
+                before_inv = {r.item_id: r.quantity for r in svc.get_inventory(USER)}
+                start_tokens = before_inv[ITEM_RESPAWN_TOKEN]
+                reply = svc.consume_supply_drop(USER, ITEM_SUPPLY_BASIC, client_tx='stack_tx_000000000000001', now=7000)
+                self.assertEqual(len(reply['GrantedItems']), 3)
+                # Each card must increment quantity by +1 (delta=1) rather than staying stuck at 1
+                self.assertEqual([g['item_quantity_delta'] for g in reply['GrantedItems']], [1, 1, 1])
+                self.assertEqual([g['item_quantity'] for g in reply['GrantedItems']],
+                                 [start_tokens + 1, start_tokens + 2, start_tokens + 3])
+                after_inv = {r.item_id: r.quantity for r in svc.get_inventory(USER)}
+                self.assertEqual(after_inv[ITEM_RESPAWN_TOKEN], start_tokens + 3)
+
+                # Explicit set & pending delta adjust APIs on EconomyService
+                res_set = svc.set_item_quantity(USER, ITEM_TEAM_REVIVE, 25, reason='stats_editor', now=7001)
+                self.assertEqual(res_set['quantity'], 25)
+                res_adj = svc.adjust_item_quantity(USER, ITEM_TEAM_REVIVE, 7, reason='stats_editor_delta', now=7002)
+                self.assertEqual(res_adj['quantity'], 32)
+                res_sub = svc.adjust_item_quantity(USER, ITEM_TEAM_REVIVE, -100, reason='stats_editor_delta', now=7003)
+                self.assertEqual(res_sub['quantity'], 0)
+            finally:
+                repo.close()
+
+        # Backend HTTP + Control + Client C Stats Editor wiring
+        http_src = (CLIENT_ROOT / 'backend' / 'economy' / 'http_api.py').read_text(encoding='utf-8')
+        self.assertIn('/v1/inventory/set', http_src)
+        self.assertIn('/v1/inventory/adjust', http_src)
+
+        ctl_src = (CLIENT_ROOT / 'backend' / 'local_auth' / 'control.py').read_text(encoding='utf-8')
+        self.assertIn("op == 'inventory_get'", ctl_src)
+        self.assertIn("op == 'inventory_set'", ctl_src)
+        self.assertIn("op == 'inventory_adjust'", ctl_src)
+
+        stats_c = (CLIENT_ROOT / 'src' / 'client' / 'component' / 'stats.c').read_text(encoding='utf-8')
+        self.assertIn('0x82E1310u', stats_c)
+        self.assertIn('0xE585E0u', stats_c)
+        self.assertIn('stats_get_inventory', stats_c)
+
+        ov_cpp = (CLIENT_ROOT / 'src' / 'client' / 'component' / 'overlay.cpp').read_text(encoding='utf-8')
+        self.assertIn('stats_get_inventory', ov_cpp)
+
 
 if __name__ == '__main__':
     unittest.main()

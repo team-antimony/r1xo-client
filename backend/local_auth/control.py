@@ -378,6 +378,49 @@ class ControlHandler(socketserver.StreamRequestHandler):
                 'legacy': 1 if saved.get('legacy') else 0,
             }
             return self.send(dict(opts, state='ok'))
+        if op == 'inventory_get' and lobby is not None:
+            from .lobby import economy_319
+            handler = active_handler(lobby)
+            player = getattr(handler, 'player', None) or getattr(getattr(lobby, 'auth', None), 'player', None)
+            if player is None:
+                return self.send({'state': 'failed', 'reason': 'no active player'})
+            eco = economy_319()
+            inv = {r.item_id: r.quantity for r in eco.get_inventory(player.user_id)}
+            if 'item_id' in request:
+                try:
+                    iid = int(request['item_id'])
+                except (TypeError, ValueError):
+                    return self.send({'state': 'failed', 'reason': 'bad item_id'})
+                return self.send({'state': 'ok', 'item_id': iid, 'quantity': int(inv.get(iid, 0))})
+            return self.send({'state': 'ok', 'items': {str(k): int(v) for k, v in inv.items()}})
+        if op == 'inventory_set' and lobby is not None:
+            from .lobby import economy_319
+            handler = active_handler(lobby)
+            player = getattr(handler, 'player', None) or getattr(getattr(lobby, 'auth', None), 'player', None)
+            if player is None:
+                return self.send({'state': 'failed', 'reason': 'no active player'})
+            try:
+                iid = int(request['item_id'])
+                qty = int(request['quantity'])
+            except (KeyError, TypeError, ValueError):
+                return self.send({'state': 'failed', 'reason': 'bad item_id or quantity'})
+            res = economy_319().set_item_quantity(player.user_id, iid, qty, reason='stats_editor')
+            control.event('control_inventory_set', player=player.name, **res)
+            return self.send(dict(res, state='ok'))
+        if op == 'inventory_adjust' and lobby is not None:
+            from .lobby import economy_319
+            handler = active_handler(lobby)
+            player = getattr(handler, 'player', None) or getattr(getattr(lobby, 'auth', None), 'player', None)
+            if player is None:
+                return self.send({'state': 'failed', 'reason': 'no active player'})
+            try:
+                iid = int(request['item_id'])
+                delta = int(request['delta'])
+            except (KeyError, TypeError, ValueError):
+                return self.send({'state': 'failed', 'reason': 'bad item_id or delta'})
+            res = economy_319().adjust_item_quantity(player.user_id, iid, delta, reason='stats_editor_delta')
+            control.event('control_inventory_adjust', player=player.name, **res)
+            return self.send(dict(res, state='ok'))
         if op == 'rcon' and lobby is not None:
             cmd = request.get('cmd')
             if not (isinstance(cmd, str) and 0 < len(cmd) <= 1024 and '\n' not in cmd and '\r' not in cmd):
