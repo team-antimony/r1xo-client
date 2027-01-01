@@ -29,11 +29,7 @@ static const struct { const char *name, *args, *desc; } g_command_usage[] = {
     {"cx_dvar", "<name>", "print a dvar"},
     {"cx_emoji", "0  |  1", "3.19: chat emojis. :heart: in a chat line becomes the game's own inline icon (a material it already loads,..."},
     {"cx_endgame", "", "host: end the match now (r1xo-server's endgame)"},
-<<<<<<< HEAD
     {"cx_fps", "[n|off|hybrid|cod4|qpc]", "show or set the frame rate cap or pacing mode"},
-=======
-    {"cx_fps", "[n|off]", "show or set the frame rate cap"},
->>>>>>> feat/client-voice
     {"cx_frametime", "[reset|dump <file>]", "drawn-frame times over the last 65536 frames (or since reset)"},
     {"cx_fsfind", "<file>", "the file system's search paths, first wins"},
     {"cx_fspath", "", "the file system's search paths, first wins"},
