@@ -7,6 +7,12 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## 0.10.1 - 2026-12-31
+
+- Changed (Built-in Listen Server & MOTD): Bundled `r1xo-server` `v0.10.1` in-process listen server (including the
+  automatic `mp_dwarf_sh` bounce pad fix alongside 3.19 UFO/noclip parity and human-first round start) and updated the
+  in-game Notifications default release string to `0.10.1` (`backend/local_auth/motd.py`).
+
 ## 0.10.0 - 2026-12-31
 
 - Fixed (Custom Match & Listen Server RCON / Human-First Round Start): Cleared stale `devmap`/`host` RCON overrides
