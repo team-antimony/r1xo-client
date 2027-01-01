@@ -688,6 +688,7 @@ def prepare_direct_server_launch(launcher, port, map_name, mode, password, bind,
         '+set', 'codol_usermapsPath', fmt_path(usermaps),
         '+set', 'codol_319TracePmWeapon', trace,
         '+set', 'codol_quitAfterMatch', '1',
+        '+set', 'scr_r1xo_wait_for_human', '1',
         '+set', 'g_gametype', mode,
     ])
     if mode in ('coop', 'survival'):
@@ -901,6 +902,7 @@ class CustomGameServers:
         pre_lines = [
             f'set rcon_password "{self.password}"',
             'set codol_quitAfterMatch 0',
+            'set scr_r1xo_wait_for_human 1',
             f'set codol_sessionMap "{session_map}"',
         ]
         if mode in ('coop', 'survival'):

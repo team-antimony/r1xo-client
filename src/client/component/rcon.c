@@ -217,14 +217,16 @@ static void strip_color_codes(char *dst, size_t n, const char *src)
 }
 
 /* 3.19: the slot of the status row that carries this player's name (r1xo.ini name=, which r1-mod gives the game);
- * blocking (an rcon round trip), so only from a worker thread. -1 when not found. */
+ * blocking (an rcon round trip), so only from a worker thread. Falls back to the first active slot when name=
+ * is unset or does not match (e.g. local custom/listen host in slot 0). -1 when status is empty. */
 static int own_slot_from_status(void)
 {
     char ini[MAX_PATH], name[64], clean[64], reply[8192], *line, *next;
+    int first_slot = -1;
     r1cfg_ini_path(ini, sizeof ini);
     r1cfg_get(ini, "name", "", name, sizeof name);
     strip_color_codes(clean, sizeof clean, name);
-    if (!name[0] || !rcon_exec("status", reply, sizeof reply))
+    if (!rcon_exec("status", reply, sizeof reply))
         return -1;
     for (line = reply; line && *line; line = next) {
         const char *p = line;
@@ -233,10 +235,15 @@ static int own_slot_from_status(void)
             *next++ = 0;
         while (*p == ' ')
             p++;
-        if (isdigit((unsigned char)*p) && (strstr(line, name) || (clean[0] && strstr(line, clean))))
-            return atoi(p);
+        if (isdigit((unsigned char)*p)) {
+            int slot = atoi(p);
+            if (first_slot < 0)
+                first_slot = slot;
+            if ((name[0] && strstr(line, name)) || (clean[0] && strstr(line, clean)))
+                return slot;
+        }
     }
-    return -1;
+    return first_slot;
 }
 
 static int own_slot(void)
@@ -1108,6 +1115,10 @@ static DWORD WINAPI map_thread(LPVOID param)
     struct map_args *a = (struct map_args *)param;
     char json[256], state[32];
     struct ctl_req *req;
+    /* Clear any stale devmap/host direct-UDP override so cx_rcon routes via
+     * backend control.py to the custom/listen server with its session password. */
+    g_target_override[0] = 0;
+    g_password_override[0] = 0;
     _snprintf(json, sizeof json - 1, "{\"op\": \"custom_game\", \"map\": \"%s\", \"mode\": \"%s\"}", a->map, a->mode);
     json[sizeof json - 1] = 0;
     req = ctl_open("map", json);
