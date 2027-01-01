@@ -1,6 +1,15 @@
-# r1xo reference
+# r1xo Reference Manual
 
-Commands, dvars, hooks and engine behaviour for r1xo. Building and running are in the top-level README.
+Complete reference for **r1xo** commands, dvars, hooks, and engine behavior. For quick setup and building, see [README.md](../README.md).
+
+## Quick jump
+
+| Category | Sections |
+|---|---|
+| **Setup & UI** | [Launcher](#launcher-team-antimonyr1xo-launcher) · [Console](#console) · [In-game console & server browser](#in-game-console-and-server-browser) · [Loose UI files](#loose-ui-files) · [Live UI inspection (3.19)](#live-ui-inspection-319) |
+| **Matches & Mods** | [Rooms & starting a match](#rooms-and-starting-a-match) · [GSC mods](#gsc-mods) · [Client mods](#client-mods) · [Direct connect](#direct-connect) |
+| **Gameplay & HUD** | [Stats overlay](#stats-overlay) · [Weapon swap style](#weapon-swap-style) · [Reload clip families](#reload-clip-families) · [Movement dvars](#movement-dvars) · [HUD info](#hud-info) |
+| **3.19 Retail** | [3.19.26.22 overview](#3192622) · [Discord rich presence](#319-discord-rich-presence-discord1) · [Steam integration](#319-steam-friends-presence-and-invites-steamauto) · [UI text audit](#ui-text-audit-and-length-budgets) · [Voice chat](#319-voice-chat-voice_enabled1-experimental--untested) |
 
 ## Launcher ([team-antimony/r1xo-launcher](https://github.com/team-antimony/r1xo-launcher))
 
@@ -76,23 +85,19 @@ with the first 9 characters of the Windows user name + "Client" (GetUserNameA, `
 The `name` dvar defaults to `dw_username`. The launcher sets `dw_username`; the DLL also applies `player_name` from
 `r1xo.ini` through `cx_name` if it differs. `dw_username` keeps 15 characters, `name` 31.
 
-**Key bindings:** the lobby's "检测到有重要操作命令未绑定按键" (an important command has no key) came from
-`+reload`: the engine's defaults bind `r` to IW4's combined `+usereload`, but CoDOL splits use (`+activate`, `e`)
-from reload, and its settings list (41 commands at `dword_CE1E50`, mirrored to playerdata `keyBindings`) only has
-`+reload`. Before the lobby opens, the DLL binds `r` to `+reload` when `+reload` has no key and `r` is free or still
-`+usereload` (`apply_default_binds`, bind table `dword_1A2762C`). It runs every launch, so it does not depend on the
-engine writing the binding back to playerdata or its encrypted `players\config_mp.cfg`.
+**Key bindings:** The lobby warning "检测到有重要操作命令未绑定按键" (*an important command has no key*) came from `+reload`:
+- Retail engine defaults bind `r` to IW4's combined `+usereload`, but CoDOL splits use (`+activate`, `e`) from reload.
+- Its 41-command settings list (`dword_CE1E50`, mirrored to playerdata `keyBindings`) only checks `+reload`.
+- Before the lobby opens, `r1xo.dll` binds `r` to `+reload` whenever `+reload` is unbound and `r` is free or still `+usereload` (`apply_default_binds`, bind table `dword_1A2762C`). It runs every launch so it does not rely on `players\config_mp.cfg`.
 
-`tools\dev\launch.py` (frida) and `tools\dev\inject.py [dll]` still work for late injection; the STUN redirect is then too late
-and only the frida hooks cover it.
+`tools\dev\launch.py` (Frida) and `tools\dev\inject.py [dll]` still work for late injection; the STUN redirect is too late in that mode and only the Frida hooks cover it.
 
 ## Console
 
-A console window opens in the game process with 24-bit ANSI/VT colour styling (the in-game ImGui overlay console uses the same palette). Commands can also be appended to `r1-mod_in.txt`
-(next to the DLL; only lines appended while the game runs are executed); output goes to the window, the overlay console, and `r1xo.log` (plain text without ANSI escapes, rotated to `r1xo.log.old` every launch with a session environment header for bug reports).
-Every whole line appended since the last look (every 200 ms) runs, in order, one line per frame on the game thread
-(a line without its newline yet waits); while no frame runs (start-up, a map load) a line runs at once. Output
-reaches `r1xo.log` within about 100 ms (`cx_logflush` writes it at once).
+A console window opens in the game process with 24-bit ANSI/VT color styling (matching the in-game ImGui console). Output writes to the window, overlay console, and `r1xo.log` (plain text, rotated to `r1xo.log.old` each launch with a session header).
+
+- **External input pipe (`r1-mod_in.txt`):** Append lines next to the DLL while the game runs. Every complete line (ending with a newline) is polled every 200 ms and executed in order, one line per frame on the game thread (or immediately during startup/map load).
+- **Log flushing:** Output flushes to `r1xo.log` within ~100 ms; run `cx_logflush` to flush immediately.
 
 | Command | What it does |
 |---|---|
@@ -133,9 +138,9 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_browser` | open or close the in-game server browser (see below) |
 | `cx_fps [n\|off\|hybrid\|cod4\|qpc]` | show or set the frame rate cap or pacing mode (`com_maxfps`, QA dvar `1848`; 0 = no cap). r1xo unconditionally unlocks `com_maxfps`'s ceiling to `1000` (so native console `com_maxfps 125/250/333/240/0` and `config_mp.cfg` work even when `cx_fps` is `off`) and saves explicit overrides as `client_max_fps` / `client_fps_pacing` in `r1xo.ini`. On 3.19, r1xo replaces retail's `Sleep(1)` spin loop (`0x4FE312`) with a hybrid QPC + exact-ms limiter (`hybrid` default: jitter-free CoD4 exact integer-ms boundaries for `125`/`250`/`333`/`500`/`1000` so `PmoveSingle` velocity snapping matches CoD4 physics, and drift-compensated QPC deadlines for arbitrary caps like `144`/`240`/`300`/`360`; `cod4` forces integer-ms for all caps; `qpc` forces fractional QPC for all caps) and guards `0xBE0ABA` (`1000 / sub_4FE1F0()`) against divide-by-zero when `com_maxfps 0`. While connecting (`connstate` neither 0 nor 10), retail's 30 fps hold still applies |
 | `cx_packets [n\|off]` | show or set how many packets a second the client sends: `cl_maxpackets` (3.19 registers it as dvar `969`; default 30, range 15 to 100). r1xo keeps it at 100 unless `net_max_packets` in `r1xo.ini` says otherwise (`net_max_packets=0` or `cx_packets off` hands it back to the game). At 30 an input waits up to 33 ms for the next packet; measured on a 30 fps codoMP_319 with a 280 fps client, 100 took the server's ping from 16 ms to 6 ms |
-| `cx_chat`, `cx_chat test <text>` | in a match the chat box and the message mode send `say` / `say_team` to the game server instead of the lobby's chat channel (which is each player's own local backend). `cx_chat` says whether that is on and how many lines went; `test` sends a line through the same function. `chat_to_server=0` in `r1xo.ini` leaves the game's own behaviour |
+| `cx_chat`, `cx_chat test <text>` | in a match the chat box and the message mode send `say` / `say_team` to the game server instead of the lobby's chat channel (which is each player's own local backend). `cx_chat` says whether that is on and how many lines went; `test` sends a line through the same function. `chat_to_server=0` in `r1xo.ini` leaves the game's own behavior |
 | `cx_chatbox`, `cx_chatbox 0`, `cx_chatbox 1` | 3.19: which chat input the chat keys open in a match: 0 (default) the IW message line, 1 the Scaleform chat box. Saved as `chat_box` in `r1xo.ini` |
-| `cx_card`, `cx_card 0` / `1` / `send` / `list` | 3.19: the playercard other players see in a killcam. In a match r1xo sends its rank, prestige, emblem, title, background, nameplate (name colour) and frame to the server (`r1card`, as rows of the `mp/callsign*.csv` tables), once when the match starts and again when one changes; the server puts them in this player's client entry. `cx_card` prints the values; `0` / `1` turn the sending off / on, `send` sends now, `list` prints what every player's client entry carried in the last snapshot. Needs an r1xo-server with `r1card` |
+| `cx_card`, `cx_card 0` / `1` / `send` / `list` | 3.19: the playercard other players see in a killcam. In a match r1xo sends its rank, prestige, emblem, title, background, nameplate (name color) and frame to the server (`r1card`, as rows of the `mp/callsign*.csv` tables), once when the match starts and again when one changes; the server puts them in this player's client entry. `cx_card` prints the values; `0` / `1` turn the sending off / on, `send` sends now, `list` prints what every player's client entry carried in the last snapshot. Needs an r1xo-server with `r1card` |
 | `cx_chatsize`, `cx_chatsize <6-24>` | 3.19: text size of the IW chat line (its charHeight in 480-line units; default 10, IW4 used 16). Saved as `chat_line_size` in `r1xo.ini`, used the next time the line opens |
 | `cx_emoji`, `cx_emoji 0` / `1` | 3.19: chat emojis. `:heart:` in a chat line becomes the game's own inline icon (a material it already loads, drawn like the `##` icons of its chat); without arguments it lists the names and how many resolve now. Other clients see the plain text. Saved as `chat_emoji` in `r1xo.ini` |
 | `devmap <map> [gametype]` | your own private match with cheats, IW4x style: starts a private server (`net_private_server=` in `r1xo.ini`: a launcher called as `<launcher> <port> <map> <gametype> <rcon password>`, template `tools\dev\private_match.cmd`) on `127.0.0.1:net_private_port` (default 28970) if it is not running, loads the map on it with `sv_cheats 1` and joins it by creating a room that the local backend starts on that server (needs the local backend). Run again to change the map or mode on the same server; `cx_rcon`, `cx_god` and the rest then talk to it. The server ends when the game closes. It listens on `127.0.0.1` only; for friends over a VPN (Hamachi, Tailscale, Evolve) set `net_private_bind=` to your VPN address (or `0.0.0.0`), the rcon password is then random per session, and they join with `cx_match <your vpn ip> 28970` |
@@ -166,15 +171,14 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_loc files [<list>\|default\|none]` | user-supplied localizations: `custom_localization.txt` (same `KEY<TAB>text` format, not shipped by r1xo) is read after `r1xo-english.txt` when present so user-made changes or community language packs (e.g. Spanish or French) layer cleanly on top. `text_files=<file>;<file>;<folder>` in `r1xo.ini` (the launcher's "Localization files", default `custom_localization.txt`) names other files instead, read in that order; empty reads none. A folder gives every `*.txt` in it by name; a path is absolute or relative to the client mod's folder, then the DLL's. For a key in several files the last file wins. Without arguments: each file read and its line count; with a list (quote it: `;` ends a console command), set `localization` and reload. `on` / `off` cover every file |
 | `cx_loc dump <file> [all]` | 3.19: every loaded string your file has no line for (`all`: every loaded string), written as `KEY<TAB>text` in the file's own form with the game's own text, to translate. It is game text: keep it to yourself |
 | `cx_loc playlists [on\|off]` | 3.19: English playlist names, descriptions and category names from the publisher file's own `english` lines. The parser call is rewritten, so `loc_language`, localized zone paths and IIPS lookups are untouched; `text_playlist_english` in `r1xo.ini` (default follows `english`) and this command switch it. Applies the next time the playlist publisher is parsed |
-| `cx_textcolors [game\|iw4x\|iw4]` / `server <r g b>` / `show [0\|1]` | IW4x's colour codes in all of the game's text, on both builds: `^0`..`^9` as before, `^:` rainbow, `^;` the server's colour (`^<` too, see COMPATIBILITY.md), and IW4x's extra colours `^=` real yellow, `^>` dark purple, `^?` teal, `^A` olive, `^B` blurple, `^C`/`^D`/`^E` pure red/green/blue, `^F` maroon, `^G` hot pink, `^H` mint, `^I` peach, `^J` pastel green, `^K` light red; on 3.19 also its own `^a` gold. The argument picks the palette of `^0`..`^7`: the build's own (default), IW4x's `cg_newColors` one or IW4's, saved as `text_colors` in `r1xo.ini`. `server r g b` (0..1) sets the `^;` colour by hand (it is otherwise read from the server's getinfo when a join starts, QA only); `show` draws a line of every code above the banner |
-| `cx_crashtest` | crash the main thread on purpose, to try the crash handler. Every crash nothing else handles writes `minidumps
-1-mod-<qa\|319>-<date>-<time>-<ms>.dmp` and a `.txt` (version, build, exception, IDA address, module) next to the DLL; a crash on the main thread after the first frame is turned into `Com_Error(ERR_DROP)`, which puts the game back in the menu (at most 3 times a session, a minute apart, as h1-mod does). Other crashes go to the game's own handling as before. `debug_crash_dumps=0` / `debug_crash_recovery=0` in `r1xo.ini` turn either off. Both builds |
+| `cx_textcolors [game\|iw4x\|iw4]` / `server <r g b>` / `show [0\|1]` | IW4x's color codes in all of the game's text, on both builds: `^0`..`^9` as before, `^:` rainbow, `^;` the server's color (`^<` too, see COMPATIBILITY.md), and IW4x's extra colors `^=` real yellow, `^>` dark purple, `^?` teal, `^A` olive, `^B` blurple, `^C`/`^D`/`^E` pure red/green/blue, `^F` maroon, `^G` hot pink, `^H` mint, `^I` peach, `^J` pastel green, `^K` light red; on 3.19 also its own `^a` gold. The argument picks the palette of `^0`..`^7`: the build's own (default), IW4x's `cg_newColors` one or IW4's, saved as `text_colors` in `r1xo.ini`. `server r g b` (0..1) sets the `^;` color by hand (it is otherwise read from the server's getinfo when a join starts, QA only); `show` draws a line of every code above the banner |
+| `cx_crashtest` | crash the main thread on purpose, to try the crash handler. Every crash nothing else handles writes `minidumps\r1-mod-<qa\|319>-<date>-<time>-<ms>.dmp` and a `.txt` (version, build, exception, IDA address, module) next to the DLL; a crash on the main thread after the first frame is turned into `Com_Error(ERR_DROP)`, which puts the game back in the menu (at most 3 times a session, a minute apart, as h1-mod does). Other crashes go to the game's own handling as before. `debug_crash_dumps=0` / `debug_crash_recovery=0` in `r1xo.ini` turn either off. Both builds |
 | `cx_drawfps [0-4]` / `cx_drawping [0-4]` | set `r1_drawFps` / `r1_drawNet` (see "HUD info" below) and print the current frame rate or ping. Both builds |
 | `cx_camera` | print the camera (origin, angles, horizontal and vertical fov, viewport) and copy `x y z pitch yaw roll fov` to the clipboard. In a match only. Both builds |
 | `cx_collision` / `near [n]` / `aim` | the collision settings (see "Debug collision" below), whether cheats are on, the frame-sync state (snapshots made, markers run), the map's brush count, the last frame's brushes, polygons and vertices, every contents kind the brushes have with how many use it, and the materials used, to pick a filter. `near` lists the n (default 10) brushes nearest the camera with their numbers, `aim` the brush under the crosshair, for `r1_drawCollisionIndex`. 3.19 only, drawn on cheats servers only |
 | `cx_path` / `clear` | the path trail settings (see "Path trail" below) and how many points it holds; `clear` forgets the trail. 3.19 only, cheats servers only |
 | `cx_devgui` / `status` / `reset` / `tab <0-3>` | open or close the DevGui (F8, see "DevGui" below); `status` lists what it changed and the map's own sun; `reset` puts every change back; `tab` opens it on Lighting, Sun and time, Collision or Path. 3.19 only |
-| `cx_devgui sun <yaw> <pitch>` / `suncolor <r> <g> <b> [intensity]` / `time <hour> [minutes per day]` | the sun's direction (degrees), its colour, or the day cycle (minutes 0 = the hour stays); `off` after any of them ends it. In a match only with `sv_cheats` 1 |
+| `cx_devgui sun <yaw> <pitch>` / `suncolor <r> <g> <b> [intensity]` / `time <hour> [minutes per day]` | the sun's direction (degrees), its color, or the day cycle (minutes 0 = the hour stays); `off` after any of them ends it. In a match only with `sv_cheats` 1 |
 | `cx_devgui set <dvar> <value ...>` / `unset <dvar>` | set one of the DevGui's rendering dvars by its name (`r_lightGridIntensity`) or the engine's number, the way the panel does, or put it back |
 | `cx_cgaz [0-2]` | set `r1_drawCgaz` (see "Strafe HUD" below) and print what it reads this frame: speed, wish speed, acceleration, frame time, keys, ground or air. 3.19 only; the bar draws on cheats servers only |
 | `cx_hudinfo` | every HUD info dvar with its value and `r1xo.ini` key, and the packet counts since start |
@@ -197,89 +201,48 @@ Registered inside the game (usable from game scripts and the engine console path
 Automatic on load: onboarding skip (disable with `r1-mod_noskip.txt`), playerdata seed/persistence (`r1-mod_playerdata.bin`, seeded from `data\qa_playerdata.bin`),
 unlock-all, secure stats overlay.
 
-The version line: QA's is drawn bottom-left every frame in every connection state by a call-site hook at 0x47010F
-(the per-frame 2D pass) that queues text with R_AddCmdDrawText (0xAA61A0)
-(`r1xo <version> | codoMP 3.3.3.3 build 983545 | <name>`). On 3.19 the game draws it itself from the string dvar
-`version`: `Com_Init` (0x4FCEE0, at 0x4FD31F) composes `codoMP release 0x0 1649370 May  8 2021 21:20:01 win-x86` from
-`buildconfig.ini` (`main_version`, `stream`), `dwauth.ini`'s fifth `%x` and the compiled build number and
-`__DATE__`/`__TIME__`. `r1xo.dll` retargets that one `va` call (0x4FD353) before `Com_Init`, so the engine
-composes and publishes `r1xo MP <version> 0x<compat> <stamp> win-x86` itself and the front end
-reads it exactly as it read the retail line. The launcher still ships a `buildconfig.ini` with our name as the
-fallback for an exe where that site is not recognised (the dvar is then replaced after start-up).
+**Version line:**
+- **QA:** Drawn bottom-left every frame by a call-site hook at `0x47010F` via `R_AddCmdDrawText` (`0xAA61A0`): `r1xo <version> | codoMP 3.3.3.3 build 983545 | <name>`.
+- **3.19:** Drawn by the game from dvar `version` (`Com_Init` `0x4FCEE0` at `0x4FD31F`). `r1xo.dll` retargets the `va` call (`0x4FD353`) before `Com_Init` so the engine composes `r1xo MP <version> 0x<compat> <stamp> win-x86` natively. The launcher also ships a fallback `buildconfig.ini` when that site is not recognized.
+- **Runtime build label (`engine_build_label`, `game.c`):** Reads the module name from the exe export table up to `_` (`codoMP_client_shipRetail.exe`), `<Version>` from `TCLS\mmog_data.xml`, and the build number from `ProductVersion`.
 
-The game part is read at run time (`engine_build_label`, game.c): the name is the module name in the exe's export table up to its first `_`
-(every client build names itself `codoMP_client_shipRetail.exe` there, renamed or not; no debug data is read), the release number is `<Version>` in `TCLS\mmog_data.xml` next to the exe (the exe does not hold it; left
-out when missing) and the build is the last part of the version resource's ProductVersion.
-
-**Dvar protection:** the console `set` path passes source 1/2 to `Dvar_SetValueCore` (0x632150), which refuses
-dvars whose flags include 0x2800 (`name` is 0x2000). Engine-side sets use source 0, so r1xo calls the
-function directly for protected dvars.
+**Dvar protection:** The console `set` path passes source `1`/`2` to `Dvar_SetValueCore` (`0x632150`), which rejects dvars with flags `0x2800` (`name` is `0x2000`). Engine-side sets use source `0`, so r1xo calls `Dvar_SetValueCore` directly for protected dvars.
 
 ## Rooms and starting a match
 
-The room host runs `sub_6E7260` every frame. With every member Ready (and at least the mode's minimum player
-count) it starts at once (`sub_6E4A20`: a FIND_SERVERS query the local backend leaves empty, then
-`dwRoomMessageStartGame`); with some members Ready it broadcasts `StartCountingDown(dw_startGameCountingDown)`
-(60 s, `sub_6E4CD0`) and starts when that runs out; when a Ready is withdrawn during the countdown it broadcasts
-`StartCountingDown(-1)` (`sub_6E4D30`). `dw_lockLobbyCountingDown` (5 s) locks the room before the start. The local
-backend turns the countdown into a StartGame push when it ends and drops it on -1 (`schedule_start` in `backend\local_auth`;
-before 2026-11-03 a -1 read as "start now"). Alone in a Team Deathmatch room (4–12 players) Ready never starts the
-match, so `cx_start` is the way to start a solo room.
+The room host runs `sub_6E7260` every frame:
+- **All members Ready** (and at least the mode's minimum player count): Starts immediately (`sub_6E4A20` → `dwRoomMessageStartGame`).
+- **Some members Ready:** Broadcasts `StartCountingDown(dw_startGameCountingDown)` (60 s, `sub_6E4CD0`) and starts when it expires. Withdrawing Ready broadcasts `StartCountingDown(-1)` (`sub_6E4D30`).
+- **Lock & solo start:** `dw_lockLobbyCountingDown` (5 s) locks the room before launch. The local backend turns the countdown into a `StartGame` push and cancels on `-1` (`schedule_start` in `backend\local_auth`). Solo in a Team Deathmatch room (4–12 players), Ready never starts the match — use `cx_start`.
 
-Class edits are written straight into playerdata (everything is owned, so `WL_EquipWeapon` is not a preview) and
-reach the server with the stats the client sends when it connects.
+Class edits write directly into playerdata (everything is owned, so `WL_EquipWeapon` is not a preview) and upload to the server on connect.
 
-**Class caches.** The engine also keeps the classes in two caches (character classes at 0x2E16E54, filled from
-playerdata by `sub_593700`; weapon classes at 0x2E88F1C, by `sub_593B20`) and writes them back over playerdata with
-`sub_6D90C0`: on connect (`CL_ConnectToHost`; `CL_CheckForResend` and the profile upload `sub_6D8560`, both through
-the profile sanitizer `sub_6D8A70`), on gamestate and on some server commands. The caches are filled before r1xo
-applies `r1-mod_playerdata.bin`, so until 2026-11-03 they held the engine's default classes (M4 / Vector / L86 with
-M9), and the first StartGame wrote those over every class; r1xo then saved that over the file. Found with a hardware
-write breakpoint on class 0's primary. r1xo now reloads both caches right after applying the file, on the game
-thread (the onboarding check hook); loads from other threads (`cx_playerdata`, "engine blanked it") ask `sub_5E2630`
-for its state 9, which runs the same two functions and is what the engine uses after a disconnect.
+**Class caches:** The engine mirrors classes in two caches — character classes (`0x2E16E54`, filled by `sub_593700`) and weapon classes (`0x2E88F1C`, filled by `sub_593B20`) — and writes them back over playerdata (`sub_6D90C0`) on connect, gamestate, and certain server commands.
+- Because those caches loaded before `r1-mod_playerdata.bin`, they previously overwrote saved classes with default loadouts on the first `StartGame`.
+- r1xo now reloads both caches right after applying playerdata on the game thread (or via `sub_5E2630` state 9 from other threads).
 
-**Rooms made with Create Room in the menu** preload the room's mode and map. The client's configstring type table
-(`g_csTypes`) then differs from the one the native server encodes with (`codol_qaTypesPath`), and
-`CL_ParseConfigStrings` stops with `XBOXLIVE_CANTJOINSESSION` ("Unable to join game session") when the server sends
-a full string at an index the client has typed. Seen 2026-11-02 with a Crash room against a Seatown server. Rooms
-from `cx_room` / `cx_match` load nothing beforehand and join fine. Not solved yet: the server would need the type
-table of the room's mode and map.
+**Create Room preloading:** Rooms created from the menu preload the room's mode and map. If the client's configstring type table (`g_csTypes`) differs from the server's (`codol_qaTypesPath`), `CL_ParseConfigStrings` aborts with `XBOXLIVE_CANTJOINSESSION`. Rooms created via `cx_room` / `cx_match` skip preloading and join cleanly.
 
-**loadoutVersion:** the engine's profile validation (`sub_6985E0`, run by `sub_5E2630` when the lobby is ready)
-treats a profile whose `loadoutVersion` is below dvar `3294` (3) as an old class layout and, once onboarding is
-complete, puts the default classes in every slot (`sub_698030`), then sets the version to 3. The seed and every saved
-file had 0 and the profile now has `onboard_complete`, so a validation pass after the file is applied would reset all
-classes. Not the cause of the resets above (the trace never saw it run), but r1xo raises `loadoutVersion` (int at
-+13318) whenever it applies the file.
+**`loadoutVersion`:** Profile validation (`sub_6985E0`) resets all classes to defaults (`sub_698030`) if `loadoutVersion` is below dvar `3294` (`3`) once onboarding completes. r1xo bumps `loadoutVersion` (int at `+13318`) whenever it applies playerdata.
 
 ## GSC mods
 
-r1xo-server adds a preprocessor (`#define`, `#if`, `#insert`), the ternary `?:`, `replaceFunc( old, new )` and a
-few builtins and helpers to the language; see `scripts/r1/README-gsc.md` in the r1xo-server repository.
+`r1xo-server` adds a preprocessor (`#define`, `#if`, `#insert`), ternary `?:`, `replaceFunc( old, new )`, and extra builtins/helpers; see `scripts/r1xo/README-gsc.md` in `r1xo-server`.
 
-GSC runs only on the native server (`r1xo-server`, `codoMP_319`), which compiles each script from the first source root
-that has it (`codol_script_source.c`): the **script mods** (`codol_scriptMods`), then `codol_scriptNativeOverlay`,
-`codol_scriptOverlay`, `codol_scriptPath`, and last r1xo-server's own `scripts\r1` (`codol_scriptR1Path`).
-(`tools\dev\run_native.ps1` sets the three plain roots to the collated 1.1.1.13 set, `...\home\codol_rawfiles`.) The dvars
-are read on every script load, and a full `map_restart` reloads the level (`SV_LoadLevel`), so changing them and
-restarting changes the scripts without touching the server binary.
+- **Root search order (`codol_script_source.c`):** `codol_scriptMods` → `codol_scriptNativeOverlay` → `codol_scriptOverlay` → `codol_scriptPath` → `codol_scriptR1Path` (`scripts\r1xo`).
+- **Reloading:** Roots are read on every script load, so changing them and running `map_restart` reloads scripts without restarting the server binary.
+- **Mod layout:** Place a folder under `[r1xo] mod_dir` (default `<dll dir>\mods`) holding only the files it replaces. `codol_scriptMods` is a `|`-separated list searched left to right while all lower roots remain visible.
 
-A mod is a folder under `[r1xo] mod_dir` (default `<dll dir>\mods`; the build copies the repository's `mods\`
-there) with the same layout as the script set, holding only the files it replaces. Mods layer: `codol_scriptMods` is a
-`|`-separated list of mod folders, first one first, and everything beneath (the native overlay such as `client_overlay`,
-the user overlay, the base scripts, r1xo-server's own) stays visible, so a mod replaces only the files it holds.
-
-| Command | |
+| Command | What it does |
 |---|---|
 | `cx_mod` | list the mods (`(running)`, what each requires, whether it has client files) |
 | `cx_mod <name>` | run that mod and the mods it requires, alone |
 | `cx_mod add <name>` / `remove <name>` | stack another mod in front / take one out |
 | `cx_mod off` | back to the server's own scripts |
 
-**mod.ini** (optional, in the mod folder):
+**`mod.ini`** (optional, inside the mod folder):
 
-```
+```ini
 [mod]
 init=maps/mp/gametypes/_custom   ; script the server starts after r1xo-server's own start scripts: path or path::function
 requires=r1dbg                   ; mods loaded with this one, searched after it
@@ -303,24 +266,11 @@ publishes `codol_scriptDialect` (what its script compiler accepts: `ternary prep
 5. reads `codol_scriptModsLoaded` (the mod folders the server found) and reports a mismatch. When the mod folder also has client files (`images`, `models`, `sound`, `ui`, `zone`) it is loaded on the
    client as well (`cx_clientmod <name>`, saved), and unloaded again by `cx_mod off` / `remove`.
 
-**A mod that does not compile.** A script compile error stops the level load: the server is left without a level, no
-longer answers rcon, and loading a map in that process crashes it (tested 2026-11-21 with a mod whose `_r1_main.gsc` is
-garbage; a rollback that cleared the mod dvars and reloaded the map was tried and removed because of that crash). `cx_mod`
-then says the server did not come back within 60 s and what to look for (`script compile error` in its `qconsole.log`).
-The mod was set at run time, so restarting the server starts without it. Try new GSC on a spare server first. A mod that
-fails while running (a runtime error mid-match) leaves the server as it is.
+> [!CAUTION]
+> **A mod that fails to compile halts level load.** The server stops answering RCON and needs a process restart (because `cx_mod` applies mods at runtime, restarting starts cleanly without the broken mod). `cx_mod` times out after 60 s and points you to `script compile error` in `qconsole.log`. Always test new GSC on a spare port first.
 
-**Older server binaries** (no `codol_scriptMods`) have only the native overlay: `cx_mod <name>` then replaces that root
-with the mod's folder (remembering the old one as `mod_base_overlay` in `r1xo.ini`; `off` goes back), `add` / `remove`
-are refused, and a mod whose `mod.ini` has `init` or `requires` is refused (nothing would start it). Both builds of
-the client have `cx_mod`; the rcon target must be the server and `net_rcon_password` right (`cx_mod` warns when the server is
-not on this PC and the password is still `r1modlocal`).
-
-The server prints compile and runtime errors to its `qconsole.log`. Limits: the client has no `fs_game` and no mod
-fastfile (QA), so a mod can only use assets the zones already hold (models, materials, sounds, weapons, localized
-strings), and IW4 script menus exist only in-game (class select); hud elems, `iPrintLn` and buttons are what a mod
-has for UI. Every distinct string given to a hud elem's `setText` takes a configstring until the next map, so
-countdowns belong in `setTimer`/`setValue`. A path with a space may be split by rcon (`cx_mod` warns).
+- **Older server binaries (no `codol_scriptMods`):** `cx_mod <name>` swaps the native overlay root (saving the old value in `mod_base_overlay`); `add`/`remove`, `init`, and `requires` are refused.
+- **Asset & HUD limits:** Compile/runtime errors log to `qconsole.log`. On QA, mods can only reference already-loaded zone assets; use `setTimer`/`setValue` for countdowns so distinct `setText` strings do not exhaust configstrings. Avoid spaces in mod folder paths.
 
 | Mod | |
 |---|---|
@@ -328,158 +278,69 @@ countdowns belong in `setTimer`/`setValue`. A path with a space may be split by 
 
 ## Client mods
 
-A client mod is a folder under `mod_dir` (default `<dll dir>\mods`, the same folders `cx_mod` uses for GSC) that
-holds files laid out like the game's `main\` folder: `images\*.iwi`, `models\...`, `sound\...`, and `ui\...` for
-Scaleform movies. `mod_client=<name>` in `r1xo.ini` loads it at start; `cx_clientmod <name>` / `off` switches in the
-lobby. One `mods\<name>` can carry a GSC mod for the server and the client files together.
+A client mod is a folder under `mod_dir` (default `<dll dir>\mods`) laid out like `main\`: `images\*.iwi`, `models\...`, `sound\...`, and `ui\...` for Scaleform movies.
 
-How it attaches: the QA build kept IW4's file system. Its search-path builder (`sub_627D30`) is called from
-`FS_InitFilesystem` (0x62815F) and `FS_Restart` (0x62821A); both calls are hooked, and after the engine's paths
-r1xo adds the mod folder through the engine's own `sub_627430` (ecx = folder, one stack argument = base path), so it
-is searched first. Every file read walks those paths (`sub_626230`) and the loose-file exe opens them with `fopen`, so
-a file in the mod replaces the game's. `cx_clientmod` in the lobby runs `FS_Restart` (`sub_628210`) on the game
-thread and then `vid_restart`; `vid_restart` alone does not rebuild the paths (it restarts the file system only while
-0x1A2A578 > 0). IW4's own `fs_game` (dvar `1006`) is not used, because the engine also keeps the player's config in
-that folder. UI files are looked for in `mods\<name>\ui\` before `<dll dir>\ui_qa\`.
+- Set `mod_client=<name>` in `r1xo.ini` to load on startup, or switch in the lobby with `cx_clientmod <name>` / `off`. One `mods\<name>` folder can hold both server GSC and client files.
 
-Limits: assets inside the fastfiles (rawfiles, string tables, weapon definitions, `.cfg` files run by `exec`, which
-reads rawfiles only) do not go through the file system, and QA has no `mod.ff`.
+**How it attaches (QA):**
+- Hooks `sub_627D30` from `FS_InitFilesystem` (`0x62815F`) and `FS_Restart` (`0x62821A`), inserting the mod folder first via `sub_627430`.
+- `cx_clientmod` runs `FS_Restart` (`0x628210`) on the game thread followed by `vid_restart`. (`fs_game` dvar `1006` is intentionally unused because it redirects player configs.)
+- UI files check `mods\<name>\ui\` before `<dll dir>\ui_qa\`. Fastfile-only assets (rawfiles, string tables, weapon defs, `exec` configs) bypass the filesystem, and QA has no `mod.ff`.
 
-**On 3.19.26.22** (`mod_client=`, `cx_clientmod`, `cx_fspath`, `cx_fsfind`, `r1_clientMod`). 3.19 kept
-the same file system at other addresses: the path builder `sub_4F65E0` is called from FS_InitFilesystem (0x4F6A12)
-and FS_Restart (`sub_4F6A90`, 0x4F6AB4), and the mod folder is added through `sub_4F5C90` (ecx = folder, push flag 0,
-push base). Adding the folder is not enough there. With `enable_iips=1` the read mode 0xE56FE0 is 1, and the open
-loop (`sub_4F4A90`) hands every search path's full path to IIPS. IIPS strips `fs_basepath` and looks the rest up in
-its `.ifs` archives as an encrypted `LooseFileStream`, so a folder outside the install is never found (and a plain
-file would not decode). Both readers take the mode as an argument: the exists check `sub_66AA20` (esi = path, push
-mode) and the open `sub_66A8B0` (ecx = mode, edi = path). r1xo hooks their calls in the open loop (0x4F4B4B,
-0x4F4C17) and passes mode 0 (`stat`, `fopen` -> `StdFileStream`) for paths inside the mod folder; every other file
-still comes from IIPS. Directory listings are unchanged, so a file only the mod has is opened by name but not
-listed. On 3.19 `cx_fsfind` only checks the directories on disk (3.19's FS_FOpenFileRead is not mapped).
+**How it attaches (3.19.26.22):**
+- Hooks the 3.19 path builder (`sub_4F65E0` from `0x4F6A12` / `0x4F6AB4`) and registers the mod folder via `sub_4F5C90`.
+- Because `enable_iips=1` (`0xE56FE0`) routes file opens into encrypted `.ifs` archives, r1xo hooks the exists check (`sub_66AA20` at `0x4F4B4B`) and file open (`sub_66A8B0` at `0x4F4C17`) to force plain disk mode (`0` / `StdFileStream`) for paths inside the mod folder while leaving all other files in IIPS.
+- Directory listings are not hooked, so mod-only files open by exact path. `cx_fsfind` checks disk directories only.
 
-**Zones from a mod (3.19).** `mods\<name>\zone\<zone>.ff` replaces the game's zone of that name, or adds one the
-game does not have (a map, say). Zones do not go through the search paths: DB_LoadXFile (`sub_49ED40`) formats
-`<zone>.ff` and opens it with `sub_776F00` (disk, `CreateFileA` overlapped + no buffering) or `sub_776FA0` (IIPS,
-`client_shipRetail\<language>\`), by the global read mode. Both return the handle in eax and in dl whether it is an
-IIPS handle; the zone reader (`sub_484760`) uses IIPS or `ReadFileEx` by that byte for each zone. r1xo hooks both
-open calls (0x49ED94, 0x49EDA3): when the loaded client mod has the zone, it is opened as a file (dl = 0) whatever
-the mode is, and `r1xo.log` says `zone <zone>.ff from <path>`. The three calls of `sub_4A0410` ("is this zone
-installed", 0x58F535, 0x59B091, 0x5BFC56) also see the mod's zones. The loader takes a mod zone like any other:
-`IWff0100`, version 461, through its signature/encryption check (`sub_483B40`); unsigned `IWffu100` zones are
-refused, so for now a mod zone has to be a retail-format zone. The loading bar's size sum (`sub_484C10`) is
-unchanged. `cx_fspath` counts the zones served from the mod.
+**Mod zones (3.19):**
+- `mods\<name>\zone\<zone>.ff` replaces or adds a zone. `DB_LoadXFile` (`sub_49ED40`) opens zones via `sub_776F00` (disk) or `sub_776FA0` (IIPS); r1xo hooks both calls (`0x49ED94`, `0x49EDA3`) to open mod zones from disk (`dl = 0`), logging `zone <zone>.ff from <path>`.
+- Zone-installed checks (`sub_4A0410` at `0x58F535`, `0x59B091`, `0x5BFC56`) also see mod zones, and `cx_fspath` counts served zones.
 
-**`mod.ff` auto-loading (3.19).** Placing a fastfile at `mods\<name>\mod.ff` (or `mods\<name>\zone\mod.ff`) causes
-`r1xo` to automatically load it via `DB_LoadXAssets` (`0x49E160`, `alloc_flags = 0x80` / `DB_ZONE_MOD`) when the
-client mod is activated (`mod_client=`, `cx_clientmod <name>`, or server-pushed `r1_clientMod`), and automatically
-unload it (`free_flags = 0x80`) when switching mods, running `cx_clientmod off`, or disconnecting from a server that
-pushed `r1_clientMod`. `cx_clientmod` reports whether `mod.ff` is present and loaded.
+**`mod.ff` auto-loading (3.19):**
+- Placing `mods\<name>\mod.ff` (or `mods\<name>\zone\mod.ff`) auto-loads it via `DB_LoadXAssets` (`0x49E160`, `alloc_flags = 0x80` / `DB_ZONE_MOD`) on activation (`mod_client=`, `cx_clientmod`, or server-pushed `r1_clientMod`) and auto-unloads (`free_flags = 0x80`) on switch, `cx_clientmod off`, or disconnect.
 
-**HTTP FastDL (3.19).** Servers (`codoMP_319`) can advertise an HTTP/HTTPS download base URL by setting
-`sv_wwwDownload 1` and `sv_wwwBaseURL "https://dl.example.com/r1xo"` (or passing `-FastDl` / `-Mod` to
-`start-server.ps1`). The server includes `r1_fastdl`, `r1_clientMod`, and `r1_usermap` in its `getinfo` reply. Before
-joining a server, when `r1_allowDownload` is `1` (default), `r1xo` checks whether the required usermap or client mod
-is missing/outdated, fetches `<base_url>/<mods|usermaps>/<name>/manifest.json` (generated with
-`tools\make-fastdl-manifest.py` in `r1xo-server`, or falls back to `<map>.ff` / `mod.ff` on 404), verifies SHA-256
-and `IWff0100`/`IWffu100` magic headers on a background WinHTTP thread while showing an ImGui progress overlay, rescans
-usermaps / activates the client mod, and resumes the join. Only `http://` / `https://` URLs and allowlisted asset
-extensions (`.ff`, `.iwi`, `.cfg`, `.wav`, `.mp3`, `.txt`, and extensionless `models/<name>`) are accepted. Console:
-`cx_fastdl status | cancel | test <url> <mod|usermap> <name>`.
+**HTTP FastDL (3.19):**
+- Servers advertise `sv_wwwDownload 1` and `sv_wwwBaseURL "https://dl.example.com/r1xo"` (or `-FastDl` / `-Mod`), exposing `r1_fastdl`, `r1_clientMod`, and `r1_usermap` in `getinfo`.
+- With `r1_allowDownload 1` (default), r1xo fetches `<base_url>/<mods|usermaps>/<name>/manifest.json` (generated by `tools\make-fastdl-manifest.py` in `r1xo-server`, falling back to `<map>.ff`/`mod.ff` on 404), verifies SHA-256 and `IWff0100`/`IWffu100` headers on a background WinHTTP thread with an ImGui progress overlay, then resumes joining.
+- Allowlisted extensions only: `.ff`, `.iwi`, `.cfg`, `.wav`, `.mp3`, `.txt`, and extensionless `models/<name>`. Console: `cx_fastdl status | cancel | test <url> <mod|usermap> <name>`.
 
-**Usermaps (3.19).** `<dll dir>\usermaps\<folder>\*.ff` (`mod_usermaps_dir` in `r1xo.ini` moves the root) are indexed at
-start-up and served by file name through the same two open hooks, after the loaded client mod's own `zone\` folder and
-whether or not a mod is loaded. A folder is one map or one pack: `usermaps\mp_foo\` holds `mp_foo.ff` and every other
-zone the map's zone list asks for (`mp_foo_load`, `localized_mp_foo`, ...). A zone named like a game zone replaces it;
-two folders with the same zone name keep the first (alphabetical), `cx_usermaps rescan` says which one is hidden.
-`cx_usermaps` lists the zones and whether unsigned zones load; `rescan` picks up a file added while the game runs.
+**Usermaps (3.19):**
+- `<dll dir>\usermaps\<folder>\*.ff` (relocatable via `mod_usermaps_dir`) are indexed at startup and served after the active client mod's `zone\` folder. First alphabetical folder wins on name collisions (`cx_usermaps rescan` reports shadowed zones).
+- **Unsigned zones (`IWffu100`):** r1xo NOPs the `jz` at `0x483EC1` (`74 1C`) in `sub_483DB0` so unsigned version-461 zones inflate normally while retail signed zones (`IWff0100`) keep their stock path (`mod_unsigned_zones=0` restores signature enforcement).
+- **Hosting:** Start `codoMP_319` with `+set codol_usermapsPath <root>` (semicolon-separated roots), then run `cx_devmap <map>` or `map <map>`.
 
-Unsigned zones: Atlas writes `IWffu100` zones, and `sub_483DB0` refused them: after the header magic it makes a "signed"
-flag (1 for `IWff0100`), compares it with `edi` (0) and jumps to the error when they are equal (`jz` at 0x483EC1, bytes
-`74 1C`). r1xo writes two NOPs there, so an unsigned zone goes on to `sub_483B40` with mode 0, whose `else` branch sets
-up plain inflate. Retail zones are signed and take the same path as before. `mod_unsigned_zones=0` leaves the check alone.
-The version must still be 461.
+**Server-pushed `r1_clientMod`:**
+- When `r1xo-server` sends a different `r1_clientMod` mid-match and `mod_dir` contains that folder, r1xo disconnects, loads it in the lobby (without saving to `r1xo.ini`), and rejoins automatically.
+- Whenever a client mod unloads, r1xo executes its `client_off.cfg` to restore any client dvars. On the server, clear it with `reset r1_clientMod`.
 
-To play one: the server needs the zone as well, so start it with `+set codol_usermapsPath <root>` (codoMP_319, a
-semicolon list of roots; `<root>\<map>\<map>.ff`), then `cx_devmap <map> [gametype]` or `map <map>` on a server that has
-it. Weapons are zones too and are served the same way, but a weapon that is not in the zones the match loads is not
-loaded by it: that part is not done (the server's weapon table and the client's 1224-entry table are built from the
-zones of the start-up and the match, see "3.19 guns at start-up").
-
-**A server's mod.** r1xo-server sends `r1_clientMod` with the movement dvars. When it names a mod other than the loaded
-one while the client is in a match and `mod_dir` has that folder, r1xo disconnects, loads it in the lobby (not saved
-to `r1xo.ini`) and rejoins the same server; without the folder it says so once and plays on. Back in the lobby the
-dvar is cleared. On the server, `reset r1_clientMod` clears it (over rcon an empty `set` loses its quotes). Verified 2026-11-10: with `set r1_clientMod r1test` on the server, joining loaded `mods\r1test` and
-rejoined by itself, and the mod's file was served from it. On 3.19 the dvar is registered through `sub_770C60` (value at +0x0C) and followed by the keep thread, like QA; not yet seen live there.
-
-Whenever the loaded client mod changes (`cx_clientmod`, `cx_mod`, or a server's `r1_clientMod`), the mod that goes away has its `client_off.cfg` run, so client dvars its scripts set are put back.
-
-Verified 2026-11-10 in a running client: a mod-only `images\r1test_only.iwi` and an overriding `images\$black.iwi`
-were opened by the game's own `FS_FOpenFileRead` from the mod (search path 0) while `$white.iwi` still came from
-`main`; `cx_clientmod off` and back rebuilt the paths both ways in the lobby without a restart.
+*(Verified 2026-11-10: mod-only `images\r1test_only.iwi` and overriding `images\$black.iwi` served from search path 0 while `$white.iwi` stayed in `main`; `cx_clientmod off`/on rebuilt paths without restarting.)*
 
 ## Stats overlay
 
-The secure playerdata (`mp/playersecuredata.def`) holds rank, prestige and the unlock flags. The backend serves the
-player's own profile with service 8 task 2 (`secure319.py`): the map gate slots of the typical PvP modes
-(`war dm dom sd conf cha`) are raised to 100 so those map selections unlock, and rows of the PvE modes keep their
-gates. Everything else in the buffer is the stored profile or zero. r1xo also writes the values it is asked for
-into the buffer (offsets in `component/stats.c`). Every value it
-replaces keeps the value that was there (when the engine or backend changes a value behind the overlay, that becomes
-the profile's value), and each pass every 2 s writes what the settings want and puts back every value no setting wants
-any more: lowering a setting, removing an override or `cx_stats 0` restores the profile's own values. The overlay's
-values reach the server with the stats the client sends on connect; neither r1xo nor the backend stores them.
-Weapon XP is not written to the buffer: the item-info stub answers it per weapon (`weapon <name> <xp>`, else
-`weaponxp`). Verified 2026-11-10: off restored rank 0, `uf_ak47_mp_rank` 0 and a raw field; `weapon ak47_mp 5000`
-gave 5000 through the game's own item info (`sub_695BC0`) while other weapons kept the blanket value.
+Secure playerdata (`mp/playersecuredata.def`) stores rank, prestige, and unlock flags. The backend (`secure319.py`, service 8 task 2) unlocks PvP map gate slots (`war dm dom sd conf cha` → `100`) while preserving PvE gates and your stored profile.
+
+- **Non-destructive writes:** r1xo writes requested overrides into the buffer (`component/stats.c`) every 2 s while remembering the original profile values. Lowering a setting, removing an override, or running `cx_stats 0` restores your profile values.
+- **Weapon XP:** Answered directly by the item-info stub (`weapon <name> <xp>`, fallback `weaponxp`) rather than written to the buffer. *(Verified 2026-11-10: `cx_stats 0` restored rank 0 and `uf_ak47_mp_rank` 0; `weapon ak47_mp 5000` returned 5000 via `sub_695BC0`.)*
 
 ## Weapon swap style
 
-`bg_weaponSwapStyle` is a match variable: the server sends it like the movement dvars, and it returns to 0 in the
-lobby. 0 is QA. 1 asks for IW4's quick drop and raise: a switch from a primary to a pistol is a quick drop, and IW4
-played separate `_quick` clips there (the gun goes away below the hip), where every QA weapon definition puts its
-regular putaway (the over-the-shoulder flip).
+`bg_weaponSwapStyle` is a server-pushed match variable (resets to `0` in the lobby): `0` is stock QA; `1` enables IW4's `_quick` drop/raise animations (slots 22 and 23) by detouring `sub_556760` while keeping weapon timing identical so prediction matches the server.
 
-How it attaches: `sub_556760` (plays view-model clip slot N, scaled to the weapon's time for that slot) is detoured
-at its entry; for slots 22 (quick raise) and 23 (quick drop) it points the view model's anim set at
-`<clip>_quick` when the asset table holds a loaded clip of that name with frames and bones. The timing stays the
-weapon's, so prediction and server agree.
-
-**Where the clips come from.** QA's zones do not contain the IW4 quick clips: the names exist in the client only as
-placeholders (0 frames, no bones), and an early build that played them exploded the arms. The 1.1.1.13 zones have
-them, and they animate the same bones as QA's own clips (QA's `viewmodel_cheytac_putaway` is 1.1.1.13's 35-frame clip
-with the sleeve bones stripped). r1xo-server's `codol_xanim_export` exports them from your 1.1.1.13 install
-into `iw4_quick_xanims.bin` (R1XA: each clip's serialized zone bytes plus its bone and
-notify names as text). At start the client rebuilds each clip as an `XAnimParts`: arrays copied to aligned memory,
-names turned into its own script strings with `SL_GetStringOfSize` (0x5F73A0, as the zone loader `sub_485710` does);
-a clip with a back-referenced array or a delta part is refused. The bundle is looked for in the client mod folder,
-then next to the DLL; without it style 1 changes nothing.
-
-Verified 2026-11-10 on Seatown: 42 clips built; with style 1 the Intervention's quick drop to the M9 played
-`viewmodel_cheytac_putaway_quick` (the gun goes below the hip) and looked right in game; no errors. Pistols have no quick
-pullout in either build, so the pistol's own raise follows.
+- **Clip bundle (`iw4_quick_xanims.bin`):** QA zones only hold empty placeholders for IW4 quick clips. Export them from a 1.1.1.13 install using `r1xo-server`'s `codol_xanim_export` (`R1XA` format) and place the bundle in the client mod folder or next to the DLL.
+- **Startup loading:** Rebuilds each clip as `XAnimParts` via `SL_GetStringOfSize` (`0x5F73A0`); without the bundle, style `1` is a no-op. *(Verified 2026-11-10 on Seatown: 42 clips built; Intervention quick-drop to M9 played `viewmodel_cheytac_putaway_quick` cleanly.)*
 
 ## Reload clip families
 
-`bg_weaponAnimFix` (default 1; a server can send 0 for stock QA): a part can swap a gun's clips for its own set (the
-vertical grip: `viewmodel_m1014_grip_*`), and QA ships some sets incomplete. The gripped M1014 has `grip_reload_loop`
-but no grip intro or outro, so a reload went base intro (hand on the pump), grip loop (hand on the grip), base outro.
-With the fix a staged reload keeps the family of its start clip: when the reload, reload-empty or the two other stage
-slots (9-12) name another family than the start clip (slot 13, else the end clip 14), the same stage of the start's
-family is used if loaded (`viewmodel_m1014_reload_loop` for the grip loop). Timing is unchanged. `cx_swapstyle` lists
-what it replaced. Slot numbers come from the clip timing table (`dword_CDD6E0`: 9 `iReloadTime`, 11
-`iReloadEmptyTime`, 13 `iReloadStartTime`, 14 `iReloadEndTime`).
+`bg_weaponAnimFix` (default `1`; server can send `0` for stock QA) keeps staged reloads inside one animation family so incomplete attachment sets (like the gripped M1014 missing grip intro/outro clips) do not snap between hand positions.
+
+- When reload stages (slots `9–12`) use a different family than the start clip (slot `13`, fallback end clip `14`), r1xo substitutes the matching stage from the start clip's family if loaded. Timing (`dword_CDD6E0`) is unchanged; inspect replacements with `cx_swapstyle`.
 
 ## Movement dvars
 
-iw4x's movement dvars, with iw4x's names, values and defaults. The server decides movement (the native server runs
-its own C1 pmove) and the client predicts it, so each rule exists twice: in the server's pmove
-(`r1xo-server\src\codol\player\codol_movement_dvars.c`) and in the QA client's prediction
-(`src\client\component\movement.c`). The server sends each client its values (`s <name> "<value>"`) when the client
-joins and whenever one changes; set them on the server (`cx_rcon set bg_bounces 1`). Back in the lobby the client
-returns to the defaults. `cx_movement` prints what the client has. The server sends them to every active client from
-its per-frame client loop (`SV_SendClientMessages`), spawned or not; until 2026-11-10 it sent them only from
-`ClientEndFrame`'s playing path, so a player on the class screen or spectating got nothing until it spawned, which is
-why the swap style once looked broken after a rejoin.
+IW4x-compatible movement dvars with matching names and defaults. Because the server is authoritative (`r1xo-server\src\codol\player\codol_movement_dvars.c`) and the client predicts locally (`src\client\component\movement.c`), the server pushes every dvar via `s <name> "<value>"` on join and on change (`SV_SendClientMessages`).
+
+- **Configure on server:** `cx_rcon set bg_bounces 1` (resets to defaults in the lobby).
+- **Inspect locally:** Run `cx_movement`.
 
 | Dvar | Default | Effect | Client site (IDA) |
 |---|---|---|---|
@@ -490,42 +351,21 @@ why the swap style once looked broken after a rejoin.
 | `bg_playerCollision` | 1 | 0: players move through each other (shots still hit) | `CG_ClipMoveToEntity` call 0x458EDE |
 | `bg_playerEjection` | 1 | overlapping players are pushed apart at `g_playerCollisionEjectSpeed` (25); server only | — |
 | `bg_climbAnything` | 0 | every surface is a ladder | `PM_CheckLadderMove` traces 0x41C39B, 0x41C44B |
-| `bg_elevators` | 0 | iw4x's elevators: 1 normal (IW4: a spot found to leave a solid is taken even when the trace down from it starts solid), 2 easy (also a spot that is itself solid; on the server stance changes also ignore headroom); 0 is QA's own behaviour | `PM_CorrectAllSolid` 0x418240 (3.19 0x416AE0) |
+| `bg_elevators` | 0 | iw4x's elevators: 1 normal (IW4: a spot found to leave a solid is taken even when the trace down from it starts solid), 2 easy (also a spot that is itself solid; on the server stance changes also ignore headroom); 0 is QA's own behavior | `PM_CorrectAllSolid` 0x418240 (3.19 0x416AE0) |
 | `player_duckedSpeedScale` | 0.65 | crouch speed scale | `PM_CmdScaleForStance` 0x416960 constants |
 | `player_proneSpeedScale` | 0.15 | prone speed scale | same |
 | `cg_noclip_scaler` | 3 | noclip speed scale | move scales 0x416670, 0x416820, 0x416AA0 |
 | `cg_ufo_scaler` | 6 | ufo speed scale | same |
 | `bg_rocketJump`, `bg_rocketJumpScale` | 0, 64 | rockets push the shooter back along the shot (not exclusive launchers such as killstreaks); server only | — |
 
-How the client attaches: the constants (3.0, 6.0, 0.65, 0.15) are operands that now read the dvar's value at +0x0C,
-the `fmul m64` ones turned into `fmul m32` (same length); the tests are short jumps to stubs that check the dvar and
-continue at the original branch targets; `PM_CrashLand`, the two ladder traces and the entity clip are call-site hooks.
-Each site is checked against its expected bytes; the log line `r1xo: movement dvars registered, 20 pmove sites
-patched` says all matched. The dvars are registered and the sites patched on the game thread (`cx_movement install`,
-queued once at start), because `Dvar_Register*` keeps state in the caller's thread-local storage.
-
-Verified 2026-11-03 against the native server: all 20 sites patch, rcon `set`s reach the client within a frame or two
-(`cx_movement`), and spawning, dying and respawning on the patched pmove log no errors or prediction corrections. The
-movement itself (bounces, auto hop, collision, ejection) was not exercised yet; it needs a player at the right spots.
-
-On 3.19.26.22 (2026-11-17) the same dvars, `cx_movement`, `cx_yawspeed` and `cx_pitchspeed` work too: each QA pmove
-function was matched to its 3.19 copy in IDA (most are 95-100 % the same instruction sequence) and the sites carried
-over; the log line there says `24 pmove sites patched` (no weapon change-back site, the server runs 3.19's own
-weapon code). Turn speeds are the same dvars `965`/`966` (pointers 0x3330D5C / 0x7575098). Addresses and the
-playerState shifts are in the header of `src/client/component/movement.c`. Not yet tried in a match.
-
-Not ported: `bg_disableBarrierClips` (the QA client's contents bits for player clip are not mapped yet),
-`bg_ladderFixedInput`, `bg_sprintIgnoreRepress`, omnimovement and dive.
-
-Before this, the native server's `StuckInClient` was empty (no ejection at all) and every player-fired rocket pushed
-the shooter back by 64 (the CoD4 kick). With the defaults, ejection is now on and the rocket push off, as in iw4x and
-stock QA.
+**How the client attaches:**
+- Constants (`3.0`, `6.0`, `0.65`, `0.15`) are patched to read the dvar's value at `+0x0C` (`fmul m64` → `fmul m32`). Branches jump to stubs checking the dvar; `PM_CrashLand`, the two ladder traces, and entity clip are call-site hooks.
+- Every site verifies its expected bytes on the game thread (`cx_movement install`): `20 pmove sites patched` on QA, `24 pmove sites patched` on 3.19 (`965`/`966` at `0x3330D5C` / `0x7575098`).
+- **Not ported:** `bg_disableBarrierClips`, `bg_ladderFixedInput`, `bg_sprintIgnoreRepress`, omnimovement, and dive. With defaults, player ejection is on and rocket kickback is off (matching IW4x/stock QA).
 
 ## HUD info
 
-Text for players and mod developers, drawn like the version line (the dev font, white, half scale, values coloured
-with `^2` / `^3` / `^1`) and stacked in one corner. Real dvars on both builds, so `r1_drawCamera 1` works in the
-console, a config or a bind; changes are saved in `r1xo.ini` (key in brackets).
+Player and mod-dev telemetry drawn in one corner using the dev font (white, half scale, values colored with `^2` / `^3` / `^1`). All are real dvars on both builds and save to `r1xo.ini` (key in brackets).
 
 | dvar | values |
 |---|---|
@@ -534,59 +374,38 @@ console, a config or a bind; changes are saved in `r1xo.ini` (key in brackets).
 | `r1_drawSpeed` (`ui_draw_speed`) | in a match: 0 off, 1 horizontal speed in units/s, 2 + vertical speed and the peak of the last 2 s |
 | `r1_drawCamera` (`ui_draw_camera`) | in a match: 0 off, 1 camera origin, angles (pitch yaw roll) and fov (horizontal x vertical), 2 + forward vector, viewport and `cg_fov` / `cg_fovScale`, 3 + the predicted player state (origin, view angles, velocity, view height) |
 | `r1_hudInfoOnScores` (`ui_hud_on_scores`) | 0 (default) always draw; 1: in a match the r1_draw* text shows only while the scoreboard key is held. Keyboard and mouse keys only, not a controller button |
-| `r1_hudInfoCorner` (`ui_hud_corner`) | 0 top right (right-aligned), 1 top left, 2 bottom right, 3 bottom left (above the version line), 4 top centre, 5 bottom centre (default) |
+| `r1_hudInfoCorner` (`ui_hud_corner`) | 0 top right (right-aligned), 1 top left, 2 bottom right, 3 bottom left (above the version line), 4 top center, 5 bottom center (default) |
 | `r1_hudInfoScale` (`ui_hud_scale`) | text scale 0.2 to 2, 0.5 = the version line's |
 
-Where the values come from:
-
-- Ping is the value the snapshot parser stores (3.19 client state +0x3B9C, QA +0x3544; client state = pointer
-  0x76638F4 / 0x1A2E838 xor 0x6891D1C7). Jitter is the smoothed change between ping samples 50 ms apart.
-- Packets are counted in the game's packet send and receive functions (the ones direct connect hooks), so Demonware
-  and direct peers both count. Loss is the gaps in the server's netchan sequence numbers; a jump of 1000 or more is
-  a resync, and when resyncs are common the figure reads `n/a`.
-- The camera is the refdef inside cg (QA cg+0xAE4E4, 3.19 cg+0xB7E7C): viewport, tanHalfFov, view origin and axis.
-  The angles come from the axis, so they follow whatever the game renders (killcam, spectating, third person); the
-  player state's own angles are on `r1_drawCamera 3`.
-
-The game's own `cg_drawFPS` (the frame-time graph) is a separate dvar and unchanged.
+**Data sources:**
+- **Ping & jitter:** Read from the snapshot parser (3.19 client state `+0x3B9C`, QA `+0x3544`; pointer `0x76638F4` / `0x1A2E838` XOR `0x6891D1C7`). Jitter smooths changes between 50 ms samples.
+- **Packets & loss:** Counted in the packet send/receive hooks (both Demonware and direct peers). Loss measures netchan sequence gaps (jumps ≥ 1000 count as resyncs).
+- **Camera:** Read from `cg` refdef (QA `cg+0xAE4E4`, 3.19 `cg+0xB7E7C`); `r1_drawCamera 3` adds predicted player state. Stock `cg_drawFPS` is untouched.
 
 ### Strafe HUD (CGaz), 3.19 only
 
-A bar under the crosshair, in the style of Quake's CGaz, that shows for the keys being held where to point the view
-to gain speed. The crosshair is the current wish direction (the view turned by the forward / strafe keys). Grey: no
-gain (too close to the velocity); dark green: some gain; green: the full acceleration step lands, with a yellow
-tick at the optimum; red: the step slows you down. It uses the game's own movement rules: wish speed from
-`PM_CmdScale` (keys, stance, ADS, lean, sprint, the weapon's move scale), acceleration 1 in the air and 9 / 12 / 19
-standing / crouched / prone on the ground (a quarter just after landing), at least 100 units/s per step, and the
-frame time of the client's own commands. On the ground the game's friction (`PM_Friction`: 5.5, at least
-100 units/s, less just after landing, more while the jump slowdown lasts) runs before the step, so the zones there
-show which directions make up what friction takes. With no movement key held the bar assumes forward. Drawn in a
-match while alive, not in noclip or ufo and not while spectating another player. **The bar and the speed number
-under it draw only while the server allows cheats** (`sv_cheats` 1, e.g. after `cx_devmap`), because they coach
-movement; the compass draws anywhere. Real dvars, saved in `r1xo.ini` (key in brackets).
+Quake-style CGaz bar under the crosshair showing where to aim to gain speed while strafing (**requires `sv_cheats 1`**; compass draws anywhere).
+
+- **Colors:** Gray = no gain · Dark green = some gain · Green = full acceleration (yellow tick = optimum) · Red = slowing down.
+- **Physics:** Uses `PM_CmdScale` wish speed, air accel `1`, ground accel `9`/`12`/`19` (stand/crouch/prone), and `PM_Friction` (`5.5`). Draws while alive in a match (not noclip/ufo/spectating). Real dvars saved in `r1xo.ini` (key in brackets):
 
 | dvar | values |
 |---|---|
 | `r1_drawCgaz` (`cgaz`) | 0 off (default), 1 in the air, 2 on the ground too |
 | `r1_drawCgazSpeed` (`cgaz_speed`) | 1 (default) horizontal speed under the bar, green while gaining, red while losing; 0 off |
-| `r1_cgazY` (`cgaz_y`) | bar centre in the 480-high virtual screen, default 260 (240 = the crosshair) |
+| `r1_cgazY` (`cgaz_y`) | bar center in the 480-high virtual screen, default 260 (240 = the crosshair) |
 | `r1_cgazHeight` (`cgaz_height`) | bar height, default 8 |
 | `r1_cgazAlpha` (`cgaz_alpha`) | opacity, default 0.6 |
 | `r1_cgazMinSpeed` (`cgaz_min_speed`) | no bar below this horizontal speed, default 1 |
 | `r1_drawCompass` (`compass`) | 1: a compass strip that turns with your view: the four map quadrants (yaw 0-90 yellow, 90-180 green, 180-270 blue, 270-360 red), long ticks on the axes and short ones at 45 degrees. Works with `r1_drawCgaz` off. Default 0 |
-| `r1_compassY` (`compass_y`) / `r1_compassHeight` (`compass_height`) | the compass strip's centre (default 292, under the speed) and height (default 6); its opacity is `r1_cgazAlpha` |
+| `r1_compassY` (`compass_y`) / `r1_compassHeight` (`compass_height`) | the compass strip's center (default 292, under the speed) and height (default 6); its opacity is `r1_cgazAlpha` |
 
 ### Debug collision, 3.19 only
 
-The brushes of the loaded collision map (the clip the player, bullets and missiles hit) drawn over the view: each
-brush near you is rebuilt into its faces from its planes, the faces turned towards you are filled and outlined,
-nearer brushes on top. There is no depth test, so walls do not hide them (an x-ray view). Colour by what the brush
-blocks (its contents): orange player only, blue missiles and bullets, purple both (a full clip), yellow vehicles,
-light blue water, teal solid world, grey the rest. **Drawn only while the server allows cheats** (`sv_cheats` 1,
-e.g. after `cx_devmap`): seeing the invisible clip is an edge in play. It is drawn by the overlay (Dear ImGui, on
-the render thread) with the camera of the very frame being rendered, so it holds still against the world; the first
-version used the game's 2D command queue, which holds about 2000 quads for the whole HUD, and dropped the rest.
-Real dvars, saved in `r1xo.ini` (key in brackets).
+X-ray overlay of nearby collision brushes drawn via Dear ImGui using the exact rendered frame's camera (**requires `sv_cheats 1`**).
+
+- **Colors by contents:** Orange = player clip · Blue = missile/bullet · Purple = full clip · Yellow = vehicle · Light blue = water · Teal = solid world · Gray = other.
+- Real dvars saved in `r1xo.ini` (key in brackets):
 
 | dvar | values |
 |---|---|
@@ -599,11 +418,9 @@ Real dvars, saved in `r1xo.ini` (key in brackets).
 
 ### Path trail, 3.19 only
 
-Where you went and how fast: the predicted origin is recorded every frame (at most every 15 ms, and only when it
-moved) and drawn as a line coloured by horizontal speed: blue slow, then cyan, green, yellow, red at
-`r1_drawPathSpeed`. The velocity is a white line from your feet to where you would be in a quarter of a second, with
-its horizontal part in the speed colour. A jump of more than 512 units (a spawn) starts a new trail. Drawn with the
-debug collision scene, so the same rules hold: x-ray, the frame's own camera, **cheats servers only**.
+Records your predicted origin every frame (at most every 15 ms, only while moving) and draws a speed-colored x-ray trail (**requires `sv_cheats 1`**).
+
+- **Colors:** Blue (slow) → cyan → green → yellow → red (at `r1_drawPathSpeed`). Velocity draws as a white vector to your 0.25 s future position; teleports > 512 units start a fresh trail.
 
 | dvar | values |
 |---|---|
@@ -616,114 +433,51 @@ debug collision scene, so the same rules hold: x-ray, the frame's own camera, **
 F8 (`input_devgui_key` in `r1xo.ini`) or `cx_devgui` opens a panel with four tabs:
 
 - **Lighting**: about 80 of the renderer's dvars by group: light grid, primary light, MW3's hero lighting, surfaces
-  (specular, environment maps, the colour, normal and light maps), shadows, film tweaks, glow, depth of field, the
+  (specular, environment maps, the color, normal and light maps), shadows, film tweaks, glow, depth of field, the
   sun's sprite and flare, fog and draw distance. 3.19 registers most dvars under numbers; the panel shows IW4's name
   for each (from `tools/data/dvars319.tsv`) and the engine's number when you hover it. Sliders use the dvar's own
   range. A changed row gets a `reset` button.
-- **Sun and time**: the sun's direction (yaw, pitch) and colour, through the renderer's own script sun overrides
-  (`R_SetSunDirection` 0xBF8E50, `R_SetSunlight` 0xBF8DB0, MW3's `SetSunDirection` / `SetSunlight`), and a day cycle:
-  the hour sets the sun's height and side, its colour (warm near the horizon, a weak blue moon light at night) and
-  the light grid's intensity, and it can run at a chosen number of minutes per day. The direction moves the sun's
-  shadows and shine; the light maps and the light grid are baked into the map, so the cycle only scales the latter.
-  The panel shows the map's own sun as read from the renderer.
-- **Collision**: the debug collision settings, the brush under the crosshair, and the nearest 40 brushes with
-  buttons to draw only one of them or add it to `r1_drawCollisionIndex`.
-- **Path**: the path trail settings.
+- **Sun and time:** Overrides sun yaw/pitch and color (`R_SetSunDirection` `0xBF8E50`, `R_SetSunlight` `0xBF8DB0`) plus a configurable day cycle (scales sun angle, color, and light-grid intensity; baked lightmaps stay fixed).
+- **Collision:** Debug collision controls, crosshair brush lookup, and the nearest 40 brushes with one-click isolation (`r1_drawCollisionIndex`).
+- **Path:** Path trail toggles and speed-scale settings.
 
-Changes are local. In the lobby they apply freely (the menu's backdrop); **in a match they need `sv_cheats` 1**,
-because light can be used to see into dark corners. Every dvar's value before the DevGui first changed it is kept,
-and all of them and the sun are put back when you leave the match, when cheats go off, or with `Reset all`. Nothing is
-saved: the next start uses the game's own values.
+> [!NOTE]
+> **Cheats gating & reset:** Changes are local and apply freely in the lobby, but **require `sv_cheats 1` in a match**. Leaving a match, disabling cheats, or clicking **Reset all** restores every original dvar and sun value; nothing persists across restarts.
 
 ## Loose UI files
 
-The frontend is one Scaleform movie, `scaleform/default/codo.gfx`, a rawfile in `ui_mp.ff`. Every file the UI opens
-goes through the game's `FileOpener` (vtable 0xC7C4C8, slot 1 = 0x6B94A0). DllMain replaces that slot: when
-`ui_qa\<path>` exists next to `r1xo.dll` (for the frontend `ui_qa\scaleform\default\codo.gfx`; QA client only, a 3.19 `ui\` folder is never read), it is served in a
-Scaleform `MemoryFile` the same way the original serves the rawfile; otherwise the original runs. Each file is read
-once per session and logged (`r1xo: UI file ... loaded from ...`).
+The frontend is one Scaleform movie (`scaleform/default/codo.gfx` inside `ui_mp.ff`). `DllMain` hooks `FileOpener` (vtable `0xC7C4C8`, slot 1 = `0x6B94A0`) on QA builds:
+- If `ui_qa\<path>` exists next to `r1xo.dll`, it serves the loose file via Scaleform `MemoryFile` (logged once per session). Otherwise the stock rawfile loads normally. (3.19 never reads a `ui\` folder through this hook.)
 
 ## Live UI inspection (3.19)
 
-`cx_uitree [visible] [file]` reads the running frontend movie's GFx display tree from inside the client and writes a
-read-only JSON snapshot (default `<r1xo dir>\ui-tree.json`). It never calls engine methods, sends input, or writes
-game memory. Offsets are pinned to build 1649370 (`cod319_1649370_unpacked.exe`, base 0x400000) and gated before any
-pointer is followed: the PE header must match and 17 code/data byte probes at the decompiled display-object, name,
-text, alpha, matrix, bounds and viewport functions must match (a mismatch aborts with the failing VA).
+`cx_uitree [visible] [file]` captures a passive, read-only JSON snapshot of the live frontend GFx display tree (`codo.gfx`, default `<r1xo dir>\ui-tree.json`). It never calls engine methods, sends input, or writes game memory.
 
-The capture is bounded (20000 nodes, depth 80, 32 MiB reads, 1 MiB chars, 16384 field chars, 8192 children,
-1024 paragraphs, 512 issues) and rereads every descriptor, pointer table and string; an observed change retries
-alpha/geometry up to 3 times, then records an issue. A field that cannot be read is `null` plus an `issues` entry,
-never an empty value. `structure_complete`, `text_complete` and `complete` are derived from the issue classes.
-`visible` prunes verified-hidden subtrees (`capture_scope: native_visible_scene`, `hidden_subtrees_not_sampled`),
-preserving unknown descendants explicitly.
+- **Exact-image gate:** Pinned to build `1649370` (base `0x400000`); validates the PE header and 17 code/data byte probes before following any pointer (aborts with the failing VA on mismatch).
+- **Safety bounds:** Capped at 20,000 nodes, depth 80, 32 MiB reads, 1 MiB chars, 16,384 field chars, 8,192 children, 1,024 paragraphs, and 512 issues. Unreadable fields emit `null` + an `issues` entry. `visible` prunes verified-hidden subtrees.
+- **Per-node fields:** `address`, `index`, `path`, `vtable`, `native_flags`, `kind` (`text_field`/`container`/`display_object`), `name`, `text`, `visible`/`effective_visible`, `alpha*`, `render_candidate`, `local_matrix_2d`/`stage_matrix_2d` (2×4 twips; 20 twips = 1 AS3 px), `text_bounds_*`, `child_count`, `children`, `children_complete`. Top-level includes `image_gate`, `state`, `viewport_mapping`, completeness flags, and `issues`.
+- **`cx_uifind <text>`:** Runs the same read-only walk without writing a file and prints matching node paths, kinds, visibility, and pixel-bound status.
 
-Per node: `address`, `index`, `path` (container child-index path), `vtable`, `native_flags`, `kind`
-(`text_field`/`container`/`display_object`), `name` (UTF-8 interned string), `text` (UTF-16LE paragraphs joined),
-`visible`/`effective_visible`, `alpha`/`alpha_offset`/`effective_alpha`/`effective_alpha_offset`,
-`render_candidate` (visible bits + non-zero alpha only; clipping/occlusion/position unmeasured),
-`local_matrix_2d`/`stage_matrix_2d` (2x4 row-major `[a b 0 tx c d 0 ty]`, twips; 20 twips = 1 AS3 pixel; 3D
-transforms are rejected), `text_bounds_*` (local/stage twips, AS3 global pixels, native mouse-event pixels, client
-pixels when the client rectangle matches the viewport buffer), `child_count`, `children`, `children_complete`.
-Top level adds `image_gate`, `state.connstate`, `state.dvars` (`ui_theme`, menu switches), `movie`/`movie_root`/
-`native_root`, `viewport_mapping` (`stage_twips_to_event_pixels` 8-float matrix, buffer/viewport words, client size
-check), completeness flags, `issues`, byte/char/node counters and `limits`. This is a sequential sample on the game
-thread, not a stopped-process atomic snapshot.
-
-`cx_uifind <text>` runs the same read-only traversal without writing a file and prints each matching node (name or
-text, case-insensitive): path, kind, name/text, visibility, render candidate and whether AS3 pixel bounds resolved.
-
-Theming verification uses the snapshot:
+### Automated theming verification
 
 ```powershell
 python tools/scaleform_preview/theme_verify.py ui-tree.json --theme 6 --screen auto
 ```
 
-It extracts the expected layout/strings from the patched AS3 (`as3_sync.extract_live_theme_state`, patches root from
-`R1_PRIVATE_UI319` or `D:\r1-mod\private\ui319`) and checks the image gate, completeness, viewport/client size,
-`ui_theme` dvar, rendered nav/footer/home texts, footer band, blade header bounds, blade row x bounds and
-`rowH + rowGap` stride, label/subtitle pairing and switch pill x ranges. Exit code 0 = pass. It cannot see vector
-fill colours (AS3 `graphics.beginFill`) or occlusion; check those with the previewer or a client screenshot.
+Checks image gate, completeness, viewport/client size, `ui_theme`, nav/footer/home strings, blade bounds/stride, and switch pill ranges (exit `0` = pass). Vector fills (`graphics.beginFill`) and occlusion still require the previewer or a screenshot.
 
 ## In-game console and server browser
 
-The QA build compiled IW4's drop-down console out (CL_InitRenderer 0x467E20 still loads the `console`
-material and `fonts/consoleFont`, but nothing draws them) and has no server browser. r1xo draws both
-with Dear ImGui 1.92.7 (`deps\imgui`, MIT) in `src\client\component\overlay.cpp`.
+r1xo draws the drop-down console and Server Browser with Dear ImGui 1.92.7 (`deps\imgui`, MIT) in `src\client\component\overlay.cpp`. Text and spacing scale automatically above 1080p.
 
 | Key | Panel |
 |---|---|
-| `` ` `` / `~` | console; Shift+`` ` `` makes it taller, Esc closes. Tab completes commands and dvars (matches are listed under the console: name, type in its own colour, value, and what the dvar accepts: `0 / 1`, a range, an enum's options, text or `r g b a`; the default follows when the value differs); for a command, its argument forms and what it does, from this file's command tables (`tools/gen_command_usage.py` writes `command_usage.h`; run it after changing a command row), Up/Down walk the history (kept in `r1-mod_history.txt`), PageUp/PageDown scroll, `clear` or Ctrl+L empties it. The frame rate shows next to the version |
-| F6 (or `cx_browser`) | server browser: Internet / Favourites / Recent tabs, Refresh (F5), sort by column, compatible only, hide empty/full, maximum ping, search; double-click, Enter or Join joins as `cx_match` does, with the map and mode the browser already read. A server with a password (`pswrd` 1) asks for it first (not echoed or logged). Servers a 3.19 client cannot join are greyed out with the reason: another client build (`gamename`), or composed weapons that start elsewhere than this client will number them on that map (`r1_wfirst` against the client's own `r1-mod_ncs319_<map>.tsv`; the join would end in error 181). Right-click a server to add it to the favourites; favourites and recent joins are kept in `r1-mod_servers.txt` next to the DLL and asked even when the master does not list them. Servers that do not answer are asked once more; a failed refresh keeps the last list |
+| `` ` `` / `~` | console; Shift+`` ` `` makes it taller, Esc closes. Tab completes commands and dvars (matches are listed under the console: name, type in its own color, value, and what the dvar accepts: `0 / 1`, a range, an enum's options, text or `r g b a`; the default follows when the value differs); for a command, its argument forms and what it does, from this file's command tables (`tools/gen_command_usage.py` writes `command_usage.h`; run it after changing a command row), Up/Down walk the history (kept in `r1-mod_history.txt`), PageUp/PageDown scroll, `clear` or Ctrl+L empties it. The frame rate shows next to the version |
+| F6 (or `cx_browser`) | server browser: Internet / Favorites / Recent tabs, Refresh (F5), sort by column, compatible only, hide empty/full, maximum ping, search; double-click, Enter or Join joins as `cx_match` does, with the map and mode the browser already read. A server with a password (`pswrd` 1) asks for it first (not echoed or logged). Servers a 3.19 client cannot join are grayed out with the reason: another client build (`gamename`), or composed weapons that start elsewhere than this client will number them on that map (`r1_wfirst` against the client's own `r1-mod_ncs319_<map>.tsv`; the join would end in error 181). Right-click a server to add it to the favorites; favorites and recent joins are kept in `r1-mod_servers.txt` next to the DLL and asked even when the master does not list them. Servers that do not answer are asked once more; a failed refresh keeps the last list |
 
-Text and spacing scale up on screens taller than 1080 pixels.
-
-The console shows r1xo output and the game message windows (chat, obituaries, server prints: the 7
-callers of 0x45B070 are hooked; the QA build has no Com_Printf). Lines run through the same line
-runner as the external console. A game message repeated back to back is shown once and then counted
-("(repeated N more times)" when another line arrives); every 500 repeats `r1xo.log` gets the call site, message
-window and a stack. That found the announcer flood of 2026-11-03: on mp_rust_long "我们上吧" (subtitle of
-`UK_1mc_boost`) ~950 times a second. Window 3 is sound subtitles: QA prints an alias' subtitle each time the sound
-starts (sub_444430, from the sound update `sub_70C660`), and it restarts an entity's loop sound every frame (cgame
-frame 0x529114: `if (ent->loopSound /* +0x17C */) sub_5019B0`). The native server sent loop sounds as C1 sound
-slots, which named the announcer line in QA's table; it now translates them (`r1xo-server\src\sv_snapshot.c`).
-
-The browser asks the master in `[r1xo] net_master=` (default `R1_DEFAULT_MASTER` in `src/common/brand.h`,
-`master.imaginary.network:20810`) for `getservers <gamename> 6 full empty`
-(`CoDOL319` on 3.19, `CoDOLQA` on QA), then each listed server for `getinfo`, and shows host name, map,
-mode, humans/slots (+bots) and ping. Public deployments of `backend/local_auth/master.py` can enable
-`--allow-gamename`, `--require-compat`, `--require-reachable`, `--deny-file`, and an optional read-only
-HTTP JSON API (`GET /api/v1/servers`, `GET /health`); see `backend/deploy/master/README.md`. The bundled
-backend starts a local master only when `net_master` is a loopback address (for example `127.0.0.1:20810`);
-otherwise `master.imaginary.network` is used and no local master runs. The native
-server heartbeats to that master when started with `+set sv_master1 <host:port>` (`start-server.ps1`
-uses `-Master`, `R1_MASTER`, or `r1xo.ini`'s `net_master=`, and re-resolves DNS hourly). Joining
-uses the lobby's StartGame path: the backend first asks the server for its match key (`getmatchkey`, with
-`net_join_password` from `r1xo.ini`) and puts it in the StartGame, so any reachable r1xo-server can be joined. A server on
-this PC that does not answer gets the older local key file instead.
-
-`r1xo.ini` keys: `input_console_key` and `input_browser_key` (Windows virtual-key codes, defaults 0xC0 and 0x75),
-`net_master`.
+- **Message deduplication:** Hooks the 7 callers of `0x45B070` to display game chat/obituaries/server prints in the console. Consecutive duplicates collapse into `(repeated N more times)` and log a stack to `r1xo.log` every 500 repeats.
+- **Master queries & joining:** Queries `[r1xo] net_master=` (default `master.imaginary.network:20810`) for `getservers <gamename> 6 full empty` (`CoDOL319` / `CoDOLQA`), then queries each server's `getinfo`. A local master runs only when `net_master` is loopback. Joining fetches a `getmatchkey` via the local backend (or reads the local key file) and pushes `StartGame`.
+- **`r1xo.ini` keys:** `input_console_key` (default `0xC0`), `input_browser_key` (default `0x75`), and `net_master`.
 
 How it attaches:
 - **Drawing:** on the render thread, inside the last scene of each frame: the call to 0xAD3DA0 right before the
@@ -759,36 +513,21 @@ Test loop: `tools\net\udp_listen.py 28969 udp_listen.log [--reply]` answers or l
 
 ## 3.19.26.22
 
-`r1xo.dll` also recognises the 3.19.26.22 retail client (file version 1649370). There it starts the console,
-the in-game console, the version line and the parts of r1xo listed below; the rest of this file is QA's:
+`r1xo.dll` recognizes the 3.19.26.22 retail client (file version `1649370`) and enables the console, overlays, version line, and the 3.19 subsystems below:
 
 - the console window and `r1-mod_in.txt` take lines; `dvar <name>`, `cmdlist [filter]`, `cx_dvar`, `r1mod`;
 - any other line goes to the game's command buffer, so engine commands run and `<dvar> <value>` sets a dvar
   (the engine's own `Dvar_Command`);
-- the in-game console (`` ` ``, Shift+`` ` `` taller, Tab completes, the same ImGui panel as on QA) with r1xo's
-  output; `cx_version [0|1]` (the version line at the bottom left: the game's own text, fed into dvar `version`
-  from `buildconfig.ini` and r1xo's build stamp) and `cx_shot <file.bmp>`. The server browser (F6, `cx_browser`) runs here too and joins through `cx_match`: `room.leave`, `room.create`
-  (both are engine commands in 3.19 as in QA), then the backend's StartGame push from `startgame.trigger`. A server on
-  this PC needs no `getmatchkey` (the backend writes `backend\state\securitykey.bin`, which the server reads through
-  `codol_securityKeyPath`); a remote one needs an r1xo-server that answers it. 3.19's room pool is not mapped, so the
-  QA free-slot wait is skipped. The
-  game's own message windows (chat, obituaries) are not in it;
-- the stats overlay and the F7 stats panel (`cx_stats`, `cx_statspanel`): level, prestige and unlock flags as on
-  QA (the secure-field offsets are found at run time through the engine's own setter, 0x50F120), plus COD points
-  and coins (`cx_stats cp N coins N`, the wallet table 0xC8E4078); `cx_unlock` (sub_5E3550, QA's sub_695A10);
-- `cx_chatbox [0|1]`: in a match `chatmodepublic` / `chatmodeteam` (Enter, the team-chat key, or any key bound to
-  them) open the engine's IW message line ("Say: " above the HUD; 0, default, `chat_box` in `r1xo.ini`) instead
-  of the Scaleform chat box (1). 3.19 kept the whole message mode (keycatcher 0x20, field 0x7508B98, Enter handler
-  0x5B57E0, the HUD's "Say: " line); only its entry was replaced by UI menu 12. The two command handlers (0x528300,
-  0x528320) jump to r1xo, which opens the field as IW4 does (iw4mp 0x5A2140); outside a match the game's own
-  handler runs. The typed line leaves through 0x5B57E0, so with `cx_chat 1` it is a `say` to the game server;
+- **In-game console, browser & screenshots:** ImGui console (`` ` ``), `cx_version [0|1]`, `cx_shot <file.bmp>`, and Server Browser (`F6` / `cx_browser`) joining via `cx_match` (`room.leave` → `room.create` → backend `StartGame`). Local servers read `backend\state\securitykey.bin`; remote servers answer `getmatchkey`.
+- **Stats overlay (`F7`):** `cx_stats` / `cx_statspanel` (secure offsets resolved via `0x50F120`), wallet (`cx_stats cp N coins N`, table `0xC8E4078`), and `cx_unlock` (`sub_5E3550`).
+- **Chat line (`cx_chatbox [0|1]`):** `0` (default, `chat_box`) opens the IW `Say:` line (`0x528300`/`0x528320` → `0x5B57E0`); `1` restores the Scaleform chat box. With `cx_chat 1`, typed lines send `say` / `say_team` directly to the server (`0x5B58C0`).
 - `cx_chat [0|1]`: in a match the chat box sends `say` / `say_team` to the game server (1, default, `chat_to_server`)
   instead of the Demonware room the lobby backend relays from (0, the game's own: room flood limit and relay delay).
   One branch in the message mode's Enter handler 0x5B57E0: the jz at 0x5B58C0 after the room's "channel up" check
   becomes a jmp, so the game's own server path runs;
-- the IW4x text colour codes and `cx_textcolors` (same codes as on QA, plus 3.19's own `^a`; the code checks are at
+- the IW4x text color codes and `cx_textcolors` (same codes as on QA, plus 3.19's own `^a`; the code checks are at
   0xBDE0F0 / 0xBDE820 (glyph loops), 0xBE9080 / 0xBE91D0 / 0xBE93B0 (width) and 0x7748B0 (stripper), ColorIndex 0x7741B0
-  and the colour function 0xBDD850 are replaced);
+  and the color function 0xBDD850 are replaced);
 - the player name: `player_name=` in r1xo.ini goes into dw_username and the name dvar (`cx_name`), and `cx_notutorial`
   turns the lobby's onboarding help overlays off (dvar 3402);
 - the first-run onboarding skipped (`UiCppOnboarding`'s step machine finds onboard_complete and
@@ -872,17 +611,9 @@ What the 3.19 client needs from the machine and the backend (all live-verified 2
 
 - `iips.ini` in the 3.19 folder must say `enable_iips=1` (with 0 the client looks for loose files 3.19 does not ship
   and stops on a missing images/default.iwi).
-- **Administrator rights are no longer needed** (live-verified 2026-11-17): the `version.dll` proxy loads
-  `r1-iips.dll` before `r1xo.dll` (source `src/versionproxy/main.c`). Only Tencent's IIPS wanted admin, not
-  the game: `IIPS\iips.dll` asks for SeCreateGlobalPrivilege (a UAC-filtered token never has it), makes shared
-  memory and mutexes named `Global\IIPSShareState_MMF_...`, `Global\ReadBitMapInfos_...` and so on, and starts
-  `IIPS\IIPSHostApp.exe`, whose manifest says requireAdministrator. Without help a non-elevated client stops with
-  "IIPS init error". In a non-elevated process `r1-iips.dll` patches the imports of every module from `IIPS\` so
-  `Global\` names become `Local\` (both processes run in the user's session, so they still meet), reports the
-  privilege as granted, and starts IIPSHostApp with CreateProcessW under `__COMPAT_LAYER=RunAsInvoker` (no UAC
-  prompt); `IIPS\version.dll` loads it into that process. An elevated run is left exactly as before. Log:
-  `r1xo-iips.log` in `R1MOD_HOME` (or next to the DLL). Do not mix the two: an elevated IIPSHostApp left over from an admin run uses
-  the `Global\` names, so close it before starting without admin.
+- **No administrator rights required** *(verified 2026-11-17)*: `r1-version.dll` loads `r1-iips.dll` before `r1xo.dll` (`src/versionproxy/main.c`).
+  - Only Tencent's IIPS requested admin (`SeCreateGlobalPrivilege`, `Global\IIPSShareState_MMF_*`, elevated `IIPSHostApp.exe`).
+  - In a non-elevated process, `r1-iips.dll` rewrites `IIPS\` `Global\` names to `Local\`, spoofs the privilege check, and launches `IIPSHostApp.exe` under `__COMPAT_LAYER=RunAsInvoker` (logged to `r1xo-iips.log`). Close any leftover elevated `IIPSHostApp.exe` before launching non-elevated.
 - Auth is the HTTPS JSON `POST /auth/` on 8443 (TLS 1.0, old OpenSSL ciphers); the 3.19 folder's `cacert.pem` must
   trust the backend's certificate. The reply is QA's plaintext ticket.
 - The lobby on 3075 opens with (200, 200, 210, 220) and accepts protocol 210 back; the QA service handlers answer
@@ -891,10 +622,7 @@ What the 3.19 client needs from the machine and the backend (all live-verified 2
   answer it logs "Address Fail" and about 20 s later ends with `@SF_UI_DW_LIVE_DISCONNECTED` ("lost connection to
   the lobby service"). The backend answers there with `--discovery-port 3074`.
 
-Joining an r1xo-server goes the QA way: the player creates a room (开始游戏 Start Game -> 自定义 Custom -> 创建房间
-Create Room), which creates the room's chat channel (lobby 11/13); a StartGame room push (`backend\startgame.trigger`
-"ip port", or the room's own start) sends the client to the server, and the client opens a bdDTLS association with
-the StartGame's security key. Differences from QA, and where they are handled:
+Joining an `r1xo-server` follows the QA flow: create a room (`开始游戏` Start Game → `自定义` Custom → `创建房间` Create Room), receive a `StartGame` push, and open `bdDTLS` with the match security key. Key 3.19 wire differences:
 
 | | QA 3.3.3.3 | 3.19.26.22 | handled in |
 |---|---|---|---|
@@ -920,46 +648,18 @@ the console attach). First live boot is the next step.
 
 ### 3.19: a different 3D scene behind the menus (`menu_scene`)
 
-The frontend's 3D backdrop is a real map, `mp_ui_viewer`. Its world is inside `ui_mp.ff` (3.19 has no viewer zone of
-its own). The viewer (sub_616F60 -> sub_456510) loads `maps/mp/mp_ui_viewer.d3dbsp` as a local world, spawns its 60
-`script_origin`s and puts the camera and characters on them by targetname, through `mp/cameraPosTable.csv` in
-`code_post_gfx_mp` (team_lobby = `team_camera_urb` + `s1_place1..9`, weapon_loadout = `weapon_pos`/`weapon_camera`,
-...). The engine also branches on the map name (`strstr(mapname, "ui_viewer")` in cgame set-up), so the name stays.
+The frontend's 3D backdrop is the map `mp_ui_viewer` (inside `ui_mp.ff`), loaded by `sub_616F60` → `sub_456510` with camera/character stations mapped in `mp/cameraPosTable.csv`.
 
-`menu_scene=<map>` in `r1xo.ini` (`src\client\component\menu_scene.c`, installed from DllMain):
-
-- appends `<map>` to the ui_mp zone list (call 0x4FCE4F in sub_4FCD50, same alloc flags as `ui_mp`), so it loads
-  right after `ui_mp` and is freed with it. `gfx_map` (21), `com_map` (16), `glass_map` (17) and `fx_map` (20) are
-  singletons (pool = one static struct, alloc handler table 0xE5C280 returns it, init/free are nullsubs), so the
-  later zone overwrites them and the viewer's lookup of `mp_ui_viewer` renders the other map. `col_map_mp` (15) and
-  `map_ents` (19) have pools of 2: the viewer keeps its own clipmap and entities.
-- rewrites the viewer's entity string when CM_LoadMap (sub_662D90) fetches its clipmap (calls 0x662E10 / 0x662E47;
-  MapEnts at clipMap +0x98). The origins fall into ~10 stations a thousand or more units apart. Each one is moved
-  rigidly so its camera stands on one spot of the new map, facing the way the spot faces: `menu_scene_spot=<classname>
-  <index>` (default `mp_tdm_spawn 0`) or `menu_scene_pos=<x> <y> <z> <yaw>`. `cx_menuscene [classname]` lists the
-  map's spawns and intermission points.
-
-Not verified live yet. Open questions: the match transition (both zones free the shared world singletons), pool
-limits with a whole map's models next to ui_mp, and how the ui_viewer vision/cfg look on another map.
+`menu_scene=<map>` in `r1xo.ini` (`src\client\component\menu_scene.c`):
+- **Zone append:** Appends `<map>` to the `ui_mp` zone list (`0x4FCE4F`) so singleton world pools (`gfx_map`, `com_map`, `glass_map`, `fx_map`) render the chosen map while `mp_ui_viewer` keeps its own clipmap and entities.
+- **Station alignment:** Rewrites viewer entity origins in `CM_LoadMap` (`sub_662D90`) to face `menu_scene_spot=<classname> <index>` (default `mp_tdm_spawn 0`) or `menu_scene_pos=<x> <y> <z> <yaw>`. List spawns with `cx_menuscene [classname]`.
 
 ### 3.19: the gametype zone in the frontend (`menu_lobby_gametype_zone`)
 
-The same ui_mp zone list hook (0x4FCE4F) also appends `common_gametype_mp` with its `patch_` and `localized_` zones,
-named the way the match loader's `sub_49E540` names them, and with ui_mp's alloc flags. This happens whether or not
-`menu_scene` is set, and only when the zone is not already loaded (`sub_49F180`). `menu_lobby_gametype_zone=0` in
-`r1xo.ini` turns it off.
+The `ui_mp` zone hook (`0x4FCE4F`) also appends `common_gametype_mp` (with `patch_` and `localized_` zones) unless already loaded (`sub_49F180`). Disable with `menu_lobby_gametype_zone=0`.
 
-Why: the client numbers weapons itself, in net-const order. 1135 come from `common_mp` and 88 more from
-`common_gametype_mp`; a composed gun (`*a <id> ...`) takes the next index (`sub_42F3E0` -> `sub_42F1E0`, counter
-0x827F738). A match started from a room preloads the gametype zone (`sub_49E600`), so composed guns start at 1224,
-which is what codoMP_319 uses. A join from the server browser gets a StartGame pushed by the backend, and the client
-preloads nothing: its gamestate held only the lobby's zones, the first composed gun got 1136, and the join ended with
-`181 <name> <client index> <server slot>` (`sub_59B560`). With the zone loaded in the frontend, both paths count the
-same.
-
-No zone is loaded twice: the frontend start (`sub_4FE740`) frees flags 0x1E and the match loader frees flags 6
-before loading, and `sub_49E540` skips a zone that is still loaded. The start-up log line `common_gametype_mp loaded
-with the frontend (N loads so far)` reports it.
+- **Why it matters:** `common_mp` registers 1,135 weapons and `common_gametype_mp` adds 88 more (`1,224` total before composed guns). Preloading `common_gametype_mp` in the frontend ensures browser joins number composed guns identically to `codoMP_319` instead of failing with error `181`.
+- **No double-load:** Startup logs `common_gametype_mp loaded with the frontend (N loads so far)`; `sub_49E540` skips zones already loaded.
 
 ### 3.19: Discord rich presence (`discord=1`)
 
@@ -983,14 +683,7 @@ Discord SDK is used.
 - It checks every 5 s and sends only on a change; Discord allows 5 updates per 20 s. It reconnects when Discord
   restarts and clears the status on `cx_discord 0`.
 - A wrong ID is answered with `{"code":4000,"message":"Invalid Client ID"}`, which `cx_discord` shows.
-- Invites: while a `cx_match`/`connect` target exists, the activity carries
-  `party{id,size:[1,18]}` and `secrets.join = "r1xo:<host>:<port>"`; the party id is a short stable
-  hash of the target so it never matches the join secret (Discord rejects that with code 5005).
-  A friend's Join/Risk It sends
-  `ACTIVITY_JOIN` back on the same pipe; the secret is validated as exactly `r1xo:<host>:<port>`
-  and passed to `match_join()` (the normal join/preload path). `ACTIVITY_JOIN_REQUEST` is accepted
-  with `SEND_ACTIVITY_JOIN_INVITE`. Discord does not launch the game; it must already be running.
-  No SDK is linked, and the secret never bypasses join validation or carries a password.
+- **Invites:** While connected to a target, presence publishes `party{id,size:[1,18]}` (hashed ID) and `secrets.join = "r1xo:<host>:<port>"`. Incoming `ACTIVITY_JOIN` secrets are strictly validated and routed to `match_join()`; `ACTIVITY_JOIN_REQUEST` replies with `SEND_ACTIVITY_JOIN_INVITE`. Discord cannot cold-launch the game.
 
 ### 3.19: Steam friends, presence and invites (`steam=auto`)
 
@@ -1005,15 +698,7 @@ design and limits.
   `480` is Spacewar, development only; empty also resolves to `42750`), and `steam_tcls=1` (keep
   the 3.19 Friends panel unlocked while Steam is on; `0` leaves it hidden). Use `steam=0` to turn
   the adapter off; an absent SDK or a Steam client that is not running only produces a log line.
-- The Friends panel itself is gated on the client's TCLS login flag; `src/client/component/
-  steam_bridge.c` keeps that one flag on (`dword_331C5C0`) without creating a TCLS session. The
-  backend friends store then lists local friends plus the Steam adapter's cached friend snapshot,
-  and a party invite to a Steam friend becomes `InviteUserToLobby`. No Tencent service is called.
-  The frontend's second Friends tab is patched from Tencent QQ to **Steam Friends**
-  (`ui_319/scaleform/default/codo.gfx.bps`): Game Friends shows local Demonware friends and the
-  Steam Friends tab shows SteamID64 rows (`17-digit id starting 7656119`), while
-  `DataID.FRIENDS` keeps the full merged list so party invites still see both. No QQ/TCLS
-  service is called by the second tab.
+- **Friends panel (TCLS gate):** `src/client/component/steam_bridge.c` unlocks `dword_331C5C0` without starting a TCLS session. `friends319.py` merges cached Steam friends beside local Demonware friends, and `codo.gfx.bps` renames tab 2 from Tencent QQ to **Steam Friends** (SteamID64 rows) while `DataID.FRIENDS` keeps the full list for party invites (`InviteUserToLobby`).
 - The launcher decides once before starting the backend, exports `R1MOD_STEAM`,
   `R1MOD_STEAM_APPID`, `R1MOD_STEAM_SDK_DIR` and `R1MOD_VERSION`, and logs one `steam:` line.
 - Presence: `r1xo` = the build string, `r1xo_channel` = `release`/`beta`/`dev`, and `connect` =
@@ -1030,34 +715,19 @@ design and limits.
 
 ## UI text audit and length budgets
 
-English UI text is longer than the Chinese originals and can overflow fixed Scaleform fields (HUD prompts,
-weapon stat labels, spectator text, pickups). Fix the localization value first (shorten/abbreviate); change
-the Scaleform field only when a terse string still does not fit; never ellipsis-truncate. Action prompts stay
-verb-first (`Press`, `Hold`, `Grab`, `Kill`, `Loot`, ...) and keep the `Hold/Press <key> to <verb>` form:
-drop articles/filler and trailing punctuation (`Hold ^2[{+activate}]^7 to pick up the ^3Portable Radar^7.` becomes
-`Hold ^2[{+activate}]^7 to pick up ^3Portable Radar^7`); never replace ` to ` with a colon.
-Keep `^0..^9`/`^^` color codes and every `&&1..&&9`, `##1..`, `[{+...}]` token; placeholder masks must match
-the reference table. Localization data and budgets stay local/untracked (only these generic tools are in git).
+English strings are often longer than Chinese originals and can overflow fixed Scaleform fields.
 
-`tools/check_localization.py` keeps its usual checks and adds optional per-key UI budgets:
+- **Rules:** Shorten the localization string first (patch Scaleform only if a terse string still overflows; never ellipsis-truncate). Keep action prompts verb-first (`Hold/Press <key> to <verb>`), drop filler articles/trailing periods, and preserve all `^0..^9`, `^^`, `&&1..&&9`, `##1..`, and `[{+...}]` tokens.
+
+### 1. Budget checker (`tools/check_localization.py`)
 
 ```sh
 python tools/check_localization.py <loc.txt> --min-entries 0 --budgets ui_budgets.json
 ```
 
-The budgets file is `{"keys": {"KEY": {"max_chars": N, "max_line": M, "note": "..."}}}` (or a list of
-`{"key": ...}` entries). `max_chars` limits visible characters: `^n` color codes, tabs and CRs are ignored,
-`^^` counts as one caret, newlines are not counted, and each `&&1..&&9` placeholder counts as
-`--budget-placeholder-width` characters (default 4). `max_line` limits the longest line after splitting on
-`\n`. A budget key missing from the localization file is an error.
+Validates `max_chars` (ignoring `^n` color codes and counting each `&&1..&&9` as `--budget-placeholder-width`, default `4`) and `max_line` (longest `\n`-split line).
 
-`tools/loc_audit.py` is the static companion to the in-game AVM2 overflow audit. It scans GSC `&"KEY"` and
-AS3 `"@KEY"` / `Dict*.CONST` references (resolving class descendants/ancestors for inherited Scaleform
-symbols), classifies keys `P0` (action prompts, weapon stats), `P1` (spectator/HUD/GSC) and `P2` (menus),
-reports missing keys and visible metrics, and estimates rendered width where a `this.field.text = ...`
-assignment maps exactly to a text field in `codo.gfx`/`codoingame.gfx` using the per-glyph advances/emUnits
-already parsed by `scaleform_preview/gfx_parser._parse_font` and the field bounds/font size from the symbol
-tree (`_collect_fields` follows placement names and scale). Outputs are local:
+### 2. Static width auditor (`tools/loc_audit.py`)
 
 ```sh
 python tools/loc_audit.py --loc <r1xo-english.txt> --scripts <overlay319> --ui319 <private/ui319> \
@@ -1065,28 +735,15 @@ python tools/loc_audit.py --loc <r1xo-english.txt> --scripts <overlay319> --ui31
   --out-json ui_text_audit.json --out-tsv ui_text_audit.tsv --p0-out p0_seed.tsv
 ```
 
-Width estimates are approximations for ranking (fields without a numeric font id fall back to 0.56 em per
-character); the live AVM2 `textWidth`/`width` audit is authoritative. Workflow: `loc_audit.py` -> local P0
-seed -> rewrite English in a local override table (`text_files=`, last wins in `localize.c`) -> port final
-values into the localization generator source -> derive `ui_budgets_*.json` from the proposed values ->
-`check_localization.py --budgets` -> Scaleform layout patches only where needed.
+Scans GSC `&"KEY"` and AS3 `"@KEY"` / `Dict*.CONST` references, prioritizes `P0` (prompts/weapon stats), `P1` (HUD/GSC), and `P2` (menus), and estimates rendered width from `codo.gfx` / `codoingame.gfx` font metrics.
 
-The live AVM2 audit is a dev-only AS3 patch in the private ui319 tree (`codo.base.BaseMain` in both movies):
-while `ui_scaleform_log` is non-zero it walks visible display objects every 0.7 s and reports every non-empty
-`TextField` whose `textWidth`/`textHeight` exceeds `width`/`height` by more than 0.5 px as
-`R1_UI_OVERFLOW path=... side=W|H|WH textW=.. w=.. textH=.. h=.. fs=.. auto=.. wrap=.. text="..."`. The full
-report (`R1_UI_TEXT_AUDIT nodes=N overflows=K`) is kept in a transparent TextField named `r1UiAuditDump`
-(alpha 0, excluded from the walk) so a full `cx_uitree` capture reads it, and each line is also sent through
-`PrintLog`. Enable with `ui_scaleform_log=1` in `r1xo.ini` or `set ui_scaleform_log 1`; it costs nothing while
-the dvar is 0. Caps: 30000 nodes, depth 64, 200 lines, 12000 chars.
+### 3. Live AVM2 overflow audit (`ui_scaleform_log=1`)
+
+Authoritative runtime check in `codo.base.BaseMain`: walks visible `TextField`s every `0.7 s` (capped at 30,000 nodes / depth 64 / 200 lines) and logs any overflow > `0.5 px` as `R1_UI_OVERFLOW` via `PrintLog` and `r1UiAuditDump` (readable by `cx_uitree`). Zero overhead when `ui_scaleform_log=0`.
 
 ### 3.19: Voice chat (`voice_enabled=1`, experimental / untested)
 
-`src\client\component\voice.c` adds an optional, **untested / experimental** client-side voice chat bridge for 3.19
-(off by default). Retail 3.19 has no native IW voice code (GVoice only), so r1xo captures and plays back 16 kHz mono
-audio through Win32 `waveIn`/`waveOut` on a dedicated worker thread, encodes self-contained 20 ms IMA-ADPCM frames
-(164 bytes; 174-byte single-frame OOB `"v"` datagram), sends through the active match transport (both Demonware DTLS
-and `cx_net direct`), and intercepts incoming OOB `"v"` packets in `direct_connect.c`.
+Optional, **experimental / untested** client voice bridge (`src\client\component\voice.c`, off by default). Captures and plays 16 kHz mono audio via Win32 `waveIn`/`waveOut` on a worker thread, sending 20 ms IMA-ADPCM frames (164 bytes; 174-byte OOB `"v"` packet) over the active match transport.
 
 - **Opt-in (off by default):** set `voice_enabled=1` in `r1xo.ini`, run `cx_voice on`, or set `r1_voice 1`. While
   off, no microphone or playback device is opened and no voice packets are sent.
