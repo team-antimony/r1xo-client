@@ -51,7 +51,7 @@ _economy_319 = None
 ECONOMY_API_URL = ''
 ECONOMY_API_SECRET = ''
 ECONOMY_MODE = os.environ.get('R1_ECONOMY_MODE', 'unlock_all')
-SUPPLY_DROPS_ENABLED = os.environ.get('R1_SUPPLY_DROPS', '0') == '1'
+SUPPLY_DROPS_ENABLED = os.environ.get('R1_SUPPLY_DROPS', '1') != '0'
 
 
 def store_319():
@@ -452,7 +452,8 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                         results, note = secure319.handle(args, player.user_id,
                                                          profiles_dir=SECURE_PROFILES_DIR,
                                                          tables_dir=TABLES_DIR,
-                                                         item_names=store_319().grant_item_names())
+                                                         item_names=store_319().grant_item_names(),
+                                                         unlock_all_flags=(ECONOMY_MODE == 'unlock_all'))
                         event('secure_profile_served', player=player.name, **note)
                     else:
                         results, note = DW_PROFILES.results(args)

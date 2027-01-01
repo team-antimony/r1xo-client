@@ -49,8 +49,10 @@ static int o_rank = SD_RANK, o_experience = SD_EXPERIENCE, o_prestige = SD_PREST
 static int o_flags_new = SD_FLAGS_NEW;
 static int g_is319;
 static volatile LONG g_offsets_ready_319, g_profile_ready_319;
-#define VA_ITEM_OWNED_TAIL 0x695C32u
+#define VA_ITEM_OWNED_TAIL    0x695C32u
+#define VA319_ITEM_OWNED_TAIL 0x5E37CDu
 static const unsigned char g_tail_orig[9] = {0x83, 0xC9, 0xFF, 0x66, 0xC7, 0x40, 0x04, 0x01, 0x00};
+static const unsigned char g_tail_orig_319[8] = {0x83, 0xC8, 0xFF, 0x89, 0x37, 0x89, 0x5F, 0x18};
 
 #define MAX_SAVED     4096
 #define MAX_OVERRIDES 512
@@ -464,23 +466,55 @@ static __declspec(naked) void item_owned_tail(void)
     }
 }
 
+static __declspec(naked) void item_owned_tail_319(void)
+{
+    __asm {
+        or eax, 0FFFFFFFFh
+        mov [edi], esi
+        mov [edi + 18h], ebx
+        mov [edi + 20h], ebx
+        mov word ptr [edi + 4], 1
+        mov [edi + 28h], eax
+        mov [edi + 2Ch], ebx
+        mov [edi + 8], eax
+        mov [edi + 10h], eax
+        mov [edi + 14h], ebx
+        push eax
+        push edx
+        push esi
+        call weapon_xp_for
+        add esp, 4
+        mov [edi + 1Ch], eax
+        pop edx
+        pop eax
+        pop esi
+        pop ebx
+        mov esp, ebp
+        pop ebp
+        ret
+    }
+}
+
 static int set_weapon_xp_patch(int on)
 {
-    unsigned char *p = (unsigned char *)A(VA_ITEM_OWNED_TAIL);
+    unsigned char *p = (unsigned char *)A(g_is319 ? VA319_ITEM_OWNED_TAIL : VA_ITEM_OWNED_TAIL);
+    const unsigned char *orig = g_is319 ? g_tail_orig_319 : g_tail_orig;
+    size_t orig_len = g_is319 ? sizeof g_tail_orig_319 : sizeof g_tail_orig;
+    void *target = g_is319 ? (void *)item_owned_tail_319 : (void *)item_owned_tail;
     unsigned char jmp[5];
     DWORD old;
     jmp[0] = 0xE9;
-    *(int *)(jmp + 1) = (int)((uintptr_t)item_owned_tail - ((uintptr_t)p + 5));
-    if (memcmp(p, g_tail_orig, sizeof g_tail_orig) != 0 && p[0] != 0xE9)
+    *(int *)(jmp + 1) = (int)((uintptr_t)target - ((uintptr_t)p + 5));
+    if (memcmp(p, orig, orig_len) != 0 && p[0] != 0xE9)
         return 0; /* unknown code at this address: wrong build */
-    if (!VirtualProtect(p, sizeof g_tail_orig, PAGE_EXECUTE_READWRITE, &old))
+    if (!VirtualProtect(p, orig_len, PAGE_EXECUTE_READWRITE, &old))
         return 0;
     if (on)
         memcpy(p, jmp, sizeof jmp);
     else
-        memcpy(p, g_tail_orig, sizeof g_tail_orig);
-    VirtualProtect(p, sizeof g_tail_orig, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), p, sizeof g_tail_orig);
+        memcpy(p, orig, orig_len);
+    VirtualProtect(p, orig_len, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, orig_len);
     return 1;
 }
 
@@ -613,7 +647,7 @@ void stats_startup(void)
     if (GetFileAttributesA(noun) == INVALID_FILE_ATTRIBUTES) {
         g_stats_on = 1;
         stats_read_config();
-        if (g_stats_on && !g_is319 && !set_weapon_xp_patch(1))
+        if (g_stats_on && !set_weapon_xp_patch(1))
             out(BRAND_LOG_PREFIX "item info tail not recognised, weapon levels not raised\n");
     }
 }
