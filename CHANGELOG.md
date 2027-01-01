@@ -7,8 +7,23 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
-## Unreleased
+## 0.10.0 - 2026-12-31
 
+- Fixed (Custom Match & Listen Server RCON / Human-First Round Start): Cleared stale `devmap`/`host` RCON overrides
+  when starting a custom match (`map`), added an active-slot fallback in `own_slot_from_status()` so `cx_god`,
+  `cx_ufo`, and `cx_noclip` work reliably on custom/listen servers (`src/client/component/rcon.c`), and enabled
+  `scr_r1xo_wait_for_human 1` for both in-process listen and direct custom-server launches
+  (`backend/local_auth/custom_server.py`).
+- Added (3.19 QoL & Precise FPS Limiter): Added hybrid QPC + exact-ms FPS limiter (`com_maxfps 0..1000`, CoD4
+  physics cadence at `125/250/333/500/1000`), ultrawide aspect ratio fix, unfocused audio mute/attenuation, IW4x
+  unified world+viewmodel FOV & ADS scaling, listen-host Leave Game -> `endgame` + main-thread `cppCloseAll`
+  dismissal of the `"Leaving..."` modal, and Tencent bloat removal (`r1xo_fps_pacing.c`, `r1xo_qol.c`,
+  `menu_features.c`).
+- Added (Expanded 3.19 UI Playlists & Built-In Listen Server): Bundled `listen/` (`r1-listen.dll` + scripts/config +
+  `manifest.json`) directly in `r1xo-client`, expanded 3.19 UI playlists (PVP, PVE Normal/Hero/Unlimited/Plus,
+  Brave Game/DMZ, Zombie Hunter, Training/Firing Range) with retail `PlayListType` flags, synthesized missing
+  localization entries from `r1xo-english.txt`, auto-wired the local economy API for revive tokens, and hardened
+  RW->RX code caves + PE version info.
 - Fixed (In-process Listen Server Diagnostics): Forward `Com_PrintError` (`"Error:"`) and `"CoDOL map "` lines from
   `r1-listen.dll` in `on_listen_log()` (`src/client/component/listen.c`) so archive mount failure reasons always
   surface in `r1xo.log` (paired with `r1xo-server` `fix/listen-map-archive-va`).
