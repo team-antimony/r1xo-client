@@ -9,7 +9,8 @@ the client's existing StartGame push); nothing here executes a console command.
 import re
 import threading
 
-from .lobby import BUILD_KEY, CHANNEL_KEY, CONNECT_KEY, HOST_STEAMID_KEY, MODE_KEY, PORT_KEY
+from .lobby import (BUILD_KEY, CHANNEL_KEY, CONNECT_KEY, HOST_STEAMID_KEY, MODE_KEY,
+                    PING_LOC_KEY, PORT_KEY)
 
 DEFAULT_PORT = 28960
 MAX_HOST = 253
@@ -70,6 +71,8 @@ def validate_join_request(*, lobby_data, build, channel, lobby_id, friend_id, ow
         remote_port = int(raw_port) if raw_port.isdigit() else DEFAULT_PORT
         if not (0 < remote_port < 65536):
             remote_port = DEFAULT_PORT
+        raw_ping_loc = str(lobby_data.get(PING_LOC_KEY) or '').strip()
+        ping_loc = '' if any(ch in _FORBIDDEN for ch in raw_ping_loc) else raw_ping_loc[:512]
         return {
             'mode': 'p2p',
             'host_steam_id': host_sid,
@@ -77,6 +80,7 @@ def validate_join_request(*, lobby_data, build, channel, lobby_id, friend_id, ow
             'host': '127.0.0.1',
             'port': remote_port,
             'password': '',
+            'ping_loc': ping_loc,
             'lobby_id': str(int(lobby_id)),
             'friend_id': str(int(friend_id)),
         }
@@ -95,6 +99,7 @@ def read_join_request(api, lobby_id, *, build, channel, friend_id, our_lobby_id=
         MODE_KEY: api.get_lobby_data(lobby_id, MODE_KEY),
         HOST_STEAMID_KEY: api.get_lobby_data(lobby_id, HOST_STEAMID_KEY),
         PORT_KEY: api.get_lobby_data(lobby_id, PORT_KEY),
+        PING_LOC_KEY: api.get_lobby_data(lobby_id, PING_LOC_KEY),
     }
     owner = api.lobby_owner(lobby_id)
     return validate_join_request(lobby_data=data, build=build, channel=channel, lobby_id=lobby_id,

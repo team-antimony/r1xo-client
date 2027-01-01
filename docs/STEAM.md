@@ -140,15 +140,24 @@ sharing a public IP:
 
 - **Host (`P2PHostRelay`):** `CustomGameServers` triggers `steam.start_p2p_host(port, map_name, mode)`
   when a room server starts or is reused, publishing `r1xo_mode=p2p`, `r1xo_host_steamid`,
-  `r1xo_port`, `r1xo_map`, and `r1xo_gametype` on the Steam lobby. Each authorized lobby member gets
-  an isolated ephemeral loopback UDP socket talking to `127.0.0.1:<game_port>` so the server sees
-  distinct client ports. Stopping, idling, or orphaning the server calls `steam.stop_p2p_host()` and
-  clears the P2P lobby metadata.
+  `r1xo_port`, `r1xo_map`, `r1xo_gametype`, and (when `ISteamNetworkingUtils` has a ready ping
+  location) `r1xo_ping_loc` on the Steam lobby. Each authorized lobby member gets an isolated
+  ephemeral loopback UDP socket talking to `127.0.0.1:<game_port>` so the server sees distinct
+  client ports. Stopping, idling, or orphaning the server calls `steam.stop_p2p_host()` and clears
+  the P2P lobby metadata.
 - **Joiner (`P2PClientRelay`):** Accepting a P2P lobby invite (`GameLobbyJoinRequested` →
   `LobbyEnter` → `invites.validate_join_request`) verifies `r1xo_host_steamid == lobby_owner`,
-  opens a loopback UDP relay at `127.0.0.1:<ephemeral_port>`, and hands that local endpoint to
-  `control.run_join()` for the normal 3.19 `StartGame` push. Disconnecting from the lobby tears down
-  the client relay socket.
+  estimates pre-join SDR latency from `r1xo_ping_loc` via
+  `ISteamNetworkingUtils::EstimatePingTimeBetweenTwoLocations`, opens a loopback UDP relay at
+  `127.0.0.1:<ephemeral_port>`, stays in the host's Steam lobby while the relay is active (so the
+  host's lobby-membership allowlist accepts its packets), and hands that local endpoint to
+  `control.run_join()` for the normal 3.19 `StartGame` push. Disconnecting or shutting down leaves
+  the host's lobby and tears down the client relay socket.
+- **Diagnostics & resilience:** `SteamNetworkingMessagesSessionFailed_t` (`1252`) immediately evicts
+  broken peers and emits `steam_p2p_session_failed` (with end reason, debug text, and relay PoP);
+  `SteamRelayNetworkStatus_t` (`1281`) and `GetSessionConnectionInfo` expose SDR readiness, ping,
+  quality, and relay PoP in `status()` (polled on the Steam worker thread); `ISteamUtils::SetWarningMessageHook`
+  routes Steamworks SDK warnings to `steam_sdk_warning` events.
 - **Lobby signaling:** Compact validated JSON messages (`ready`, `start`, `chat`, `state`, ≤ 1024 B)
   travel over `SendLobbyChatMsg` / `GetLobbyChatEntry` and emit `steam_lobby_signal` events; no raw
   console command is ever executed from lobby chat.
