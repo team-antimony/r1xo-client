@@ -23,11 +23,11 @@
 /* The base version: the release these builds lead to. */
 #define R1_VERSION_MAJOR 0
 #define R1_VERSION_MINOR 10
-#define R1_VERSION_PATCH 2
+#define R1_VERSION_PATCH 3
 
 /* Plain text for resource files: rc.exe does not expand function-like macros, so FILEVERSION uses the
  * three numbers above and the string fields use this (keep in sync when bumping the version). */
-#define R1_VERSION_TEXT "0.10.2"
+#define R1_VERSION_TEXT "0.10.3"
 
 #define R1_VERSION_STR_(x) #x
 #define R1_VERSION_STR(x) R1_VERSION_STR_(x)
