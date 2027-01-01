@@ -58,7 +58,9 @@ UNRESOLVABLE_ITEMS = frozenset((
     'spbcgunship_mp', 'l86gunship_mp', 'minigungunship_mp',
     'mortar_pro_mp', 'dogs_pro_mp', 'emo_UNUSED1', 'emo_UNUSED2',
 ))
-SEED_POLICY_VERSION = 2
+SEED_POLICY_VERSION = 3
+SUPPLY_DROP_ITEM_IDS = frozenset((60216, 60217))
+WEAPON_MAX_XP = 121230             # top of coWeaponPrimaryRankTable (level 30)
 MarketRow = namedtuple('MarketRow', 'id name type group offer')
 MAX_REPLY = 0x7FFE3                # the client reads at most 0x80000 bytes; Ember Forge's limit with padding
 ERR_NOT_FOUND, ERR_INVALID, ERR_FUNDS = 8001, 8003, 8007
@@ -292,9 +294,11 @@ class Store319:
         if row is not None and row[0] == version:
             return
         if self._seed_items is None or self._seed_policy_cached != version:
-            items = set(grant_items(self.items_csv, self.grant_types))
+            rows = grant_item_rows(self.items_csv, self.grant_types)
+            items = {row.id for row in rows}
             items.update(row.id for row in wat_items_for_weapons(self.items_csv, self.wat_weapons))
             self._seed_items = sorted(items)
+            self._seed_weapon_ids = sorted(row.id for row in rows if row.type == 'wea')
             self._seed_policy_cached = version
         # An older policy granted catalogue rows that have no spawnable definition; a re-seed
         # removes them instead of leaving a loadout entry the server cannot resolve.
@@ -303,8 +307,26 @@ class Store319:
             conn.executemany('DELETE FROM inventory WHERE item_id = ?', [(item_id,) for item_id in blocked])
         conn.executemany('INSERT OR IGNORE INTO wallet VALUES (?, ?, ?)',
                          [(user_id, c, b) for c, b in sorted(self.seed_wallet.items())])
-        conn.executemany('INSERT OR IGNORE INTO inventory VALUES (?, ?, 1, 0, NULL)',
-                         [(user_id, i) for i in self._seed_items])
+        if self.infinite_currency:
+            weapon_set = set(self._seed_weapon_ids)
+            conn.executemany(
+                'INSERT OR IGNORE INTO inventory VALUES (?, ?, ?, ?, NULL)',
+                [(user_id, i, 99 if i in SUPPLY_DROP_ITEM_IDS else 1, WEAPON_MAX_XP if i in weapon_set else 0)
+                 for i in self._seed_items],
+            )
+            conn.executemany(
+                'UPDATE inventory SET quantity = MAX(quantity, 99), expires_at = NULL '
+                'WHERE user_id = ? AND item_id = ?',
+                [(user_id, cid) for cid in sorted(SUPPLY_DROP_ITEM_IDS)],
+            )
+            if self._seed_weapon_ids:
+                conn.executemany(
+                    'UPDATE inventory SET xp = MAX(xp, ?) WHERE user_id = ? AND item_id = ?',
+                    [(WEAPON_MAX_XP, user_id, wid) for wid in self._seed_weapon_ids],
+                )
+        else:
+            conn.executemany('INSERT OR IGNORE INTO inventory VALUES (?, ?, 1, 0, NULL)',
+                             [(user_id, i) for i in self._seed_items])
         conn.execute('INSERT INTO seed_policy (user_id, version) VALUES (?, ?) '
                      'ON CONFLICT(user_id) DO UPDATE SET version = excluded.version',
                      (user_id, version))

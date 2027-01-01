@@ -396,7 +396,19 @@ def build_market_ui_with_pools(*, tags=None, supply_pools=None, version='1.0'):
         lines.append('%d_DustRequirement=%d' % (int(p.drop_id), int(p.dust_requirement)))
     lines += ['', '[supply_drop_samples]']
     for p in pools:
-        for idx, entry in enumerate(p.entries[:12]):
+        # Put high-rarity / featured showcase items first so the in-game carousel highlights them.
+        rank = {'legendary': 0, 'epic': 1, 'rare': 2, 'uncommon': 3, 'common': 4}
+        ordered = sorted(p.entries, key=lambda e: (0 if getattr(e, 'featured', False) else 1,
+                                                   rank.get(getattr(e, 'rarity', 'common'), 5)))
+        seen_ids = set()
+        showcase = []
+        for entry in ordered:
+            if entry.item_id not in seen_ids:
+                seen_ids.add(entry.item_id)
+                showcase.append(entry)
+                if len(showcase) >= 12:
+                    break
+        for idx, entry in enumerate(showcase):
             lines.append('%d_%d=%d_%d_RECOMMENDED' % (int(p.drop_id), idx, int(entry.item_id), 90000 + int(entry.item_id)))
     lines += ['', '[supply_drop_featured]']
     for p in pools:

@@ -18,7 +18,9 @@
  *                                modes with no server stay refused by the backend)
  *
  * r1xo.ini [r1xo]:
- *   ui_hide_unsupported=1 (default) hides supply drops, crafting, esports and global chat
+ *   ui_hide_unsupported=1 (default) hides crafting, esports, global chat and dead Tencent buttons
+ *                         (supply drops stay enabled by default for local simulation; set
+ *                         ui_enable_supply_drops=0 in r1xo.ini to hide them)
  *   ui_theme=0..6 picks a theme; unset or empty leaves the game's own value
  *   ui_lock_cp_counter=0|1, ui_lock_cp_charger=0|1, ui_lock_complaints=0|1,
  *   ui_scaleform_log=0..3, ui_enable_hudkit=0|1 (unset = leave game default)
@@ -40,7 +42,7 @@ static const struct {
     const char *name, *value;
     unsigned ptr; /* global holding the dvar_t * */
 } g_switches[] = {
-    {"ui_enable_supply_drops", "0", 0x7658744u},
+    {"ui_enable_supply_drops", "1", 0x7658744u},
     {"ui_enable_crafting", "0", 0x33821ACu},
     {"ui_lockESports", "1", 0x849B9B8u},
     {"dw_lockGlobalChat", "1", 0x849B8E8u},
@@ -63,6 +65,7 @@ static const struct {
     unsigned ptr;
     int min_val, max_val;
 } g_opt_dvars[] = {
+    {"ui_enable_supply_drops", "ui_enable_supply_drops", 0x7658744u, 0, 1},
     {"ui_lock_cp_counter", "ui_lockCPCounter", 0x849B970u, 0, 1},
     {"ui_lock_cp_charger", "ui_lockCPCharger", 0x849B974u, 0, 1},
     {"ui_lock_complaints", "ui_lock_in_game_complaints", 0x849B988u, 0, 1},
@@ -134,7 +137,7 @@ static DWORD WINAPI menu_features_thread(LPVOID unused)
     cmd[len] = 0;
     Cbuf_AddText(cmd);
     if (g_hide)
-        out("menu_features: hid supply drops, crafting, esports, global chat and dead Tencent UI buttons\n");
+        out("menu_features: enabled supply drop simulation; hid crafting, esports, global chat and dead Tencent UI buttons\n");
     if (g_theme >= 0)
         out("menu_features: menu theme %d (%s)\n", g_theme, g_theme_names[g_theme]);
     return 0;

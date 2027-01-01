@@ -159,12 +159,24 @@ def item_gate_slots(item_names, unlock_flags):
     return slots, unresolved
 
 
-def build_secure_ddl(user_id, *, profiles_dir, tables_dir, item_names=()):
+def all_gate_slots(unlock_flags):
+    """-> {index: name} of every gate flag in mp_unlockFlags.csv matching stats.c gate_flag()."""
+    slots = {}
+    for name, index in unlock_flags.items():
+        if (name.endswith('_rank') or name.startswith('cf_ch_') or
+                name.startswith('uf_mp_') or '_completed_' in name):
+            slots[index] = name
+    return slots
+
+
+def build_secure_ddl(user_id, *, profiles_dir, tables_dir, item_names=(), unlock_all_flags=False):
     """-> (the 32,764-byte secure playerdata record, log note) for `user_id`.
 
     Missing or unreadable tables give the unstamped profile rather than no profile: the client
     then behaves exactly as before for the gates, and the note says why. `item_names` are the
-    granted marketplace item names whose `uf_*` gates should be raised."""
+    granted marketplace item names whose `uf_*` gates should be raised. When `unlock_all_flags`
+    is True, every gate flag (`*_rank`, `cf_ch_*`, `uf_mp_*`, `*_completed_*`) is raised to
+    FLAG_LEVEL so all unlockable items, camos, modes, and challenges are open immediately."""
     ddl, base = _base_profile(user_id, Path(profiles_dir))
     note = {'base': base, 'stamped': [], 'tables': 'missing', 'bytes': len(ddl),
             'item_flags': 0, 'item_unresolved': 0}
@@ -173,6 +185,9 @@ def build_secure_ddl(user_id, *, profiles_dir, tables_dir, item_names=()):
         unlock_flags = load_unlock_flags(tables / UNLOCK_FLAGS_CSV)
         slots = gate_slots(load_map_rows(tables / MAP_LIST_CSV), unlock_flags)
         item_slots, unresolved = item_gate_slots(item_names, unlock_flags)
+        if unlock_all_flags:
+            for index, name in all_gate_slots(unlock_flags).items():
+                item_slots.setdefault(index, name)
     except OSError:
         return ddl, note
     note['tables'] = 'ok'
@@ -278,13 +293,14 @@ def apply_progression_to_mpdata(user_id, prog, *, profiles_dir):
     return True
 
 
-def handle(args, user_id, *, profiles_dir, tables_dir, variant=ENVELOPE, item_names=()):
+def handle(args, user_id, *, profiles_dir, tables_dir, variant=ENVELOPE, item_names=(),
+           unlock_all_flags=False):
     """-> (results, log note) for a getSecureInfo (8/2) request: the session player's own record.
 
     The request carries no arguments (observed 97x live); any it does carry are ignored, because
     the answer is always the caller's own profile, as the entity id tag in the record says."""
     ddl, note = build_secure_ddl(user_id, profiles_dir=profiles_dir, tables_dir=tables_dir,
-                                 item_names=item_names)
+                                 item_names=item_names, unlock_all_flags=unlock_all_flags)
     if note['base'] == 'zeros':
         # No stored secure playerdata: keep the pre-record behaviour (empty success). A synthesized
         # zeros record made the live 3.19 client fail profile download and crash (2026-12-03).

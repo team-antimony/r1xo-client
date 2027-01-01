@@ -613,6 +613,22 @@ class EconomyService:
                     state['pity_counter'] = 0
 
                 have = self.repo.get_item(tx, user_id, pick.item_id)
+                if self.mode == MODE_UNLOCK_ALL:
+                    # Pure simulation mode: everything is already unlocked via unlock-all, so show clean
+                    # permanent reveals without converting every card into a duplicate or altering ownership.
+                    qty_after = max(1, have.quantity if have else 1)
+                    if have is None:
+                        self.repo.upsert_item(tx, user_id, pick.item_id, qty_after, 0, None, ts)
+                    granted_items.append({
+                        'item_id': pick.item_id,
+                        'item_quantity': qty_after,
+                        'item_quantity_delta': 0,
+                        'expire_date_time': 0xFFFFFFFF,
+                        'duration': 0,
+                        'duration_unit': DURATION_UNIT_SECONDS,
+                        'alternative_granted': False,
+                    })
+                    continue
                 already_perm = bool(have and have.quantity > 0 and have.expires_at is None and
                                     pick.item_id not in CONSUMABLE_ITEM_IDS)
                 if already_perm:

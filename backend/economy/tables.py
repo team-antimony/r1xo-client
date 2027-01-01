@@ -357,50 +357,77 @@ def build_rich_catalog(rows, *, cap: int = 0x6D60, sold_types=None, unresolvable
 
 
 def build_default_supply_pools(rows=(), *, unresolvable=frozenset()) -> Dict[int, SupplyDropPool]:
-    """Build clean-room weighted supply drop pools for retail crates 60216 (basic) & 60217 (advanced)."""
-    valid_weapons = [
-        r.id for r in rows
-        if r.type == 'wea' and r.offer and r.name not in unresolvable and 0 < r.id <= MAX_ITEM_ID
+    """Build clean-room weighted supply drop pools for retail crates 60216 (basic) & 60217 (advanced).
+
+    Every item in these pools is also granted by unlock-all so supply drops work strictly as fun
+    simulation without gating any unlockable item behind RNG.
+    """
+    usable = [
+        r for r in rows
+        if r.name not in unresolvable and 0 < r.id <= MAX_ITEM_ID
     ]
-    valid_badges = [
-        r.id for r in rows
-        if r.type == 'bdg' and r.offer and r.name not in unresolvable and 0 < r.id <= MAX_ITEM_ID
-    ]
-    valid_cards = [
-        r.id for r in rows
-        if r.type in ('pcb', 'pct', 'pci') and r.offer and r.name not in unresolvable and 0 < r.id <= MAX_ITEM_ID
-    ]
+    valid_weapons = [r.id for r in usable if r.type == 'wea']
+    variant_weapons = [r.id for r in usable if r.type == 'wea' and r.group.startswith('w')]
+    base_weapons = [r.id for r in usable if r.type == 'wea' and not r.group.startswith('w')]
+    valid_chars = [r.id for r in usable if r.type == 'cha']
+    valid_gear = [r.id for r in usable if r.type == 'cat']
+    valid_emotes = [r.id for r in usable if r.type == 'itm' and r.group == 'emo']
+    valid_badges = [r.id for r in usable if r.type == 'bdg']
+    valid_cards = [r.id for r in usable if r.type in ('pcb', 'pct', 'pci')]
+
+    def _sample_spread(seq: List[int], limit: int) -> List[int]:
+        if len(seq) <= limit or limit <= 0:
+            return list(seq)
+        step = max(1, len(seq) // limit)
+        return [seq[i] for i in range(0, len(seq), step)][:limit]
 
     basic_entries: List[SupplyDropEntry] = [
-        SupplyDropEntry(ITEM_RESPAWN_TOKEN, weight=300, qty=2, rarity='common', duplicate_amount=150),
-        SupplyDropEntry(ITEM_AMMO_REFILL, weight=260, qty=2, rarity='common', duplicate_amount=100),
-        SupplyDropEntry(ITEM_TEAM_REVIVE, weight=180, qty=1, rarity='uncommon', duplicate_amount=250),
-        SupplyDropEntry(ITEM_REPAIR_KIT, weight=140, qty=1, rarity='uncommon', duplicate_amount=200),
+        SupplyDropEntry(ITEM_RESPAWN_TOKEN, weight=160, qty=2, rarity='common', duplicate_amount=150),
+        SupplyDropEntry(ITEM_AMMO_REFILL, weight=140, qty=2, rarity='common', duplicate_amount=100),
+        SupplyDropEntry(ITEM_TEAM_REVIVE, weight=100, qty=1, rarity='uncommon', duplicate_amount=250),
+        SupplyDropEntry(ITEM_REPAIR_KIT, weight=90, qty=1, rarity='uncommon', duplicate_amount=200),
     ]
-    for wid in valid_weapons[:8]:
-        basic_entries.append(SupplyDropEntry(wid, weight=40, qty=1, duration_s=DURATION_7D,
+    for wid in _sample_spread(base_weapons or valid_weapons, 36):
+        basic_entries.append(SupplyDropEntry(wid, weight=35, qty=1, duration_s=DURATION_7D,
                                              rarity='rare', duplicate_amount=400))
-    for cid in valid_cards[:8]:
-        basic_entries.append(SupplyDropEntry(cid, weight=60, qty=1, rarity='common', duplicate_amount=150))
-    if valid_weapons:
-        basic_entries.append(SupplyDropEntry(valid_weapons[0], weight=10, qty=1, rarity='epic',
+    for wid in _sample_spread(variant_weapons, 16):
+        basic_entries.append(SupplyDropEntry(wid, weight=20, qty=1, rarity='epic',
+                                             duplicate_amount=900))
+    for gid in _sample_spread(valid_gear, 24):
+        basic_entries.append(SupplyDropEntry(gid, weight=30, qty=1, rarity='uncommon', duplicate_amount=250))
+    for cid in _sample_spread(valid_cards, 24):
+        basic_entries.append(SupplyDropEntry(cid, weight=40, qty=1, rarity='common', duplicate_amount=150))
+    for eid in _sample_spread(valid_emotes, 10):
+        basic_entries.append(SupplyDropEntry(eid, weight=25, qty=1, rarity='rare', duplicate_amount=350))
+    featured_basic = _sample_spread(variant_weapons or valid_weapons, 3)
+    for wid in featured_basic:
+        basic_entries.append(SupplyDropEntry(wid, weight=12, qty=1, rarity='epic',
                                              duplicate_amount=1000, featured=True))
 
     adv_entries: List[SupplyDropEntry] = [
-        SupplyDropEntry(ITEM_RESPAWN_TOKEN, weight=180, qty=5, rarity='common', duplicate_amount=300),
-        SupplyDropEntry(ITEM_TEAM_REVIVE, weight=160, qty=3, rarity='uncommon', duplicate_amount=400),
-        SupplyDropEntry(ITEM_RENAME_CARD, weight=60, qty=1, rarity='rare', duplicate_amount=600),
+        SupplyDropEntry(ITEM_RESPAWN_TOKEN, weight=80, qty=5, rarity='common', duplicate_amount=300),
+        SupplyDropEntry(ITEM_TEAM_REVIVE, weight=70, qty=3, rarity='uncommon', duplicate_amount=400),
+        SupplyDropEntry(ITEM_RENAME_CARD, weight=40, qty=1, rarity='rare', duplicate_amount=600),
     ]
-    for bid in valid_badges[:6]:
-        adv_entries.append(SupplyDropEntry(bid, weight=90, qty=1, duration_s=DURATION_7D,
+    for bid in _sample_spread(valid_badges, 12):
+        adv_entries.append(SupplyDropEntry(bid, weight=45, qty=1, duration_s=DURATION_7D,
                                            rarity='rare', duplicate_amount=500))
-    for wid in valid_weapons[:12]:
-        adv_entries.append(SupplyDropEntry(wid, weight=45, qty=1, duration_s=DURATION_30D,
+    for chid in _sample_spread(valid_chars, 16):
+        adv_entries.append(SupplyDropEntry(chid, weight=35, qty=1, rarity='epic', duplicate_amount=900))
+    for gid in _sample_spread(valid_gear, 32):
+        adv_entries.append(SupplyDropEntry(gid, weight=30, qty=1, rarity='rare', duplicate_amount=400))
+    for eid in _sample_spread(valid_emotes, 12):
+        adv_entries.append(SupplyDropEntry(eid, weight=30, qty=1, rarity='rare', duplicate_amount=450))
+    for wid in _sample_spread(base_weapons or valid_weapons, 40):
+        adv_entries.append(SupplyDropEntry(wid, weight=40, qty=1, duration_s=DURATION_30D,
                                            rarity='epic', duplicate_amount=800))
-    if len(valid_weapons) > 2:
-        for wid in valid_weapons[:3]:
-            adv_entries.append(SupplyDropEntry(wid, weight=15, qty=1, rarity='legendary',
-                                               duplicate_amount=1500, featured=True))
+    for wid in _sample_spread(variant_weapons, 48):
+        adv_entries.append(SupplyDropEntry(wid, weight=30, qty=1, rarity='legendary',
+                                           duplicate_amount=1400))
+    featured_adv = _sample_spread(variant_weapons or valid_weapons, 6)
+    for wid in featured_adv:
+        adv_entries.append(SupplyDropEntry(wid, weight=18, qty=1, rarity='legendary',
+                                           duplicate_amount=1500, featured=True))
 
     return {
         ITEM_SUPPLY_BASIC: SupplyDropPool(
@@ -412,7 +439,7 @@ def build_default_supply_pools(rows=(), *, unresolvable=frozenset()) -> Dict[int
             dust_currency_id=CURRENCY_GP,
             dust_requirement=1000,
             enabled=True,
-            version=1,
+            version=2,
         ),
         ITEM_SUPPLY_ADVANCED: SupplyDropPool(
             drop_id=ITEM_SUPPLY_ADVANCED,
@@ -423,6 +450,6 @@ def build_default_supply_pools(rows=(), *, unresolvable=frozenset()) -> Dict[int
             dust_currency_id=CURRENCY_GP,
             dust_requirement=2500,
             enabled=True,
-            version=1,
+            version=2,
         ),
     }
