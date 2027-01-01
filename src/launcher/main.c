@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "version.h"
+#include "compat.h"
 #include "cfgpath.h"
 #include "launcher.h"
 #pragma comment(lib, "iphlpapi.lib")
@@ -1427,6 +1428,12 @@ int launch_game(const struct launch_opts *o)
     if (game_skip_intro < 0)
         game_skip_intro = r1cfg_int(g_ini, "game_skip_intro", 0) != 0;
     SetEnvironmentVariableA("R1MOD_SKIP_INTRO", game_skip_intro ? "1" : NULL);
+    if (o->connect_target && o->connect_target[0]) {
+        SetEnvironmentVariableA("R1XO_CONNECT", o->connect_target);
+        say("auto-connect target: %s\n", o->connect_target);
+    } else {
+        SetEnvironmentVariableA("R1XO_CONNECT", NULL);
+    }
 
     /* codoMP_client_shipRetail.exe statically imports codoMP_client_shipRetailBase.dll -> libcef.dll ->
      * VERSION.dll (not a KnownDLL), so <game>\version.dll loads r1-iips.dll + r1xo.dll before the packer's
@@ -1472,6 +1479,43 @@ int launch_game(const struct launch_opts *o)
     return 0;
 }
 
+static int valid_connect_target(const char *s)
+{
+    const char *colon = NULL, *p;
+    size_t host_len;
+    if (!s || !s[0] || strlen(s) > 128)
+        return 0;
+    for (p = s; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == ':') {
+            if (colon)
+                return 0;
+            colon = p;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                     (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_')) {
+            return 0;
+        }
+    }
+    host_len = colon ? (size_t)(colon - s) : strlen(s);
+    if (host_len == 0 || host_len > 96)
+        return 0;
+    if (colon) {
+        long port = 0;
+        if (!colon[1])
+            return 0;
+        for (p = colon + 1; *p; p++) {
+            if (*p < '0' || *p > '9')
+                return 0;
+            port = port * 10 + (*p - '0');
+            if (port > 65535)
+                return 0;
+        }
+        if (port <= 0 || port > 65535)
+            return 0;
+    }
+    return 1;
+}
+
 static void usage(void)
 {
     say("usage: r1xo.exe [options]\n"
@@ -1480,6 +1524,8 @@ static void usage(void)
         "\n"
         "  --gui                 open the launcher window (with --profile / --set applied first)\n"
         "  --cli                 launch without the window\n"
+        "  --connect <ip[:port]> launch and auto-join the given server once in the lobby\n"
+        "  --version             print version, channel, and r1_compat and exit\n"
         "  --profile <name>      make <name> the active profile (a new name copies the active one)\n"
         "  --list-profiles       list the profiles (* = active) and exit\n"
         "  --set <key>=<value>   change an [r1xo] setting in the active profile (repeatable, saved)\n"
@@ -1501,7 +1547,7 @@ static int own_console(void)
 
 int main(int argc, char **argv)
 {
-    struct launch_opts o = {1, -1};
+    struct launch_opts o = {1, -1, NULL};
     const char *profile = NULL, *sets[64];
     char wine[64], *slash;
     int i, nsets = 0, gui = -1, list = 0, no_launch = 0;
@@ -1537,7 +1583,18 @@ int main(int argc, char **argv)
             sets[nsets++] = a + 6;
         else if (!strcmp(a, "--set") && i + 1 < argc && nsets < 64)
             sets[nsets++] = argv[++i];
-        else if (!strcmp(a, "--help") || !strcmp(a, "-h") || !strcmp(a, "/?")) {
+        else if (!strncmp(a, "--connect=", 10))
+            o.connect_target = a + 10;
+        else if (!strcmp(a, "--connect")) {
+            if (i + 1 >= argc) {
+                say("--connect requires an <ip[:port]> argument\n");
+                return 2;
+            }
+            o.connect_target = argv[++i];
+        } else if (!strcmp(a, "--version") || !strcmp(a, "-V")) {
+            say("r1xo %s (channel=%s, compat=%d)\n", R1_VERSION_LONG, R1_BUILD_CHANNEL, R1_COMPAT);
+            return 0;
+        } else if (!strcmp(a, "--help") || !strcmp(a, "-h") || !strcmp(a, "/?")) {
             usage();
             return 0;
         } else {
@@ -1545,6 +1602,10 @@ int main(int argc, char **argv)
             usage();
             return 2;
         }
+    }
+    if (o.connect_target && !valid_connect_target(o.connect_target)) {
+        say("invalid --connect target \"%s\" (expected <host[:port]>)\n", o.connect_target);
+        return 2;
     }
     if (gui < 0)
         gui = argc == 1 && own_console();

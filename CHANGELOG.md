@@ -9,6 +9,9 @@ previous scheme.
 
 ## Unreleased
 
+- Added (CLI): `r1xo.exe --version` prints version, build channel, and `r1_compat` and exits `0`;
+  `r1xo.exe --connect <ip[:port]>` validates the target and hands `R1XO_CONNECT` to `r1xo.dll` to auto-join once the
+  client reaches the lobby (`src/launcher/main.c`, `src/client/component/direct_connect.c`).
 - Added (AMD FSR 1.0 Upscaling & Sharpening): Added native Direct3D 9 Shader Model 3.0 AMD FidelityFX Super
   Resolution 1.0 (EASU spatial upscaling + RCAS contrast-adaptive sharpening) for 3.19.26.22. Runs on the 3D scene
   resolve pass before 2D HUD, Scaleform UI, and overlay composition across fullscreen, borderless, windowed, and

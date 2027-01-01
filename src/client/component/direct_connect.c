@@ -562,6 +562,40 @@ static void __cdecl cmd_cx_gdvars(void)
     out("cx_gdvars: g_gametype pointer now 0x%08x\n", *gt);
 }
 
+static char g_startup_connect[160];
+
+static DWORD WINAPI r1xo_startup_connect_thread(LPVOID unused)
+{
+    ULONGLONG deadline = GetTickCount64() + 90000;
+    unsigned ip;
+    unsigned short port;
+    char addr[32];
+    (void)unused;
+    /* Wait until the engine has finished lobby startup (connstate == 0 and dw_username populated)
+     * before dispatching the one-shot --connect target through match_join. */
+    while (GetTickCount64() < deadline) {
+        unsigned char *dv = Dvar_FindVar("dw_username");
+        const char *user = dv ? *(const char **)(dv + 12) : NULL;
+        if (user && user[0] && strcmp(user, "unknown_user") != 0 && connstate() == 0)
+            break;
+        Sleep(250);
+    }
+    Sleep(1500);
+    if (!g_startup_connect[0] || connstate() != 0)
+        return 0;
+    if (!parse_target(g_startup_connect, &ip, &port)) {
+        out("^1connect: invalid startup R1XO_CONNECT target \"%s\"\n", g_startup_connect);
+        g_startup_connect[0] = 0;
+        return 0;
+    }
+    _snprintf(addr, sizeof addr - 1, "%s", inet_ntoa(*(struct in_addr *)&ip));
+    addr[sizeof addr - 1] = 0;
+    out("connect: auto-joining %s:%d from --connect\n", addr, ntohs(port));
+    g_startup_connect[0] = 0;
+    match_join(addr, ntohs(port), NULL, NULL, NULL);
+    return 0;
+}
+
 void direct_connect_register(void)
 {
     command_add("connect", cmd_connect);
@@ -569,4 +603,9 @@ void direct_connect_register(void)
     command_add("cx_net", cmd_cx_net);
     if (dc()->gdvars)
         command_add("cx_gdvars", cmd_cx_gdvars);
+    if (GetEnvironmentVariableA("R1XO_CONNECT", g_startup_connect, sizeof g_startup_connect) > 0 &&
+        g_startup_connect[0]) {
+        SetEnvironmentVariableA("R1XO_CONNECT", NULL);
+        CreateThread(NULL, 0, r1xo_startup_connect_thread, NULL, 0, NULL);
+    }
 }
