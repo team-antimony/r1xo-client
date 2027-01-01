@@ -893,14 +893,14 @@ int listen_is_active(void) { return InterlockedCompareExchange(&g_active, 0, 0) 
 
 int listen_is_running_match(void)
 {
-    r1_listen_status_t st;
+    r1xo_listen_status_t st;
     char ip[64];
     unsigned short port = 0, lport;
     if (!listen_is_active() || !g_api.status)
         return 0;
     memset(&st, 0, sizeof st);
     st.struct_size = sizeof st;
-    if (!g_api.status(&st) || st.state != R1_LISTEN_STATE_RUNNING || st.client_count <= 0)
+    if (!g_api.status(&st) || st.state != R1XO_LISTEN_STATE_RUNNING || st.client_count <= 0)
         return 0;
     lport = st.net_port ? st.net_port : (unsigned short)g_game_port;
     if (match_current_target(ip, sizeof ip, &port)) {
