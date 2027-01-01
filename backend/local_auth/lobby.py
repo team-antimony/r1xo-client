@@ -395,9 +395,15 @@ class LobbyHandler(socketserver.BaseRequestHandler):
                         raw_body, note = store_reply
                         event('store_reply', player=player.name, task=task, bytes=len(raw_body), **note)
                 elif service == 139 and task == 4 and self.client_version == 220:
+                    from .frames import w_u32
+                    from .rewards319 import PUSH_REWARD_EVENTS
                     raw_body, note = rewards_319().handle(args, user_id=player.user_id,
                                                           transaction_id=transaction_id)
-                    event('reward_events_reply', player=player.name, bytes=len(raw_body), **note)
+                    reward_push = note.pop('_push', None)
+                    if reward_push is not None:
+                        ds_pushes.append((0x02, w_u32(PUSH_REWARD_EVENTS) + reward_push))
+                    event('reward_events_reply', player=player.name, bytes=len(raw_body),
+                          pushed=reward_push is not None, **note)
                 from .friends319 import HANDLED as FRIENDS_HANDLED
                 if raw_body is not None:
                     pass                # answered above

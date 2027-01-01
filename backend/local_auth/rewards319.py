@@ -31,10 +31,11 @@ import struct
 import threading
 import time
 
-from .frames import build_task_reply, w_str
+from .frames import build_task_reply, w_str, w_u8, w_u32, w_u64
 from .store319 import read_values
 
 REWARDS_SERVICE, REWARD_EVENTS_TASK = 139, 4
+PUSH_REWARD_EVENTS = 57  # 0x39 -> retail sub_B7EBB0 -> vfunc_dwLobbyEventHandler_57 -> sub_4B0B80
 TIERS = ('pvp_easy', 'pvp_medium', 'pvp_hard', 'pve_easy', 'pve_medium', 'pve_hard')
 ERR_TASK_FAILED, ERR_NOT_FOUND, ERR_TOO_MANY_REROLLS, ERR_STALE = 5, 8001, 13950, 13951
 MAX_REROLLS = 3
@@ -60,6 +61,20 @@ def pick(user_id, day_start, tier, salt=0, exclude=()):
 def record(reply):
     """One reply record: i32 1, the JSON string."""
     return bytes([7]) + struct.pack('<i', 1) + w_str(json.dumps(reply, separators=(',', ':')))
+
+
+def build_reward_push(user_id, replies):
+    """Payload for Demonware push 57 (0x39), parsed by retail sub_B7EBB0 (0x00B7EBB0):
+    u8 1, bdUserAccountID(u64 user_id, str ''), str '', i32 1, u32 count,
+    followed by `count` records of (i32 1, str json)."""
+    out = (w_u8(1)
+           + w_u64(user_id) + w_str('')
+           + w_str('')
+           + bytes([7]) + struct.pack('<i', 1)
+           + w_u32(len(replies)))
+    for reply in replies:
+        out += record(reply)
+    return out
 
 
 class RewardError(Exception):
@@ -231,4 +246,4 @@ class Rewards319:
                 return build_task_reply(REWARD_EVENTS_TASK, transaction_id, error=exc.code)[1], \
                     {'error': exc.code, 'reason': str(exc), 'actions': [e.get('Action') for e in events]}
         body = build_task_reply(REWARD_EVENTS_TASK, transaction_id, results=tuple(record(r) for r in replies))[1]
-        return body, {'actions': [e.get('Action') for e in events]}
+        return body, {'actions': [e.get('Action') for e in events], '_push': build_reward_push(user_id, replies)}
