@@ -80,6 +80,7 @@ class SupplyDropSimulationAndUnlockAllTests(unittest.TestCase):
                 reply = svc.consume_supply_drop(USER, ITEM_SUPPLY_ADVANCED, client_tx='synth_sim_0001', now=6000)
                 self.assertEqual(reply['Action'], 'ConsumeSupplyDrop')
                 self.assertEqual(reply['Status'], 'ok')
+                self.assertEqual(reply['ReplacedItems'], [])
                 self.assertEqual(len(reply['GrantedItems']), 3)
                 self.assertGreaterEqual(reply['ConsumedItems'][0]['item_quantity'], 99)
                 for g in reply['GrantedItems']:
@@ -129,13 +130,15 @@ class SupplyDropSimulationAndUnlockAllTests(unittest.TestCase):
             self.assertTrue(entry_ids.issubset(granted),
                             f'pool {drop_id} contains items missing from unlock-all: {entry_ids - granted}')
 
-        # market_ui.info INI publishes both supply drops cleanly
+        # market_ui.info INI publishes both supply drops cleanly in retail sub_4AECE0 format
         ini = zlib.decompress(build_market_ui_with_pools(supply_pools=pools)).decode('ascii')
         self.assertIn('[supply_drop_list]', ini)
-        self.assertIn('60216=1', ini)
-        self.assertIn('60217=1', ini)
+        self.assertIn('0=60216', ini)
+        self.assertIn('1=60217', ini)
         self.assertIn('60216_Enabled=1', ini)
         self.assertIn('60217_Enabled=1', ini)
+        self.assertIn('60216_SupplyMultipleConsume=1', ini)
+        self.assertIn('60217_SupplyMultipleConsume=1', ini)
         self.assertIn('[supply_drop_samples]', ini)
         self.assertIn('[supply_drop_featured]', ini)
 
@@ -206,6 +209,48 @@ class SupplyDropSimulationAndUnlockAllTests(unittest.TestCase):
         self.assertIn('#define VA319_ITEM_OWNED_TAIL 0x5E37CDu', sc)
         self.assertIn('item_owned_tail_319', sc)
         self.assertNotIn('if (g_stats_on && !g_is319 && !set_weapon_xp_patch(1))', sc)
+
+    def test_supply_drop_server_default_prefer_generated_and_client_wedge_fix(self):
+        from local_auth.frames import w_str
+        from local_auth.storage import publisher_file_reply
+
+        # 1. server.py must default supply drops to enabled (matching lobby.py)
+        srv_src = (CLIENT_ROOT / 'backend' / 'local_auth' / 'server.py').read_text(encoding='utf-8')
+        self.assertIn("os.environ.get('R1_SUPPLY_DROPS', '1') != '0'", srv_src)
+        self.assertIn('--no-supply-drops', srv_src)
+
+        # 2. prefer_generated overrides a stale on-disk market_ui.info
+        with tempfile.TemporaryDirectory() as tmp:
+            pub_dir = Path(tmp)
+            (pub_dir / 'market_ui.info').write_bytes(b'stale-53-byte-empty-file')
+            gen_bytes = b'generated-supply-pools'
+            results, note = publisher_file_reply(
+                w_str('market_ui.info'),
+                pub_dir,
+                generate={'market_ui.info': lambda: gen_bytes},
+                prefer_generated=('market_ui.info',),
+            )
+            self.assertEqual(note['source'], 'generated')
+            self.assertEqual(note['bytes'], len(gen_bytes))
+            self.assertTrue(results[0].endswith(gen_bytes))
+
+        # 3. lobby.py passes prefer_generated=('market_ui.info',) when supply drops are enabled
+        lobby_src = (CLIENT_ROOT / 'backend' / 'local_auth' / 'lobby.py').read_text(encoding='utf-8')
+        self.assertIn("prefer_generated = ('market_ui.info',)", lobby_src)
+        self.assertIn('prefer_generated=prefer_generated', lobby_src)
+
+        # 4. Retail sub_4AFA00 wedge fix (clears word_82C4EF8 / word_82C4EFC on error)
+        mf = (CLIENT_ROOT / 'src' / 'client' / 'component' / 'menu_features.c').read_text(encoding='utf-8')
+        self.assertIn('0x4AFA00u', mf)
+        self.assertIn('0x82C4EF8u', mf)
+        self.assertIn('0x82C4EFCu', mf)
+
+        # 5. Built-in English fallback for missing SF_UI_ERROR_REWARD_* keys in localize.c
+        loc_c = (CLIENT_ROOT / 'src' / 'client' / 'component' / 'localize.c').read_text(encoding='utf-8')
+        self.assertIn('SF_UI_ERROR_REWARD_SUPPLY_DROP_NOT_FOUND', loc_c)
+        self.assertIn('SF_UI_ERROR_REWARD_INVALID_RESPONSE', loc_c)
+        self.assertIn('SF_UI_ERROR_REWARD_CHALLENGE_TOO_MANY_REROLLS', loc_c)
+        self.assertIn('SF_UI_ERROR_REWARD_CHALLENGE_REROLL_INSUFFICIENT_FUNDS', loc_c)
 
 
 if __name__ == '__main__':

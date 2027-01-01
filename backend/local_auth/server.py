@@ -359,9 +359,11 @@ def main():
     parser.add_argument('--economy-mode', choices=('unlock_all', 'progression'),
                         default=os.environ.get('R1_ECONOMY_MODE', 'unlock_all'),
                         help='Economy policy: unlock_all (sandbox) or progression (strict wallet/tokens)')
-    parser.add_argument('--supply-drops', action='store_true',
-                        default=os.environ.get('R1_SUPPLY_DROPS', '0') == '1',
-                        help='Enable supply drop opening (139/4 ConsumeSupplyDrop) and market_ui.info pools')
+    parser.add_argument('--supply-drops', dest='supply_drops', action='store_true',
+                        default=os.environ.get('R1_SUPPLY_DROPS', '1') != '0',
+                        help='Enable supply drop opening (139/4 ConsumeSupplyDrop) and market_ui.info pools (default on)')
+    parser.add_argument('--no-supply-drops', dest='supply_drops', action='store_false',
+                        help='Disable supply drop opening (139/4 ConsumeSupplyDrop)')
     parser.add_argument('--economy-api-port', type=int,
                         default=int(os.environ.get('R1_ECONOMY_API_PORT', '18443') or 0),
                         help='HTTP/JSON economy API port for game servers (default 18443; 0 = disabled)')
