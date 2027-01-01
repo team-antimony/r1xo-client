@@ -199,6 +199,24 @@ class _EconomyHTTPHandler(BaseHTTPRequestHandler):
                     tx_key=str(payload.get('tx_key', '')),
                 )
                 return self._send_json(200, res)
+            if parsed.path == '/v1/inventory/set':
+                res = svc.set_item_quantity(
+                    int(payload['user_id']),
+                    int(payload['item_id']),
+                    int(payload['quantity']),
+                    reason=str(payload.get('reason', 'http_inventory_set')),
+                    tx_key=payload.get('tx_key'),
+                )
+                return self._send_json(200, res)
+            if parsed.path == '/v1/inventory/adjust':
+                res = svc.adjust_item_quantity(
+                    int(payload['user_id']),
+                    int(payload['item_id']),
+                    int(payload['delta']),
+                    reason=str(payload.get('reason', 'http_inventory_adjust')),
+                    tx_key=payload.get('tx_key'),
+                )
+                return self._send_json(200, res)
             return self._send_json(404, {'error': 'not_found'})
         except KeyError as exc:
             return self._send_json(400, {'error': 'missing_field', 'field': str(exc)})

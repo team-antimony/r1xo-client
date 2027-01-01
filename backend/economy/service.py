@@ -614,8 +614,28 @@ class EconomyService:
 
                 have = self.repo.get_item(tx, user_id, pick.item_id)
                 if self.mode == MODE_UNLOCK_ALL:
-                    # Pure simulation mode: everything is already unlocked via unlock-all, so show clean
-                    # permanent reveals without converting every card into a duplicate or altering ownership.
+                    if pick.item_id in CONSUMABLE_ITEM_IDS:
+                        # Consumables & stackable collectibles genuinely accumulate in inventory.
+                        cur_qty = have.quantity if have else 0
+                        after = min(9999, cur_qty + max(1, int(pick.qty)))
+                        delta = after - cur_qty
+                        self.repo.upsert_item(tx, user_id, pick.item_id, after,
+                                              have.xp if have else 0, None, ts)
+                        if delta:
+                            self.repo.record_inventory_event(tx, user_id, pick.item_id, delta,
+                                                             'supply_drop_grant', tx_key, ts)
+                        granted_items.append({
+                            'item_id': pick.item_id,
+                            'item_quantity': after,
+                            'item_quantity_delta': delta,
+                            'expire_date_time': 0xFFFFFFFF,
+                            'duration': 0,
+                            'duration_unit': DURATION_UNIT_SECONDS,
+                            'alternative_granted': False,
+                        })
+                        continue
+                    # Non-consumable items are already unlocked via unlock-all: show clean permanent reveals
+                    # without converting every card into a duplicate or altering permanent ownership.
                     qty_after = max(1, have.quantity if have else 1)
                     if have is None:
                         self.repo.upsert_item(tx, user_id, pick.item_id, qty_after, 0, None, ts)
@@ -753,6 +773,47 @@ class EconomyService:
             }
             self.repo.save_idempotency(tx, 'dust_exchange', tx_key, user_id, 0, json.dumps(res), ts)
             return res
+
+    def set_item_quantity(self, user_id: int, item_id: int, quantity: int, *,
+                          reason: str = 'stats_editor', tx_key: Optional[str] = None,
+                          now: Optional[int] = None) -> dict:
+        """Set an inventory slot's quantity directly (0..9999) and record an inventory event."""
+        iid = int(item_id)
+        if not 1 <= iid <= MAX_ITEM_ID:
+            raise EconomyError(ERR_INVALID, 'invalid item_id')
+        target = max(0, min(9999, int(quantity)))
+        ts = self._now(now)
+        key = str(tx_key or f'set:{iid}:{ts}:{uuid.uuid4().hex[:8]}')
+        with self.repo.transaction() as tx:
+            self._ensure_seeded(tx, user_id, ts)
+            have = self.repo.get_item(tx, user_id, iid)
+            before = have.quantity if have else 0
+            delta = target - before
+            self.repo.upsert_item(tx, user_id, iid, target, have.xp if have else 0, None, ts)
+            if delta:
+                self.repo.record_inventory_event(tx, user_id, iid, delta, reason, key, ts)
+            return {'item_id': iid, 'before': before, 'quantity': target, 'delta': delta}
+
+    def adjust_item_quantity(self, user_id: int, item_id: int, delta: int, *,
+                             reason: str = 'stats_editor_delta', tx_key: Optional[str] = None,
+                             now: Optional[int] = None) -> dict:
+        """Add a signed pending delta (+N / -N) to an inventory slot (clamped 0..9999)."""
+        iid = int(item_id)
+        if not 1 <= iid <= MAX_ITEM_ID:
+            raise EconomyError(ERR_INVALID, 'invalid item_id')
+        step = int(delta)
+        ts = self._now(now)
+        key = str(tx_key or f'adj:{iid}:{ts}:{uuid.uuid4().hex[:8]}')
+        with self.repo.transaction() as tx:
+            self._ensure_seeded(tx, user_id, ts)
+            have = self.repo.get_item(tx, user_id, iid)
+            before = have.quantity if have else 0
+            after = max(0, min(9999, before + step))
+            actual_delta = after - before
+            self.repo.upsert_item(tx, user_id, iid, after, have.xp if have else 0, None, ts)
+            if actual_delta:
+                self.repo.record_inventory_event(tx, user_id, iid, actual_delta, reason, key, ts)
+            return {'item_id': iid, 'before': before, 'quantity': after, 'delta': actual_delta}
 
     # ---------- Daily Challenges ----------
     def _challenge_pool_for(self, tier: str) -> Tuple[int, ...]:

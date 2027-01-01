@@ -45,9 +45,113 @@
 #define EA319_WALLET        0xC8E4078u
 #define WALLET_ENTRIES      11
 #define EA319_PROP_SET      0x50F120u /* usercall eax = path element count; (path, value text, buffer{ptr,size}, 0, secure) */
+/* 3.19 DemonWare inventory hash map (sub_4A9F60 @ 0x4A9F60, key encoding sub_5E3760 @ 0x5E3760):
+ * node+12 = uint32_t item_quantity, node+48 = encoded key, node+52 = next node ptr. */
+#define EA319_INV_MAP       0x82E1310u
+#define EA319_INV_XOR       0xE585E0u
+
+struct inv_tracked_item {
+    int item_id;
+    const char *name;
+    const char *category;
+};
+
+static const struct inv_tracked_item g_inv_items[] = {
+    {50000, "Respawn Token",         "Consumable"},
+    {60207, "Team Revive Token",     "Consumable"},
+    {60208, "Ammo Resupply",         "Consumable"},
+    {60134, "Repair Kit",            "Consumable"},
+    {50001, "Rename Card",           "Consumable"},
+    {60216, "Standard Supply Drop",  "Supply Drop"},
+    {60217, "Advanced Supply Drop",  "Supply Drop"},
+    {60027, "Loadout Slot 4",        "Collectible"},
+    {60028, "Loadout Slot 5",        "Collectible"},
+};
+#define INV_TRACKED_COUNT ((int)(sizeof g_inv_items / sizeof g_inv_items[0]))
+static int g_inv_backend[INV_TRACKED_COUNT];
+static int g_inv_backend_init;
+
+static int g_is319;
+
+static unsigned char *inv_find_319(unsigned int item_id)
+{
+    unsigned int map_ptr, xor_key, key, mask, bucket_arr, h, node, guard;
+    const unsigned char *kb;
+    if (!g_is319 || item_id == 0 || item_id > 0xFFFEu)
+        return NULL;
+    __try {
+        map_ptr = *(unsigned int *)A(EA319_INV_MAP);
+        if (!map_ptr || *(unsigned int *)map_ptr == 0)
+            return NULL;
+        xor_key = *(unsigned int *)A(EA319_INV_XOR);
+        key = xor_key ^ ((item_id >> 8) | (item_id << 24));
+        kb = (const unsigned char *)&key;
+        h = kb[3] ^ (16777619u * (kb[2] ^ (16777619u * (kb[1] ^ (16777619u * kb[0])))));
+        mask = *(unsigned int *)(map_ptr + 4) - 1u;
+        bucket_arr = *(unsigned int *)(map_ptr + 16);
+        if (!bucket_arr)
+            return NULL;
+        node = *(unsigned int *)(bucket_arr + 4u * (h & mask));
+        for (guard = 0; node && guard < 256; guard++) {
+            if (*(unsigned int *)(node + 48) == key)
+                return (unsigned char *)node;
+            node = *(unsigned int *)(node + 52);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return NULL;
+    }
+    return NULL;
+}
+
+static int inv_read_live_319(int item_id)
+{
+    unsigned char *node = inv_find_319((unsigned int)item_id);
+    if (!node)
+        return -1;
+    __try {
+        return (int)*(unsigned int *)(node + 12);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+static int inv_write_live_319(int item_id, int qty)
+{
+    unsigned char *node = inv_find_319((unsigned int)item_id);
+    if (!node)
+        return 0;
+    if (qty < 0)
+        qty = 0;
+    if (qty > 9999)
+        qty = 9999;
+    __try {
+        *(unsigned int *)(node + 12) = (unsigned int)qty;
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+static void inv_sync_from_backend_319(void)
+{
+    int i;
+    if (!g_is319)
+        return;
+    if (!g_inv_backend_init) {
+        for (i = 0; i < INV_TRACKED_COUNT; i++)
+            g_inv_backend[i] = -1;
+        g_inv_backend_init = 1;
+    }
+    for (i = 0; i < INV_TRACKED_COUNT; i++) {
+        int bqty = -1;
+        if (ctl_inventory_get_item(g_inv_items[i].item_id, &bqty)) {
+            g_inv_backend[i] = bqty;
+            inv_write_live_319(g_inv_items[i].item_id, bqty);
+        }
+    }
+}
 static int o_rank = SD_RANK, o_experience = SD_EXPERIENCE, o_prestige = SD_PRESTIGE, o_rankversion = SD_RANKVERSION;
 static int o_flags_new = SD_FLAGS_NEW;
-static int g_is319;
 static volatile LONG g_offsets_ready_319, g_profile_ready_319;
 #define VA_ITEM_OWNED_TAIL    0x695C32u
 #define VA319_ITEM_OWNED_TAIL 0x5E37CDu
@@ -689,6 +793,8 @@ DWORD WINAPI stats_thread(LPVOID unused)
                 first ? "applied" : "re-applied", g_level, g_prestige, g_flag_level, g_ov_n, n);
         if (n >= 0)
             first = 0;
+        if (g_is319 && (i == 0 || (i >= 200) || (i % 20 == 0)))
+            inv_sync_from_backend_319();
         Sleep(i < 200 ? 100 : 2000);
     }
 }
@@ -746,6 +852,9 @@ static void usage(void)
         "cx_stats flag <name|index> <value>   one unlock flag (any flag; 'clear' as value removes it)\n"
         "cx_stats weapon <name|item id> <xp>  one weapon's XP ('clear' removes it)\n"
         "cx_stats raw <offset> <1|2|4> <value> any secure field by byte offset ('clear' removes it)\n"
+        "cx_stats item <id> <qty>             set consumable/collectible inventory count (live + backend)\n"
+        "cx_stats itemadd <id> <delta>        add signed delta (+N / -N) to an inventory slot (live + backend)\n"
+        "cx_stats invsync                     sync tracked consumable/collectible counts from backend\n"
         "cx_stats show [flag X | raw O B]     current settings, or a live value with its profile value\n"
         "cx_stats find <text>                 unlock flags whose name contains text, with values\n"
         "cx_stats clearall                    drop every flag/weapon/raw override\n");
@@ -825,6 +934,41 @@ static void __cdecl cmd_cx_stats(void)
         ok = ov_set(kind, Cmd_Argv(2), 0, atoi(Cmd_Argv(3)), !strcmp(Cmd_Argv(3), "clear"));
         LeaveCriticalSection(&g_lock);
         changed = ok;
+    } else if (!strcmp(a1, "invsync")) {
+        inv_sync_from_backend_319();
+        out("cx_stats: synced tracked inventory counts from local backend\n");
+        return;
+    } else if (!strcmp(a1, "item") || !strcmp(a1, "itemadd")) {
+        int is_delta = (strcmp(a1, "itemadd") == 0);
+        int iid, val, after = -1, k;
+        if (argc < 4) {
+            usage();
+            return;
+        }
+        iid = atoi(Cmd_Argv(2));
+        val = atoi(Cmd_Argv(3));
+        if (iid < 1 || iid > 0xFFFE) {
+            out("cx_stats: item id must be 1..65534\n");
+            return;
+        }
+        if (ctl_inventory_mutate(iid, val, is_delta, &after) && after >= 0) {
+            inv_write_live_319(iid, after);
+            for (k = 0; k < INV_TRACKED_COUNT; k++) {
+                if (g_inv_items[k].item_id == iid)
+                    g_inv_backend[k] = after;
+            }
+            out("cx_stats: item %d -> %d (live + backend synced)\n", iid, after);
+        } else {
+            int cur = inv_read_live_319(iid);
+            int target = is_delta ? ((cur >= 0 ? cur : 0) + val) : val;
+            if (target < 0)
+                target = 0;
+            if (target > 9999)
+                target = 9999;
+            inv_write_live_319(iid, target);
+            out("cx_stats: item %d -> %d (live memory only; backend control channel unavailable)\n", iid, target);
+        }
+        return;
     } else if (!strcmp(a1, "raw")) {
         int clear = argc >= 4 && !strcmp(Cmd_Argv(argc - 1), "clear");
         if (argc < 5 && !clear) {
@@ -876,6 +1020,22 @@ void stats_get_view(struct stats_view *v)
     v->cp = g_cp;
     v->coins = g_coins;
     v->has_wallet = g_is319;
+}
+
+int stats_get_inventory(struct stats_inv_row *rows, int max)
+{
+    int i, n = 0;
+    if (!g_is319 || !rows || max <= 0)
+        return 0;
+    for (i = 0; i < INV_TRACKED_COUNT && n < max; i++) {
+        rows[n].item_id = g_inv_items[i].item_id;
+        rows[n].name = g_inv_items[i].name;
+        rows[n].category = g_inv_items[i].category;
+        rows[n].live = inv_read_live_319(g_inv_items[i].item_id);
+        rows[n].backend = g_inv_backend_init ? g_inv_backend[i] : -1;
+        n++;
+    }
+    return n;
 }
 
 /* unlock flags whose name contains text (case-insensitive), up to max: live value, the profile's own value when

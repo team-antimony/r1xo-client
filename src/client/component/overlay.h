@@ -46,8 +46,16 @@ struct stats_flag_row {
     char name[64];
     int index, live, profile, override; /* profile / override: -1 when the overlay has none */
 };
+struct stats_inv_row {
+    int item_id;
+    const char *name;
+    const char *category;
+    int live;    /* live in-memory client DemonWare inventory count (-1 if not loaded) */
+    int backend; /* last synced backend store319.sqlite count (-1 if unknown) */
+};
 void stats_get_view(struct stats_view *v);
 int stats_find_flags(const char *text, struct stats_flag_row *rows, int max);
+int stats_get_inventory(struct stats_inv_row *rows, int max);
 
 /* provided by binds.c: a key or mouse message bound with cx_bind, taken (1) or left to the game (0) */
 int binds_key(unsigned msg, uintptr_t wparam, intptr_t lparam);
