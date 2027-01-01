@@ -472,8 +472,10 @@ class ServerList:
             if gamename is not None and info.get('gamename', '').lower() != gamename.lower():
                 continue
             clients = _int(info.get('clients'))
+            humans = _int(info.get('g_humanplayers'))
             maxclients = _int(info.get('sv_maxclients'))
-            if not empty and clients == 0:
+            effective_players = humans if humans is not None else clients
+            if not empty and effective_players == 0:
                 continue
             if not full and maxclients and clients is not None and clients >= maxclients:
                 continue

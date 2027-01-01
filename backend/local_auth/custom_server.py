@@ -63,12 +63,19 @@ def _is_wine():
 
 def parse_status_response(data):
     """Raw UDP statusResponse -> (dvars dict, human player count) or (None, None).
-    Human players are those whose ping is not 0 (codoMP_319's bots report 0)."""
+    Prefers authoritative g_humanplayers when present (a local human can report ping 0),
+    falling back to non-zero ping player lines for older servers."""
     lines = data.split(b'\n')
     if len(lines) < 2 or not lines[0].endswith(b'statusResponse'):
         return None, None
     fields = lines[1].decode('utf-8', 'replace').split('\\')[1:]
     dvars = dict(zip(fields[0::2], fields[1::2]))
+    raw_humans = dvars.get('g_humanplayers')
+    if raw_humans is not None:
+        try:
+            return dvars, max(0, int(raw_humans))
+        except ValueError:
+            pass
     count = 0
     for line in lines[2:]:
         parts = line.split(b' ', 2)
