@@ -83,3 +83,33 @@ class RewardsTests(unittest.TestCase):
     def test_bad_envelope_fails_the_task(self):
         body, note = self.r.handle(bytes([16]) + b'x\x00' + bytes([6, 1, 0, 0]), user_id=USER, transaction_id=TXN)
         self.assertEqual(error_of(body), 5)
+
+    def test_reward_push_57_matches_retail_sub_b7ebb0(self):
+        from local_auth.rewards319 import PUSH_REWARD_EVENTS
+        from local_auth.store319 import read_values
+
+        self.assertEqual(PUSH_REWARD_EVENTS, 57)
+        body, note = self.r.handle(
+            request({'Version': 0, 'Action': 'GetChallenges', 'ClientTx': 'P' * 24, 'ChallengeTypes': ['Daily']}),
+            user_id=USER, transaction_id=TXN, now=NOW,
+        )
+        self.assertEqual(error_of(body), 0)
+        push = note.get('_push')
+        self.assertIsInstance(push, (bytes, bytearray))
+        # Retail sub_B7EBB0 wire layout:
+        # u8(1), u64(user_id), str(''), str(''), i32(1), u32(count), [i32(1), str(json)] * count
+        vals = read_values(push)
+        self.assertEqual(vals[0], 1)
+        self.assertEqual(vals[1], USER)
+        self.assertEqual(vals[2], '')
+        self.assertEqual(vals[3], '')
+        self.assertEqual(vals[4], 1)
+        self.assertEqual(vals[5], 1)
+        self.assertEqual(vals[6], 1)
+        parsed = json.loads(vals[7])
+        self.assertEqual(parsed['Action'], 'GetChallengesResponse')
+
+        # lobby.py must queue Push 57 into ds_pushes when handling 139/4
+        lobby_src = (Path(__file__).resolve().parents[1] / 'local_auth' / 'lobby.py').read_text(encoding='utf-8')
+        self.assertIn('PUSH_REWARD_EVENTS', lobby_src)
+        self.assertIn("note.pop('_push', None)", lobby_src)
