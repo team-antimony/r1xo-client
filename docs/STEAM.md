@@ -1,12 +1,54 @@
-# Steam friends, presence and invites
+# Steam Friends, Presence & P2P Relays
 
-r1xo can optionally attach the local account backend to Steam for identity, rich presence, a
-friends-only lobby and invite-to-join. Steam is an adapter, never a dependency: with `steam=0`,
-with no Steamworks SDK, or with Steam not running, the client and backend behave exactly as they
-do without this feature.
+r1xo can optionally connect its local backend to Steam for **identity**, **rich presence**, a **friends-only lobby**, **in-game Steam friends**, and **zero-port-forward P2P custom games**.
 
-The tracker is `ROADMAP.md` §3.7; the decision record and alternatives are in
-`work/steam-friends-integration.md` (untracked).
+> [!NOTE]
+> **100% optional:** Steam is an adapter, never a dependency. With `steam=0`, no Steamworks SDK, or Steam closed, r1xo works identically without it.
+
+## Quick setup (3 steps)
+
+1. **Supply a 64-bit `steam_api64.dll` (Steamworks SDK 1.50+):** Copy one from a 64-bit Steam game you own (for example TF2, CS2, Dota 2, VRChat, Warframe, or Lethal Company) into `<staging>\client\steam_api64.dll` — or set `steam_sdk_dir=` in `r1xo.ini`.
+2. **Keep Steam running** while launching r1xo.
+3. **Verify `r1xo.ini`:** `steam=auto` and `steam_app_id=42750` (default) work out of the box.
+
+## Configuration (`r1xo.ini`)
+
+```ini
+[r1xo]
+; auto = enable when a 64-bit SDK is found and Steam is running
+; 0    = off (never loads Steam)
+; 1    = force try and log why it could not start
+steam=auto
+
+; Folder or full path to steam_api64.dll (empty = $STEAM_SDK_DIR -> <staging>\client\)
+steam_sdk_dir=
+
+; Steam App ID: 42750 = MW3 Dedicated Server (default, free in every Steam library)
+; 480 = Spacewar (dev testing only when set explicitly)
+steam_app_id=42750
+
+; 1 = unlock the 3.19 Friends panel (TCLS gate) while Steam is active; 0 = keep hidden
+steam_tcls=1
+
+; auto = enable Steam P2P custom-room relay when ISteamNetworkingMessages is available
+; 0    = disable P2P relay (keep friends/presence); 1 = force try
+steam_p2p=auto
+```
+
+The backend also accepts `--steam-p2p auto|0|1` (or `R1MOD_STEAM_P2P`) and `--steam-app-id` (or `R1MOD_STEAM_APPID`).
+
+### Startup status log lines
+
+The launcher resolves Steam settings once before starting the backend and logs one line:
+
+```text
+steam: off (steam=0)
+steam: auto, no steam_api64.dll found; off
+steam: auto, SDK C:\...\steam_api64.dll; on (dev, 0.1.0-dev.39, app 42750)
+steam: on (steam=1, app 480, beta)
+```
+
+An externally started backend without `R1MOD_VERSION` / `R1MOD_CHANNEL` reports `unknown` for both so it cannot spoof a release identity.
 
 ## Process boundary
 
@@ -15,211 +57,68 @@ r1xo.exe (launcher)               backend/local_auth (64-bit Python)          ga
   reads r1xo.ini steam=             steam/ worker thread                      r1xo.dll
   discovers steam_api64.dll  --->   load -> SteamAPI_Init                     (no Steam code)
   exports R1MOD_STEAM* env          presence + lobby + manual dispatch pump
-  one log line                      validated invite -> control.run_join ---> existing StartGame push
+  writes one status line            validated invite -> control.run_join ---> existing StartGame push
 ```
 
-- The Steam adapter lives in the bundled backend, not in `r1xo.dll` and not in the game. The game
-  keeps its Demonware loopback path and never loads a Valve library.
-- The backend's Python is 64-bit (`python.exe` is PE32+), so the adapter loads `steam_api64.dll`
-  through the official Steamworks C flat API (`ctypes.WinDLL`). It never loads the game's 32-bit
-  `steam_api.dll`, and it does not copy the x64 vtable shim from mw2-recompiled.
-- One worker thread owns the Steam API. It initialises, pumps
-  `SteamAPI_ManualDispatch_RunFrame`, handles callbacks and drains a bounded command queue. The
-  lobby/control/game threads only enqueue work; they never call into Steam.
-- Callback payloads are decoded from `CallbackMsg_t` with fixed `ctypes.Structure` layouts and
-  checked against `sizeof` before use. The ABI subset follows `steam_api_flat.h` and
-  `steam_api.json` from the installed SDK; `loader.validate_sdk_json()` can compare the resolved
-  export names against a user-supplied `steam_api.json` (no Valve file is committed).
+- **Zero Valve DLLs in the game:** The adapter runs inside the 64-bit Python backend, never in `r1xo.dll` or the 32-bit game process.
+- **Direct 64-bit flat API:** Loads `steam_api64.dll` via `ctypes.WinDLL` using the official Steamworks C flat API (`SteamAPI_ManualDispatch_RunFrame`). 32-bit `steam_api.dll` (`0x14c`) is rejected automatically.
+- **Single worker thread:** One dedicated thread owns all Steam API calls, callback decoding (`CallbackMsg_t` with `sizeof` checks), and a bounded command queue. Lobby/control threads only enqueue work.
+- **SDK verification:** `loader.validate_sdk_json()` can verify resolved exports against a user-supplied `steam_api.json` (no Valve file is committed).
 
-## Locating the SDK
+## SDK search order & App ID rules
 
-Search order (first hit wins):
+**SDK lookup (first match wins):**
 
-1. `steam_sdk_dir` in `r1xo.ini` (a directory or a full `steam_api64.dll` path; configured in `r1xo.ini` or via `--set`, never a UI path picker), exported by the
-   launcher as `R1MOD_STEAM_SDK_DIR`.
-2. `$STEAM_SDK_DIR`.
-3. The staged client folder (`<staging>\client\steam_api64.dll`).
+1. `steam_sdk_dir` in `r1xo.ini` (exported as `R1MOD_STEAM_SDK_DIR`)
+2. `$STEAM_SDK_DIR`
+3. `<staging>\client\steam_api64.dll`
 
-A file whose PE machine is not x86-64 is refused (`0x14c` is reported as a 32-bit DLL). Nothing is
-copied into the repository. `steam_api*.dll`, `steam_appid.txt` and Steam logs are ignored by git.
+**App ID behavior:**
 
-## App id
+- **Default (`42750`):** Call of Duty: Modern Warfare 3 Dedicated Server — free in every Steam library. Empty `steam_app_id=` also resolves to `42750`.
+- **Dev option (`480`):** Spacewar, accepted when set explicitly and logged as development-only.
+- **Temporary `steam_appid.txt`:** Written in the backend working directory while running and cleaned up (or restored to prior content) on shutdown. Never committed or shipped.
+- **No relaunch hijacking:** The adapter never sets `SteamAppId` / `SteamGameId` env vars or calls `SteamAPI_RestartAppIfNecessary`.
 
-`SteamAPI_Init` only succeeds for a licensed/configured app id. r1xo uses:
+## Identity, presence & lobbies
 
-- `steam_app_id` in `r1xo.ini`, exported as `R1MOD_STEAM_APPID`; or
-- the backend's `--steam-app-id`.
+- **Read-only identity:** Reads your SteamID64 and persona name and links them in memory to your local `profiles.sqlite` account (`profiles.user_id`) without modifying database rows.
+- **Change-only rich presence:** Sets `r1xo` (build string), `r1xo_channel` (`release`/`beta`/`dev`), and `connect` (`connect <host>:<port>` when a reachable address exists), then clears all keys on shutdown.
+- **Friends-only lobby:** Creates an 18-slot `k_ELobbyTypeFriendsOnly` lobby at startup and handles `GameLobbyJoinRequested` on the worker thread.
 
-The default is **42750** (Call of Duty: Modern Warfare 3 Dedicated Server): it is free in every
-Steam library and widely used as a base app id for mods, so Steamworks friends, presence and
-lobbies work without buying a separate app id. An empty `steam_app_id=` also resolves to 42750;
-use `steam=0` to turn the adapter off. `480` (Spacewar) is accepted when written explicitly and is
-logged as development-only. Both 42750 and 480 are shared app ids: lobby membership is not
-authentication, and Steam cannot launch r1xo from an invite under either (it would start the MW3
-dedicated server or Spacewar; the friend must already be running r1xo).
+### Strict invite validation
 
-The backend writes a generated `steam_appid.txt` in its working directory for the duration of the
-process, because that is the documented development mechanism. If the backend created it, it is
-removed on shutdown; if a file already existed with other content, its previous content is
-restored instead of deleting the user's file. It is never committed or shipped. The adapter does
-not set `SteamAppId` / `SteamGameId` environment variables and does not call
-`SteamAPI_RestartAppIfNecessary` (which would relaunch through `steam://run/<AppID>`).
+Before any Steam invite reaches `control.run_join()`, all 4 checks must pass:
 
-## Identity
+1. **Build & channel match:** Lobby `r1xo` and `r1xo_channel` must match this client exactly.
+2. **Owner check:** The lobby must be your own or owned by the inviting friend.
+3. **Strict `connect` syntax:** Must match `connect <host>[:<port>] [password]` (host 1–253 safe chars, port `1..65535`, optional password ≤ 63 safe chars with no shell/console metacharacters or extra tokens).
+4. **Silent reject on failure:** Invalid invites log once with the reason and never touch the game.
 
-After `SteamAPI_Init` the adapter reads the SteamID64 and persona name. They are exposed read-only
-through the backend status/event log and mapped in memory to the canonical local account
-(`profiles.sqlite` `profiles.user_id`, the game's xuid). The mapping never rewrites `profiles`
-rows: SteamID64 is an optional external link, not a replacement for the local id.
+## In-game Friends panel (TCLS login gate)
 
-## Presence
+The 3.19 client only shows its Friends panel when `AS_IsTCLSLogOn` (`dword_331C5C0 == 1`) is true.
 
-Rich presence is set with change-only updates (the Discord component follows the same rule):
-
-- `r1xo` = build string (`R1MOD_VERSION`, e.g. `0.1.0-dev.39`) so other players on a shared app id
-  without this key are not treated as r1xo players.
-- `r1xo_channel` = `release`, `beta` or `dev` (`R1MOD_CHANNEL`). This is an out-of-protocol
-  identity: the public testing branch still carries `-ptb.N` in `R1_VERSION`, so the connect
-  userinfo `r1_version` and `r1_compat` are untouched. `R1_VERSION` already distinguishes the
-  three builds (`0.1.0`, `0.1.0-ptb.N`, `0.1.0-dev.N`); the explicit channel also covers a
-  release build made from a dev tree and makes the launcher line unambiguous.
-- `connect` = the validated join line (`connect <host>:<port>`), only when a concrete game server
-  address is configured. With `game_server=auto` (an on-demand local server) there is no stable
-  advertised address and the key is absent; the invite then carries only the lobby and the host
-  must share a reachable address.
-- All keys are cleared on shutdown.
-
-## Lobby and invites
-
-At startup the worker creates one friends-only lobby (`k_ELobbyTypeFriendsOnly`, 18 members) and
-publishes `r1xo` = build, `r1xo_channel` = channel and `connect` = join line. `InviteUserToLobby`
-is available through the worker queue for a future UI; `GameLobbyJoinRequested` is handled on the
-worker.
-
-Validation before any join is attempted:
-
-1. The lobby's `r1xo` data must equal this build and `r1xo_channel` must equal this channel; a
-   missing or different value is refused.
-2. The lobby must be this player's own lobby, or the inviting friend must be the lobby owner.
-3. The `connect` value is parsed strictly: `connect <host>[:<port>] [password]`, where the host is
-   1-253 characters of `A-Z a-z 0-9 . - _`, the port is 1-65535, and the optional password is at
-   most 63 characters of a conservative set that excludes whitespace, `;"'\\`$()<>|&^` and all
-   control characters. Anything else, including extra tokens, is refused without echoing the
-   value.
-4. A refused invite is logged once with the reason and never reaches the game.
-
-An accepted invite becomes a normal backend join: `control.run_join()` fetches the match key and
-pushes the StartGame over the client's existing lobby connection. LAN/relay invites and direct
-connect are unchanged.
-
-## The TCLS login gate (friends UI)
-
-The 3.19 client draws its Friends panel (Game Friends / Tencent QQ, friend invite) only while its
-TCLS login state is on. The Scaleform builtin `AS_IsTCLSLogOn` returns `dword_331C5C0 == 1`
-(0x331C5C0 in the retail image); the retail TCLS launcher is gone, so r1xo never set it and the
-panel stayed hidden.
-
-When the launcher decided Steam is on, `src/client/component/steam_bridge.c` keeps that one gate
-on (`steam_tcls=1`, the default). This is a bridge, not a TCLS emulation: no shared memory,
-`--tcls-*` arguments or Tencent service is created. The social data comes from the backend:
-
-- the friends store (`friends319.py`) answers the client's friend list, and merges the Steam
-  adapter's cached friend snapshot (SteamID64 as the user id, persona as the name, persona state as
-  online) beside the local players;
-- a party invite (service 6 task 14) addressed to a Steam friend id calls
-  `InviteUserToLobby` on the Steam worker instead of being relayed locally; the friend then
-  accepts through `GameLobbyJoinRequested`, which uses the validated `connect` line;
-- `steam_tcls=0` restores the hidden panel and leaves the game exactly as before.
+- **Lightweight bridge:** With `steam_tcls=1` (default when Steam is active), `src/client/component/steam_bridge.c` unlocks that single flag — no TCLS service, shared memory, or `--tcls-*` args are created.
+- **Merged friends list:** `friends319.py` merges cached Steam friends (refreshed every 10 s on the worker thread) beside local Demonware players. The patched UI (`codo.gfx.bps`) shows **Game Friends** on tab 1 and **Steam Friends** on tab 2 (Tencent QQ is bypassed).
+- **Party invites:** Sending an in-game party invite to a Steam friend calls `InviteUserToLobby` on the Steam worker.
+- **Opt-out:** Set `steam_tcls=0` to keep the panel hidden.
 
 ## Steam P2P custom-room relay (`ISteamNetworkingMessages`)
 
-When a player hosts a custom game (`game_server=auto`) with Steam active and `steam_p2p` enabled,
-`backend/local_auth/steam/p2p.py` bridges standard loopback UDP traffic from `codoMP_319` /
-`r1xo.dll` over Valve's Steam Datagram Relay (SDR) so friends can join without port forwarding or
-sharing a public IP:
+When hosting a Custom Game (`game_server=auto`) with Steam and `steam_p2p` enabled, `backend/local_auth/steam/p2p.py` tunnels loopback UDP over Valve's **Steam Datagram Relay (SDR)** so friends can join without port forwarding or sharing your public IP.
 
-- **Host (`P2PHostRelay`):** `CustomGameServers` triggers `steam.start_p2p_host(port, map_name, mode)`
-  when a room server starts or is reused, publishing `r1xo_mode=p2p`, `r1xo_host_steamid`,
-  `r1xo_port`, `r1xo_map`, `r1xo_gametype`, and (when `ISteamNetworkingUtils` has a ready ping
-  location) `r1xo_ping_loc` on the Steam lobby. Each authorized lobby member gets an isolated
-  ephemeral loopback UDP socket talking to `127.0.0.1:<game_port>` so the server sees distinct
-  client ports. Stopping, idling, or orphaning the server calls `steam.stop_p2p_host()` and clears
-  the P2P lobby metadata.
-- **Joiner (`P2PClientRelay`):** Accepting a P2P lobby invite (`GameLobbyJoinRequested` →
-  `LobbyEnter` → `invites.validate_join_request`) verifies `r1xo_host_steamid == lobby_owner`,
-  estimates pre-join SDR latency from `r1xo_ping_loc` via
-  `ISteamNetworkingUtils::EstimatePingTimeBetweenTwoLocations`, opens a loopback UDP relay at
-  `127.0.0.1:<ephemeral_port>`, stays in the host's Steam lobby while the relay is active (so the
-  host's lobby-membership allowlist accepts its packets), and hands that local endpoint to
-  `control.run_join()` for the normal 3.19 `StartGame` push. Disconnecting or shutting down leaves
-  the host's lobby and tears down the client relay socket.
-- **Diagnostics & resilience:** `SteamNetworkingMessagesSessionFailed_t` (`1252`) immediately evicts
-  broken peers and emits `steam_p2p_session_failed` (with end reason, debug text, and relay PoP);
-  `SteamRelayNetworkStatus_t` (`1281`) and `GetSessionConnectionInfo` expose SDR readiness, ping,
-  quality, and relay PoP in `status()` (polled on the Steam worker thread); `ISteamUtils::SetWarningMessageHook`
-  routes Steamworks SDK warnings to `steam_sdk_warning` events.
-- **Lobby signaling:** Compact validated JSON messages (`ready`, `start`, `chat`, `state`, ≤ 1024 B)
-  travel over `SendLobbyChatMsg` / `GetLobbyChatEntry` and emit `steam_lobby_signal` events; no raw
-  console command is ever executed from lobby chat.
-- **Security & fallback:** Inbound P2P sessions and packets are strictly allowlisted to current
-  lobby members (host) or the active host SteamID64 (joiner); unauthorized peers on shared app IDs
-  (`42750`/`480`) are dropped and their session closed. Idle peer sockets expire after 60 s.
-  All Steam API calls stay on the single Steam worker thread (1 ms polling while a relay is active;
-  10 ms when idle). Missing `ISteamNetworkingMessages` exports fail soft to direct `host:port`.
+- **Host (`P2PHostRelay`):** Starts automatically when a room server spawns, publishes `r1xo_mode=p2p`, `r1xo_host_steamid`, `r1xo_port`, `r1xo_map`, `r1xo_gametype`, and `r1xo_ping_loc` to the lobby, and assigns each authorized member an isolated ephemeral loopback socket to `127.0.0.1:<game_port>`.
+- **Joiner (`P2PClientRelay`):** Verifies `r1xo_host_steamid == lobby_owner`, estimates pre-join SDR ping, opens a local relay socket (`127.0.0.1:<ephemeral_port>`), stays in the host's lobby while active, and hands that local address to `control.run_join()`.
+- **Security & fallback:** Inbound P2P sessions are strictly allowlisted to current lobby members (host) or the active host SteamID64 (joiner). Idle peer sockets expire after 60 s. Missing `ISteamNetworkingMessages` exports fail soft to direct `host:port`.
+- **Diagnostics & signaling:** Handles `SteamNetworkingMessagesSessionFailed_t` (`1252`), exposes SDR status/ping/PoP via `SteamRelayNetworkStatus_t` (`1281`), routes SDK warnings to `steam_sdk_warning`, and supports compact JSON lobby signals (`ready`, `start`, `chat`, `state`, ≤ 1024 B — never raw console commands).
 
-Steam friend rows are read-only and refreshed on the worker every 10 s; no Steam call runs on the
-lobby/game thread. Local friends, LAN/relay invites and the Demonware protocol are unchanged.
-The panel's second tab is patched to **Steam Friends** (`codo.gfx.bps`): the Game Friends tab
-shows local Demonware friends, the Steam Friends tab shows SteamID64 rows, and the full merged
-list remains in `DataID.FRIENDS` for party invites. The Tencent QQ panel is bypassed, not queried.
+## Known limits
 
-## Configuration
+- **No cold launch on shared App IDs:** Under `42750` or `480`, accepting a Steam invite cannot launch r1xo from cold (Steam would launch MW3 Dedicated Server or Spacewar). Your friend must already have r1xo open.
+- **Shared App IDs are not a trust boundary:** All lobby joins are re-verified for build, channel, ownership, and `connect` syntax.
+- **Out of scope:** In-game Steam Overlay, host migration, second Steam instances on one machine, and Flatpak/Snap sandboxed Steam namespaces.
+- **Why not `ValvePython/steam`?** It requires Steam credentials/Steam Guard, conflicts with the running Steam client's CM session, and lacks Steamworks lobbies and P2P relays. The Steamworks flat API covers every requirement cleanly.
 
-```ini
-[r1xo]
-; auto = on when a 64-bit Steamworks SDK is found and Steam is usable;
-; 0 = off (Steam never loads); 1 = try, and log why it could not start.
-steam=auto
-; folder holding steam_api64.dll (or a full path to the DLL); empty = $STEAM_SDK_DIR, then the
-; launcher folder
-steam_sdk_dir=
-; Steam app id; 42750 = MW3 dedicated server base (default, free in every Steam library);
-; 480 = Spacewar, development only; empty also uses 42750
-steam_app_id=42750
-; 1 = keep the 3.19 Friends panel (TCLS login gate) unlocked while Steam is on; 0 = hidden
-steam_tcls=1
-; auto = enable Steam P2P custom-room relay when Steam + ISteamNetworkingMessages are available;
-; 0 = disable P2P relay while keeping Steam friends/presence; 1 = try
-steam_p2p=auto
-```
-
-The backend also accepts `--steam-p2p auto|0|1` (or `R1MOD_STEAM_P2P`).
-
-The launcher decides once, before spawning the backend, exports `R1MOD_STEAM` (`0`/`1`),
-`R1MOD_VERSION`, `R1MOD_CHANNEL` (`release`/`beta`/`dev`), `R1MOD_STEAM_APPID` and
-`R1MOD_STEAM_SDK_DIR` when set, and writes one line:
-
-```text
-steam: off (steam=0)
-steam: auto, no steam_api64.dll found; off
-steam: auto, SDK C:\...\steamapi64.dll; on (dev, 0.1.0-dev.39, app 42750)
-steam: on (steam=1, app 480, beta)
-```
-
-An external backend that was not started by the launcher has no `R1MOD_VERSION`/`R1MOD_CHANNEL`;
-it uses `unknown` for both, so it cannot claim a release identity.
-
-## Limits
-
-- Shared app ids (42750, 480) are not a trust boundary. The adapter only acts on joins from its own
-  lobby or from the lobby's owner and revalidates the join line.
-- Steam cannot start r1xo from an invite under an app id that is not r1xo's own; the friend must
-  already be running r1xo. A production AppID is a partner/user decision.
-- The in-game Steam overlay and host migration are out of scope. Steam P2P relay uses
-  `ISteamNetworkingMessages` (UDP-over-SDR); direct `host:port` connects remain unchanged.
-- Second Steam instances on one machine and Flatpak/snap namespaces are not handled by this adapter.
-- `ValvePython/steam` (MIT) was evaluated as option B: it is a CM/protobuf client for friends,
-  presence and messaging, but it needs account credentials and Steam Guard, opens a second CM
-  session that can conflict with the running Steam client, and exposes neither Steamworks lobbies
-  nor P2P transport. It is not a dependency and is not implemented; the Steamworks flat API
-  (option A) covers every requirement here.
+> [!NOTE]
+> Roadmap tracker: `ROADMAP.md` §3.7. Architecture decision record: `work/steam-friends-integration.md` (untracked).

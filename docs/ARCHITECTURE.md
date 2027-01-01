@@ -1,63 +1,45 @@
-# r1xo architecture
+# r1xo Architecture
 
-How the parts fit, for someone extending r1xo. For the command and hook reference see
-[CLIENT.md](CLIENT.md); for build and run see the [README](../README.md).
+A quick map of how r1xo's parts fit together, written for contributors extending the client.
 
-## The parts
+- **Commands, dvars & hooks:** [docs/CLIENT.md](CLIENT.md)
+- **Building & running:** [README.md](../README.md)
 
-```
-r1xo.exe  (r1xo-launcher)  ProgramData staging, release updates, PE retail check, backend/game launch
-r1xo.dll  (runtime patch)  patches the retail client: console, UI, rooms, joining
-backend/  (local Demonware) auth, lobby, store, rewards, friends, matchmaking, publisher files, server list master
-r1xo-server (separate repo) the native dedicated server a match runs on (codoMP_319.exe)
-```
+## System overview
 
-The retail client normally talks to Tencent's Demonware services. Those are gone, so `backend/` stands in for them
-on loopback: the launcher points the game's Demonware endpoints at `127.0.0.1`, the backend answers auth and the
-lobby, and a match is played on a `codoMP_319` from r1xo-server, on this PC or another one. r1xo ships none of the
-game's own files — you supply a clean 3.19.26.22 install (see the README).
+The retail client expects Tencent's shut-down Demonware services. r1xo replaces them on `127.0.0.1` so the game boots cleanly and plays matches on `codoMP_319.exe` (local or remote).
 
-## Start-up and join, at a glance
+| Component | Repo / Path | Responsibility |
+|---|---|---|
+| `r1xo.exe` | [r1xo-launcher](https://github.com/team-antimony/r1xo-launcher) | ProgramData staging, release updates, retail PE check, backend & game launch |
+| `r1xo.dll` | `src/client/` | Runtime patches: console, ImGui overlays, rooms, joining, input, FastDL |
+| `backend/` | `backend/local_auth/` | Local Demonware services (auth, lobby, store, rewards, friends, matchmaking, master) |
+| `r1xo-server` | [r1xo-server](https://github.com/team-antimony/r1xo-server) | Native 3.19 dedicated server (`codoMP_319.exe`) |
 
-1. `r1xo.exe` ([team-antimony/r1xo-launcher](https://github.com/team-antimony/r1xo-launcher), native Rust + `tao`/`wry` WebView) checks the latest tagged GitHub Releases (with Cloudflare R2 fallback)
-   for independent Launcher, Client, and Server updates, stages payloads under `C:\ProgramData\r1xo` (or OS
-   equivalent), verifies your retail `3.19.26.22` (`1649370`) executable (rejecting unpacked binaries), starts the
-   backend, installs the `version.dll` proxy (which loads `r1-iips.dll` + `r1xo.dll` in-process before the packer's
-   entry point runs) and launches the retail client.
-2. `r1xo.dll` applies the offline profile (playerdata, unlock, stats overlay), skips onboarding, and draws the
-   console and server browser.
-3. `cx_match` / `cx_room` / `cx_start` drive the lobby's own StartGame path. The backend starts (or reuses) a
-   `codoMP_319` on the room's map and mode, or uses the dedicated server from `game_server_319`; a local server
-   reads the backend's security key from `backend\state\securitykey.bin`, a remote one answers `getmatchkey`
-   (`backend/local_auth/matchkey.py`). The client then opens its bdDTLS association to that server
-   (`127.0.0.1:28960` by default) and the match is ordinary gameplay.
+## Startup & join flow
 
-## Research as code
+1. **Stage & verify (`r1xo.exe`):** Checks GitHub Releases (with Cloudflare R2 fallback) for independent Launcher, Client, and Server updates, stages payloads under `C:\ProgramData\r1xo` (or OS equivalent), and verifies your retail `3.19.26.22` (`1649370`) binary (rejecting unpacked executables).
+2. **Launch & inject (`r1-version.dll`):** Starts the local backend, installs `version.dll` (which loads `r1-iips.dll` and `r1xo.dll` in-process before the packer's entry point), and launches the retail client.
+3. **Patch runtime (`r1xo.dll`):** Applies offline profile data (playerdata, unlocks, stats overlay), skips onboarding, and initializes the console and server browser.
+4. **Match handoff (`backend/` + `codoMP_319`):** `cx_match`, `cx_room`, and `cx_start` trigger the lobby's `StartGame` flow.
+   - **Local server:** Reads the backend's security key from `backend\state\securitykey.bin`.
+   - **Remote server:** Answers `getmatchkey` (`backend/local_auth/matchkey.py`).
+   - The client then opens its `bdDTLS` session (`127.0.0.1:28960` by default) and plays normally.
 
-The engine was reverse-engineered; those findings live in the source, not in side notes:
+## Codebase layout
 
-- **`src/client/game/engine_map.h`** — the general engine API (commands, dvars, errors, assets, onboarding) as
-  named `EA_*` address constants with a one-line comment each. Reference for anyone extending the mod.
-- **`src/client/game/game.h`** — the shared engine access the mod actually calls (`VA_*` constants + helpers),
-  plus the rebasing macro `A()`. Every address is an IDA address (base `0x400000`) rebased at runtime, because
-  the image relocates.
-- **Convention:** an address only one component uses is named in that component (e.g. the dvar-register macros in
-  `component/movement.c`); genuinely shared API lives in `game.h`; the broader reference catalog is `engine_map.h`.
+- **Reverse-engineered addresses (kept as code, not side notes):**
+  - `src/client/game/engine_map.h` — Broad engine API catalog (`EA_*` constants with one-line comments).
+  - `src/client/game/game.h` — Shared engine calls (`VA_*` constants + helpers) and the runtime rebasing macro `A()` (IDA base `0x400000`).
+  - **Rule of thumb:** Single-component addresses stay in that component; shared engine APIs live in `game.h`; reference-only addresses live in `engine_map.h`.
+- **Feature components (`src/client/component/`):** One file per feature (console, ImGui overlay, server browser, movement dvars, playerdata, unlocks, stats, onboarding, Scaleform UI, direct connect, rooms, FPS, input, RCON, startup plumbing).
+- **Low-level utilities (`src/client/utils/`):** Call-site patching (`hook.c`) and fault-tolerant memory reads (`memory.c`).
+- **Versioning (`src/common/version.h`):** Single source for client version strings.
+- **Dev tools (`tools/`):**
+  - `tools/data/` — Generates tables in `data/` (mostly from a running client via Frida).
+  - `tools/net/` — Packet decoders and test senders.
+  - `tools/dev/` — Local dev loops (including `run_native.ps1` for `codoMP_319`).
 
-## Components
+## What stays out of this repo
 
-`src/client/component/` is one file per feature — console, overlay (Dear ImGui), server browser, movement dvars,
-playerdata, unlock, stats overlay, onboarding, loose Scaleform UI, direct connect, match/room/start, fps, turn
-speed, name, rcon, and the start-up plumbing. `src/client/utils/` holds call-site patching (`hook.c`) and
-fault-tolerant memory reads (`memory.c`). `src/launcher/` is the exe; `src/common/version.h` the version.
-
-## Tools and data
-
-`tools/data` generates the tables in `data/` (most read a running client with Frida), `tools/net` decodes and
-sends packets, `tools/dev` holds the test loops (including `run_native.ps1`, which starts a `codoMP_319`).
-
-## What is game-derived and stays out
-
-Nothing from the game is in the repo: no executables, fastfiles, zones, Scaleform movies or decompiled AS3, and no
-game-derived tables — `data/` is regenerated from your own running client (see `data/README.md`). Unpacking the game
-and anything that reads a key from, or patches, the game binary are left to the user and are not covered here.
+No retail or game-derived files belong here: no executables, fastfiles, zones, Scaleform movies, decompiled AS3, or game-derived tables (`data/` is regenerated from your own running client — see [data/README.md](../data/README.md)). Binary unpacking and key extraction are left to the user and are out of scope.
