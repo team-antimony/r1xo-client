@@ -222,6 +222,63 @@ static void resolve_server_base_dir(const char *dll_path, char *out, size_t n)
     out[n - 1] = 0;
 }
 
+static void extract_json_str_field(const char *buf, const char *key, char *out, size_t n)
+{
+    char pat[64];
+    const char *p, *q;
+    size_t len;
+    out[0] = 0;
+    _snprintf(pat, sizeof pat - 1, "\"%s\"", key);
+    pat[sizeof pat - 1] = 0;
+    p = strstr(buf, pat);
+    if (!p)
+        return;
+    p = strchr(p + strlen(pat), ':');
+    if (!p)
+        return;
+    p = strchr(p + 1, '"');
+    if (!p)
+        return;
+    ++p;
+    q = strchr(p, '"');
+    if (!q || q <= p)
+        return;
+    len = (size_t)(q - p);
+    if (len >= n)
+        len = n - 1;
+    memcpy(out, p, len);
+    out[len] = 0;
+}
+
+static void log_listen_manifest_info(const char *base_dir)
+{
+    char mpath[MAX_PATH], buf[4096], comp[64], ver[64], tree[80];
+    HANDLE h;
+    DWORD rd = 0;
+    _snprintf(mpath, sizeof mpath - 1, "%s\\manifest.json", base_dir);
+    mpath[sizeof mpath - 1] = 0;
+    h = CreateFileA(mpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        log_warn("listen", "manifest.json not found under %s (unverified listen payload)", base_dir);
+        return;
+    }
+    if (!ReadFile(h, buf, sizeof buf - 1, &rd, NULL))
+        rd = 0;
+    CloseHandle(h);
+    buf[rd] = 0;
+    extract_json_str_field(buf, "component", comp, sizeof comp);
+    extract_json_str_field(buf, "version", ver, sizeof ver);
+    extract_json_str_field(buf, "tree_sha256", tree, sizeof tree);
+    if (strcmp(comp, "r1xo-listen") != 0 || !ver[0]) {
+        log_warn("listen", "unexpected listen manifest %s (component='%s' version='%s')", mpath, comp, ver);
+        return;
+    }
+    if (tree[0])
+        log_info("listen", "manifest verified: %s v%s scripts=%.12s", comp, ver, tree);
+    else
+        log_info("listen", "manifest loaded: %s v%s (no scripts hash)", comp, ver);
+}
+
 static void __cdecl on_listen_log(const char *line, void *user)
 {
     (void)user;
@@ -608,6 +665,7 @@ static int ensure_engine_loaded(void)
     }
 
     resolve_server_base_dir(g_dll_path, base_dir, sizeof base_dir);
+    log_listen_manifest_info(base_dir);
     get_exe_dir(exe_dir, sizeof exe_dir);
     get_backend_dir(bdir, sizeof bdir);
     if (bdir[0])

@@ -71,6 +71,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ENGLISH_LOC_RELEASE: v0.7.4
           ENGLISH_LOC_SHA256: 736b151eb1abbde56c7f1b4188c11f9349b10cc2f3c9a8c00fb67627c6c26edb
+          # Pin the r1xo-server release supplying r1xo-listen-*.zip when client ships a patch
+          # release ahead of server; override via env or bump alongside server tags.
+          LISTEN_SERVER_RELEASE: v0.10.1
         run: |
           $ErrorActionPreference = 'Stop'
           $vh = Get-Content src/common/version.h -Raw
@@ -158,12 +161,12 @@ jobs:
           # Bundle built-in listen server payload (listen/bin/r1xo-listen.dll + scripts + manifest.json) from r1xo-server release
           New-Item -ItemType Directory -Force dist/listen_dl | Out-Null
           $listenTag = if ($env:LISTEN_SERVER_RELEASE) { $env:LISTEN_SERVER_RELEASE } else { "v$ver" }
-          gh release download $listenTag -R team-antimony/r1xo-server -p 'r1xo-listen-*.zip' -D dist/listen_dl 2>$null
+          gh release download $listenTag -R team-antimony/r1xo-server -p 'r1xo-listen-*.zip' -D dist/listen_dl
           if ($LASTEXITCODE -ne 0) {
-            gh release download -R team-antimony/r1xo-server -p 'r1xo-listen-*.zip' -D dist/listen_dl
+            throw "Release gate failed: could not download r1xo-listen-*.zip for tag $listenTag from team-antimony/r1xo-server (no silent fallback allowed)"
           }
           $listenZip = (Get-ChildItem dist/listen_dl -Filter 'r1xo-listen-*.zip' | Select-Object -First 1).FullName
-          if (-not $listenZip) { throw "Could not download r1xo-listen-*.zip from team-antimony/r1xo-server" }
+          if (-not $listenZip) { throw "Could not find downloaded r1xo-listen-*.zip for $listenTag" }
           New-Item -ItemType Directory -Force dist/listen_unpacked | Out-Null
           Expand-Archive -Path $listenZip -DestinationPath dist/listen_unpacked -Force
           $listenSrc = if (Test-Path "dist/listen_unpacked/bin/r1xo-listen.dll") {
@@ -176,13 +179,29 @@ jobs:
           }
           Move-Item -Path $listenSrc -Destination "$out/listen"
           Remove-Item -Recurse -Force dist/listen_unpacked -ErrorAction SilentlyContinue
-          if (-not (Test-Path "$out/listen/bin/r1xo-listen.dll") -or -not (Test-Path "$out/listen/manifest.json")) {
-            throw 'Release gate failed: r1xo-client/listen missing bin/r1xo-listen.dll or manifest.json'
+          foreach ($req in "$out/listen/bin/r1xo-listen.dll", "$out/listen/manifest.json", "$out/listen/data/base/main/r1xo_svr_scripts.iwd", "$out/listen/config/server.cfg", "$out/listen/scripts/overlay319") {
+            if (-not (Test-Path $req)) {
+              throw "Release gate failed: r1xo-client/listen missing required payload item '$req'"
+            }
+          }
+          # Guard against dedicated-only or legacy files leaking into client listen/
+          $forbidden = Get-ChildItem "$out/listen" -Recurse -File | Where-Object {
+            $_.Name -like 'r1xo_dedrun*' -or $_.Name -like 'codoMP_*' -or $_.Name -like 'start-server.*' -or
+            $_.Name -like 'host.*' -or $_.Name -eq 'r1-listen.dll' -or $_.Extension -in '.pdb', '.map'
+          }
+          if ($forbidden) {
+            throw ("Release gate failed: forbidden dedicated/legacy files in listen/: " + (($forbidden | ForEach-Object { $_.FullName }) -join ', '))
           }
           $lm = Get-Content "$out/listen/manifest.json" -Raw | ConvertFrom-Json
           $lSha = (Get-FileHash "$out/listen/bin/r1xo-listen.dll" -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($lm.component -ne 'r1xo-listen' -or $lm.binary.sha256.ToLowerInvariant() -ne $lSha) {
-            throw "listen/manifest.json SHA-256 verification failed for r1xo-listen.dll"
+          $expTagVer = $listenTag.TrimStart('v')
+          if ($lm.component -ne 'r1xo-listen' -or $lm.version -ne $expTagVer -or $lm.binary.sha256.ToLowerInvariant() -ne $lSha) {
+            throw "listen/manifest.json verification failed (component=$($lm.component), version=$($lm.version) expected $expTagVer, sha256 mismatch)"
+          }
+          $vhBytes = [Text.Encoding]::UTF8.GetBytes("r1xo-listen|$($lm.version)|$($lm.binary.name)|$lSha")
+          $vhActual = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($vhBytes)) -replace '-', '').ToLowerInvariant()
+          if ($lm.version_hash.ToLowerInvariant() -ne $vhActual) {
+            throw "listen/manifest.json version_hash mismatch"
           }
           Remove-Item -Recurse -Force dist/listen_dl
 
@@ -203,9 +222,18 @@ jobs:
           Compress-Archive -Path $out -DestinationPath "dist/r1xo-client-$ver.zip"
           $zaOut = [IO.Compression.ZipFile]::OpenRead((Join-Path $PWD "dist/r1xo-client-$ver.zip"))
           try {
+            $zipNames = @($zaOut.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
             $locZipEntry = $zaOut.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq 'r1xo-client/client/r1xo-english.txt' } | Select-Object -First 1
             if (-not $locZipEntry -or $locZipEntry.Length -lt 1500000) {
               throw 'Release gate failed: r1xo-client/client/r1xo-english.txt missing or truncated in release zip'
+            }
+            foreach ($reqZip in 'r1xo-client/listen/bin/r1xo-listen.dll', 'r1xo-client/listen/manifest.json', 'r1xo-client/listen/data/base/main/r1xo_svr_scripts.iwd') {
+              if ($zipNames -notcontains $reqZip) {
+                throw "Release gate failed: $reqZip missing in release zip"
+              }
+            }
+            if (-not ($zipNames | Where-Object { $_ -like 'r1xo-client/listen/scripts/overlay319/*' } | Select-Object -First 1)) {
+              throw 'Release gate failed: r1xo-client/listen/scripts/overlay319/* missing in release zip'
             }
           } finally {
             $zaOut.Dispose()
