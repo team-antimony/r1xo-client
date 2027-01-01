@@ -56,6 +56,15 @@
 #define EA319_CMD_NESTING_VAR     0x03306910u /* dword_3306910 read by sub_5BFAD0's first 6 bytes */
 #define EA319_CLOSE_PAUSE_MENU_FN 0x0060C040u /* s_cppClosePauseMenu (cdecl, 1 arg) */
 #define EA319_CLOSE_ALL_UI_FN     0x0060CF60u /* s_cppCloseAll_60CF60 (cdecl, 1 arg): closes all Scaleform popups/menus */
+#define EA319_CLIENTINFO_SET_NAME 0x00413470u /* sub_413470 (__usercall: edi=ci, stack=name; caller-clean) */
+#define EA319_CONN_STATE_VAR      0x076446B0u /* dword_76446B0[0]: 10 = CA_ACTIVE */
+#define EA319_CG_PTR_TABLE        0x01C1D188u /* dword_1C1D188[dword_82C3B58] ^ 0xFBB2C97A = cg_t* */
+#define EA319_CG_PTR_INDEX        0x082C3B58u /* dword_82C3B58 */
+#define EA319_CS_OFFSETS          0x0C86DD28u /* dword_C86DD28[cs_index] -> offset into byte_C87A48C */
+#define EA319_CS_STRINGS          0x0C87A48Cu /* byte_C87A48C[] configstring pool */
+#define EA319_CS_PLAYERNAME_BASE  2452u       /* CS[2452 + slot] = player name (sub_516A20) */
+#define EA319_CLIENTINFO_OFFSET   0x180C50u   /* cg->clientInfo[0] (sub_516960) */
+#define EA319_CLIENTINFO_STRIDE   1104u       /* sizeof(clientInfo_t) in 3.19 */
 
 #define EA319_DVAR_ASPECT_RATIO   0x00E89B5Cu
 #define EA319_WIN_FOCUSED         0x081AA760u
@@ -104,12 +113,16 @@ static int g_cfg_lod_rigid_set = 0;
 static float g_cfg_lod_rigid = 0.0f;
 static int g_cfg_lod_skinned_set = 0;
 static float g_cfg_lod_skinned = 0.0f;
+static double g_custom_aspect = 0.0; /* > 0.0 overrides r1xo_aspect_ratio_319 */
 
 /* ---- 1. True Ultrawide / Arbitrary Aspect Ratio (replaces sub_BE52F0) ---- */
 static double __cdecl r1xo_aspect_ratio_319(int width, int height)
 {
     int mode = 0;
-    unsigned char *d = *(unsigned char **)A(EA319_DVAR_ASPECT_RATIO);
+    unsigned char *d;
+    if (g_custom_aspect >= 0.5 && g_custom_aspect <= 6.0)
+        return g_custom_aspect;
+    d = *(unsigned char **)A(EA319_DVAR_ASPECT_RATIO);
     if (d) {
         __try {
             mode = *(int *)(d + DVAR_OFF_CURRENT);
@@ -423,10 +436,68 @@ void r1xo_qol_keep(void)
     update_iw4_fov_and_clarity();
 }
 
+/* Repair empty clientInfo[slot].name from CS[2452+slot] on the main thread.
+ * 3.19 sub_54B3F0 latches clientInfo[slot].name once when a client first enters
+ * a snapshot, leaving bots/late-named slots with nameLen==0 forever (breaking
+ * killfeed, TAB scoreboard, AAR, FFA podium, and killcam playercard). */
+static void sync_clientinfo_names_319(void)
+{
+    static char last_synced[20][64];
+    int conn_state = 0;
+    unsigned int cg_idx = 0, cg_base = 0;
+    unsigned int slot;
+
+    __try {
+        conn_state = *(const int *)A(EA319_CONN_STATE_VAR);
+        if (conn_state != 10) /* CA_ACTIVE */
+            return;
+        cg_idx = *(const unsigned int *)A(EA319_CG_PTR_INDEX);
+        if (cg_idx >= 16u)
+            return;
+        cg_base = ((const unsigned int *)A(EA319_CG_PTR_TABLE))[cg_idx] ^ 0xFBB2C97Au;
+        if (!cg_base)
+            return;
+        for (slot = 0; slot < 20u; ++slot) {
+            unsigned int ci = cg_base + EA319_CLIENTINFO_OFFSET + EA319_CLIENTINFO_STRIDE * slot;
+            int info_valid = *(const int *)(uintptr_t)ci;
+            int name_len = *(const int *)(uintptr_t)(ci + 112u);
+            unsigned int cs_off;
+            const char *cs_name;
+            if (!info_valid || name_len > 0)
+                continue;
+            cs_off = ((const unsigned int *)A(EA319_CS_OFFSETS))[EA319_CS_PLAYERNAME_BASE + slot];
+            if (!cs_off || cs_off >= 0x20000u)
+                continue;
+            cs_name = (const char *)A(EA319_CS_STRINGS) + cs_off;
+            if (!cs_name[0])
+                continue;
+            {
+                void *fn = (void *)A(EA319_CLIENTINFO_SET_NAME);
+                __asm {
+                    push edi
+                    mov edi, ci
+                    push cs_name
+                    call fn
+                    add esp, 4
+                    pop edi
+                }
+            }
+            if (strncmp(last_synced[slot], cs_name, sizeof(last_synced[slot]) - 1) != 0) {
+                _snprintf(last_synced[slot], sizeof(last_synced[slot]), "%s", cs_name);
+                log_info("qol", "synced clientInfo[%u].name = '%s' from CS[%u]\n",
+                         slot, cs_name, EA319_CS_PLAYERNAME_BASE + slot);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 /* Called on the main thread every frame from render.c::draw_banner(). */
 void r1xo_qol_frame_319(void)
 {
-    LONG t = InterlockedCompareExchange(&g_close_leaving_ticks, 0, 0);
+    LONG t;
+    sync_clientinfo_names_319();
+    t = InterlockedCompareExchange(&g_close_leaving_ticks, 0, 0);
     if (t <= 0)
         return;
     t = InterlockedDecrement(&g_close_leaving_ticks);
@@ -491,8 +562,15 @@ void r1xo_qol_load_config(void)
         }
     }
 
-    out(BRAND_LOG_PREFIX "r1xo_qol: mute_unfocused=%d (vol=%.2f), iw4_fov=%d\n",
-        (int)g_mute_unfocused, (double)g_unfocused_vol, (int)g_iw4_fov);
+    r1cfg_get(ini, "custom_aspect", "", buf, sizeof buf);
+    if (buf[0]) {
+        dv = strtod(buf, &end);
+        if (end != buf && *end == 0 && dv >= 0.5 && dv <= 6.0)
+            g_custom_aspect = dv;
+    }
+
+    out(BRAND_LOG_PREFIX "r1xo_qol: mute_unfocused=%d (vol=%.2f), iw4_fov=%d, custom_aspect=%g\n",
+        (int)g_mute_unfocused, (double)g_unfocused_vol, (int)g_iw4_fov, g_custom_aspect);
 }
 
 /* ---- Console commands ---- */
@@ -594,6 +672,97 @@ static void __cdecl cmd_cx_qol(void)
         g_cfg_lod_skinned_set ? "" : "(unset) ", (double)g_cfg_lod_skinned);
 }
 
+static int parse_aspect_arg(const char *arg, double *out_val)
+{
+    const char *colon;
+    char *end = NULL;
+    double v;
+    if (!arg || !arg[0] || !out_val)
+        return 0;
+    colon = strchr(arg, ':');
+    if (colon) {
+        double w = strtod(arg, &end);
+        double h = (end == colon) ? strtod(colon + 1, &end) : 0.0;
+        if (w > 0.0 && h > 0.0 && end && *end == 0) {
+            v = w / h;
+            if (v >= 0.5 && v <= 6.0) {
+                *out_val = v;
+                return 1;
+            }
+        }
+        return 0;
+    }
+    v = strtod(arg, &end);
+    if (end != arg && *end == 0 && v >= 0.5 && v <= 6.0) {
+        *out_val = v;
+        return 1;
+    }
+    return 0;
+}
+
+static void __cdecl cmd_r1xo_aspect(void)
+{
+    char text[32];
+    if (Cmd_Argc() >= 2) {
+        const char *arg = Cmd_Argv(1);
+        double v = 0.0;
+        if (!_stricmp(arg, "auto") || !_stricmp(arg, "off") || !_stricmp(arg, "0")) {
+            g_custom_aspect = 0.0;
+            ini_save("custom_aspect", "");
+            Cbuf_AddText("r_aspectRatio auto; vid_restart\n");
+            out("r1xo_aspect: auto (exact display width/height), applying vid_restart\n");
+            return;
+        }
+        if (parse_aspect_arg(arg, &v)) {
+            g_custom_aspect = v;
+            _snprintf(text, sizeof text, "%.6f", v);
+            ini_save("custom_aspect", text);
+            Cbuf_AddText("r_aspectRatio auto; vid_restart\n");
+            out("r1xo_aspect: %.4f (saved to r1xo.ini), applying vid_restart\n", v);
+            return;
+        }
+        out("usage: r1xo_aspect <ratio|W:H|auto>  (e.g. r1xo_aspect 21:9, 32:9, 2.3888, auto)\n");
+        return;
+    }
+    if (g_custom_aspect > 0.0)
+        out("r1xo_aspect = %.4f (override active; use 'r1xo_aspect auto' to restore)\n", g_custom_aspect);
+    else
+        out("r1xo_aspect = auto (exact display width/height)\n");
+}
+
+static void __cdecl cmd_r1xo_res(void)
+{
+    int w, h;
+    char cmd[192], text[32];
+    if (Cmd_Argc() < 3) {
+        out("usage: r1xo_res <width> <height> [aspect]  (e.g. r1xo_res 2560 1080 or r1xo_res 1920 800 21:9)\n");
+        return;
+    }
+    w = atoi(Cmd_Argv(1));
+    h = atoi(Cmd_Argv(2));
+    if (w < 320 || w > 7680 || h < 240 || h > 4320) {
+        out("r1xo_res: invalid resolution %dx%d (valid: 320..7680 x 240..4320)\n", w, h);
+        return;
+    }
+    if (Cmd_Argc() >= 4) {
+        double v = 0.0;
+        if (parse_aspect_arg(Cmd_Argv(3), &v)) {
+            g_custom_aspect = v;
+            _snprintf(text, sizeof text, "%.6f", v);
+            ini_save("custom_aspect", text);
+        }
+    } else {
+        g_custom_aspect = 0.0;
+        ini_save("custom_aspect", "");
+    }
+    _snprintf(cmd, sizeof cmd,
+              "r_fullscreen 0; r_aspectRatio auto; r_customMode \"%dx%d\"; r_mode \"%dx%d\"; vid_restart\n",
+              w, h, w, h);
+    Cbuf_AddText(cmd);
+    out("r1xo_res: applying %dx%d (aspect=%.4f)\n", w, h,
+        g_custom_aspect > 0.0 ? g_custom_aspect : (double)w / (double)h);
+}
+
 void r1xo_qol_register(void)
 {
     command_add("cx_mute_unfocused", cmd_cx_mute_unfocused);
@@ -601,4 +770,6 @@ void r1xo_qol_register(void)
     command_add("cx_fov", cmd_cx_fov);
     command_add("cx_fovscale", cmd_cx_fovscale);
     command_add("cx_qol", cmd_cx_qol);
+    command_add("r1xo_aspect", cmd_r1xo_aspect);
+    command_add("r1xo_res", cmd_r1xo_res);
 }
