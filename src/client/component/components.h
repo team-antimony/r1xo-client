@@ -497,4 +497,11 @@ int weapon_anims_load_bundle(const char *file); /* clips built */
 void *weapon_anims_bundle_clip(const char *name);
 int weapon_anims_bundle_refresh(int *names_checked); /* ids that had changed */
 
+/* r1xo_fsr1.cpp (3.19): AMD FidelityFX Super Resolution 1.0 (EASU + RCAS, D3D9 SM3.0) */
+void r1xo_fsr1_install_early_319(void);
+void r1xo_fsr1_report_early(void);
+void r1xo_fsr1_load_config(void);
+void r1xo_fsr1_register(void);
+void r1xo_fsr1_release_resources(void);
+
 #endif
