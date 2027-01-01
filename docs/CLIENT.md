@@ -191,6 +191,8 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_csaccept [0|1]` | 3.19: when the server sends a full configstring for a slot this client holds as a net-const, keep the server's string and go on (1, default, `net_accept_netconst`) instead of ending the join with `XBOXLIVE_CANTJOINSESSION` (0). The client rebuilds its net-const table per gamestate from what it has loaded, so the slots differ with map and mode. The game may still answer such a slot from its own table |
 | `cx_compat` | this client's compatibility number (`r1_compat`, sent in the connect userinfo with `r1_version`) and the last server's, from its info reply before a join. See [COMPATIBILITY.md](COMPATIBILITY.md) |
 | `cx_cs [0\|1]` | configstring checksum check ignored (1, default) or enforced (0); prints the client's computed value. The value depends on the mode the client loaded, so a private server cannot know it in advance |
+| `cx_voice [status\|on\|off\|mute\|unmute\|vol <0..2>\|gain <0..4>\|mode <ptt\|vad>\|ptt <key>\|loopback <0\|1>\|mute_player <slot>\|unmute_player <slot>]` | 3.19 (experimental, untested, off by default): client-side voice chat over OOB `"v"` (`voice_enabled=1` in `r1xo.ini` or `cx_voice on` to opt in). Hold `z` (or bind `+talk` via `cx_bind`) for push-to-talk; `cx_voice loopback 1` tests local capture/codec/playback |
+| `cx_voiceprobe` | 3.19 (experimental): send one silent 164-byte IMA-ADPCM OOB `"v"` voice packet over the active match transport |
 
 Automatic on load: onboarding skip (disable with `r1-mod_noskip.txt`), playerdata seed/persistence (`r1-mod_playerdata.bin`, seeded from `data\qa_playerdata.bin`),
 unlock-all, secure stats overlay.
@@ -1077,6 +1079,26 @@ report (`R1_UI_TEXT_AUDIT nodes=N overflows=K`) is kept in a transparent TextFie
 (alpha 0, excluded from the walk) so a full `cx_uitree` capture reads it, and each line is also sent through
 `PrintLog`. Enable with `ui_scaleform_log=1` in `r1xo.ini` or `set ui_scaleform_log 1`; it costs nothing while
 the dvar is 0. Caps: 30000 nodes, depth 64, 200 lines, 12000 chars.
+
+### 3.19: Voice chat (`voice_enabled=1`, experimental / untested)
+
+`src\client\component\voice.c` adds an optional, **untested / experimental** client-side voice chat bridge for 3.19
+(off by default). Retail 3.19 has no native IW voice code (GVoice only), so r1xo captures and plays back 16 kHz mono
+audio through Win32 `waveIn`/`waveOut` on a dedicated worker thread, encodes self-contained 20 ms IMA-ADPCM frames
+(164 bytes; 174-byte single-frame OOB `"v"` datagram), sends through the active match transport (both Demonware DTLS
+and `cx_net direct`), and intercepts incoming OOB `"v"` packets in `direct_connect.c`.
+
+- **Opt-in (off by default):** set `voice_enabled=1` in `r1xo.ini`, run `cx_voice on`, or set `r1_voice 1`. While
+  off, no microphone or playback device is opened and no voice packets are sent.
+- **Push-to-talk & VAD:** hold `z` in a match (`voice_ptt_key=z`, changeable via `cx_voice ptt <key>` or by binding
+  `+talk` with `cx_bind`). Switch to voice-activated mic with `cx_voice mode vad` (`r1_voiceMode 1`,
+  `r1_voiceVadThreshold`, default `0.02`).
+- **Controls & `r1xo.ini`:** `r1_voice` (`voice_enabled`, default `0`), `r1_voiceVolume` (`voice_volume`, `0..2`),
+  `r1_voiceMicGain` (`voice_mic_gain`, `0..4`), `r1_voiceMode` (`voice_mode`, `0` PTT / `1` VAD), `r1_voiceMute`
+  (`voice_mute`), `r1_voiceLoopback` (local mic/codec/playback test), and `cx_voice mute_player <slot>` /
+  `unmute_player <slot>`.
+- **Status:** untested in live two-player matches; server-side voice relay also requires `sv_voice 1` and a server
+  update so `SV_SendClientVoiceData` runs on the 3.19 snapshot path.
 
 ## Notes
 

@@ -29,7 +29,11 @@ static const struct { const char *name, *args, *desc; } g_command_usage[] = {
     {"cx_dvar", "<name>", "print a dvar"},
     {"cx_emoji", "0  |  1", "3.19: chat emojis. :heart: in a chat line becomes the game's own inline icon (a material it already loads,..."},
     {"cx_endgame", "", "host: end the match now (r1xo-server's endgame)"},
+<<<<<<< HEAD
     {"cx_fps", "[n|off|hybrid|cod4|qpc]", "show or set the frame rate cap or pacing mode"},
+=======
+    {"cx_fps", "[n|off]", "show or set the frame rate cap"},
+>>>>>>> feat/client-voice
     {"cx_frametime", "[reset|dump <file>]", "drawn-frame times over the last 65536 frames (or since reset)"},
     {"cx_fsfind", "<file>", "the file system's search paths, first wins"},
     {"cx_fspath", "", "the file system's search paths, first wins"},
@@ -77,6 +81,8 @@ static const struct { const char *name, *args, *desc; } g_command_usage[] = {
     {"cx_unbind", "<key>", "any command on a key (cx_bind f5 say !help, cx_bind mouse4 cx_thirdperson 1), saved in r1-mod_binds.txt"},
     {"cx_unlock", "[0|1]", "mark every item owned (default on"},
     {"cx_version", "[0|1]", "show or hide the version line (on 3.19, publishes or clears dvar version, which the game's own UI draws)"},
+    {"cx_voice", "[status|on|off|mute|unmute|vol <0..2>|gain <0..4>|mode <ptt|vad>|ptt <key>|loopback <0|1>|mute_player <slot>|unmute_player <slot>]", "3.19 (experimental, untested, off by default)"},
+    {"cx_voiceprobe", "", "3.19 (experimental)"},
     {"cx_yawspeed", "[n|off]", "show or set how fast +left/+right and +lookup/+lookdown turn the view, in degrees per second"},
     {"dvar", "<name>", "print a dvar's value, type, what it accepts and its default (via Dvar_FindVar)"},
     {"help", "", "usage"},

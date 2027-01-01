@@ -17,6 +17,13 @@ previous scheme.
   `r1xo_fsr` console command, `r1xo.ini` persistence, and a dedicated **FSR 1** tab in DevGui (`F8`). Built and
   verified via automated shader/math/binary-contract tests; pending in-game visual sign-off
   (`src/client/component/r1xo_fsr1.cpp`, `src/client/shaders/r1xo_fsr1_*.hlsl`, `src/client/component/overlay.cpp`).
+- Experimental client-side voice chat for 3.19 (**opt-in, off by default**): opt in with `voice_enabled=1` in
+  `r1xo.ini`, `cx_voice on`, or `r1_voice 1`. Uses Win32 `waveIn`/`waveOut` on a dedicated worker thread with
+  self-contained 16 kHz mono 20 ms IMA-ADPCM frames (164 bytes; 174-byte single-frame OOB `"v"` packet) over the
+  active Demonware DTLS or `cx_net direct` transport, with push-to-talk (`z` / `+talk`), VAD mode, volume/gain/mute
+  controls, per-player mute, HUD talking indicator, and `cx_voice loopback 1` local testing. Paired with server
+  `sv_r1xo_voice 1` + `sv_voice 1`. (`src/client/component/voice.{c,h}`, `src/client/component/direct_connect.c`,
+  `src/client/component/render.c`, `docs/CLIENT.md`)
 - Added (tools): `tools/loc_audit.py` static UI text audit (GSC `&"KEY"` and AS3 `@KEY`/`Dict.*` usage,
   P0/P1/P2 surface classes, Scaleform field width estimates from `gfx_parser` font advances, local JSON/TSV and
   P0 seed outputs) and `tools/check_localization.py --budgets` per-key visible-length budgets (color codes
