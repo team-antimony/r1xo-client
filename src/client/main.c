@@ -649,6 +649,7 @@ static DWORD run_retail_319(void) {
   intro_report(g_intro);
   cef_report(g_cef);
   r1xo_qol_report_early();
+  r1xo_fsr1_report_early();
   if (g_fsmod != 4)
     g_fsmod = fsmod_install_319(); /* not recognised at DllMain: cx_clientmod
                                       still applies a mod in the lobby */
@@ -714,6 +715,7 @@ static DWORD run_retail_319(void) {
   listen_register(); /* cx_listen, killserver (3.19 in-process listen server) */
   menu_features_register();
   r1xo_qol_register();
+  r1xo_fsr1_register();
   command_register_all();
   movement_start();
   fsmod_start();  /* r1_clientMod: the client mod a server names */
@@ -726,6 +728,7 @@ static DWORD run_retail_319(void) {
   turn_speed_load_config();
   fps_load_config();
   r1xo_qol_load_config();
+  r1xo_fsr1_load_config();
   branding_start();
   CreateThread(NULL, 0, keep_thread_319, NULL, 0, NULL);
   discord_start();
@@ -812,6 +815,7 @@ static void install_early_319(void) {
   g_cef = cef_install_319();  /* disable_cef=1: before WinMain@0x77F8B8 calls
                                  CEF_Init */
   r1xo_qol_install_early_319(); /* ultrawide fix + Tencent Cross/splash/LoginQ stubs */
+  r1xo_fsr1_install_early_319(); /* AMD FSR 1.0 EASU + RCAS D3D9 SM3.0 upscaler */
   fps_install_319();          /* precise hybrid FPS limiter + com_maxfps 0 div-by-zero guard */
   if (!render_install_version_319())
     out(BRAND_LOG_PREFIX "Com_Init version site not recognised; the version "

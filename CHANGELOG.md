@@ -7,6 +7,17 @@ the channel and premake's build counter (`0.1.0-dev.39`, `0.1.0-ptb.39`) and the
 `src/common/version.h` holds the base version. The dated `YYYY.MM.DD` sections below are history from the
 previous scheme.
 
+## Unreleased
+
+- Added (AMD FSR 1.0 Upscaling & Sharpening): Added native Direct3D 9 Shader Model 3.0 AMD FidelityFX Super
+  Resolution 1.0 (EASU spatial upscaling + RCAS contrast-adaptive sharpening) for 3.19.26.22. Runs on the 3D scene
+  resolve pass before 2D HUD, Scaleform UI, and overlay composition across fullscreen, borderless, windowed, and
+  ultrawide resolutions, with presets (`r1xo_fsr_mode` `0..5`: Off, Ultra Quality 77%, Quality 67%, Balanced 59%,
+  Performance 50%, Native RCAS 100%), `r1xo_fsr_rcas` (`0|1`), `r1xo_fsr_sharpness` (`0.0..2.0` stops, default `0.2`),
+  `r1xo_fsr` console command, `r1xo.ini` persistence, and a dedicated **FSR 1** tab in DevGui (`F8`). Built and
+  verified via automated shader/math/binary-contract tests; pending in-game visual sign-off
+  (`src/client/component/r1xo_fsr1.cpp`, `src/client/shaders/r1xo_fsr1_*.hlsl`, `src/client/component/overlay.cpp`).
+
 ## 0.10.2 - 2026-12-31
 
 - Fixed (CI Release Packaging): Normalized single-wrapper `r1xo-listen-*.zip` extraction in `.github/workflows/build.yml`

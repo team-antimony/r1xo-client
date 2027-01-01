@@ -45,6 +45,7 @@
 #include "component/log_format.h"
 
 #include "component/overlay.h"
+#include "component/r1xo_fsr1.h"
 #include "imgui.h"
 #include "imgui_impl_dx9.h"
 #include "imgui_impl_win32.h"
@@ -2145,6 +2146,54 @@ static void devgui_controller_tab(void)
                         v.prompt_sites);
 }
 
+static void devgui_fsr1_tab(void)
+{
+    struct r1xo_fsr1_status st;
+    r1xo_fsr1_get_status(&st);
+
+    ImGui::TextUnformatted("AMD FidelityFX Super Resolution 1.0 (D3D9 SM3.0)");
+    ImGui::TextDisabled("Upscales only the 3D scene before HUD, Scaleform UI, and overlay composition.");
+    ImGui::Separator();
+
+    const char *modes[R1XO_FSR_MODE_COUNT] = {
+        "Off (Native 100%)",
+        "Ultra Quality (77%)",
+        "Quality (67%)",
+        "Balanced (59%)",
+        "Performance (50%)",
+        "Native RCAS Sharpen (100%)",
+    };
+    int mode = st.mode;
+    if (ImGui::Combo("FSR 1 Mode", &mode, modes, R1XO_FSR_MODE_COUNT))
+        r1xo_fsr1_set_mode(mode, 1);
+
+    bool rcas = st.rcas_enabled != 0;
+    if (ImGui::Checkbox("RCAS Sharpening Pass", &rcas))
+        r1xo_fsr1_set_rcas(rcas ? 1 : 0, 1);
+
+    float stops = st.sharpness;
+    if (ImGui::SliderFloat("RCAS Sharpness (stops, 0 = sharpest)", &stops, 0.0f, 2.0f, "%.2f"))
+        r1xo_fsr1_set_sharpness(stops, 1);
+
+    int target_w = 0, target_h = 0;
+    if (st.display_w > 0 && st.display_h > 0)
+        r1xo_fsr1_calc_scene_size(st.display_w, st.display_h, mode, &target_w, &target_h);
+
+    ImGui::Separator();
+    ImGui::Text("Display: %dx%d   Active Scene: %dx%d   Target Scene: %dx%d",
+                st.display_w, st.display_h, st.scene_w, st.scene_h, target_w, target_h);
+    ImGui::Text("Passes: EASU=%u frames, RCAS=%u frames   Hooks: 0x%02x",
+                st.frames_easu, st.frames_rcas, st.hooks_installed);
+
+    if (st.needs_vid_restart) {
+        ImGui::Spacing();
+        ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.25f, 1.0f),
+                           "Scene resolution change queued. Click Apply (vid_restart) to reallocate render targets.");
+        if (ImGui::Button("Apply Resolution (vid_restart)"))
+            devgui_exec("r1xo_fsr apply");
+    }
+}
+
 static void draw_devgui(void)
 {
     bool open = true;
@@ -2186,6 +2235,10 @@ static void draw_devgui(void)
         }
         if (ImGui::BeginTabItem("Controller", NULL, want == 4 ? ImGuiTabItemFlags_SetSelected : 0)) {
             devgui_controller_tab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("FSR 1", NULL, want == 5 ? ImGuiTabItemFlags_SetSelected : 0)) {
+            devgui_fsr1_tab();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -2991,7 +3044,7 @@ extern "C" void overlay_toggle_devgui(void)
 
 extern "C" void overlay_devgui_tab(int tab)
 {
-    if (devgui_dvar_count() > 0 && tab >= 0 && tab <= 4) {
+    if (devgui_dvar_count() > 0 && tab >= 0 && tab <= 5) {
         g_devgui_open = 1;
         InterlockedExchange(&g_devgui_tab, tab);
     }
