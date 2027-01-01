@@ -497,6 +497,19 @@ class MasterHTTPTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 404)
         ctx.exception.close()
 
+    def test_select_treats_bot_only_server_as_empty_when_empty_false(self):
+        servers = ServerList(token=tokens())
+        bot_only = ('198.51.100.10', 28960)
+        with_human = ('198.51.100.11', 28960)
+        c1 = servers.heartbeat(bot_only, 'COD-4')
+        servers.answer(bot_only, {'protocol': '6', 'gamename': 'CoDOL319', 'challenge': c1,
+                                  'clients': '10', 'g_humanplayers': '0', 'sv_maxclients': '18'})
+        c2 = servers.heartbeat(with_human, 'COD-4')
+        servers.answer(with_human, {'protocol': '6', 'gamename': 'CoDOL319', 'challenge': c2,
+                                    'clients': '10', 'g_humanplayers': '1', 'sv_maxclients': '18'})
+        self.assertEqual(servers.select(protocol='6', empty=False), [with_human])
+        self.assertEqual(sorted(servers.select(protocol='6', empty=True)), sorted([bot_only, with_human]))
+
 
 class AccessPublishControlTests(unittest.TestCase):
     def test_parse_address_rule_variants(self):

@@ -361,6 +361,20 @@ class CustomGameServerTests(unittest.TestCase):
         self.assertEqual(dvars, {'mapname': 'mp_nuked', 'g_gametype': 'war'})
         self.assertEqual(count, 2)
 
+    def test_parse_status_response_prefers_g_humanplayers_for_zero_ping_local_human(self):
+        reply = (b'\xff\xff\xff\xffstatusResponse\n'
+                 b'\\mapname\\mp_nuked\\g_gametype\\war\\g_humanplayers\\1\\clients\\3\n'
+                 b'0 0 "LocalPlayer"\n10 0 "BotA"\n5 0 "BotB"\n')
+        dvars, count = cs.parse_status_response(reply)
+        self.assertEqual(dvars['g_humanplayers'], '1')
+        self.assertEqual(count, 1)
+
+        bot_only = (b'\xff\xff\xff\xffstatusResponse\n'
+                    b'\\mapname\\mp_nuked\\g_gametype\\war\\g_humanplayers\\0\\clients\\2\n'
+                    b'10 0 "BotA"\n5 999 "ConnectingBot"\n')
+        _, count_empty = cs.parse_status_response(bot_only)
+        self.assertEqual(count_empty, 0)
+
     def test_nothing_starts_before_ensure_or_warm(self):
         self.assertEqual(self.world.spawned, [])
 
