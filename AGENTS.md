@@ -5,6 +5,7 @@ Client-side guide for `r1xo-client` (32-bit Windows client mod, launcher, and lo
 ## 1. Target Platform, ABI & Binary Patching
 
 - **32-bit x86 Windows (`Win32`)**: MSVC toolchain, static CRT, MBCS character set. Prefer C for hooks/patches/Win32; use C++ selectively (e.g. Dear ImGui / D3D9 overlay).
+- **Release compiler invariants (do not revert)**: keep `premake5.lua` Release `linktimeoptimization "On"`, `rtti "Off"`, `buildoptions { "/Gw" }`, non-StaticLib `/OPT:REF /OPT:ICF`, `imgui` `exceptionhandling "Off"` + `floatingpoint "Fast"`, and PNG-compressed `.ico` assets. Keep `/fp:precise` on gameplay/prediction hooks, and avoid adding SEH `__try` inside inner per-frame/per-entity loops (x86 `__try` inhibits LTCG inlining).
 - **Multi-build awareness**: CoDOL builds (QA vs retail 3.19) differ in addresses, struct sizes, and offsets. Parameterize build-specific addresses behind runtime build detection.
 - **Safe hooking**: Rebase IDA (`0x400000`) VAs against the loaded module base; verify expected bytes/call targets before patching (abort and log on mismatch); restore `VirtualProtect` and call `FlushInstructionCache`.
 - **Document low-level assumptions**: Next to any engine address, offset, bitfield, or XOR'd table, note the target build, symbol name, calling convention, and byte offset.
