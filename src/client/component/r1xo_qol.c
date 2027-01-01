@@ -57,6 +57,7 @@
 #define EA319_CLOSE_PAUSE_MENU_FN 0x0060C040u /* s_cppClosePauseMenu (cdecl, 1 arg) */
 #define EA319_CLOSE_ALL_UI_FN     0x0060CF60u /* s_cppCloseAll_60CF60 (cdecl, 1 arg): closes all Scaleform popups/menus */
 #define EA319_CLIENTINFO_SET_NAME 0x00413470u /* sub_413470 (__usercall: edi=ci, stack=name; caller-clean) */
+#define EA319_SCOREBOARD_SYNC_FN  0x0060DC50u /* sub_60DC50 (cdecl, 0 args): copies clientInfo[].name into unk_7888F3C */
 #define EA319_CONN_STATE_VAR      0x076446B0u /* dword_76446B0[0]: 10 = CA_ACTIVE */
 #define EA319_CG_PTR_TABLE        0x01C1D188u /* dword_1C1D188[dword_82C3B58] ^ 0xFBB2C97A = cg_t* */
 #define EA319_CG_PTR_INDEX        0x082C3B58u /* dword_82C3B58 */
@@ -436,6 +437,24 @@ void r1xo_qol_keep(void)
     update_iw4_fov_and_clarity();
 }
 
+/* Load all 3 arguments into registers BEFORE touching esp (MSVC Release /Oy
+ * uses esp-relative locals, so pushing edi first shifted local reads). */
+static __declspec(noinline) void call_set_clientinfo_name_319(
+    unsigned int ci, const char *name, void *fn)
+{
+    __asm {
+        mov eax, fn
+        mov ecx, name
+        mov edx, ci
+        push edi
+        mov edi, edx
+        push ecx
+        call eax
+        add esp, 4
+        pop edi
+    }
+}
+
 /* Repair empty clientInfo[slot].name from CS[2452+slot] on the main thread.
  * 3.19 sub_54B3F0 latches clientInfo[slot].name once when a client first enters
  * a snapshot, leaving bots/late-named slots with nameLen==0 forever (breaking
@@ -446,6 +465,7 @@ static void sync_clientinfo_names_319(void)
     int conn_state = 0;
     unsigned int cg_idx = 0, cg_base = 0;
     unsigned int slot;
+    int any_repaired = 0;
 
     __try {
         conn_state = *(const int *)A(EA319_CONN_STATE_VAR);
@@ -471,22 +491,16 @@ static void sync_clientinfo_names_319(void)
             cs_name = (const char *)A(EA319_CS_STRINGS) + cs_off;
             if (!cs_name[0])
                 continue;
-            {
-                void *fn = (void *)A(EA319_CLIENTINFO_SET_NAME);
-                __asm {
-                    push edi
-                    mov edi, ci
-                    push cs_name
-                    call fn
-                    add esp, 4
-                    pop edi
-                }
-            }
+            call_set_clientinfo_name_319(ci, cs_name, (void *)A(EA319_CLIENTINFO_SET_NAME));
+            any_repaired = 1;
             if (strncmp(last_synced[slot], cs_name, sizeof(last_synced[slot]) - 1) != 0) {
                 _snprintf(last_synced[slot], sizeof(last_synced[slot]), "%s", cs_name);
                 log_info("qol", "synced clientInfo[%u].name = '%s' from CS[%u]\n",
                          slot, cs_name, EA319_CS_PLAYERNAME_BASE + slot);
             }
+        }
+        if (any_repaired) {
+            ((void(__cdecl *)(void))A(EA319_SCOREBOARD_SYNC_FN))();
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
