@@ -152,6 +152,8 @@ Registered inside the game (usable from game scripts and the engine console path
 | `cx_pumpstats [reset]` | 3.19: time the game thread spends in its message pump per frame (`pump`), in the blocking UI lock it takes per message (`lock`), handing each key to the Scaleform UI (`ui key`), and in the game's window procedure per message class (`wp key`, `wp mouse`, `wp other`): calls, total, average, longest, and how many took over 4 / 16 ms. A diagnostic for stutter while typing and moving the mouse |
 | `cx_pumpfix [0\|1] [cap <n>]` | 3.19: the message pump runs on the render thread, which the game thread waits for each frame, and it called ShowOwnedPopups (with the IME window) for every message. With 1 (default) that call runs for IME messages as before and otherwise at most every 100 ms, and the IME window is cached per window for 100 ms. It also answers WM_NCHITTEST and WM_SETCURSOR, which Windows sends for every mouse movement, with DefWindowProc: the game's window procedure called SetThreadExecutionState and a UI handler for each of them first (about 0.1 and 0.3 ms per message). While the cursor stays inside the window WM_SETCURSOR is answered without resetting the cursor, and in a match with no console, menu or chat open WM_MOUSEMOVE does not reach the game's window procedure (the game aims from the cursor position it reads each frame, or raw input). `cap <n>` handles at most n messages per pump call and leaves the rest for the next frame (0 = no cap, default). Saved as `debug_pump_fix` / `debug_pump_cap` in `r1xo.ini` |
 | `cx_logtest <lines> [error]` | log numbered lines; with `error` (3.19) the writer thread is paused and `Com_Error` follows, whose hook writes the log and then ends the process, to check that an error leaves every line in `r1xo.log` |
+| `cx_uitree [visible] [file]` | 3.19: write a passive read-only JSON snapshot of the live frontend GFx display tree (`codo.gfx`) for theming verification: named nodes, TextField strings, native visible/alpha, composed 2D geometry (twips), text bounds in AS3/event/client pixels, viewport and `ui_theme` state. Default file `ui-tree.json` next to `r1xo.dll`; `visible` prunes verified-hidden subtrees. See "Live UI inspection" |
+| `cx_uifind <text>` | 3.19: search the live frontend display tree for node names or TextField text containing `text` (case-insensitive), printing each match's path, kind, visibility/alpha and whether pixel bounds are available. Read-only, same exact-image gate as `cx_uitree` |
 | `cx_console [0\|1]` | open or close the overlay console (the console key does the same); no argument toggles |
 | `cx_yawspeed [n\|off]` / `cx_pitchspeed [n\|off]` | show or set how fast `+left`/`+right` and `+lookup`/`+lookdown` turn the view, in degrees per second: dvars `965` and `966` (IW4 `cl_yawspeed`, `cl_pitchspeed`, default 140; `+speed` multiplies them by dvar `967`, 1.5). r1xo keeps the value and saves it as `camera_yaw_speed` / `camera_pitch_speed` in `r1xo.ini`; `off` hands it back to the game |
 | `cx_rcon <command>` | send a command to the game server over rcon and print its reply, e.g. `cx_rcon map mp_seatown`, `cx_rcon status`. The QA client has no rcon of its own. Server and password come from `net_rcon_address` (unset: the server last joined through `cx_match` or the browser, else `127.0.0.1:28960`) and `net_rcon_password` (default `r1modlocal`, as `tools\dev\run_native.ps1` sets) in `r1xo.ini` |
@@ -638,6 +640,48 @@ goes through the game's `FileOpener` (vtable 0xC7C4C8, slot 1 = 0x6B94A0). DllMa
 `ui_qa\<path>` exists next to `r1xo.dll` (for the frontend `ui_qa\scaleform\default\codo.gfx`; QA client only, a 3.19 `ui\` folder is never read), it is served in a
 Scaleform `MemoryFile` the same way the original serves the rawfile; otherwise the original runs. Each file is read
 once per session and logged (`r1xo: UI file ... loaded from ...`).
+
+## Live UI inspection (3.19)
+
+`cx_uitree [visible] [file]` reads the running frontend movie's GFx display tree from inside the client and writes a
+read-only JSON snapshot (default `<r1xo dir>\ui-tree.json`). It never calls engine methods, sends input, or writes
+game memory. Offsets are pinned to build 1649370 (`cod319_1649370_unpacked.exe`, base 0x400000) and gated before any
+pointer is followed: the PE header must match and 17 code/data byte probes at the decompiled display-object, name,
+text, alpha, matrix, bounds and viewport functions must match (a mismatch aborts with the failing VA).
+
+The capture is bounded (20000 nodes, depth 80, 32 MiB reads, 1 MiB chars, 16384 field chars, 8192 children,
+1024 paragraphs, 512 issues) and rereads every descriptor, pointer table and string; an observed change retries
+alpha/geometry up to 3 times, then records an issue. A field that cannot be read is `null` plus an `issues` entry,
+never an empty value. `structure_complete`, `text_complete` and `complete` are derived from the issue classes.
+`visible` prunes verified-hidden subtrees (`capture_scope: native_visible_scene`, `hidden_subtrees_not_sampled`),
+preserving unknown descendants explicitly.
+
+Per node: `address`, `index`, `path` (container child-index path), `vtable`, `native_flags`, `kind`
+(`text_field`/`container`/`display_object`), `name` (UTF-8 interned string), `text` (UTF-16LE paragraphs joined),
+`visible`/`effective_visible`, `alpha`/`alpha_offset`/`effective_alpha`/`effective_alpha_offset`,
+`render_candidate` (visible bits + non-zero alpha only; clipping/occlusion/position unmeasured),
+`local_matrix_2d`/`stage_matrix_2d` (2x4 row-major `[a b 0 tx c d 0 ty]`, twips; 20 twips = 1 AS3 pixel; 3D
+transforms are rejected), `text_bounds_*` (local/stage twips, AS3 global pixels, native mouse-event pixels, client
+pixels when the client rectangle matches the viewport buffer), `child_count`, `children`, `children_complete`.
+Top level adds `image_gate`, `state.connstate`, `state.dvars` (`ui_theme`, menu switches), `movie`/`movie_root`/
+`native_root`, `viewport_mapping` (`stage_twips_to_event_pixels` 8-float matrix, buffer/viewport words, client size
+check), completeness flags, `issues`, byte/char/node counters and `limits`. This is a sequential sample on the game
+thread, not a stopped-process atomic snapshot.
+
+`cx_uifind <text>` runs the same read-only traversal without writing a file and prints each matching node (name or
+text, case-insensitive): path, kind, name/text, visibility, render candidate and whether AS3 pixel bounds resolved.
+
+Theming verification uses the snapshot:
+
+```powershell
+python tools/scaleform_preview/theme_verify.py ui-tree.json --theme 6 --screen auto
+```
+
+It extracts the expected layout/strings from the patched AS3 (`as3_sync.extract_live_theme_state`, patches root from
+`R1_PRIVATE_UI319` or `D:\r1-mod\private\ui319`) and checks the image gate, completeness, viewport/client size,
+`ui_theme` dvar, rendered nav/footer/home texts, footer band, blade header bounds, blade row x bounds and
+`rowH + rowGap` stride, label/subtitle pairing and switch pill x ranges. Exit code 0 = pass. It cannot see vector
+fill colours (AS3 `graphics.beginFill`) or occlusion; check those with the previewer or a client screenshot.
 
 ## In-game console and server browser
 

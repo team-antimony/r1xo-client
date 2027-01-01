@@ -17,6 +17,15 @@ previous scheme.
   `r1xo_fsr` console command, `r1xo.ini` persistence, and a dedicated **FSR 1** tab in DevGui (`F8`). Built and
   verified via automated shader/math/binary-contract tests; pending in-game visual sign-off
   (`src/client/component/r1xo_fsr1.cpp`, `src/client/shaders/r1xo_fsr1_*.hlsl`, `src/client/component/overlay.cpp`).
+- Added (3.19 UI inspection): `cx_uitree [visible] [file]` writes a read-only JSON snapshot of the live Scaleform
+  frontend display tree (named nodes, TextField text, native visibility/alpha, 2D geometry in twips, text bounds in
+  AS3/event/client pixels, viewport mapping and `ui_theme` state) after an exact-image gate (PE header plus 17
+  code/data probes), bounded reads and descriptor reread checks. `cx_uifind <text>` searches the live tree from the
+  console. `tools/scaleform_preview/theme_verify.py` checks a capture against the patched AS3 theme state (theme
+  dvar, rendered labels, footer band, blade row stride/bounds, pill ranges). Built and unit-tested; live capture
+  verification pending. (`src/client/component/ui_inspect.c`, `src/client/component/components.h`,
+  `src/client/main.c`, `tools/scaleform_preview/theme_verify.py`, `tools/scaleform_preview/test_preview.py`,
+  `docs/CLIENT.md`)
 
 ## 0.10.2 - 2026-12-31
 

@@ -716,6 +716,7 @@ static DWORD run_retail_319(void) {
   menu_features_register();
   r1xo_qol_register();
   r1xo_fsr1_register();
+  ui_inspect_register(); /* cx_uitree / cx_uifind: live GFx tree (3.19) */
   command_register_all();
   movement_start();
   fsmod_start();  /* r1_clientMod: the client mod a server names */
