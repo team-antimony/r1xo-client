@@ -73,7 +73,7 @@ jobs:
           ENGLISH_LOC_SHA256: 736b151eb1abbde56c7f1b4188c11f9349b10cc2f3c9a8c00fb67627c6c26edb
           # Pin the r1xo-server release supplying r1xo-listen-*.zip when client ships a patch
           # release ahead of server; override via env or bump alongside server tags.
-          LISTEN_SERVER_RELEASE: v0.10.1
+          LISTEN_SERVER_RELEASE: v0.10.3
         run: |
           $ErrorActionPreference = 'Stop'
           $vh = Get-Content src/common/version.h -Raw
